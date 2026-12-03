@@ -1,8 +1,7 @@
 'use client'
 
 import React, { useEffect, useState } from 'react'
-import { Pause, Play, RefreshCw } from 'lucide-react'
-import { cn } from '@/lib/utils'
+import { RefreshCw } from 'lucide-react'
 
 interface PropsIndicadorAutoActualizacion {
   ultimaActualizacionAt: number | null
@@ -41,67 +40,36 @@ export default function IndicadorAutoActualizacion({
     : 'recién'
 
   return (
-    <div
-      className={cn(
-        'rounded-xl px-3 py-2 border flex items-center justify-between gap-2 text-xs print:hidden',
-        sinSenal
-          ? 'bg-amber-50/80 dark:bg-amber-950/20 border-amber-200 dark:border-amber-800/50 text-amber-800 dark:text-amber-200'
-          : pausado
-          ? 'bg-slate-100/80 dark:bg-[#222] border-slate-200 dark:border-[#3a3a3a] text-slate-600 dark:text-slate-300'
-          : 'bg-emerald-50/75 dark:bg-emerald-950/20 border-emerald-200/80 dark:border-emerald-900/40 text-emerald-800 dark:text-emerald-200'
-      )}
-    >
+    <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-400 dark:text-slate-500 print:hidden">
       <button
         type="button"
         onClick={onActualizarAhora}
-        className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
         title="Tocar para actualizar ahora"
+        className="hover:text-slate-600 dark:hover:text-slate-300 cursor-pointer"
       >
         {actualizando ? (
-          <RefreshCw size={13} className="animate-spin text-emerald-600 dark:text-emerald-400 shrink-0" />
+          <>
+            <RefreshCw size={10} className="animate-spin inline mr-1" />
+            Actualizando...
+          </>
+        ) : sinSenal ? (
+          <span className="text-amber-500 font-medium">Sin señal</span>
+        ) : pausado ? (
+          'En pausa'
+        ) : textoTiempo === 'recién' ? (
+          'Actualizado recién'
         ) : (
-          <span
-            className={cn(
-              'w-2 h-2 rounded-full shrink-0',
-              sinSenal
-                ? 'bg-amber-500'
-                : pausado
-                ? 'bg-slate-400'
-                : 'bg-emerald-500 animate-pulse'
-            )}
-          />
-        )}
-        <span className="font-bold truncate">
-          {actualizando
-            ? 'Actualizando datos...'
-            : sinSenal
-            ? 'Sin señal · Reintentando...'
-            : pausado
-            ? `En pausa · Último dato ${textoTiempo}`
-            : textoTiempo === 'recién'
-            ? 'Actualizado recién'
-            : `Actualizado ${textoTiempo}`}
-        </span>
-        {!actualizando && !pausado && !sinSenal && (
-          <span className="hidden sm:inline text-[11px] font-medium opacity-75 shrink-0">
-            · Se actualiza sola cada 1 min
-          </span>
+          `Actualizado ${textoTiempo}`
         )}
       </button>
-
+      <span aria-hidden="true">·</span>
       <button
         type="button"
         onClick={onTogglePausa}
-        className={cn(
-          'min-h-[36px] px-3 rounded-lg font-bold flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer',
-          pausado
-            ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-            : 'bg-white dark:bg-[#252525] border border-emerald-200 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100/60'
-        )}
+        className="font-semibold text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:underline cursor-pointer"
       >
-        {pausado ? <Play size={12} /> : <Pause size={12} />}
-        <span>{pausado ? 'Reanudar' : 'Pausar'}</span>
+        {pausado ? 'Reanudar' : 'Pausar'}
       </button>
-    </div>
+    </span>
   )
 }

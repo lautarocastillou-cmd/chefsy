@@ -37,6 +37,7 @@ interface PropsBarraNochesAuditoria {
   migracionPendiente: boolean
   migracionCortesiasPendiente?: boolean
   esAdmin?: boolean
+  indicadorEnVivo?: React.ReactNode
   onCambiarModo: (modo: 'en_vivo' | 'fecha') => void
   onSeleccionarFecha: (fecha: string) => void
   onRefrescar: () => void
@@ -71,6 +72,7 @@ export default function BarraNochesAuditoria({
   migracionPendiente,
   migracionCortesiasPendiente = false,
   esAdmin = false,
+  indicadorEnVivo,
   onCambiarModo,
   onSeleccionarFecha,
   onRefrescar,
@@ -162,7 +164,7 @@ export default function BarraNochesAuditoria({
               <h1 className="text-base font-black text-slate-900 dark:text-slate-100 truncate">
                 Control de la noche
               </h1>
-              <div className="flex items-center gap-1.5 mt-0.5">
+              <div className="flex items-center flex-wrap gap-1.5 mt-0.5">
                 {modo === 'en_vivo' ? (
                   <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-emerald-700 dark:text-emerald-400">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
@@ -176,6 +178,12 @@ export default function BarraNochesAuditoria({
                   <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 dark:text-slate-400">
                     <Lock size={11} /> Cerrada · Sin revisar
                   </span>
+                )}
+                {modo === 'en_vivo' && indicadorEnVivo && (
+                  <>
+                    <span className="text-slate-300 dark:text-slate-600">·</span>
+                    {indicadorEnVivo}
+                  </>
                 )}
                 {copiado && (
                   <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-emerald-600 text-white">
@@ -413,9 +421,15 @@ export default function BarraNochesAuditoria({
                   </span>
                 )}
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-medium">
-                {fechaLegible} · Toda la plata, los pedidos y los gastos de la noche
-              </p>
+              <div className="flex items-center gap-1.5 flex-wrap text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-medium">
+                <span>{fechaLegible} · Toda la plata, los pedidos y los gastos de la noche</span>
+                {modo === 'en_vivo' && indicadorEnVivo && (
+                  <>
+                    <span className="text-slate-300 dark:text-slate-600">·</span>
+                    {indicadorEnVivo}
+                  </>
+                )}
+              </div>
             </div>
           </div>
 

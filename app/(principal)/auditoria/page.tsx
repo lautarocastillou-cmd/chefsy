@@ -348,6 +348,28 @@ export default function PaginaAuditoriaNocturna() {
           migracionPendiente={migracionPendiente}
           migracionCortesiasPendiente={migracionCortesiasPendiente}
           esAdmin={esAdmin}
+          indicadorEnVivo={
+            modo === 'en_vivo' ? (
+              <IndicadorAutoActualizacion
+                ultimaActualizacionAt={ultimaActualizacionAt}
+                actualizando={actualizandoSilencioso}
+                pausado={autoPausado}
+                sinSenal={errorSilencioso}
+                onTogglePausa={() => {
+                  const vaAReanudar = autoPausado
+                  setAutoPausado(!autoPausado)
+                  if (
+                    vaAReanudar &&
+                    ultimaActualizacionAt &&
+                    Date.now() - ultimaActualizacionAt >= 60_000
+                  ) {
+                    void cargarAuditoria({ silencioso: true })
+                  }
+                }}
+                onActualizarAhora={() => void cargarAuditoria({ silencioso: true })}
+              />
+            ) : undefined
+          }
           onCambiarModo={(m) => {
             setFiltroPedidoIds(null)
             setFiltroEtiqueta(null)
@@ -364,27 +386,6 @@ export default function PaginaAuditoriaNocturna() {
           onCopiarWhatsApp={handleCopiarWhatsApp}
           onImprimir={handleImprimir}
         />
-
-        {modo === 'en_vivo' && (
-          <IndicadorAutoActualizacion
-            ultimaActualizacionAt={ultimaActualizacionAt}
-            actualizando={actualizandoSilencioso}
-            pausado={autoPausado}
-            sinSenal={errorSilencioso}
-            onTogglePausa={() => {
-              const vaAReanudar = autoPausado
-              setAutoPausado(!autoPausado)
-              if (
-                vaAReanudar &&
-                ultimaActualizacionAt &&
-                Date.now() - ultimaActualizacionAt >= 60_000
-              ) {
-                void cargarAuditoria({ silencioso: true })
-              }
-            }}
-            onActualizarAhora={() => void cargarAuditoria({ silencioso: true })}
-          />
-        )}
 
         {/* Tarjetita resumen express arriba en móvil */}
         {reporte && tab !== 'semanal' && (
