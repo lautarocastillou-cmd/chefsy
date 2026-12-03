@@ -133,9 +133,11 @@ function PestanaUsuarios() {
                       <span className={`px-2 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider ${
                         u.rol === 'admin' 
                           ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400' 
+                          : u.rol === 'jefe'
+                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300'
                           : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400'
                       }`}>
-                        {u.rol}
+                        {u.rol === 'jefe' ? 'Jefe / Auditor' : u.rol}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right">
@@ -223,6 +225,7 @@ function PestanaUsuarios() {
               className="w-full bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-3 py-2 rounded-xl text-sm outline-none focus:ring-2 focus:ring-chefsy/50"
             >
               <option value="cadete">Cadete / Empleado</option>
+              <option value="jefe">Jefe / Auditor (Solo Lectura)</option>
               <option value="admin">Administrador</option>
             </select>
           </div>

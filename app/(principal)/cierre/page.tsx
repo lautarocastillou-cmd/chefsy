@@ -3,7 +3,8 @@
 import { usarPedidos } from '@/contexto/PedidosContexto'
 import { formatearPrecio, cn } from '@/lib/utils'
 import { obtenerFechaNegocio, detectarTipoTurnoActual, obtenerEtiquetaTurno, parsearFechaHora } from '@/lib/tiempo'
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useCallback } from 'react'
+import Link from 'next/link'
 import {
   Calendar,
   DollarSign,
@@ -28,9 +29,14 @@ import {
   Zap,
   Plus,
   Coffee,
-  FlaskConical
+  FlaskConical,
+  ShieldCheck,
+  ArrowDownCircle,
+  ArrowUpCircle,
+  Trash2,
 } from 'lucide-react'
 import { Pedido, TipoTurno, CadetePagoExtra } from '@/tipos'
+import type { OrigenFondos, MovimientoCajaAuditoria, TipoMovimientoCaja } from '@/lib/auditoria-noche'
 import { usarConsumosPersonal } from '@/contexto/ConsumosPersonalContexto'
 import MetricasHistoricas from '@/components/cierre/MetricasHistoricas'
 import ModalPagoExtraCadete from '@/components/cadeteria/ModalPagoExtraCadete'
@@ -66,6 +72,24 @@ export default function PaginaCierreCaja() {
   const [filtroTurno, setFiltroTurno] = useState<'todos' | 'noche'>('noche')
   // cajaInicial del snapshot histórico (cuando se ve "Por Fecha" de un turno ya cerrado)
   const [cajaInicialHistorica, setCajaInicialHistorica] = useState<number | null>(null)
+
+  // Auditoría: gastos/retiros/ingresos de caja, origen de pago a cadetes y arqueo guardado
+  const [movimientosCaja, setMovimientosCaja] = useState<MovimientoCajaAuditoria[]>([])
+  const [pagosCadetesOrigen, setPagosCadetesOrigen] = useState<Record<string, OrigenFondos>>({})
+  const [arqueoGuardado, setArqueoGuardado] = useState<{
+    efectivo_contado: number | null
+    detalle_billetes?: Record<string, number> | null
+    notas_cajero?: string | null
+  } | null>(null)
+  const [migracionAuditoriaPendiente, setMigracionAuditoriaPendiente] = useState(false)
+  const [nuevoMovTipo, setNuevoMovTipo] = useState<TipoMovimientoCaja>('egreso')
+  const [nuevoMovCategoria, setNuevoMovCategoria] = useState('Insumos / Compras')
+  const [nuevoMovConcepto, setNuevoMovConcepto] = useState('')
+  const [nuevoMovMonto, setNuevoMovMonto] = useState('')
+  const [nuevoMovOrigen, setNuevoMovOrigen] = useState<OrigenFondos>('caja_efectivo')
+  const [guardandoMov, setGuardandoMov] = useState(false)
+
+  const fechaEfectiva = modoOrigen === 'en_vivo' ? obtenerFechaNegocio() : fechaSeleccionada
 
   const montoBaseCadete = (configuracionOperativa as any)?.montoBaseCadete ?? 4000
 
@@ -129,6 +153,106 @@ export default function PaginaCierreCaja() {
     }
   }, [modoOrigen, fechaSeleccionada, filtroTurno])
 
+  const cargarDatosAuditoriaCaja = useCallback(async () => {
+    try {
+      const [resMovs, resAud] = await Promise.all([
+        fetch(`/api/admin/caja-movimientos?fecha=${fechaEfectiva}&turno_tipo=noche`),
+        fetch(`/api/admin/cierres-auditoria?fecha=${fechaEfectiva}&turno_tipo=noche`),
+      ])
+      if (resMovs.ok) {
+        const dMovs = await resMovs.json()
+        setMovimientosCaja(Array.isArray(dMovs.movimientos) ? dMovs.movimientos : [])
+        if (dMovs.migracionPendiente) setMigracionAuditoriaPendiente(true)
+      }
+      if (resAud.ok) {
+        const dAud = await resAud.json()
+        if (dAud.migracionPendiente) setMigracionAuditoriaPendiente(true)
+        if (dAud.registro) {
+          setPagosCadetesOrigen((dAud.registro.pagos_cadetes_origen as Record<string, OrigenFondos>) || {})
+          setArqueoGuardado({
+            efectivo_contado: dAud.registro.efectivo_contado ?? null,
+            detalle_billetes: dAud.registro.detalle_billetes || {},
+            notas_cajero: dAud.registro.notas_cajero || '',
+          })
+        } else {
+          setPagosCadetesOrigen({})
+          setArqueoGuardado(null)
+        }
+      }
+    } catch (e) {
+      console.error('Error cargando datos de auditoría de caja:', e)
+    }
+  }, [fechaEfectiva])
+
+  useEffect(() => {
+    cargarDatosAuditoriaCaja()
+  }, [cargarDatosAuditoriaCaja])
+
+  const handleCambiarOrigenCadete = async (cadeteId: string, origen: OrigenFondos) => {
+    const actualizado = { ...pagosCadetesOrigen, [cadeteId]: origen }
+    setPagosCadetesOrigen(actualizado)
+    try {
+      await fetch('/api/admin/cierres-auditoria', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fecha: fechaEfectiva,
+          turno_tipo: 'noche',
+          pagos_cadetes_origen: actualizado,
+        }),
+      })
+    } catch (e) {
+      console.error('Error guardando origen de pago cadete:', e)
+    }
+  }
+
+  const handleAgregarMovimientoCaja = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (guardandoMov) return
+    const montoNum = Number(nuevoMovMonto)
+    if (!nuevoMovConcepto.trim() || !Number.isFinite(montoNum) || montoNum <= 0) return
+    setGuardandoMov(true)
+    try {
+      const res = await fetch('/api/admin/caja-movimientos', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fecha: fechaEfectiva,
+          turno_tipo: 'noche',
+          tipo: nuevoMovTipo,
+          categoria: nuevoMovCategoria,
+          concepto: nuevoMovConcepto.trim(),
+          monto: montoNum,
+          origen_fondos: nuevoMovOrigen,
+        }),
+      })
+      if (res.ok) {
+        const data = await res.json()
+        if (data.movimiento) {
+          setMovimientosCaja((prev) => [data.movimiento, ...prev])
+        }
+        setNuevoMovConcepto('')
+        setNuevoMovMonto('')
+      }
+    } catch (err) {
+      console.error('Error agregando movimiento de caja:', err)
+    } finally {
+      setGuardandoMov(false)
+    }
+  }
+
+  const handleEliminarMovimientoCaja = async (id: string) => {
+    if (!window.confirm('¿Eliminar este movimiento de caja?')) return
+    try {
+      const res = await fetch(`/api/admin/caja-movimientos?id=${id}`, { method: 'DELETE' })
+      if (res.ok) {
+        setMovimientosCaja((prev) => prev.filter((m) => m.id !== id))
+      }
+    } catch (err) {
+      console.error('Error eliminando movimiento de caja:', err)
+    }
+  }
+
   const handleEliminarPagoExtra = async (id: string) => {
     const confirmar = window.confirm('¿Seguro que querés eliminar este pago extra?')
     if (!confirmar) return
@@ -159,9 +283,20 @@ export default function PaginaCierreCaja() {
     async function cargar() {
       setCargando(true)
       setCajaInicialHistorica(null)
-      const data = await obtenerPedidosPorFecha(fechaSeleccionada)
+      const [data, cierresRes] = await Promise.all([
+        obtenerPedidosPorFecha(fechaSeleccionada),
+        fetch('/api/admin/cierres').then((r) => (r.ok ? r.json() : [])).catch(() => []),
+      ])
       if (activo) {
         setPedidosDelDia(data)
+        if (Array.isArray(cierresRes)) {
+          const cierreMatch = cierresRes.find(
+            (c: any) => c.fecha === fechaSeleccionada && (c.turno_tipo || 'noche') === 'noche'
+          ) || cierresRes.find((c: any) => c.fecha === fechaSeleccionada)
+          setCajaInicialHistorica(cierreMatch ? Number(cierreMatch.caja_inicial) || 0 : 0)
+        } else {
+          setCajaInicialHistorica(0)
+        }
         setCargando(false)
       }
     }
@@ -366,11 +501,36 @@ export default function PaginaCierreCaja() {
   // Cantidad de envíos delivery (para la sección cadetes)
   const enviosDelivery = pedidosValidos.filter((p) => p.tipoEntrega === 'delivery' && (p.costoEnvio || 0) > 0)
 
+  const ingresosCajaEfectivo = useMemo(() => {
+    return movimientosCaja
+      .filter((m) => m.tipo === 'ingreso' && m.origen_fondos === 'caja_efectivo')
+      .reduce((acc, m) => acc + (Number(m.monto) || 0), 0)
+  }, [movimientosCaja])
+
+  const egresosCajaEfectivo = useMemo(() => {
+    return movimientosCaja
+      .filter((m) => m.tipo !== 'ingreso' && m.origen_fondos === 'caja_efectivo')
+      .reduce((acc, m) => acc + (Number(m.monto) || 0), 0)
+  }, [movimientosCaja])
+
+  const pagosCadetesCajaEfectivo = useMemo(() => {
+    return resumenCadetes.reduce((acc, c) => {
+      const origenDefault: OrigenFondos = c.id === 'sin_asignar' ? 'aparte' : 'caja_efectivo'
+      const origen = pagosCadetesOrigen[c.id] || origenDefault
+      return origen === 'caja_efectivo' ? acc + c.total : acc
+    }, 0)
+  }, [resumenCadetes, pagosCadetesOrigen])
+
   // Efectivo a rendir: usa la caja inicial histórica del snapshot si se ve un turno pasado,
   // o la caja inicial del turno activo actual si se está en modo En Vivo.
-  // Suma el efectivo de ventas + los consumos de personal pagados en el acto en el turno.
   const cajaInicialEfectiva = cajaInicialHistorica !== null ? cajaInicialHistorica : (estadoTurno?.cajaInicial || 0)
-  const efectivoARendir = cajaInicialEfectiva + efectivoTotal + totalConsumosPagadosActo
+  const efectivoARendir =
+    cajaInicialEfectiva +
+    efectivoTotal +
+    totalConsumosPagadosActo +
+    ingresosCajaEfectivo -
+    pagosCadetesCajaEfectivo -
+    egresosCajaEfectivo
 
   // Copiar reporte al portapapeles
   const copiarReporteAlPortapapeles = () => {
@@ -641,6 +801,14 @@ _Generado automáticamente desde Chefsy_`.trim()
             <FlaskConical size={16} />
             Iniciar Turno de Prueba
           </button>
+          <Link
+            href="/auditoria"
+            className="bg-amber-50 dark:bg-amber-950/30 hover:bg-amber-100 dark:hover:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shadow-sm active:scale-95 flex items-center gap-1.5"
+            title="Abrir vista ejecutiva de Auditoría Nocturna para el jefe"
+          >
+            <ShieldCheck size={16} />
+            Auditoría Jefe
+          </Link>
           <button
             onClick={() => setModalVerificacionAbierto(true)}
             disabled={pedidosFiltradosPorTurno.length === 0}
@@ -864,6 +1032,21 @@ _Generado automáticamente desde Chefsy_`.trim()
                 Consumos en el Acto: +{formatearPrecio(totalConsumosPagadosActo)}
               </p>
             )}
+            {ingresosCajaEfectivo > 0 && (
+              <p className="font-bold text-emerald-800 dark:text-emerald-300">
+                Ingresos Manuales Caja: +{formatearPrecio(ingresosCajaEfectivo)}
+              </p>
+            )}
+            {pagosCadetesCajaEfectivo > 0 && (
+              <p className="font-bold text-rose-700 dark:text-rose-400">
+                Pago a Cadetes (de Caja): -{formatearPrecio(pagosCadetesCajaEfectivo)}
+              </p>
+            )}
+            {egresosCajaEfectivo > 0 && (
+              <p className="font-bold text-rose-700 dark:text-rose-400">
+                Gastos / Retiros (de Caja): -{formatearPrecio(egresosCajaEfectivo)}
+              </p>
+            )}
           </div>
         </div>
 
@@ -1081,12 +1264,199 @@ _Generado automáticamente desde Chefsy_`.trim()
                     )}
                   </div>
 
-                  <div className="sm:text-right border-t sm:border-t-0 pt-2 sm:pt-0 border-slate-200 dark:border-slate-700 shrink-0">
-                    <span className="text-[9px] uppercase font-bold text-slate-400 tracking-wider block">Total a Pagar</span>
-                    <span className="text-base font-black text-emerald-600 dark:text-emerald-400">{formatearPrecio(c.total)}</span>
+                  <div className="sm:text-right border-t sm:border-t-0 pt-2 sm:pt-0 border-slate-200 dark:border-slate-700 shrink-0 flex flex-col sm:items-end gap-1.5">
+                    <div>
+                      <span className="text-[9px] uppercase font-bold text-slate-400 tracking-wider block">Total a Pagar</span>
+                      <span className="text-base font-black text-emerald-600 dark:text-emerald-400">{formatearPrecio(c.total)}</span>
+                    </div>
+                    {c.id !== 'sin_asignar' && (
+                      <div className="inline-flex items-center gap-1 bg-white dark:bg-[#232323] p-0.5 rounded-lg border border-slate-200 dark:border-[#444]">
+                        {([
+                          { key: 'caja_efectivo', label: 'De Caja ($)' },
+                          { key: 'transferencia', label: 'Transf.' },
+                          { key: 'aparte', label: 'Aparte' },
+                        ] as const).map((opt) => {
+                          const actual = pagosCadetesOrigen[c.id] || 'caja_efectivo'
+                          const activo = actual === opt.key
+                          return (
+                            <button
+                              key={opt.key}
+                              type="button"
+                              onClick={() => handleCambiarOrigenCadete(c.id, opt.key)}
+                              className={cn(
+                                'px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer',
+                                activo
+                                  ? opt.key === 'caja_efectivo'
+                                    ? 'bg-emerald-600 text-white shadow-xs'
+                                    : opt.key === 'transferencia'
+                                    ? 'bg-indigo-600 text-white shadow-xs'
+                                    : 'bg-slate-600 text-white shadow-xs'
+                                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                              )}
+                            >
+                              {opt.label}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+        </section>
+
+        {/* Gastos, Retiros e Ingresos de Caja */}
+        <section className="bg-white dark:bg-[#252525] border border-slate-100 dark:border-[#3d3d3d] shadow-sm rounded-2xl p-5 space-y-4">
+          <div className="border-b border-slate-100 dark:border-[#3d3d3d] pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ArrowDownCircle size={18} className="text-rose-500" />
+              <div>
+                <h2 className="text-sm font-bold text-gray-800 dark:text-[#e6e6e6]">
+                  Gastos, Retiros e Ingresos de Caja
+                </h2>
+                <p className="text-[11px] text-gray-400 dark:text-[#777]">
+                  Compras de la noche, retiros del dueño o refuerzos de cambio para cuadrar la caja física
+                </p>
+              </div>
+            </div>
+            {migracionAuditoriaPendiente && (
+              <span className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50">
+                Requiere migración 008_auditoria_nocturna.sql
+              </span>
+            )}
+          </div>
+
+          <form onSubmit={handleAgregarMovimientoCaja} className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 bg-slate-50 dark:bg-[#2f2f2f] p-3.5 rounded-xl border border-slate-100 dark:border-[#3d3d3d]">
+            <select
+              value={nuevoMovTipo}
+              onChange={(e) => setNuevoMovTipo(e.target.value as TipoMovimientoCaja)}
+              className="sm:col-span-2 bg-white dark:bg-[#222] border border-slate-200 dark:border-[#444] rounded-lg px-2.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none"
+            >
+              <option value="egreso">Gasto / Compra</option>
+              <option value="retiro_dueno">Retiro Dueño</option>
+              <option value="ingreso">Ingreso / Cambio</option>
+            </select>
+
+            <input
+              type="text"
+              value={nuevoMovCategoria}
+              onChange={(e) => setNuevoMovCategoria(e.target.value)}
+              placeholder="Categoría (ej: Hielo)"
+              className="sm:col-span-2 bg-white dark:bg-[#222] border border-slate-200 dark:border-[#444] rounded-lg px-2.5 py-2 text-xs text-slate-700 dark:text-slate-200 outline-none"
+            />
+
+            <input
+              type="text"
+              required
+              value={nuevoMovConcepto}
+              onChange={(e) => setNuevoMovConcepto(e.target.value)}
+              placeholder="Concepto (ej: 3 bolsas de hielo)"
+              className="sm:col-span-3 bg-white dark:bg-[#222] border border-slate-200 dark:border-[#444] rounded-lg px-2.5 py-2 text-xs text-slate-700 dark:text-slate-200 outline-none"
+            />
+
+            <input
+              type="number"
+              required
+              min="1"
+              step="1"
+              value={nuevoMovMonto}
+              onChange={(e) => setNuevoMovMonto(e.target.value)}
+              placeholder="Monto $"
+              className="sm:col-span-2 bg-white dark:bg-[#222] border border-slate-200 dark:border-[#444] rounded-lg px-2.5 py-2 text-xs font-bold text-slate-800 dark:text-slate-100 outline-none"
+            />
+
+            <select
+              value={nuevoMovOrigen}
+              onChange={(e) => setNuevoMovOrigen(e.target.value as OrigenFondos)}
+              className="sm:col-span-2 bg-white dark:bg-[#222] border border-slate-200 dark:border-[#444] rounded-lg px-2.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none"
+            >
+              <option value="caja_efectivo">De Caja ($)</option>
+              <option value="transferencia">Transferencia</option>
+              <option value="aparte">Aparte</option>
+            </select>
+
+            <button
+              type="submit"
+              disabled={guardandoMov || migracionAuditoriaPendiente}
+              className="sm:col-span-1 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-lg px-3 py-2 text-xs font-black flex items-center justify-center gap-1 cursor-pointer transition-colors"
+              title="Registrar movimiento"
+            >
+              <Plus size={14} />
+              <span className="sm:hidden">Agregar</span>
+            </button>
+          </form>
+
+          {movimientosCaja.length === 0 ? (
+            <p className="text-xs text-gray-400 dark:text-[#686868] text-center py-3">
+              No hay gastos, retiros ni ingresos manuales registrados en esta fecha.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {movimientosCaja.map((m) => {
+                const esIngreso = m.tipo === 'ingreso'
+                return (
+                  <div
+                    key={m.id}
+                    className="bg-slate-50 dark:bg-[#2f2f2f] p-3 rounded-xl border border-slate-100 dark:border-[#3d3d3d] flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={cn(
+                          'p-2 rounded-lg shrink-0',
+                          esIngreso
+                            ? 'bg-emerald-100 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400'
+                            : 'bg-rose-100 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400'
+                        )}
+                      >
+                        {esIngreso ? <ArrowUpCircle size={16} /> : <ArrowDownCircle size={16} />}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <p className="text-sm font-bold text-slate-800 dark:text-[#e6e6e6] truncate">
+                            {m.concepto}
+                          </p>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-200 dark:bg-[#404040] text-slate-600 dark:text-slate-300">
+                            {m.categoria}
+                          </span>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300">
+                            {m.origen_fondos === 'caja_efectivo'
+                              ? 'Caja ($)'
+                              : m.origen_fondos === 'transferencia'
+                              ? 'Transferencia'
+                              : 'Aparte'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {m.tipo === 'retiro_dueno' ? 'Retiro dueño' : m.tipo === 'ingreso' ? 'Ingreso' : 'Gasto'}
+                          {m.creado_por ? ` • Por ${m.creado_por}` : ''}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span
+                        className={cn(
+                          'text-sm font-black',
+                          esIngreso ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                        )}
+                      >
+                        {esIngreso ? '+' : '-'}
+                        {formatearPrecio(m.monto)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleEliminarMovimientoCaja(m.id)}
+                        className="p-1.5 text-slate-400 hover:text-rose-500 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors cursor-pointer"
+                        title="Eliminar movimiento"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </div>
+                )
+              })}
             </div>
           )}
         </section>
@@ -1372,6 +1742,12 @@ _Generado automáticamente desde Chefsy_`.trim()
         pedidos={pedidosFiltradosPorTurno}
         cajaInicial={cajaInicialEfectiva}
         consumosPagadosMomento={totalConsumosPagadosActo}
+        fechaTurno={fechaEfectiva}
+        egresosCajaEfectivo={egresosCajaEfectivo}
+        ingresosCajaEfectivo={ingresosCajaEfectivo}
+        pagosCadetesCajaEfectivo={pagosCadetesCajaEfectivo}
+        arqueoInicial={arqueoGuardado}
+        onArqueoGuardado={cargarDatosAuditoriaCaja}
         onFinalizarTurno={finalizarTurno}
         cambiarMetodoPago={cambiarMetodoPago}
         marcarPagoConfirmado={marcarPagoConfirmado}

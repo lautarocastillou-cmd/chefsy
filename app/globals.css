@@ -449,4 +449,37 @@ dialog.chefsy-modal-dialog::backdrop {
   }
 }
 
+/* ─── Impresión Parte Diario A4 (/auditoria) ─────────────────────────────── */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    font-size: 12px !important;
+  }
+
+  aside,
+  nav,
+  .print\:hidden {
+    display: none !important;
+  }
+
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+  }
+
+  .auditoria-print-root section,
+  .auditoria-print-root > div {
+    break-inside: avoid;
+    box-shadow: none !important;
+  }
+}
+
 

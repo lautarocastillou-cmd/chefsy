@@ -21,7 +21,9 @@ import {
   Store,
   UtensilsCrossed,
   Layers,
-  HelpCircle
+  HelpCircle,
+  Calculator,
+  Save,
 } from 'lucide-react'
 import { Pedido } from '@/tipos'
 import { formatearPrecio, cn } from '@/lib/utils'
@@ -32,6 +34,16 @@ export interface ModalVerificacionCierreProps {
   pedidos: Pedido[]
   cajaInicial: number
   consumosPagadosMomento?: number
+  fechaTurno?: string
+  egresosCajaEfectivo?: number
+  ingresosCajaEfectivo?: number
+  pagosCadetesCajaEfectivo?: number
+  arqueoInicial?: {
+    efectivo_contado: number | null
+    detalle_billetes?: Record<string, number> | null
+    notas_cajero?: string | null
+  } | null
+  onArqueoGuardado?: () => void
   onFinalizarTurno: () => Promise<void>
   cambiarMetodoPago: (id: string, metodoPago: string) => void
   marcarPagoConfirmado: (id: string, confirmado: boolean) => void
@@ -45,6 +57,12 @@ export default function ModalVerificacionCierre({
   pedidos,
   cajaInicial,
   consumosPagadosMomento = 0,
+  fechaTurno,
+  egresosCajaEfectivo = 0,
+  ingresosCajaEfectivo = 0,
+  pagosCadetesCajaEfectivo = 0,
+  arqueoInicial = null,
+  onArqueoGuardado,
   onFinalizarTurno,
   cambiarMetodoPago,
   marcarPagoConfirmado,
@@ -56,9 +74,27 @@ export default function ModalVerificacionCierre({
   const [soloPendientesPasoAPaso, setSoloPendientesPasoAPaso] = useState(false)
 
   // Arqueo físico
+  const DENOMINACIONES = [20000, 10000, 2000, 1000, 500, 200, 100]
   const [efectivoContadoInput, setEfectivoContadoInput] = useState<string>('')
+  const [mostrarBilletes, setMostrarBilletes] = useState(false)
+  const [detalleBilletes, setDetalleBilletes] = useState<Record<string, number>>({})
+  const [notasCajero, setNotasCajero] = useState<string>('')
+  const [guardandoArqueo, setGuardandoArqueo] = useState(false)
   const [finalizando, setFinalizando] = useState(false)
   const [mensajeExito, setMensajeExito] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!abierto) return
+    if (arqueoInicial) {
+      if (arqueoInicial.efectivo_contado !== null && arqueoInicial.efectivo_contado !== undefined) {
+        setEfectivoContadoInput(String(arqueoInicial.efectivo_contado))
+      } else {
+        setEfectivoContadoInput('')
+      }
+      setDetalleBilletes((arqueoInicial.detalle_billetes as Record<string, number>) || {})
+      setNotasCajero(arqueoInicial.notas_cajero || '')
+    }
+  }, [abierto, arqueoInicial])
 
   // Pedidos válidos (no cancelados)
   const pedidosValidos = useMemo(() => {
@@ -103,7 +139,13 @@ export default function ModalVerificacionCierre({
     }, 0)
   }, [pedidosValidos])
 
-  const efectivoEsperado = cajaInicial + totalEfectivo + (consumosPagadosMomento || 0)
+  const efectivoEsperado =
+    cajaInicial +
+    totalEfectivo +
+    (consumosPagadosMomento || 0) +
+    (ingresosCajaEfectivo || 0) -
+    (pagosCadetesCajaEfectivo || 0) -
+    (egresosCajaEfectivo || 0)
 
   // Lista para el modo Paso a Paso
   const pedidosPasoAPaso = useMemo(() => {
@@ -200,10 +242,55 @@ export default function ModalVerificacionCierre({
     setTimeout(() => setMensajeExito(null), 3000)
   }
 
+  const actualizarBillete = (denom: number, cantidadRaw: string) => {
+    const cant = Math.max(0, Math.floor(Number(cantidadRaw) || 0))
+    const siguiente = { ...detalleBilletes, [String(denom)]: cant }
+    setDetalleBilletes(siguiente)
+    const totalCalculado = DENOMINACIONES.reduce(
+      (acc, d) => acc + d * (Number(siguiente[String(d)]) || 0),
+      0
+    )
+    setEfectivoContadoInput(String(totalCalculado))
+  }
+
+  const guardarArqueoEnServidor = async (mostrarToast = true) => {
+    if (!fechaTurno) return
+    setGuardandoArqueo(true)
+    try {
+      const res = await fetch('/api/admin/cierres-auditoria', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fecha: fechaTurno,
+          turno_tipo: 'noche',
+          efectivo_contado: tieneInputValido ? efectivoContadoNum : null,
+          efectivo_esperado: efectivoEsperado,
+          diferencia_efectivo: tieneInputValido ? diferenciaEfectivo : null,
+          detalle_billetes: detalleBilletes,
+          notas_cajero: notasCajero,
+        }),
+      })
+      if (res.ok) {
+        onArqueoGuardado?.()
+        if (mostrarToast) {
+          setMensajeExito('Arqueo físico y notas guardados para la auditoría.')
+          setTimeout(() => setMensajeExito(null), 3000)
+        }
+      }
+    } catch (e) {
+      console.error('Error guardando arqueo:', e)
+    } finally {
+      setGuardandoArqueo(false)
+    }
+  }
+
   // Ejecutar cierre final
   const ejecutarCierreFormal = async () => {
     setFinalizando(true)
     try {
+      if (fechaTurno && (tieneInputValido || notasCajero.trim())) {
+        await guardarArqueoEnServidor(false)
+      }
       await onFinalizarTurno()
       onCerrar()
     } finally {
@@ -742,8 +829,45 @@ export default function ModalVerificacionCierre({
                 </div>
 
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  El sistema comparará este número contra el efectivo que debería haber según las ventas y la caja inicial.
+                  El sistema comparará este número contra el efectivo teórico esperado (incluyendo caja inicial, ventas, consumos, cadetes de caja y gastos).
                 </p>
+
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setMostrarBilletes((v) => !v)}
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+                  >
+                    <Calculator size={14} />
+                    {mostrarBilletes ? 'Ocultar contador de billetes' : 'Usar contador rápido de billetes'}
+                  </button>
+
+                  {mostrarBilletes && (
+                    <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2 bg-white dark:bg-[#1b1b1b] border border-slate-200 dark:border-[#333] p-3 rounded-2xl">
+                      {DENOMINACIONES.map((denom) => {
+                        const cant = detalleBilletes[String(denom)] || 0
+                        return (
+                          <div key={denom} className="flex flex-col gap-1 bg-slate-50 dark:bg-[#242424] p-2 rounded-xl border border-slate-200/70 dark:border-[#333]">
+                            <span className="text-[10px] font-black text-slate-500 dark:text-slate-400">
+                              ${denom.toLocaleString('es-AR')}
+                            </span>
+                            <input
+                              type="number"
+                              min="0"
+                              value={cant || ''}
+                              onChange={(e) => actualizarBillete(denom, e.target.value)}
+                              placeholder="0"
+                              className="w-full bg-white dark:bg-[#181818] border border-slate-200 dark:border-[#383838] rounded-lg px-2 py-1 text-xs font-bold text-slate-800 dark:text-slate-100 outline-none focus:ring-1 focus:ring-emerald-500"
+                            />
+                            <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                              {formatearPrecio(denom * cant)}
+                            </span>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Comparativa Matemática de Caja */}
@@ -767,6 +891,33 @@ export default function ModalVerificacionCierre({
                     <span className="text-[10px] uppercase font-bold text-slate-400 block">Consumos en el Acto</span>
                     <span className="text-sm font-black text-emerald-600 dark:text-emerald-400 block mt-1">
                       +{formatearPrecio(consumosPagadosMomento)}
+                    </span>
+                  </div>
+                )}
+
+                {ingresosCajaEfectivo > 0 && (
+                  <div className="bg-white dark:bg-[#222] border border-slate-200 dark:border-[#333] p-3 rounded-2xl">
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Ingresos a Caja</span>
+                    <span className="text-sm font-black text-emerald-600 dark:text-emerald-400 block mt-1">
+                      +{formatearPrecio(ingresosCajaEfectivo)}
+                    </span>
+                  </div>
+                )}
+
+                {pagosCadetesCajaEfectivo > 0 && (
+                  <div className="bg-white dark:bg-[#222] border border-slate-200 dark:border-[#333] p-3 rounded-2xl">
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Cadetes (de Caja)</span>
+                    <span className="text-sm font-black text-rose-600 dark:text-rose-400 block mt-1">
+                      -{formatearPrecio(pagosCadetesCajaEfectivo)}
+                    </span>
+                  </div>
+                )}
+
+                {egresosCajaEfectivo > 0 && (
+                  <div className="bg-white dark:bg-[#222] border border-slate-200 dark:border-[#333] p-3 rounded-2xl">
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Gastos / Retiros</span>
+                    <span className="text-sm font-black text-rose-600 dark:text-rose-400 block mt-1">
+                      -{formatearPrecio(egresosCajaEfectivo)}
                     </span>
                   </div>
                 )}
@@ -891,6 +1042,33 @@ export default function ModalVerificacionCierre({
                       )}
                     </div>
                   )}
+                </div>
+              )}
+
+              {/* Notas del cajero para el jefe y guardado de arqueo */}
+              {fechaTurno && (
+                <div className="bg-white dark:bg-[#222] border border-slate-200 dark:border-[#333] p-4 rounded-2xl space-y-3">
+                  <label className="block text-[11px] font-black uppercase text-slate-500 dark:text-slate-400 tracking-wider">
+                    Nota del cajero para el jefe (opcional)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={notasCajero}
+                    onChange={(e) => setNotasCajero(e.target.value)}
+                    placeholder="Ej: Se pagó hielo en efectivo, o diferencia de vuelto con cliente..."
+                    className="w-full bg-slate-50 dark:bg-[#1a1a1a] border border-slate-200 dark:border-[#383838] rounded-xl p-2.5 text-xs text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-emerald-500/40 resize-none"
+                  />
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => guardarArqueoEnServidor(true)}
+                      disabled={guardandoArqueo}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-all cursor-pointer disabled:opacity-50"
+                    >
+                      <Save size={14} />
+                      {guardandoArqueo ? 'Guardando...' : 'Guardar Arqueo'}
+                    </button>
+                  </div>
                 </div>
               )}
 

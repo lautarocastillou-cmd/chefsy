@@ -13,6 +13,7 @@ import { registrarVentaKardex, restituirVentaKardex } from '@/lib/stock-motor'
 import { obtenerFechaNegocio } from '@/lib/tiempo'
 import { contarUnidadesPromoFlashEnItems } from '@/lib/promo-flash'
 import { verificarYAutoDesactivarPromoFlashServidor } from '@/lib/promo-flash-servidor'
+import { desglosarPagoPedido } from '@/lib/pagos-desglose'
 
 const TIPOS_ENTREGA_VALIDOS = ['delivery', 'retiro', 'mostrador', 'consumo_local']
 const METODOS_PAGO_VALIDOS = ['efectivo', 'tarjeta', 'transferencia', 'mixto', 'sin_especificar', 'puntos']
@@ -696,7 +697,7 @@ async function procesarPOST(request: Request) {
           // Consultar pedidos de hoy en la base de datos para consolidar (excluyendo estrictamente pedidos de prueba)
           const { data: pedidosDelDia } = await supabaseAdmin
             .from('pedidos')
-            .select('id, estado, total, costoEnvio, metodoPago, tipoEntrega, es_prueba, turno_tipo')
+            .select('id, estado, total, costoEnvio, metodoPago, montoEfectivo, montoTransferencia, montoTarjeta, tipoEntrega, es_prueba, turno_tipo')
             .eq('fecha', fechaStr)
             .not('es_prueba', 'is', true)
             .or('turno_tipo.is.null,turno_tipo.neq.prueba')
@@ -707,9 +708,9 @@ async function procesarPOST(request: Request) {
 
             const validos = pedidosDelTurno.filter((p: any) => p.estado !== 'cancelado')
             let facturacion_neta = validos.reduce((acc: number, p: any) => acc + (p.total - (p.costoEnvio || 0)), 0)
-            let efectivo_ventas = validos.reduce((acc: number, p: any) => acc + (p.metodoPago === 'efectivo' ? p.total : 0), 0)
-            const tarjeta_total = validos.reduce((acc: number, p: any) => acc + (p.metodoPago === 'tarjeta' ? p.total : 0), 0)
-            const transferencia_total = validos.reduce((acc: number, p: any) => acc + (p.metodoPago === 'transferencia' ? p.total : 0), 0)
+            let efectivo_ventas = validos.reduce((acc: number, p: any) => acc + desglosarPagoPedido(p).efectivo, 0)
+            const tarjeta_total = validos.reduce((acc: number, p: any) => acc + desglosarPagoPedido(p).tarjeta, 0)
+            const transferencia_total = validos.reduce((acc: number, p: any) => acc + desglosarPagoPedido(p).transferencia, 0)
 
             // Sumar consumos del personal pagados en el acto
             try {

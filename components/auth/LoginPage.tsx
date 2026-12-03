@@ -32,6 +32,8 @@ export default function LoginPage() {
       if (rol) {
         if (rol === 'cadete') {
           router.push('/cadeteria')
+        } else if (rol === 'jefe') {
+          router.push('/auditoria')
         } else {
           router.push('/dashboard')
         }

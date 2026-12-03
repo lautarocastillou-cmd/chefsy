@@ -43,6 +43,7 @@ import {
   reproducirSonidoEntregaExitosa,
 } from './TemaNotificacionContexto'
 import { usarCatalogo, ProveedorCatalogo } from './CatalogoContexto'
+import { desglosarPagoPedido } from '@/lib/pagos-desglose'
 import { ProveedorConsumosPersonal } from './ConsumosPersonalContexto'
 import configuracionOperativaInicial from '../config/operacion.json'
 import { actualizarConfiguracionLocal } from '../lib/problemas'
@@ -921,13 +922,9 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
         const validos = pedidosDelTurnoActual.filter((p) => p.estado !== 'cancelado')
         const facturacion_neta = validos.reduce((acc, p) => acc + (p.total - (p.costoEnvio || 0)), 0)
 
-        const obtenerMontoMetodo = (p: Pedido, m: string) => (p.metodoPago === m ? p.total : 0)
-        const efectivo_ventas = validos.reduce((acc, p) => acc + obtenerMontoMetodo(p, 'efectivo'), 0)
-        const tarjeta_total = validos.reduce((acc, p) => acc + obtenerMontoMetodo(p, 'tarjeta'), 0)
-        const transferencia_total = validos.reduce(
-          (acc, p) => acc + obtenerMontoMetodo(p, 'transferencia'),
-          0
-        )
+        const efectivo_ventas = validos.reduce((acc, p) => acc + desglosarPagoPedido(p).efectivo, 0)
+        const tarjeta_total = validos.reduce((acc, p) => acc + desglosarPagoPedido(p).tarjeta, 0)
+        const transferencia_total = validos.reduce((acc, p) => acc + desglosarPagoPedido(p).transferencia, 0)
 
         const caja_inicial = estadoTurno?.cajaInicial || 0
         const efectivo_rendir = caja_inicial + efectivo_ventas

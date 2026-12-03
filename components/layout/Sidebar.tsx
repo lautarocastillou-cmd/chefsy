@@ -17,7 +17,7 @@ import { ThemeToggle } from '@/components/ui/theme-toggle'
 import {
   LogOut, Settings,
   LayoutDashboard, ClipboardList, Wallet, UtensilsCrossed, Users, Store, Paintbrush,
-  ChevronLeft, Radar, FileText
+  ChevronLeft, Radar, FileText, ShieldCheck
 } from 'lucide-react'
 
 // TTL de preferencias de UI del admin: 90 días
@@ -30,6 +30,7 @@ const elementosNavegacion = [
   { href: '/pedidos',       etiqueta: 'Pedidos',         icono: ClipboardList },
   { href: '/cadeteria', etiqueta: 'Cadetería', icono: Radar },
   { href: '/cierre',        etiqueta: 'Cierre de Caja',  icono: Wallet },
+  { href: '/auditoria',     etiqueta: 'Auditoría Jefe',  icono: ShieldCheck },
   { href: '/productos',     etiqueta: 'Productos',       icono: UtensilsCrossed },
   { href: '/clientes',      etiqueta: 'Clientes',        icono: Users },
   { href: '/dev-tools',     etiqueta: 'Tienda Diseño',   icono: Paintbrush },

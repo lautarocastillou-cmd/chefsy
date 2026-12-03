@@ -13,6 +13,8 @@ const NOMBRE_COOKIE = 'chefsy-token'
 
 // Rutas privadas y los roles que tienen acceso
 const REGLAS_ACCESO = [
+  { prefijo: '/auditoria',          roles: ['admin', 'jefe'] },
+  { prefijo: '/api/admin/auditoria-noche', roles: ['admin', 'jefe'] },
   { prefijo: '/dashboard',          roles: ['admin'] },
   { prefijo: '/pedidos',            roles: ['admin'] },
   { prefijo: '/productos',          roles: ['admin'] },
@@ -67,8 +69,8 @@ export async function proxy(request: NextRequest) {
 
   // Sin token
   if (!token) {
-    // Si ya va a /dashboard, dejar pasar para que se renderice el LoginPage inline
-    if (pathname === '/dashboard') {
+    // Si ya va a /dashboard o /auditoria, dejar pasar para que se renderice el LoginPage inline
+    if (pathname === '/dashboard' || pathname === '/auditoria') {
       return NextResponse.next()
     }
     return rechazarAcceso(request, esPeticionAPI)
@@ -85,6 +87,10 @@ export async function proxy(request: NextRequest) {
       if (rolUsuario === 'cadete') {
         return NextResponse.redirect(new URL('/cadeteria', request.url))
       }
+      // Si es un jefe intentando acceder a rutas operativas, redirigir a /auditoria (salvo peticiones API)
+      if (rolUsuario === 'jefe' && !esPeticionAPI) {
+        return NextResponse.redirect(new URL('/auditoria', request.url))
+      }
       // Para otros casos no autorizados, denegar el acceso
       return rechazarAcceso(request, esPeticionAPI)
     }
@@ -93,8 +99,8 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next()
   } catch {
     // JWT inválido, manipulado o expirado
-    // Si ya está en /dashboard, dejar pasar limpiando la cookie para evitar bucles
-    if (pathname === '/dashboard') {
+    // Si ya está en /dashboard o /auditoria, dejar pasar limpiando la cookie para evitar bucles
+    if (pathname === '/dashboard' || pathname === '/auditoria') {
       const response = NextResponse.next()
       response.cookies.delete(NOMBRE_COOKIE)
       return response
@@ -108,6 +114,7 @@ export async function proxy(request: NextRequest) {
 // Limitar la ejecución del middleware a las rutas que necesitan protección
 export const config = {
   matcher: [
+    '/auditoria/:path*',
     '/dashboard/:path*',
     '/pedidos/:path*',
     '/productos/:path*',

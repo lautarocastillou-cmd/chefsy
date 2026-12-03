@@ -109,11 +109,13 @@ export interface CadetePagoExtra {
 
 export type { CategoriaCatalogo, ProductoCatalogo, FilaProductoPedido } from './catalogo'
 
-/** Usuario autenticado (admin o cadete) */
+/** Usuario autenticado (admin, cadete, cajero o jefe) */
+export type RolUsuario = 'admin' | 'cadete' | 'cajero' | 'jefe'
+
 export interface Usuario {
   usuario: string
   nombre:  string
-  rol:     'admin' | 'cadete'
+  rol:     RolUsuario
 }
 
 /** Estado del turno operativo activo */

@@ -10,12 +10,13 @@ import { Suspense, useState } from 'react'
 import dynamic from 'next/dynamic'
 import Sidebar from '@/components/layout/Sidebar'
 import BottomNavMobile from '@/components/layout/BottomNavMobile'
-import { Menu, X, FlaskConical } from 'lucide-react'
+import { Menu, X, FlaskConical, ShieldCheck, LogOut } from 'lucide-react'
 import { usarAuth } from '@/contexto/AuthContexto'
 import VerificadorLogin from '@/components/auth/VerificadorLogin'
 import LoginPage from '@/components/auth/LoginPage'
 import NotificadorAccesos from '@/components/auth/NotificadorAccesos'
 import AccesoRestringido from '@/components/auth/AccesoRestringido'
+import { ThemeToggle } from '@/components/ui/theme-toggle'
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { usarPedidos } from '@/contexto/PedidosContexto'
@@ -34,7 +35,7 @@ const ModalHerramientasTesteo = dynamic(() => import('@/components/dev/ModalHerr
 
 function ContenidoPrincipal({ children }: { children: React.ReactNode }) {
   const [menuAbierto, setMenuAbierto] = useState(false)
-  const { usuarioActivo } = usarAuth()
+  const { usuarioActivo, cerrarSesion } = usarAuth()
   const { modalNuevoPedidoAbierto, abrirModalNuevoPedido, cerrarModalNuevoPedido, estadoTurno } = usarPedidos()
   const pathname = usePathname()
   const router = useRouter()
@@ -46,7 +47,59 @@ function ContenidoPrincipal({ children }: { children: React.ReactNode }) {
 
   // Si el usuario es cadete, no tiene permiso de ver las páginas de administración (que están en este layout)
   const esCadete = usuarioActivo?.rol === 'cadete'
+  const esJefe = usuarioActivo?.rol === 'jefe'
   const esAdmin = usuarioActivo?.rol === 'admin'
+
+  // Si es jefe y está fuera de /auditoria, bloquear acceso
+  if (esJefe && !pathname.startsWith('/auditoria')) {
+    return <AccesoRestringido />
+  }
+
+  // Si es jefe y está en /auditoria, renderizar shell ejecutiva limpia (solo lectura, sin sidebar operativa ni botones de pedidos)
+  if (esJefe && pathname.startsWith('/auditoria')) {
+    return (
+      <div className="min-h-screen bg-chefsy-50 dark:bg-zinc-950 transition-colors flex flex-col">
+        <header className="sticky top-0 z-40 bg-white/90 dark:bg-zinc-900/90 backdrop-blur border-b border-slate-200/80 dark:border-zinc-800 px-4 md:px-6 py-3 flex items-center justify-between gap-3 print:hidden">
+          <div className="flex items-center gap-3 min-w-0">
+            <img
+              src="/logo.jpg"
+              alt="Chefsy Logo"
+              className="w-9 h-9 rounded-xl bg-white p-0.5 object-contain border border-slate-200 dark:border-zinc-700 shadow-xs shrink-0"
+            />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="font-black text-sm md:text-base text-slate-900 dark:text-slate-100 truncate">
+                  Chefsy · Auditoría Nocturna
+                </span>
+                <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50">
+                  <ShieldCheck size={11} /> Modo Jefe
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                Sesión: {usuarioActivo?.nombre || usuarioActivo?.usuario}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <ThemeToggle className="h-9 w-9 rounded-xl" />
+            <button
+              type="button"
+              onClick={() => cerrarSesion()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-red-50 text-slate-700 hover:text-red-600 dark:bg-zinc-800 dark:hover:bg-red-950/40 dark:text-slate-200 dark:hover:text-red-400 border border-slate-200 dark:border-zinc-700 transition-colors cursor-pointer"
+            >
+              <LogOut size={14} />
+              <span className="hidden sm:inline">Cerrar sesión</span>
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 p-3 md:p-6 max-w-7xl w-full mx-auto">
+          {children}
+        </main>
+      </div>
+    )
+  }
 
   // Si es cadete y está en cadetería, renderizamos su vista directamente sin la barra lateral
   if (esCadete && pathname === '/cadeteria') {
@@ -224,7 +277,10 @@ function AccesoSinSesionExperimental() {
   const esPruebaMapLibre =
     pathname === '/cadeteria' && searchParams.get('mapa') === 'maplibre'
 
-  return esPruebaMapLibre ? <LoginPage /> : <VerificadorLogin />
+  const esOperativo = esPruebaMapLibre
+  const esLoginDirectoAuditoria = pathname === '/auditoria'
+
+  return esOperativo || esLoginDirectoAuditoria ? <LoginPage /> : <VerificadorLogin />
 }
 
 export default function LayoutPrincipal({ children }: { children: React.ReactNode }) {
@@ -252,11 +308,12 @@ export default function LayoutPrincipal({ children }: { children: React.ReactNod
     )
   }
 
+  const esOperativoImpresion = usuarioActivo.rol !== 'jefe' && usuarioActivo.rol !== 'cadete'
+
   return (
     <>
-      <AutoImpresionPedidos />
+      {esOperativoImpresion && <AutoImpresionPedidos />}
       <ContenidoPrincipal>{children}</ContenidoPrincipal>
     </>
   )
 }
-
