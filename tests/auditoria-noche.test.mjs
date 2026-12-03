@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  construirDeudasAcumuladasEquipo,
   construirReporteAuditoriaNoche,
   desglosarPagoPedido,
   obtenerFechaNegocioArg,
@@ -392,4 +393,221 @@ test('separa gastos del día, proveedores, adelantos y retiros, y aísla cortes�
   assert.equal(burger.kardex.diferenciaVsVentas, 0)
   // El descuento libre sin producto_id no contamina la lista de productos
   assert.equal(reporte.productos.length, 1)
+})
+
+test('detecta diferencia de precio, envíos $0, pedidos $0 (sin falsos positivos por puntos), colgados y línea de tiempo', () => {
+  const reporte = construirReporteAuditoriaNoche({
+    fecha: '2026-12-02',
+    modo: 'fecha',
+    cajaInicial: 10000,
+    montoBaseCadete: 0,
+    turnoActivo: false,
+    turnoInicioAt: '2026-12-02T23:30:00.000Z', // 20:30 Arg
+    cierreCreadoAt: '2026-12-03T04:40:00.000Z', // 01:40 Arg (100 min tras último pedido 00:00)
+    ahoraIso: '2026-12-03T04:50:00.000Z',
+    registroAuditoria: {
+      fecha: '2026-12-02',
+      turno_tipo: 'noche',
+      efectivo_contado: 25000,
+      efectivo_esperado: null,
+      diferencia_efectivo: null,
+      cerrado_por: 'Malu',
+      auditado: false,
+    },
+    pedidos: [
+      {
+        id: 'ped-ok-puntos',
+        cliente: 'Canje Tienda',
+        tipoEntrega: 'retiro',
+        total: 0,
+        estado: 'entregado',
+        metodoPago: 'efectivo', // tienda guarda efectivo incluso en canjes $0
+        puntos_gastados: 500,
+        fecha: '2026-12-02',
+        hora: '21:00',
+        created_at: '2026-12-03T00:00:00.000Z', // 21:00 Arg
+        productos: [
+          {
+            idCatalogo: 'b1',
+            nombre: 'Burger Simple [PAGADO CON PUNTOS]',
+            cantidad: 1,
+            precio: 0,
+          },
+        ],
+      },
+      {
+        id: 'ped-dif-precio',
+        cliente: 'Lucía',
+        tipoEntrega: 'delivery',
+        total: 10000, // suma platos (12000) + envío (2500) = 14500 => -4500
+        costoEnvio: 2500,
+        estado: 'entregado',
+        metodoPago: 'efectivo',
+        cadete_id: 'agustin',
+        cadete_nombre: 'Agustín',
+        fecha: '2026-12-02',
+        hora: '21:50',
+        created_at: '2026-12-03T00:50:00.000Z', // 21:50 Arg (50 min después => bache)
+        productos: [{ idCatalogo: 'l1', nombre: 'Lomo Completo', cantidad: 1, precio: 12000 }],
+      },
+      {
+        id: 'ped-envio0-colgado',
+        cliente: 'Mateo',
+        tipoEntrega: 'delivery',
+        total: 9000,
+        costoEnvio: 0,
+        estado: 'en_camino', // colgado en turno cerrado
+        metodoPago: 'efectivo',
+        cadete_id: 'agustin',
+        cadete_nombre: 'Agustín',
+        fecha: '2026-12-02',
+        hora: '22:30',
+        created_at: '2026-12-03T01:30:00.000Z', // 22:30 Arg
+        productos: [{ idCatalogo: 'b2', nombre: 'Burger Doble', cantidad: 1, precio: 9000 }],
+      },
+      {
+        id: 'ped-cero-real',
+        cliente: 'Error Carga',
+        tipoEntrega: 'retiro',
+        total: 0,
+        estado: 'entregado',
+        metodoPago: 'efectivo',
+        fecha: '2026-12-03',
+        hora: '00:00',
+        created_at: '2026-12-03T03:00:00.000Z', // 00:00 Arg (90 min después => bache más largo)
+        productos: [],
+      },
+    ],
+  })
+
+  const pedDif = reporte.pedidos.find((p) => p.id === 'ped-dif-precio')
+  assert.equal(pedDif.sumaProductosYEnvio, 14500)
+  assert.equal(pedDif.diferenciaPrecio, -4500)
+  assert.equal(pedDif.tieneDiferenciaPrecio, true)
+
+  const pedPuntos = reporte.pedidos.find((p) => p.id === 'ped-ok-puntos')
+  assert.equal(pedPuntos.esCanjePuntos, true)
+  assert.equal(pedPuntos.tieneDiferenciaPrecio, false)
+
+  const idsAlertas = reporte.alertas.map((a) => a.id)
+  assert.ok(idsAlertas.includes('diferencia_precio'))
+  assert.ok(idsAlertas.includes('envios_en_cero'))
+  assert.ok(idsAlertas.includes('pedidos_en_cero'))
+  assert.ok(idsAlertas.includes('pedidos_sin_entregar'))
+  assert.ok(idsAlertas.includes('cierre_tardio'))
+
+  const alertaCero = reporte.alertas.find((a) => a.id === 'pedidos_en_cero')
+  assert.deepEqual(alertaCero.pedidoIds, ['ped-cero-real']) // no incluye el canje de puntos
+
+  assert.equal(reporte.lineaTiempo.aperturaCajaHora, '20:30')
+  assert.equal(reporte.lineaTiempo.primerPedidoHora, '21:00')
+  assert.equal(reporte.lineaTiempo.ultimoPedidoHora, '00:00')
+  assert.equal(reporte.lineaTiempo.cierreHora, '01:40')
+  assert.equal(reporte.lineaTiempo.cerradoPor, 'Malu')
+  assert.equal(reporte.lineaTiempo.bacheMasLargo.minutos, 90)
+  assert.equal(reporte.lineaTiempo.cierreTardio, true)
+})
+
+test('sobre de caja, continuidad entre turnos y cuenta corriente acumulada del equipo', () => {
+  const repFaltante = construirReporteAuditoriaNoche({
+    fecha: '2026-12-02',
+    modo: 'en_vivo',
+    cajaInicial: 8100,
+    montoBaseCadete: 0,
+    turnoActivo: true,
+    fondoAnterior: { fecha: '2026-12-01', fondo_para_manana: 10000 },
+    cierresHistoricos: [{ fecha: '2026-12-01', turno_tipo: 'noche', facturacion_neta: 100000, total_pedidos: 10 }],
+    pedidos: [
+      {
+        id: 'p-1',
+        cliente: 'Sofía',
+        tipoEntrega: 'retiro',
+        total: 10000,
+        estado: 'entregado',
+        metodoPago: 'efectivo',
+        fecha: '2026-12-02',
+        hora: '21:15',
+        productos: [{ idCatalogo: 'x', nombre: 'Lomo', cantidad: 1, precio: 10000 }],
+      },
+    ],
+    registroAuditoria: {
+      fecha: '2026-12-02',
+      turno_tipo: 'noche',
+      efectivo_contado: 18100,
+      efectivo_esperado: 18100,
+      diferencia_efectivo: 0,
+      fondo_para_manana: 10000,
+      sobre_dueno: 7500, // suma 17500 vs 18100 contado -> descuadrado
+      auditado: false,
+    },
+  })
+
+  assert.equal(repFaltante.cascadaCaja.continuidadCaja.estado, 'faltante')
+  assert.equal(repFaltante.cascadaCaja.continuidadCaja.diferencia, -1900)
+  assert.equal(repFaltante.cascadaCaja.diferenciaRepartoSobre, -600)
+  assert.ok(repFaltante.alertas.some((a) => a.id === 'continuidad_caja'))
+  assert.ok(repFaltante.alertas.some((a) => a.id === 'sobre_descuadrado'))
+
+  // Si hubo un cierre intermedio (2026-12-01) sin sobre declarado y el sobre vino de 2026-11-30, no genera falso faltante
+  const repIntermedio = construirReporteAuditoriaNoche({
+    fecha: '2026-12-02',
+    modo: 'en_vivo',
+    cajaInicial: 8100,
+    montoBaseCadete: 0,
+    turnoActivo: true,
+    fondoAnterior: { fecha: '2026-11-30', fondo_para_manana: 15000 },
+    cierresHistoricos: [{ fecha: '2026-12-01', turno_tipo: 'noche', facturacion_neta: 90000, total_pedidos: 9 }],
+    pedidos: [],
+  })
+  assert.equal(repIntermedio.cascadaCaja.continuidadCaja.estado, 'sin_dato_anterior')
+
+  // Cuenta corriente acumulada (agrupación insensible a tildes y parsing legacy de adelantos)
+  const deudas = construirDeudasAcumuladasEquipo(
+    [
+      {
+        id: 'cons-1',
+        fecha: '2026-12-01T01:00:00.000Z',
+        producto_nombre: 'Coca-Cola 500ml',
+        precio: 2500,
+        cantidad: 2,
+        total: 5000,
+        persona_nombre: 'Agustin',
+        tipo_pago: 'anotado',
+        saldado: false,
+      },
+      {
+        id: 'cons-2',
+        fecha: '2026-12-02T01:00:00.000Z',
+        producto_nombre: 'Burger',
+        precio: 7000,
+        cantidad: 1,
+        total: 7000,
+        persona_nombre: 'Agustín',
+        tipo_pago: 'pagado', // pagado no entra
+        saldado: true,
+      },
+    ],
+    [
+      {
+        id: 'mov-adv-1',
+        fecha: '2026-12-02',
+        turno_tipo: 'noche',
+        tipo: 'adelanto_sueldo',
+        categoria: 'Adelanto a empleado',
+        concepto: 'Adelanto a Agustín · Nafta moto',
+        monto: 10000,
+        origen_fondos: 'caja_efectivo',
+        saldado: false,
+      },
+    ],
+    true
+  )
+
+  assert.equal(deudas.empleados.length, 1)
+  assert.equal(deudas.empleados[0].nombre, 'Agustín')
+  assert.equal(deudas.empleados[0].totalConsumos, 5000)
+  assert.equal(deudas.empleados[0].totalAdelantos, 10000)
+  assert.equal(deudas.empleados[0].totalAcumulado, 15000)
+  assert.equal(deudas.empleados[0].items[0].detalle, 'Nafta moto')
+  assert.equal(deudas.totales.totalGeneral, 15000)
 })

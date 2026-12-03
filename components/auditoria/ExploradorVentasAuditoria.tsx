@@ -42,6 +42,15 @@ function soloDigitos(s?: string | null): string {
   return (s || '').replace(/\D/g, '')
 }
 
+const ETIQUETAS_ESTADO_PEDIDO: Record<string, string> = {
+  nuevo: 'Nuevo',
+  pendiente: 'Nuevo',
+  en_cocina: 'En cocina',
+  listo: 'Listo',
+  en_camino: 'En camino',
+  entregado: 'Entregado',
+}
+
 export default function ExploradorVentasAuditoria({
   pedidos,
   filtroPedidoIds,
@@ -446,6 +455,39 @@ export default function ExploradorVentasAuditoria({
                           )}
                         </>
                       )}
+                      {!esCancelado && p.tieneDiferenciaPrecio && (
+                        <span
+                          className={cn(
+                            'text-[10px] font-bold px-1.5 py-0.5 rounded inline-flex items-center gap-0.5',
+                            p.diferenciaPrecio < 0
+                              ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300'
+                              : 'bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
+                          )}
+                        >
+                          {p.diferenciaPrecio < 0
+                            ? `Cobrado de menos (${formatearPrecio(p.diferenciaPrecio)})`
+                            : `Cobrado de más (+${formatearPrecio(p.diferenciaPrecio)})`}
+                        </span>
+                      )}
+                      {!esCancelado &&
+                        p.tipoEntrega === 'delivery' &&
+                        (Number(p.costoEnvio) || 0) <= 0 && (
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
+                            Envío $0
+                          </span>
+                        )}
+                      {!esCancelado && (Number(p.total) || 0) <= 0 && !p.esCanjePuntos && (
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">
+                          Cobrado $0
+                        </span>
+                      )}
+                      {!esCancelado && p.colgadoSinEntregar && (
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">
+                          Sin entregar (
+                          {ETIQUETAS_ESTADO_PEDIDO[(p.estado || '').toLowerCase()] || p.estado}
+                          {p.minutosSinEntregar !== null ? ` · ${p.minutosSinEntregar} min` : ''})
+                        </span>
+                      )}
                       {esCancelado && (
                         <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-rose-500 text-white">
                           {p.canceladoPostCocina ? 'CANCELADO (YA EN COCINA)' : 'CANCELADO'}
@@ -512,6 +554,17 @@ export default function ExploradorVentasAuditoria({
                       {p.tiempoDeliveryMin !== null && <span>Tardó el cadete: {p.tiempoDeliveryMin} min</span>}
                       {p.tiempoTotalMin !== null && <span>Demora total: {p.tiempoTotalMin} min</span>}
                     </div>
+
+                    {!esCancelado && p.tieneDiferenciaPrecio && (
+                      <p className="text-[11px] font-bold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/30 px-2.5 py-1.5 rounded-lg">
+                        Platos + envío suman {formatearPrecio(p.sumaProductosYEnvio)}, pero se cobró{' '}
+                        {formatearPrecio(p.total)} (diferencia de{' '}
+                        {p.diferenciaPrecio < 0
+                          ? formatearPrecio(p.diferenciaPrecio)
+                          : `+${formatearPrecio(p.diferenciaPrecio)}`}
+                        ).
+                      </p>
+                    )}
 
                     {p.canceladoPostCocina && (
                       <p className="text-[11px] font-bold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/30 px-2.5 py-1.5 rounded-lg">

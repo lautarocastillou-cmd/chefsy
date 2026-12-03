@@ -7,8 +7,10 @@ import { obtenerFechaNegocio } from '@/lib/tiempo'
 import { obtenerNotificacionesPagosServidor } from '@/lib/notificaciones-pagos-servidor'
 import { productosCatalogo } from '@/datos/productos'
 import {
+  construirDeudasAcumuladasEquipo,
   construirReporteAuditoriaNoche,
   type CatalogoRefItem,
+  type ConsumoPersonalAuditoria,
   type CortesiaNocheAuditoria,
   type DiaResumenSemanal,
   type MovimientoCajaAuditoria,
@@ -16,6 +18,7 @@ import {
   type ResumenSemanalAuditoria,
 } from '@/lib/auditoria-noche'
 import {
+  esErrorColumnaInexistente,
   esErrorTablaInexistente,
   esFechaValidaYYYYMMDD,
   sumarDiasFecha,
@@ -87,6 +90,9 @@ export async function GET(request: Request) {
       auditoriasRecientesRes,
       cortesiasRes,
       movimientosSemanaRes,
+      fondoAnteriorRes,
+      consumosPendientesRes,
+      adelantosPendientesRes,
     ] = await Promise.all([
       modoParam === 'fecha'
         ? supabase
@@ -101,7 +107,7 @@ export async function GET(request: Request) {
       supabase.from('turnos').select('id, activo, caja_inicial, fecha_inicio, tipo_turno').eq('id', 1).maybeSingle(),
       supabase
         .from('cierres_diarios')
-        .select('fecha, turno_tipo, facturacion_neta, caja_inicial, total_pedidos, efectivo_ventas, efectivo_rendir, tarjeta_total, transferencia_total, pedidos_cancelados, monto_cancelados')
+        .select('fecha, turno_tipo, facturacion_neta, caja_inicial, total_pedidos, efectivo_ventas, efectivo_rendir, tarjeta_total, transferencia_total, pedidos_cancelados, monto_cancelados, creado_el')
         .order('fecha', { ascending: false })
         .limit(60),
       supabase
@@ -127,13 +133,13 @@ export async function GET(request: Request) {
       obtenerNotificacionesPagosServidor({ limite: 100 }).catch(() => []),
       supabase
         .from('caja_movimientos')
-        .select('id, fecha, turno_tipo, tipo, categoria, concepto, monto, origen_fondos, creado_por, notas, created_at')
+        .select('id, fecha, turno_tipo, tipo, categoria, concepto, monto, origen_fondos, empleado_nombre, saldado, creado_por, notas, created_at')
         .eq('fecha', fechaObjetivo)
         .eq('turno_tipo', turnoTipo)
         .order('created_at', { ascending: false }),
       supabase
         .from('cierres_auditoria')
-        .select('fecha, turno_tipo, efectivo_contado, efectivo_esperado, diferencia_efectivo, detalle_billetes, pagos_cadetes_origen, notas_cajero, cerrado_por, auditado, auditado_por, auditado_at, notas_jefe')
+        .select('fecha, turno_tipo, efectivo_contado, efectivo_esperado, diferencia_efectivo, fondo_para_manana, sobre_dueno, detalle_billetes, pagos_cadetes_origen, notas_cajero, cerrado_por, auditado, auditado_por, auditado_at, notas_jefe, created_at, updated_at')
         .eq('fecha', fechaObjetivo)
         .eq('turno_tipo', turnoTipo)
         .maybeSingle(),
@@ -154,15 +160,59 @@ export async function GET(request: Request) {
         .gte('fecha', desdeSemana)
         .lte('fecha', fechaAnclaSemana)
         .eq('turno_tipo', turnoTipo),
+      supabase
+        .from('cierres_auditoria')
+        .select('fecha, fondo_para_manana, sobre_dueno, efectivo_contado')
+        .eq('turno_tipo', turnoTipo)
+        .lt('fecha', fechaObjetivo)
+        .not('fondo_para_manana', 'is', null)
+        .order('fecha', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+      supabase
+        .from('consumos_personal')
+        .select('id, fecha, producto_nombre, cantidad, precio, total, persona_nombre, tipo_pago, saldado, notas, creado_por')
+        .eq('tipo_pago', 'anotado')
+        .or('saldado.is.null,saldado.eq.false')
+        .order('fecha', { ascending: false })
+        .limit(1000),
+      supabase
+        .from('caja_movimientos')
+        .select('id, fecha, turno_tipo, tipo, categoria, concepto, monto, origen_fondos, empleado_nombre, saldado, creado_por, notas, created_at')
+        .eq('tipo', 'adelanto_sueldo')
+        .or('saldado.is.null,saldado.eq.false')
+        .order('fecha', { ascending: false })
+        .limit(500),
     ])
 
     if (pedidosFechaRes.error) throw pedidosFechaRes.error
 
-    // Verificar si falta migración 008
+    // Extraer resultados extra del Promise.all por índice rest-safe
+    void configRes
+    void stockMovsRes
+    void recetasRes
+    void costosRes
+    void notificacionesPagos
+    void extrasRes
+    void movimientosSemanaRes
+
+    // Verificar si falta migración 008 o 010 en caja_movimientos / cierres_auditoria
     let migracionPendiente = false
+    let migracionAdelantosPendiente = false
     let movimientosCaja: MovimientoCajaAuditoria[] = []
     if (movimientosCajaRes.error) {
-      if (esErrorTablaInexistente(movimientosCajaRes.error)) {
+      if (esErrorColumnaInexistente(movimientosCajaRes.error)) {
+        migracionAdelantosPendiente = true
+        const { data: legacyMovs, error: legacyMovErr } = await supabase
+          .from('caja_movimientos')
+          .select('id, fecha, turno_tipo, tipo, categoria, concepto, monto, origen_fondos, creado_por, notas, created_at')
+          .eq('fecha', fechaObjetivo)
+          .eq('turno_tipo', turnoTipo)
+          .order('created_at', { ascending: false })
+        if (!legacyMovErr && Array.isArray(legacyMovs)) {
+          movimientosCaja = legacyMovs as MovimientoCajaAuditoria[]
+        }
+      } else if (esErrorTablaInexistente(movimientosCajaRes.error)) {
         migracionPendiente = true
       } else {
         console.warn('[API Auditoria Noche] Error leyendo caja_movimientos:', movimientosCajaRes.error)
@@ -171,9 +221,23 @@ export async function GET(request: Request) {
       movimientosCaja = (movimientosCajaRes.data || []) as MovimientoCajaAuditoria[]
     }
 
+    let migracionSobrePendiente = false
     let registroAuditoria: RegistroCierreAuditoria | null = null
     if (auditoriaFechaRes.error) {
-      if (esErrorTablaInexistente(auditoriaFechaRes.error)) {
+      if (esErrorColumnaInexistente(auditoriaFechaRes.error)) {
+        migracionSobrePendiente = true
+        const { data: audBase, error: audBaseErr } = await supabase
+          .from('cierres_auditoria')
+          .select('fecha, turno_tipo, efectivo_contado, efectivo_esperado, diferencia_efectivo, detalle_billetes, pagos_cadetes_origen, notas_cajero, cerrado_por, auditado, auditado_por, auditado_at, notas_jefe, created_at, updated_at')
+          .eq('fecha', fechaObjetivo)
+          .eq('turno_tipo', turnoTipo)
+          .maybeSingle()
+        if (!audBaseErr) {
+          registroAuditoria = (audBase as RegistroCierreAuditoria | null) || null
+        } else if (esErrorTablaInexistente(audBaseErr)) {
+          migracionPendiente = true
+        }
+      } else if (esErrorTablaInexistente(auditoriaFechaRes.error)) {
         migracionPendiente = true
       } else {
         console.warn('[API Auditoria Noche] Error leyendo cierres_auditoria:', auditoriaFechaRes.error)
@@ -181,6 +245,73 @@ export async function GET(request: Request) {
     } else {
       registroAuditoria = (auditoriaFechaRes.data as RegistroCierreAuditoria | null) || null
     }
+
+    let fondoAnterior: {
+      fecha: string
+      fondo_para_manana: number
+      sobre_dueno?: number | null
+      efectivo_contado?: number | null
+    } | null = null
+    if (fondoAnteriorRes.error) {
+      if (esErrorColumnaInexistente(fondoAnteriorRes.error)) {
+        migracionSobrePendiente = true
+      } else if (!esErrorTablaInexistente(fondoAnteriorRes.error)) {
+        console.warn('[API Auditoria Noche] Error leyendo fondoAnterior:', fondoAnteriorRes.error)
+      }
+    } else if (
+      fondoAnteriorRes.data &&
+      fondoAnteriorRes.data.fondo_para_manana !== null &&
+      fondoAnteriorRes.data.fondo_para_manana !== undefined
+    ) {
+      fondoAnterior = {
+        fecha: fondoAnteriorRes.data.fecha,
+        fondo_para_manana: Number(fondoAnteriorRes.data.fondo_para_manana),
+        sobre_dueno:
+          fondoAnteriorRes.data.sobre_dueno !== null && fondoAnteriorRes.data.sobre_dueno !== undefined
+            ? Number(fondoAnteriorRes.data.sobre_dueno)
+            : null,
+        efectivo_contado:
+          fondoAnteriorRes.data.efectivo_contado !== null &&
+          fondoAnteriorRes.data.efectivo_contado !== undefined
+            ? Number(fondoAnteriorRes.data.efectivo_contado)
+            : null,
+      }
+    }
+
+    let consumosPendientes: ConsumoPersonalAuditoria[] = []
+    if (!consumosPendientesRes.error && Array.isArray(consumosPendientesRes.data)) {
+      consumosPendientes = consumosPendientesRes.data as ConsumoPersonalAuditoria[]
+    } else {
+      const fallbackCons = ((configRes.data?.prioridades as any)?.consumos_personal ||
+        []) as ConsumoPersonalAuditoria[]
+      consumosPendientes = fallbackCons.filter((c) => c.tipo_pago === 'anotado' && !c.saldado)
+    }
+
+    let adelantosPendientes: MovimientoCajaAuditoria[] = []
+    if (adelantosPendientesRes.error) {
+      if (esErrorColumnaInexistente(adelantosPendientesRes.error)) {
+        migracionAdelantosPendiente = true
+        const { data: legacyAdelantos, error: legacyAdErr } = await supabase
+          .from('caja_movimientos')
+          .select('id, fecha, turno_tipo, tipo, categoria, concepto, monto, origen_fondos, creado_por, notas, created_at')
+          .eq('tipo', 'adelanto_sueldo')
+          .order('fecha', { ascending: false })
+          .limit(500)
+        if (!legacyAdErr && Array.isArray(legacyAdelantos)) {
+          adelantosPendientes = legacyAdelantos as MovimientoCajaAuditoria[]
+        }
+      } else if (!esErrorTablaInexistente(adelantosPendientesRes.error)) {
+        console.warn('[API Auditoria Noche] Error leyendo adelantos pendientes:', adelantosPendientesRes.error)
+      }
+    } else {
+      adelantosPendientes = (adelantosPendientesRes.data || []) as MovimientoCajaAuditoria[]
+    }
+
+    const deudasAcumuladasEquipo = construirDeudasAcumuladasEquipo(
+      consumosPendientes,
+      adelantosPendientes,
+      !migracionAdelantosPendiente
+    )
 
     let migracionCortesiasPendiente = false
     let cortesias: CortesiaNocheAuditoria[] = []
@@ -251,6 +382,9 @@ export async function GET(request: Request) {
       cajaInicial,
       montoBaseCadete,
       turnoActivo,
+      turnoInicioAt: turnoRes.data?.fecha_inicio || null,
+      cierreCreadoAt: cierreDeLaFecha?.creado_el || null,
+      fondoAnterior,
       pedidos: (pedidosFechaRes.data || []) as any[],
       pagosExtrasCadetes: (extrasRes.data || []) as any[],
       consumosPersonal: (consumosRes.data || []) as any[],
@@ -428,8 +562,11 @@ export async function GET(request: Request) {
         reporte,
         nochesRecientes,
         resumenSemanal,
+        deudasAcumuladasEquipo,
         migracionPendiente,
         migracionCortesiasPendiente,
+        migracionSobrePendiente,
+        migracionAdelantosPendiente,
       },
       {
         headers: {

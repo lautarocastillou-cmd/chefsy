@@ -3,6 +3,7 @@ import { obtenerSesion } from '@/lib/auth-server'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { ConsumoPersonal, NuevoConsumoPayload } from '@/tipos/consumo'
 import { registrarConsumoPersonalKardex } from '@/lib/stock-motor'
+import { normalizarClavePersona } from '@/lib/auditoria-noche'
 import { responderError } from '@/lib/api-error'
 
 // ─────────────────────────────────────────────────────
@@ -165,30 +166,50 @@ export async function POST(request: Request) {
       }
 
       case 'saldar_persona': {
-        const { persona_nombre } = body
-        if (!persona_nombre) {
-          return NextResponse.json({ error: 'Nombre de persona no provisto' }, { status: 400 })
+        const { persona_nombre, ids } = body
+        const idsValidos = Array.isArray(ids)
+          ? ids.filter((x: unknown): x is string => typeof x === 'string' && x.trim().length > 0)
+          : []
+
+        if (!persona_nombre && idsValidos.length === 0) {
+          return NextResponse.json({ error: 'Nombre de persona o IDs no provistos' }, { status: 400 })
         }
 
-        const { error } = await supabaseAdmin
-          .from('consumos_personal')
-          .update({ saldado: true })
-          .ilike('persona_nombre', persona_nombre.trim())
-          .eq('tipo_pago', 'anotado')
+        if (idsValidos.length > 0) {
+          const { error } = await supabaseAdmin
+            .from('consumos_personal')
+            .update({ saldado: true })
+            .in('id', idsValidos)
+            .eq('tipo_pago', 'anotado')
 
-        if (error) {
-          console.error('[Consumos] Error en update saldar_persona:', error)
+          if (error) {
+            console.error('[Consumos] Error en update saldar_persona por ids:', error)
+          }
+        } else {
+          const { error } = await supabaseAdmin
+            .from('consumos_personal')
+            .update({ saldado: true })
+            .ilike('persona_nombre', String(persona_nombre).trim())
+            .eq('tipo_pago', 'anotado')
+
+          if (error) {
+            console.error('[Consumos] Error en update saldar_persona:', error)
+          }
         }
 
         // Mantener también sincronizado el fallback en configuracion_operativa
         const consumosActuales = await leerConsumosFallback(supabaseAdmin)
         if (consumosActuales.length > 0) {
-          const actualizados = consumosActuales.map((c) =>
-            c.persona_nombre.toLowerCase() === persona_nombre.trim().toLowerCase() &&
-            c.tipo_pago === 'anotado'
-              ? { ...c, saldado: true }
-              : c
-          )
+          const setIds = new Set(idsValidos)
+          const claveObjetivo = normalizarClavePersona(persona_nombre)
+          const actualizados = consumosActuales.map((c) => {
+            if (c.tipo_pago !== 'anotado') return c
+            const match =
+              setIds.size > 0
+                ? setIds.has(c.id)
+                : normalizarClavePersona(c.persona_nombre) === claveObjetivo
+            return match ? { ...c, saldado: true } : c
+          })
           await guardarConsumosFallback(supabaseAdmin, actualizados)
         }
 

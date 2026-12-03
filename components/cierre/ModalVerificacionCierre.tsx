@@ -40,6 +40,8 @@ export interface ModalVerificacionCierreProps {
   pagosCadetesCajaEfectivo?: number
   arqueoInicial?: {
     efectivo_contado: number | null
+    fondo_para_manana?: number | null
+    sobre_dueno?: number | null
     detalle_billetes?: Record<string, number> | null
     notas_cajero?: string | null
   } | null
@@ -79,6 +81,9 @@ export default function ModalVerificacionCierre({
   const [mostrarBilletes, setMostrarBilletes] = useState(false)
   const [detalleBilletes, setDetalleBilletes] = useState<Record<string, number>>({})
   const [notasCajero, setNotasCajero] = useState<string>('')
+  const [fondoMananaInput, setFondoMananaInput] = useState<string>('')
+  const [sobreDuenoInput, setSobreDuenoInput] = useState<string>('')
+  const [sobreEditadoManualmente, setSobreEditadoManualmente] = useState(false)
   const [guardandoArqueo, setGuardandoArqueo] = useState(false)
   const [finalizando, setFinalizando] = useState(false)
   const [mensajeExito, setMensajeExito] = useState<string | null>(null)
@@ -91,8 +96,24 @@ export default function ModalVerificacionCierre({
       } else {
         setEfectivoContadoInput('')
       }
+      if (arqueoInicial.fondo_para_manana !== null && arqueoInicial.fondo_para_manana !== undefined) {
+        setFondoMananaInput(String(arqueoInicial.fondo_para_manana))
+      } else {
+        setFondoMananaInput('')
+      }
+      if (arqueoInicial.sobre_dueno !== null && arqueoInicial.sobre_dueno !== undefined) {
+        setSobreDuenoInput(String(arqueoInicial.sobre_dueno))
+        setSobreEditadoManualmente(true)
+      } else {
+        setSobreDuenoInput('')
+        setSobreEditadoManualmente(false)
+      }
       setDetalleBilletes((arqueoInicial.detalle_billetes as Record<string, number>) || {})
       setNotasCajero(arqueoInicial.notas_cajero || '')
+    } else {
+      setFondoMananaInput('')
+      setSobreDuenoInput('')
+      setSobreEditadoManualmente(false)
     }
   }, [abierto, arqueoInicial])
 
@@ -251,7 +272,25 @@ export default function ModalVerificacionCierre({
       0
     )
     setEfectivoContadoInput(String(totalCalculado))
+    if (!sobreEditadoManualmente && fondoMananaInput.trim() !== '') {
+      const fNum = Math.max(0, Number(fondoMananaInput) || 0)
+      setSobreDuenoInput(String(Math.max(0, totalCalculado - fNum)))
+    }
   }
+
+  // Cálculo de sobre (fondo mañana vs dueño)
+  const fondoMananaNum = Number(fondoMananaInput)
+  const tieneFondoValido =
+    fondoMananaInput.trim() !== '' && !isNaN(fondoMananaNum) && fondoMananaNum >= 0
+  const sobreDuenoNum = Number(sobreDuenoInput)
+  const tieneSobreValido =
+    sobreDuenoInput.trim() !== '' && !isNaN(sobreDuenoNum) && sobreDuenoNum >= 0
+
+  useEffect(() => {
+    if (!abierto || sobreEditadoManualmente) return
+    if (!tieneInputValido || !tieneFondoValido) return
+    setSobreDuenoInput(String(Math.max(0, efectivoContadoNum - fondoMananaNum)))
+  }, [abierto, efectivoContadoNum, tieneInputValido, fondoMananaNum, tieneFondoValido, sobreEditadoManualmente])
 
   const guardarArqueoEnServidor = async (mostrarToast = true) => {
     if (!fechaTurno) return
@@ -266,6 +305,8 @@ export default function ModalVerificacionCierre({
           efectivo_contado: tieneInputValido ? efectivoContadoNum : null,
           efectivo_esperado: efectivoEsperado,
           diferencia_efectivo: tieneInputValido ? diferenciaEfectivo : null,
+          fondo_para_manana: tieneFondoValido ? fondoMananaNum : null,
+          sobre_dueno: tieneSobreValido ? sobreDuenoNum : null,
           detalle_billetes: detalleBilletes,
           notas_cajero: notasCajero,
         }),
@@ -273,7 +314,7 @@ export default function ModalVerificacionCierre({
       if (res.ok) {
         onArqueoGuardado?.()
         if (mostrarToast) {
-          setMensajeExito('Conteo de caja y nota guardados para el resumen de la noche.')
+          setMensajeExito('Conteo de caja, sobre y nota guardados para el resumen de la noche.')
           setTimeout(() => setMensajeExito(null), 3000)
         }
       }
@@ -288,7 +329,7 @@ export default function ModalVerificacionCierre({
   const ejecutarCierreFormal = async () => {
     setFinalizando(true)
     try {
-      if (fechaTurno && (tieneInputValido || notasCajero.trim())) {
+      if (fechaTurno && (tieneInputValido || tieneFondoValido || tieneSobreValido || notasCajero.trim())) {
         await guardarArqueoEnServidor(false)
       }
       await onFinalizarTurno()
@@ -1046,6 +1087,139 @@ export default function ModalVerificacionCierre({
                 </div>
               )}
 
+              {/* Cierre de sobre: queda para mañana vs. se lleva el dueño */}
+              {fechaTurno && (
+                <div className="bg-white dark:bg-[#222] border border-slate-200 dark:border-[#333] p-4 rounded-2xl space-y-3">
+                  <div>
+                    <h5 className="text-sm font-black text-slate-800 dark:text-slate-100">
+                      Cierre de sobre — ¿Cómo queda la plata?
+                    </h5>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Anotá cuánta plata queda en la caja para abrir mañana y cuánto va al sobre del dueño.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {[5000, 10000, 15000, 20000].map((montoChip) => (
+                      <button
+                        key={montoChip}
+                        type="button"
+                        onClick={() => {
+                          setFondoMananaInput(String(montoChip))
+                          if (!sobreEditadoManualmente && tieneInputValido) {
+                            setSobreDuenoInput(String(Math.max(0, efectivoContadoNum - montoChip)))
+                          }
+                        }}
+                        className={cn(
+                          'min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer',
+                          tieneFondoValido && fondoMananaNum === montoChip
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-slate-50 dark:bg-[#1a1a1a] text-slate-700 dark:text-slate-200 border-slate-200 dark:border-[#383838] hover:border-emerald-400'
+                        )}
+                      >
+                        Dejar {formatearPrecio(montoChip)}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                        Plata que queda en caja para mañana ($)
+                      </label>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min="0"
+                        step="100"
+                        value={fondoMananaInput}
+                        onChange={(e) => {
+                          const val = e.target.value
+                          setFondoMananaInput(val)
+                          const fNum = Number(val)
+                          if (!sobreEditadoManualmente && tieneInputValido && val.trim() !== '' && !isNaN(fNum) && fNum >= 0) {
+                            setSobreDuenoInput(String(Math.max(0, efectivoContadoNum - fNum)))
+                          }
+                        }}
+                        placeholder="Ej: 10000"
+                        className="w-full min-h-[48px] bg-slate-50 dark:bg-[#1a1a1a] border border-slate-200 dark:border-[#383838] rounded-xl px-3 text-lg font-black text-slate-900 dark:text-slate-100 outline-none focus:ring-2 focus:ring-emerald-500/40"
+                      />
+                      <p className="text-[10px] text-slate-400">
+                        Cambio que queda guardado para arrancar el próximo turno.
+                      </p>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                          Sobre que se lleva el dueño ($)
+                        </label>
+                        {!sobreEditadoManualmente && tieneFondoValido && tieneInputValido && (
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300">
+                            Sugerido
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min="0"
+                        step="100"
+                        value={sobreDuenoInput}
+                        onChange={(e) => {
+                          const val = e.target.value
+                          setSobreDuenoInput(val)
+                          setSobreEditadoManualmente(true)
+                          const sNum = Number(val)
+                          if (fondoMananaInput.trim() === '' && tieneInputValido && val.trim() !== '' && !isNaN(sNum) && sNum >= 0) {
+                            setFondoMananaInput(String(Math.max(0, efectivoContadoNum - sNum)))
+                          }
+                        }}
+                        placeholder="Ej: 44000"
+                        className="w-full min-h-[48px] bg-slate-50 dark:bg-[#1a1a1a] border border-slate-200 dark:border-[#383838] rounded-xl px-3 text-lg font-black text-slate-900 dark:text-slate-100 outline-none focus:ring-2 focus:ring-emerald-500/40"
+                      />
+                      <p className="text-[10px] text-slate-400">
+                        Efectivo que sale de la caja al cierre.
+                      </p>
+                    </div>
+                  </div>
+
+                  {tieneInputValido && tieneFondoValido && tieneSobreValido && (() => {
+                    const suma = fondoMananaNum + sobreDuenoNum
+                    const desfase = Math.round((suma - efectivoContadoNum) * 100) / 100
+                    if (Math.abs(desfase) < 1) {
+                      return (
+                        <div className="bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/40 rounded-xl px-3 py-2 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                          ✓ Cierra exacto: {formatearPrecio(fondoMananaNum)} en caja + {formatearPrecio(sobreDuenoNum)} en sobre = {formatearPrecio(efectivoContadoNum)}
+                        </div>
+                      )
+                    }
+                    const sobreAjustado = Math.max(0, efectivoContadoNum - fondoMananaNum)
+                    return (
+                      <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 rounded-xl px-3 py-2 text-[11px] text-amber-800 dark:text-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <span className="font-semibold">
+                          {desfase < 0
+                            ? `Ojo: entre la caja y el sobre suman ${formatearPrecio(suma)}. Faltan asignar ${formatearPrecio(Math.abs(desfase))} de los ${formatearPrecio(efectivoContadoNum)} que contaste.`
+                            : `Ojo: entre la caja y el sobre suman ${formatearPrecio(suma)}. Te pasaste por ${formatearPrecio(desfase)} sobre los ${formatearPrecio(efectivoContadoNum)} que contaste.`}
+                        </span>
+                        {fondoMananaNum <= efectivoContadoNum && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSobreDuenoInput(String(sobreAjustado))
+                              setSobreEditadoManualmente(false)
+                            }}
+                            className="shrink-0 min-h-[34px] px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer"
+                          >
+                            Ajustar sobre a {formatearPrecio(sobreAjustado)}
+                          </button>
+                        )}
+                      </div>
+                    )
+                  })()}
+                </div>
+              )}
+
               {/* Notas del cajero para el jefe y guardado de arqueo */}
               {fechaTurno && (
                 <div className="bg-white dark:bg-[#222] border border-slate-200 dark:border-[#333] p-4 rounded-2xl space-y-3">
@@ -1067,7 +1241,7 @@ export default function ModalVerificacionCierre({
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-all cursor-pointer disabled:opacity-50"
                     >
                       <Save size={14} />
-                      {guardandoArqueo ? 'Guardando...' : 'Guardar conteo y nota'}
+                      {guardandoArqueo ? 'Guardando...' : 'Guardar conteo, sobre y nota'}
                     </button>
                   </div>
                 </div>

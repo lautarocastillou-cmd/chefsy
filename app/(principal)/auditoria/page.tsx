@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils'
 import { usarAuth } from '@/contexto/AuthContexto'
 import type {
   AlertaAuditoria,
+  DeudasAcumuladasEquipo,
   DiaResumenSemanal,
   ReporteAuditoriaNoche,
   ResumenSemanalAuditoria,
@@ -15,6 +16,7 @@ import IndicadorAutoActualizacion from '@/components/auditoria/IndicadorAutoActu
 import ResumenExpressMovil from '@/components/auditoria/ResumenExpressMovil'
 import VistaSemanalAuditoria from '@/components/auditoria/VistaSemanalAuditoria'
 import SemaforoAlertasAuditoria from '@/components/auditoria/SemaforoAlertasAuditoria'
+import LineaTiempoTurnoAuditoria from '@/components/auditoria/LineaTiempoTurnoAuditoria'
 import CascadaDineroAuditoria from '@/components/auditoria/CascadaDineroAuditoria'
 import DrawerTrazabilidadAuditoria, { type ConceptoTrazabilidad } from '@/components/auditoria/DrawerTrazabilidadAuditoria'
 import BuscadorYFichaProductoAuditoria from '@/components/auditoria/BuscadorYFichaProductoAuditoria'
@@ -38,8 +40,11 @@ export default function PaginaAuditoriaNocturna() {
   const [reporte, setReporte] = useState<ReporteAuditoriaNoche | null>(null)
   const [nochesRecientes, setNochesRecientes] = useState<NocheRecienteItem[]>([])
   const [resumenSemanal, setResumenSemanal] = useState<ResumenSemanalAuditoria | null>(null)
+  const [deudasAcumuladas, setDeudasAcumuladas] = useState<DeudasAcumuladasEquipo | null>(null)
   const [migracionPendiente, setMigracionPendiente] = useState(false)
   const [migracionCortesiasPendiente, setMigracionCortesiasPendiente] = useState(false)
+  const [migracionSobrePendiente, setMigracionSobrePendiente] = useState(false)
+  const [migracionAdelantosPendiente, setMigracionAdelantosPendiente] = useState(false)
   const [cargando, setCargando] = useState(true)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
@@ -92,8 +97,11 @@ export default function PaginaAuditoriaNocturna() {
         setReporte(data.reporte || null)
         setNochesRecientes(Array.isArray(data.nochesRecientes) ? data.nochesRecientes : [])
         setResumenSemanal(data.resumenSemanal || null)
+        setDeudasAcumuladas(data.deudasAcumuladasEquipo || null)
         setMigracionPendiente(Boolean(data.migracionPendiente))
         setMigracionCortesiasPendiente(Boolean(data.migracionCortesiasPendiente))
+        setMigracionSobrePendiente(Boolean(data.migracionSobrePendiente))
+        setMigracionAdelantosPendiente(Boolean(data.migracionAdelantosPendiente))
         setUltimaActualizacionAt(Date.now())
         setErrorSilencioso(false)
         setConfirmadasLocales({})
@@ -315,7 +323,7 @@ export default function PaginaAuditoriaNocturna() {
     const cajaCritica = alertasCaja.some((a) => a.severidad === 'critica')
 
     const stockAlerta = alertas.some((a) => a.categoria === 'stock')
-    const ventasAlerta = alertas.some((a) => a.categoria === 'cancelados')
+    const ventasAlerta = alertas.some((a) => a.categoria === 'cancelados' || a.categoria === 'pedidos')
     const cadetesAlertas = alertas.filter((a) => a.categoria === 'cadetes')
 
     const nochesSinRevisar7d = resumenSemanal
@@ -347,6 +355,8 @@ export default function PaginaAuditoriaNocturna() {
           auditado={Boolean(reporte?.auditoriaEstado.auditado)}
           migracionPendiente={migracionPendiente}
           migracionCortesiasPendiente={migracionCortesiasPendiente}
+          migracionSobrePendiente={migracionSobrePendiente}
+          migracionAdelantosPendiente={migracionAdelantosPendiente}
           esAdmin={esAdmin}
           indicadorEnVivo={
             modo === 'en_vivo' ? (
@@ -560,11 +570,22 @@ export default function PaginaAuditoriaNocturna() {
               <CascadaDineroAuditoria
                 reporte={reporte}
                 esAdmin={esAdmin}
+                migracionSobrePendiente={migracionSobrePendiente}
                 confirmandoIds={confirmandoIds}
                 confirmadasLocales={confirmadasLocales}
                 errorConfirmacionIds={errorConfirmacionIds}
                 onConfirmarTransferencia={handleConfirmarTransferencia}
+                onSobreGuardado={() => void cargarAuditoria({ silencioso: true })}
                 onAbrirTrazabilidad={setConceptoDrawer}
+              />
+            )}
+
+            {/* Línea de tiempo del turno */}
+            {(tab === 'completo' || tab === 'caja') && (
+              <LineaTiempoTurnoAuditoria
+                lineaTiempo={reporte.lineaTiempo}
+                modo={reporte.meta.modo}
+                cajaInicial={reporte.cascadaCaja.cajaInicial}
               />
             )}
 
@@ -612,6 +633,8 @@ export default function PaginaAuditoriaNocturna() {
             {(tab === 'completo' || tab === 'cadetes') && (
               <CadetesPersonalGastosAuditoria
                 reporte={reporte}
+                deudasAcumuladas={deudasAcumuladas}
+                migracionAdelantosPendiente={migracionAdelantosPendiente}
                 esAdmin={esAdmin}
                 onDatosActualizados={() => void cargarAuditoria({ silencioso: true })}
               />

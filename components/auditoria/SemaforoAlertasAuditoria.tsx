@@ -102,11 +102,12 @@ export default function SemaforoAlertasAuditoria({
                   >
                     {alerta.descripcion}
                   </p>
-                  {alerta.monto !== undefined && alerta.id !== 'diferencia_caja' && (
-                    <p className="text-xs font-black mt-1 text-slate-800 dark:text-slate-100">
-                      Monto a revisar: {formatearPrecio(Math.abs(alerta.monto))}
-                    </p>
-                  )}
+                  {alerta.monto !== undefined &&
+                    !['diferencia_caja', 'continuidad_caja', 'sobre_descuadrado'].includes(alerta.id) && (
+                      <p className="text-xs font-black mt-1 text-slate-800 dark:text-slate-100">
+                        Monto a revisar: {formatearPrecio(Math.abs(alerta.monto))}
+                      </p>
+                    )}
                 </div>
               </div>
 

@@ -83,8 +83,14 @@ export default function PaginaCierreCaja() {
   const [pagosCadetesOrigen, setPagosCadetesOrigen] = useState<Record<string, OrigenFondos>>({})
   const [arqueoGuardado, setArqueoGuardado] = useState<{
     efectivo_contado: number | null
+    fondo_para_manana?: number | null
+    sobre_dueno?: number | null
     detalle_billetes?: Record<string, number> | null
     notas_cajero?: string | null
+  } | null>(null)
+  const [ultimoFondoAnterior, setUltimoFondoAnterior] = useState<{
+    fecha: string
+    fondo_para_manana: number
   } | null>(null)
   const [migracionAuditoriaPendiente, setMigracionAuditoriaPendiente] = useState(false)
   const [nuevoMovTipo, setNuevoMovTipo] = useState<TipoMovimientoCaja>('egreso')
@@ -162,7 +168,7 @@ export default function PaginaCierreCaja() {
     try {
       const [resMovs, resAud] = await Promise.all([
         fetch(`/api/admin/caja-movimientos?fecha=${fechaEfectiva}&turno_tipo=noche`),
-        fetch(`/api/admin/cierres-auditoria?fecha=${fechaEfectiva}&turno_tipo=noche`),
+        fetch(`/api/admin/cierres-auditoria?fecha=${fechaEfectiva}&turno_tipo=noche&incluir_fondo_anterior=1`),
       ])
       if (resMovs.ok) {
         const dMovs = await resMovs.json()
@@ -172,10 +178,13 @@ export default function PaginaCierreCaja() {
       if (resAud.ok) {
         const dAud = await resAud.json()
         if (dAud.migracionPendiente) setMigracionAuditoriaPendiente(true)
+        setUltimoFondoAnterior(dAud.ultimoFondoAnterior || null)
         if (dAud.registro) {
           setPagosCadetesOrigen((dAud.registro.pagos_cadetes_origen as Record<string, OrigenFondos>) || {})
           setArqueoGuardado({
             efectivo_contado: dAud.registro.efectivo_contado ?? null,
+            fondo_para_manana: dAud.registro.fondo_para_manana ?? null,
+            sobre_dueno: dAud.registro.sobre_dueno ?? null,
             detalle_billetes: dAud.registro.detalle_billetes || {},
             notas_cajero: dAud.registro.notas_cajero || '',
           })
@@ -1692,6 +1701,23 @@ _Generado automáticamente desde Chefsy_`.trim()
                 <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-2 uppercase tracking-wide">
                   Plata en caja (Cambio Inicial)
                 </label>
+
+                {tipoTurnoInput === 'noche' && ultimoFondoAnterior && (
+                  <div className="mb-2.5 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50 rounded-xl p-2.5 flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-emerald-800 dark:text-emerald-200">
+                      En el cierre anterior dejaron{' '}
+                      <strong>{formatearPrecio(ultimoFondoAnterior.fondo_para_manana)}</strong> para arrancar hoy
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setCajaInicialInput(String(ultimoFondoAnterior.fondo_para_manana))}
+                      className="shrink-0 min-h-[34px] px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      Usar {formatearPrecio(ultimoFondoAnterior.fondo_para_manana)}
+                    </button>
+                  </div>
+                )}
+
                 <div className="relative">
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 font-bold">$</span>
                   <input
@@ -1710,6 +1736,23 @@ _Generado automáticamente desde Chefsy_`.trim()
                     )}
                   />
                 </div>
+
+                {tipoTurnoInput === 'noche' &&
+                  ultimoFondoAnterior &&
+                  cajaInicialInput.trim() !== '' &&
+                  Number.isFinite(Number(cajaInicialInput)) &&
+                  Math.abs(Number(cajaInicialInput) - ultimoFondoAnterior.fondo_para_manana) >= 1 && (() => {
+                    const montoNum = Number(cajaInicialInput)
+                    const diff = montoNum - ultimoFondoAnterior.fondo_para_manana
+                    return (
+                      <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 rounded-xl px-2.5 py-2 mt-2">
+                        Ojo: difiere en {diff < 0 ? '-' : '+'}
+                        {formatearPrecio(Math.abs(diff))} de lo que dejaron en el cierre anterior. Si realmente hay{' '}
+                        {formatearPrecio(montoNum)}, podés iniciar igual y queda registrado en Control de la Noche.
+                      </p>
+                    )
+                  })()}
+
                 <p className="text-[10px] text-slate-500 mt-2">
                   {tipoTurnoInput === 'prueba'
                     ? 'Podés dejar en $0 para tus pruebas.'

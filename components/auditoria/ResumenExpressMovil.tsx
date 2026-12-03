@@ -120,6 +120,24 @@ export default function ResumenExpressMovil({
         </div>
       </div>
 
+      {(cascadaCaja.fondoParaManana !== null || cascadaCaja.sobreDueno !== null) && (
+        <div className="bg-slate-50 dark:bg-[#1e1e1e] rounded-xl px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2 border border-slate-100 dark:border-[#333]">
+          <span className="truncate">
+            Sobre dueño:{' '}
+            <strong className="text-slate-800 dark:text-slate-100">
+              {cascadaCaja.sobreDueno !== null ? formatearPrecio(cascadaCaja.sobreDueno) : '—'}
+            </strong>
+          </span>
+          <span className="text-slate-300 dark:text-slate-600">·</span>
+          <span className="truncate text-right">
+            Queda mañana:{' '}
+            <strong className="text-slate-800 dark:text-slate-100">
+              {cascadaCaja.fondoParaManana !== null ? formatearPrecio(cascadaCaja.fondoParaManana) : '—'}
+            </strong>
+          </span>
+        </div>
+      )}
+
       {/* Tira de cosas para revisar */}
       <button
         type="button"

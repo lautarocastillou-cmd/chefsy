@@ -202,6 +202,10 @@ export interface MovimientoCajaAuditoria {
   concepto: string
   monto: number
   origen_fondos: OrigenFondos
+  empleado_nombre?: string | null
+  saldado?: boolean
+  saldado_at?: string | null
+  saldado_por?: string | null
   creado_por?: string | null
   notas?: string | null
   created_at?: string | null
@@ -260,6 +264,8 @@ export interface RegistroCierreAuditoria {
   efectivo_contado: number | null
   efectivo_esperado: number | null
   diferencia_efectivo: number | null
+  fondo_para_manana?: number | null
+  sobre_dueno?: number | null
   detalle_billetes?: Record<string, number> | null
   pagos_cadetes_origen?: Record<string, OrigenFondos> | null
   notas_cajero?: string | null
@@ -268,6 +274,79 @@ export interface RegistroCierreAuditoria {
   auditado_por?: string | null
   auditado_at?: string | null
   notas_jefe?: string | null
+  created_at?: string | null
+  updated_at?: string | null
+}
+
+export interface ContinuidadCajaAuditoria {
+  estado: 'ok' | 'faltante' | 'sobrante' | 'sin_dato_anterior' | 'pendiente_inicio'
+  fechaAnterior: string | null
+  diasEntreTurnos: number | null
+  fondoDeclaradoAnterior: number | null
+  cajaInicialActual: number
+  diferencia: number | null
+}
+
+export interface LineaTiempoTurno {
+  aperturaCajaAt: string | null
+  aperturaCajaHora: string | null
+  primerPedidoAt: string | null
+  primerPedidoHora: string | null
+  primerPedidoCliente: string | null
+  ultimoPedidoAt: string | null
+  ultimoPedidoHora: string | null
+  ultimoPedidoCliente: string | null
+  bacheMasLargo: {
+    desdeAt: string
+    hastaAt: string
+    desdeHora: string
+    hastaHora: string
+    minutos: number
+  } | null
+  cierreAt: string | null
+  cierreHora: string | null
+  cerradoPor: string | null
+  minutosTrasUltimoPedido: number | null
+  cierreTardio: boolean
+  cierreRegistroPosterior: boolean
+}
+
+export interface ItemDeudaEmpleado {
+  id: string
+  origen: 'consumo' | 'adelanto'
+  fecha: string
+  fechaIso: string
+  detalle: string
+  monto: number
+  origenFondos?: OrigenFondos
+  creadoPor?: string | null
+}
+
+export interface DeudaEmpleadoResumen {
+  clave: string
+  nombre: string
+  consumoIds: string[]
+  adelantoIds: string[]
+  totalConsumos: number
+  cantidadConsumos: number
+  totalAdelantos: number
+  cantidadAdelantos: number
+  totalAcumulado: number
+  fechaMasAntigua: string
+  fechaMasReciente: string
+  items: ItemDeudaEmpleado[]
+}
+
+export interface DeudasAcumuladasEquipo {
+  empleados: DeudaEmpleadoResumen[]
+  totales: {
+    totalGeneral: number
+    totalConsumos: number
+    totalAdelantos: number
+    cantidadEmpleados: number
+    cantidadItems: number
+  }
+  adelantosSaldables: boolean
 }
 
 export interface NotificacionPagoAuditoria {
@@ -326,6 +405,7 @@ export interface CierreHistoricoResumen {
   transferencia_total?: number | null
   pedidos_cancelados?: number | null
   monto_cancelados?: number | null
+  creado_el?: string | null
 }
 
 export interface CatalogoRefItem {
@@ -341,6 +421,15 @@ export interface EntradaConstruirAuditoria {
   cajaInicial: number
   montoBaseCadete: number
   turnoActivo: boolean
+  turnoInicioAt?: string | null
+  cierreCreadoAt?: string | null
+  ahoraIso?: string | null
+  fondoAnterior?: {
+    fecha: string
+    fondo_para_manana: number
+    sobre_dueno?: number | null
+    efectivo_contado?: number | null
+  } | null
   pedidos: PedidoEntradaAuditoria[]
   pagosExtrasCadetes?: PagoExtraCadeteAuditoria[]
   consumosPersonal?: ConsumoPersonalAuditoria[]
@@ -358,13 +447,22 @@ export interface EntradaConstruirAuditoria {
 export interface AlertaAuditoria {
   id: string
   severidad: SeveridadAlerta
-  categoria: 'transferencias' | 'pagos' | 'cancelados' | 'cadetes' | 'caja' | 'stock'
+  categoria: 'transferencias' | 'pagos' | 'cancelados' | 'cadetes' | 'caja' | 'stock' | 'pedidos'
   titulo: string
   descripcion: string
   monto?: number
   cantidad?: number
   pedidoIds?: string[]
-  filtroRapido?: 'transferencias_pendientes' | 'sin_especificar' | 'mixtos_descuadrados' | 'cancelados' | 'sin_cadete'
+  filtroRapido?:
+    | 'transferencias_pendientes'
+    | 'sin_especificar'
+    | 'mixtos_descuadrados'
+    | 'cancelados'
+    | 'sin_cadete'
+    | 'diferencia_precio'
+    | 'envios_en_cero'
+    | 'pedidos_en_cero'
+    | 'sin_entregar'
 }
 
 export interface DesgloseCantidadMonto {
@@ -511,6 +609,12 @@ export interface PedidoAuditado extends PedidoEntradaAuditoria {
   tiempoCocinaMin: number | null
   tiempoDeliveryMin: number | null
   tiempoTotalMin: number | null
+  sumaProductosYEnvio: number
+  diferenciaPrecio: number
+  tieneDiferenciaPrecio: boolean
+  esCanjePuntos: boolean
+  minutosSinEntregar: number | null
+  colgadoSinEntregar: boolean
 }
 
 export interface ComparativaAuditoria {
@@ -565,6 +669,10 @@ export interface ReporteAuditoriaNoche {
     efectivoEsperadoEnCaja: number
     efectivoContado: number | null
     diferenciaEfectivo: number | null
+    fondoParaManana: number | null
+    sobreDueno: number | null
+    diferenciaRepartoSobre: number | null
+    continuidadCaja: ContinuidadCajaAuditoria
     detalleBilletes: Record<string, number>
     notasCajero: string
     cerradoPor: string | null
@@ -657,6 +765,7 @@ export interface ReporteAuditoriaNoche {
     muestrasTotal: number
   }
   comparativa: ComparativaAuditoria
+  lineaTiempo: LineaTiempoTurno
   auditoriaEstado: {
     auditado: boolean
     auditadoPor: string | null
@@ -773,6 +882,212 @@ function normalizarTextoMatch(s?: string | null): string {
     .trim()
 }
 
+export function formatearHoraArg(iso?: string | null): string | null {
+  if (!iso) return null
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return null
+  const arg = new Date(d.getTime() - 3 * 3600000)
+  return `${String(arg.getUTCHours()).padStart(2, '0')}:${String(arg.getUTCMinutes()).padStart(2, '0')}`
+}
+
+export function normalizarClavePersona(nombre?: string | null): string {
+  return (nombre || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+}
+
+export function extraerEmpleadoDeAdelanto(mov: {
+  empleado_nombre?: string | null
+  concepto?: string | null
+}): { empleado: string; detalle: string } {
+  const conceptoRaw = (mov.concepto || '').trim()
+  const nomDirecto = (mov.empleado_nombre || '').trim().replace(/\s+/g, ' ')
+  if (nomDirecto) {
+    const detalleLimpio = conceptoRaw
+      .replace(/^\s*adelanto(?:\s+de\s+sueldo)?\s+(?:a|para)\s+[^·\-–:|]+(?:\s*[·\-–:|]\s*)?/i, '')
+      .trim()
+    return {
+      empleado: nomDirecto,
+      detalle: detalleLimpio || 'Adelanto de sueldo',
+    }
+  }
+
+  const m = /^\s*adelanto(?:\s+de\s+sueldo)?\s+(?:a|para)\s+([^·\-–:|]+?)(?:\s*[·\-–:|]\s*(.*))?$/i.exec(
+    conceptoRaw
+  )
+  if (m && m[1]?.trim()) {
+    return {
+      empleado: m[1].trim().replace(/\s+/g, ' '),
+      detalle: (m[2] || '').trim() || 'Adelanto de sueldo',
+    }
+  }
+
+  return {
+    empleado: 'Sin asignar',
+    detalle: conceptoRaw || 'Adelanto de sueldo',
+  }
+}
+
+export function etiquetaReferenciaTurnoAnterior(
+  fechaAnterior: string | null,
+  diasEntreTurnos: number | null
+): { prefijo: string; prefijoMin: string; destino: string } {
+  if (diasEntreTurnos === 1) {
+    return { prefijo: 'Anoche', prefijoMin: 'anoche', destino: 'para hoy' }
+  }
+  if (fechaAnterior) {
+    const dt = new Date(fechaAnterior + 'T12:00:00')
+    if (!isNaN(dt.getTime())) {
+      const diaCorto = dt
+        .toLocaleDateString('es-AR', { weekday: 'short' })
+        .replace('.', '')
+        .toLowerCase()
+      const dm = dt.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' })
+      return {
+        prefijo: `El ${diaCorto} ${dm}`,
+        prefijoMin: `el ${diaCorto} ${dm}`,
+        destino: 'para el próximo turno',
+      }
+    }
+  }
+  return { prefijo: 'En el turno anterior', prefijoMin: 'en el turno anterior', destino: 'para hoy' }
+}
+
+function esMejorNombreDisplay(candidato: string, actual: string): boolean {
+  const tieneTilde = (s: string) => /[áéíóúüñÁÉÍÓÚÜÑ]/.test(s)
+  const empiezaMayus = (s: string) => /^[A-ZÁÉÍÓÚÜÑ]/.test(s.trim())
+  if (tieneTilde(candidato) && !tieneTilde(actual)) return true
+  if (empiezaMayus(candidato) && !empiezaMayus(actual)) return true
+  return false
+}
+
+export function construirDeudasAcumuladasEquipo(
+  consumosPendientes: ConsumoPersonalAuditoria[],
+  adelantosPendientes: MovimientoCajaAuditoria[],
+  adelantosSaldables = true
+): DeudasAcumuladasEquipo {
+  const grupos = new Map<
+    string,
+    {
+      clave: string
+      nombre: string
+      consumoIds: string[]
+      adelantoIds: string[]
+      totalConsumos: number
+      cantidadConsumos: number
+      totalAdelantos: number
+      cantidadAdelantos: number
+      items: ItemDeudaEmpleado[]
+    }
+  >()
+
+  const asegurarGrupo = (nombreRaw: string) => {
+    const limpio = (nombreRaw || '').trim().replace(/\s+/g, ' ') || 'Sin asignar'
+    const clave = normalizarClavePersona(limpio) || 'sin asignar'
+    if (!grupos.has(clave)) {
+      grupos.set(clave, {
+        clave,
+        nombre: limpio,
+        consumoIds: [],
+        adelantoIds: [],
+        totalConsumos: 0,
+        cantidadConsumos: 0,
+        totalAdelantos: 0,
+        cantidadAdelantos: 0,
+        items: [],
+      })
+    } else {
+      const g = grupos.get(clave)!
+      if (esMejorNombreDisplay(limpio, g.nombre)) {
+        g.nombre = limpio
+      }
+    }
+    return grupos.get(clave)!
+  }
+
+  ;(consumosPendientes || []).forEach((c) => {
+    if (c.tipo_pago !== 'anotado' || c.saldado) return
+    const cant = Math.max(1, Number(c.cantidad) || 1)
+    const monto = Number(c.total) || (Number(c.precio) || 0) * cant || 0
+    if (monto <= 0) return
+    const fechaNeg = /^\d{4}-\d{2}-\d{2}$/.test(c.fecha)
+      ? c.fecha
+      : obtenerFechaNegocioArg(c.fecha) || c.fecha.slice(0, 10)
+    const g = asegurarGrupo(c.persona_nombre)
+    g.consumoIds.push(c.id)
+    g.totalConsumos += monto
+    g.cantidadConsumos += 1
+    g.items.push({
+      id: c.id,
+      origen: 'consumo',
+      fecha: fechaNeg,
+      fechaIso: c.fecha,
+      detalle: `${cant}× ${c.producto_nombre}`,
+      monto,
+      creadoPor: c.creado_por || null,
+    })
+  })
+
+  ;(adelantosPendientes || []).forEach((m) => {
+    if (m.tipo !== 'adelanto_sueldo' || m.saldado) return
+    const monto = Number(m.monto) || 0
+    if (monto <= 0) return
+    const { empleado, detalle } = extraerEmpleadoDeAdelanto(m)
+    const g = asegurarGrupo(empleado)
+    g.adelantoIds.push(m.id)
+    g.totalAdelantos += monto
+    g.cantidadAdelantos += 1
+    g.items.push({
+      id: m.id,
+      origen: 'adelanto',
+      fecha: m.fecha,
+      fechaIso: m.created_at || `${m.fecha}T23:00:00-03:00`,
+      detalle,
+      monto,
+      origenFondos: m.origen_fondos,
+      creadoPor: m.creado_por || null,
+    })
+  })
+
+  const empleados: DeudaEmpleadoResumen[] = Array.from(grupos.values())
+    .map((g) => {
+      const itemsOrdenados = [...g.items].sort((a, b) => b.fechaIso.localeCompare(a.fechaIso))
+      const fechas = itemsOrdenados.map((i) => i.fecha).filter(Boolean).sort()
+      const totalAcumulado = g.totalConsumos + g.totalAdelantos
+      return {
+        clave: g.clave,
+        nombre: g.nombre,
+        consumoIds: g.consumoIds,
+        adelantoIds: g.adelantoIds,
+        totalConsumos: g.totalConsumos,
+        cantidadConsumos: g.cantidadConsumos,
+        totalAdelantos: g.totalAdelantos,
+        cantidadAdelantos: g.cantidadAdelantos,
+        totalAcumulado,
+        fechaMasAntigua: fechas[0] || '',
+        fechaMasReciente: fechas[fechas.length - 1] || '',
+        items: itemsOrdenados,
+      }
+    })
+    .filter((e) => e.totalAcumulado > 0)
+    .sort((a, b) => b.totalAcumulado - a.totalAcumulado || a.nombre.localeCompare(b.nombre))
+
+  return {
+    empleados,
+    totales: {
+      totalGeneral: empleados.reduce((acc, e) => acc + e.totalAcumulado, 0),
+      totalConsumos: empleados.reduce((acc, e) => acc + e.totalConsumos, 0),
+      totalAdelantos: empleados.reduce((acc, e) => acc + e.totalAdelantos, 0),
+      cantidadEmpleados: empleados.length,
+      cantidadItems: empleados.reduce((acc, e) => acc + e.items.length, 0),
+    },
+    adelantosSaldables,
+  }
+}
+
 // ── Función principal pura ─────────────────────────────────────────────────
 
 export function construirReporteAuditoriaNoche(entrada: EntradaConstruirAuditoria): ReporteAuditoriaNoche {
@@ -804,6 +1119,10 @@ export function construirReporteAuditoriaNoche(entrada: EntradaConstruirAuditori
   const pedidosReales = (entrada.pedidos || []).filter(
     (p) => !p.es_prueba && p.turno_tipo !== 'prueba'
   )
+
+  const TOLERANCIA_DIFERENCIA_PRECIO = 10
+  const UMBRAL_COLGADO_EN_VIVO_MIN = 90
+  const ahoraMs = entrada.ahoraIso ? new Date(entrada.ahoraIso).getTime() : Date.now()
 
   // Normalizar todos los pedidos
   const pedidosAuditados: PedidoAuditado[] = pedidosReales.map((p) => {
@@ -842,6 +1161,38 @@ export function construirReporteAuditoriaNoche(entrada: EntradaConstruirAuditori
     const tiempoDeliveryMin = calcMinutosEntre(p.en_camino_at || p.listo_at, p.entregado_at, 180)
     const tiempoTotalMin = calcMinutosEntre(p.created_at, p.entregado_at, 300)
 
+    const sumaProductos = productosNormalizados.reduce((acc, it) => acc + it.subtotal, 0)
+    const costoEnvioNum = Math.max(0, Number(p.costoEnvio) || 0)
+    const sumaProductosYEnvio = Math.round(sumaProductos + costoEnvioNum)
+    const totalCobradoNum = Math.round(Math.max(0, Number(p.total) || 0))
+    const diferenciaPrecio =
+      productosNormalizados.length > 0 ? totalCobradoNum - sumaProductosYEnvio : 0
+    const tieneDiferenciaPrecio =
+      p.estado !== 'cancelado' &&
+      productosNormalizados.length > 0 &&
+      Math.abs(diferenciaPrecio) > TOLERANCIA_DIFERENCIA_PRECIO
+
+    const metodoNorm = (p.metodoPago || '').trim().toLowerCase()
+    const esCanjePuntos =
+      metodoNorm === 'puntos' ||
+      (Number(p.puntos_gastados) || 0) > 0 ||
+      (productosNormalizados.length > 0 &&
+        productosNormalizados.every((it) => it.nombreOriginal.includes('[PAGADO CON PUNTOS]')))
+
+    const estadoNorm = (p.estado || '').trim().toLowerCase()
+    let minutosSinEntregar: number | null = null
+    let colgadoSinEntregar = false
+    if (p.estado !== 'cancelado' && estadoNorm !== 'entregado') {
+      const creadoMs = p.created_at ? new Date(p.created_at).getTime() : NaN
+      if (Number.isFinite(creadoMs) && Number.isFinite(ahoraMs) && ahoraMs > creadoMs) {
+        minutosSinEntregar = Math.round((ahoraMs - creadoMs) / 60000)
+      }
+      colgadoSinEntregar =
+        entrada.modo === 'fecha'
+          ? true
+          : minutosSinEntregar !== null && minutosSinEntregar > UMBRAL_COLGADO_EN_VIVO_MIN
+    }
+
     return {
       ...p,
       productosNormalizados,
@@ -850,6 +1201,12 @@ export function construirReporteAuditoriaNoche(entrada: EntradaConstruirAuditori
       tiempoCocinaMin,
       tiempoDeliveryMin,
       tiempoTotalMin,
+      sumaProductosYEnvio,
+      diferenciaPrecio,
+      tieneDiferenciaPrecio,
+      esCanjePuntos,
+      minutosSinEntregar,
+      colgadoSinEntregar,
     }
   })
 
@@ -1138,6 +1495,25 @@ export function construirReporteAuditoriaNoche(entrada: EntradaConstruirAuditori
 
   const diferenciaEfectivo =
     efectivoContado !== null ? efectivoContado - efectivoEsperadoEnCaja : null
+
+  const fondoParaManana =
+    registroAuditoria &&
+    registroAuditoria.fondo_para_manana !== null &&
+    registroAuditoria.fondo_para_manana !== undefined
+      ? Number(registroAuditoria.fondo_para_manana)
+      : null
+
+  const sobreDueno =
+    registroAuditoria &&
+    registroAuditoria.sobre_dueno !== null &&
+    registroAuditoria.sobre_dueno !== undefined
+      ? Number(registroAuditoria.sobre_dueno)
+      : null
+
+  const diferenciaRepartoSobre =
+    efectivoContado !== null && fondoParaManana !== null && sobreDueno !== null
+      ? Math.round((fondoParaManana + sobreDueno - efectivoContado) * 100) / 100
+      : null
 
   // ── Cruce de Transferencias con Notificaciones MP / Banco ──────────────
   const notificacionesFecha = (entrada.notificacionesPagos || []).filter(
@@ -1586,8 +1962,203 @@ export function construirReporteAuditoriaNoche(entrada: EntradaConstruirAuditori
   const promedioArr = (arr: number[]) =>
     arr.length > 0 ? Math.round((arr.reduce((a, b) => a + b, 0) / arr.length) * 10) / 10 : null
 
+  // ── Línea de tiempo del turno ──────────────────────────────────────────
+  const aperturaCajaAt =
+    entrada.turnoInicioAt && obtenerFechaNegocioArg(entrada.turnoInicioAt) === fecha
+      ? entrada.turnoInicioAt
+      : null
+
+  const pedidosConTimestamp = pedidosValidos
+    .filter((p) => p.created_at && !isNaN(new Date(p.created_at).getTime()))
+    .sort((a, b) => new Date(a.created_at!).getTime() - new Date(b.created_at!).getTime())
+
+  const primerPedido = pedidosConTimestamp[0] || null
+  const ultimoPedido = pedidosConTimestamp[pedidosConTimestamp.length - 1] || null
+
+  let bacheMasLargo: LineaTiempoTurno['bacheMasLargo'] = null
+  for (let i = 0; i + 1 < pedidosConTimestamp.length; i++) {
+    const prev = pedidosConTimestamp[i]
+    const next = pedidosConTimestamp[i + 1]
+    const prevMs = new Date(prev.created_at!).getTime()
+    const nextMs = new Date(next.created_at!).getTime()
+    const diffMin = Math.round((nextMs - prevMs) / 60000)
+    if (diffMin >= 35 && diffMin <= 600) {
+      if (!bacheMasLargo || diffMin > bacheMasLargo.minutos) {
+        const desdeHora = formatearHoraArg(prev.created_at!) || prev.hora || ''
+        const hastaHora = formatearHoraArg(next.created_at!) || next.hora || ''
+        bacheMasLargo = {
+          desdeAt: prev.created_at!,
+          hastaAt: next.created_at!,
+          desdeHora,
+          hastaHora,
+          minutos: diffMin,
+        }
+      }
+    }
+  }
+
+  let cierreAt: string | null = null
+  if (entrada.modo === 'fecha') {
+    cierreAt =
+      entrada.cierreCreadoAt ||
+      registroAuditoria?.created_at ||
+      (!registroAuditoria?.auditado_at ? registroAuditoria?.updated_at : null) ||
+      null
+  }
+
+  let minutosTrasUltimoPedido: number | null = null
+  let cierreTardio = false
+  let cierreRegistroPosterior = false
+  if (cierreAt && ultimoPedido?.created_at) {
+    const cierreMs = new Date(cierreAt).getTime()
+    const ultimoMs = new Date(ultimoPedido.created_at).getTime()
+    if (Number.isFinite(cierreMs) && Number.isFinite(ultimoMs) && cierreMs > ultimoMs) {
+      const diffMin = Math.round((cierreMs - ultimoMs) / 60000)
+      if (diffMin > 1440) {
+        cierreRegistroPosterior = true
+      } else {
+        minutosTrasUltimoPedido = diffMin
+        cierreTardio = diffMin > 90
+      }
+    }
+  }
+
+  const lineaTiempo: LineaTiempoTurno = {
+    aperturaCajaAt,
+    aperturaCajaHora: formatearHoraArg(aperturaCajaAt),
+    primerPedidoAt: primerPedido?.created_at || null,
+    primerPedidoHora: formatearHoraArg(primerPedido?.created_at) || primerPedido?.hora || null,
+    primerPedidoCliente: primerPedido?.cliente || null,
+    ultimoPedidoAt: ultimoPedido?.created_at || null,
+    ultimoPedidoHora: formatearHoraArg(ultimoPedido?.created_at) || ultimoPedido?.hora || null,
+    ultimoPedidoCliente: ultimoPedido?.cliente || null,
+    bacheMasLargo,
+    cierreAt,
+    cierreHora: formatearHoraArg(cierreAt),
+    cerradoPor: registroAuditoria?.cerrado_por || null,
+    minutosTrasUltimoPedido,
+    cierreTardio,
+    cierreRegistroPosterior,
+  }
+
+  // ── Comparativa y Continuidad contra noches anteriores ─────────────────
+  const historicosOrdenados = (entrada.cierresHistoricos || [])
+    .filter((c) => c.fecha && c.fecha < fecha && (c.turno_tipo || 'noche') !== 'prueba')
+    .sort((a, b) => b.fecha.localeCompare(a.fecha))
+
+  const fechaUltimaOperada =
+    historicosOrdenados.find((c) => (c.turno_tipo || 'noche') === turnoTipo)?.fecha ?? null
+
+  const fondoAnteriorValido =
+    entrada.fondoAnterior &&
+    (!fechaUltimaOperada || entrada.fondoAnterior.fecha >= fechaUltimaOperada)
+      ? entrada.fondoAnterior
+      : null
+
+  let diasEntreTurnos: number | null = null
+  if (fondoAnteriorValido) {
+    const [ay, am, ad] = fondoAnteriorValido.fecha.split('-').map(Number)
+    const [hy, hm, hd] = fecha.split('-').map(Number)
+    if (ay && am && ad && hy && hm && hd) {
+      const dtAnt = Date.UTC(ay, am - 1, ad)
+      const dtHoy = Date.UTC(hy, hm - 1, hd)
+      diasEntreTurnos = Math.max(1, Math.round((dtHoy - dtAnt) / 86400000))
+    }
+  }
+
+  const continuidadCaja: ContinuidadCajaAuditoria = (() => {
+    if (!fondoAnteriorValido) {
+      return {
+        estado: 'sin_dato_anterior',
+        fechaAnterior: null,
+        diasEntreTurnos: null,
+        fondoDeclaradoAnterior: null,
+        cajaInicialActual: cajaInicial,
+        diferencia: null,
+      }
+    }
+
+    const fondoAnt = Number(fondoAnteriorValido.fondo_para_manana) || 0
+    if (entrada.modo === 'en_vivo' && !entrada.turnoActivo && pedidosValidos.length === 0 && cajaInicial === 0) {
+      return {
+        estado: 'pendiente_inicio',
+        fechaAnterior: fondoAnteriorValido.fecha,
+        diasEntreTurnos,
+        fondoDeclaradoAnterior: fondoAnt,
+        cajaInicialActual: cajaInicial,
+        diferencia: null,
+      }
+    }
+
+    if (entrada.modo === 'fecha' && pedidosValidos.length === 0 && cajaInicial === 0 && !registroAuditoria) {
+      return {
+        estado: 'sin_dato_anterior',
+        fechaAnterior: fondoAnteriorValido.fecha,
+        diasEntreTurnos,
+        fondoDeclaradoAnterior: fondoAnt,
+        cajaInicialActual: cajaInicial,
+        diferencia: null,
+      }
+    }
+
+    const diff = Math.round((cajaInicial - fondoAnt) * 100) / 100
+    return {
+      estado: Math.abs(diff) < 1 ? 'ok' : diff < 0 ? 'faltante' : 'sobrante',
+      fechaAnterior: fondoAnteriorValido.fecha,
+      diasEntreTurnos,
+      fondoDeclaradoAnterior: fondoAnt,
+      cajaInicialActual: cajaInicial,
+      diferencia: Math.abs(diff) < 1 ? 0 : diff,
+    }
+  })()
+
   // ── Semáforo de alertas automáticas ────────────────────────────────────
   const alertas: AlertaAuditoria[] = []
+
+  if (
+    (continuidadCaja.estado === 'faltante' || continuidadCaja.estado === 'sobrante') &&
+    continuidadCaja.diferencia !== null &&
+    continuidadCaja.fondoDeclaradoAnterior !== null
+  ) {
+    const refAnt = etiquetaReferenciaTurnoAnterior(
+      continuidadCaja.fechaAnterior,
+      continuidadCaja.diasEntreTurnos
+    )
+    const diff = continuidadCaja.diferencia
+    const antTxt = `$${continuidadCaja.fondoDeclaradoAnterior.toLocaleString('es-AR')}`
+    const iniTxt = `$${continuidadCaja.cajaInicialActual.toLocaleString('es-AR')}`
+
+    if (diff < 0) {
+      alertas.push({
+        id: 'continuidad_caja',
+        severidad: Math.abs(diff) >= 500 ? 'critica' : 'advertencia',
+        categoria: 'caja',
+        titulo: `Faltan $${Math.abs(diff).toLocaleString('es-AR')} entre turnos`,
+        descripcion: `${refAnt.prefijo} dejaron ${antTxt} ${refAnt.destino}, pero la caja arrancó con ${iniTxt} — faltan $${Math.abs(diff).toLocaleString('es-AR')} entre turnos.`,
+        monto: diff,
+      })
+    } else {
+      alertas.push({
+        id: 'continuidad_caja',
+        severidad: 'advertencia',
+        categoria: 'caja',
+        titulo: `Sobran +$${diff.toLocaleString('es-AR')} al abrir la caja`,
+        descripcion: `${refAnt.prefijo} dejaron ${antTxt} ${refAnt.destino}, pero la caja arrancó con ${iniTxt} — hay $${diff.toLocaleString('es-AR')} de más entre turnos.`,
+        monto: diff,
+      })
+    }
+  }
+
+  if (diferenciaRepartoSobre !== null && Math.abs(diferenciaRepartoSobre) >= 1 && efectivoContado !== null) {
+    alertas.push({
+      id: 'sobre_descuadrado',
+      severidad: 'advertencia',
+      categoria: 'caja',
+      titulo: 'El sobre y la plata para mañana no coinciden con lo contado',
+      descripcion: `Contaron $${efectivoContado.toLocaleString('es-AR')}, pero caja para mañana ($${(fondoParaManana || 0).toLocaleString('es-AR')}) + sobre ($${(sobreDueno || 0).toLocaleString('es-AR')}) suman $${((fondoParaManana || 0) + (sobreDueno || 0)).toLocaleString('es-AR')}.`,
+      monto: diferenciaRepartoSobre,
+    })
+  }
 
   const pedidosTrPendientes = pedidosConTransferencia.filter((p) => !p.pago_confirmado)
   if (pedidosTrPendientes.length > 0) {
@@ -1727,10 +2298,122 @@ export function construirReporteAuditoriaNoche(entrada: EntradaConstruirAuditori
     })
   }
 
+  // Control 1: Diferencia entre suma de platos + envío vs total cobrado
+  const pedidosDifPrecio = pedidosValidos.filter((p) => p.tieneDiferenciaPrecio)
+  if (pedidosDifPrecio.length > 0) {
+    const n = pedidosDifPrecio.length
+    const totalDeMenos = pedidosDifPrecio
+      .filter((p) => p.diferenciaPrecio < 0)
+      .reduce((acc, p) => acc + Math.abs(p.diferenciaPrecio), 0)
+    const totalDeMas = pedidosDifPrecio
+      .filter((p) => p.diferenciaPrecio > 0)
+      .reduce((acc, p) => acc + p.diferenciaPrecio, 0)
+    const montoDifAbs = totalDeMenos + totalDeMas
+
+    const detalleSentido =
+      totalDeMenos > 0 && totalDeMas > 0
+        ? 'Hay cobros de menos y de más respecto a lo que suman los platos + envío.'
+        : totalDeMenos > 0
+        ? 'Se cobró menos de lo que suman los platos + envío. Revisá si hubo descuento o error al editar.'
+        : 'Se cobró más de lo que suman los platos + envío. Revisá si faltó cargar algún plato o el envío.'
+
+    alertas.push({
+      id: 'diferencia_precio',
+      severidad: totalDeMenos > 0 ? 'critica' : 'advertencia',
+      categoria: 'pedidos',
+      titulo:
+        n === 1
+          ? '1 pedido donde el total no coincide con los platos'
+          : `${n} pedidos donde el total no coincide con los platos`,
+      descripcion: detalleSentido,
+      monto: montoDifAbs,
+      cantidad: n,
+      pedidoIds: pedidosDifPrecio.map((p) => p.id),
+      filtroRapido: 'diferencia_precio',
+    })
+  }
+
+  // Control 2A: Delivery con envío en $0
+  const enviosEnCero = deliveryPedidos.filter((p) => (Number(p.costoEnvio) || 0) <= 0)
+  if (enviosEnCero.length > 0) {
+    const n = enviosEnCero.length
+    alertas.push({
+      id: 'envios_en_cero',
+      severidad: 'advertencia',
+      categoria: 'cadetes',
+      titulo: n === 1 ? '1 envío con costo $0' : `${n} envíos con costo $0`,
+      descripcion:
+        'Se cargó como delivery pero sin costo de envío. Revisá si fue envío bonificado o faltó cobrarlo al cliente y sumarlo al cadete.',
+      cantidad: n,
+      pedidoIds: enviosEnCero.map((p) => p.id),
+      filtroRapido: 'envios_en_cero',
+    })
+  }
+
+  // Control 2B: Pedidos en $0 (excluyendo canjes de puntos)
+  const pedidosEnCero = pedidosValidos.filter(
+    (p) => (Number(p.total) || 0) <= 0 && !p.esCanjePuntos
+  )
+  if (pedidosEnCero.length > 0) {
+    const n = pedidosEnCero.length
+    alertas.push({
+      id: 'pedidos_en_cero',
+      severidad: 'critica',
+      categoria: 'pedidos',
+      titulo: n === 1 ? '1 pedido cobrado en $0' : `${n} pedidos cobrados en $0`,
+      descripcion:
+        'No fue pagado con puntos ni está cancelado. Revisá si fue una cortesía, comida del equipo o un error de carga.',
+      cantidad: n,
+      pedidoIds: pedidosEnCero.map((p) => p.id),
+      filtroRapido: 'pedidos_en_cero',
+    })
+  }
+
+  // Control 3: Pedidos colgados sin entregar
+  const pedidosColgados = pedidosValidos.filter((p) => p.colgadoSinEntregar)
+  if (pedidosColgados.length > 0) {
+    const n = pedidosColgados.length
+    const esCerrado = entrada.modo === 'fecha'
+    alertas.push({
+      id: 'pedidos_sin_entregar',
+      severidad: esCerrado ? 'critica' : 'advertencia',
+      categoria: 'pedidos',
+      titulo: esCerrado
+        ? n === 1
+          ? '1 pedido quedó sin marcar como entregado'
+          : `${n} pedidos quedaron sin marcar como entregados`
+        : n === 1
+        ? '1 pedido lleva más de 90 min sin entregarse'
+        : `${n} pedidos llevan más de 90 min sin entregarse`,
+      descripcion: esCerrado
+        ? 'El turno ya cerró con estos pedidos abiertos. Si se entregaron, faltó cerrarlos (y tampoco descontaron stock).'
+        : 'Pasaron más de 90 minutos desde que entraron y siguen sin marcarse entregados. Chequeá si se olvidaron de cerrarlos.',
+      monto: pedidosColgados.reduce((acc, p) => acc + (Number(p.total) || 0), 0),
+      cantidad: n,
+      pedidoIds: pedidosColgados.map((p) => p.id),
+      filtroRapido: 'sin_entregar',
+    })
+  }
+
+  // Control 4: Cierre tardío de caja
+  if (lineaTiempo.cierreTardio && lineaTiempo.minutosTrasUltimoPedido !== null) {
+    const mins = lineaTiempo.minutosTrasUltimoPedido
+    const durTexto =
+      mins >= 60
+        ? `${Math.floor(mins / 60)} h ${mins % 60 > 0 ? `${mins % 60} min` : ''}`.trim()
+        : `${mins} min`
+    alertas.push({
+      id: 'cierre_tardio',
+      severidad: 'advertencia',
+      categoria: 'caja',
+      titulo: `La caja se cerró ${durTexto} después del último pedido`,
+      descripcion: `Último pedido a las ${lineaTiempo.ultimoPedidoHora} y cierre a las ${lineaTiempo.cierreHora}${
+        lineaTiempo.cerradoPor ? ` (cerró ${lineaTiempo.cerradoPor})` : ''
+      }. Revisá por qué tardó tanto en cerrarse el turno.`,
+    })
+  }
+
   // ── Comparativa contra noches anteriores ───────────────────────────────
-  const historicosOrdenados = (entrada.cierresHistoricos || [])
-    .filter((c) => c.fecha && c.fecha < fecha && (c.turno_tipo || 'noche') !== 'prueba')
-    .sort((a, b) => b.fecha.localeCompare(a.fecha))
 
   const nocheAnt = historicosOrdenados[0] || null
   const nocheAnterior = nocheAnt
@@ -1810,6 +2493,10 @@ export function construirReporteAuditoriaNoche(entrada: EntradaConstruirAuditori
       efectivoEsperadoEnCaja,
       efectivoContado,
       diferenciaEfectivo,
+      fondoParaManana,
+      sobreDueno,
+      diferenciaRepartoSobre,
+      continuidadCaja,
       detalleBilletes: (registroAuditoria?.detalle_billetes || {}) as Record<string, number>,
       notasCajero: registroAuditoria?.notas_cajero || '',
       cerradoPor: registroAuditoria?.cerrado_por || null,
@@ -1922,6 +2609,7 @@ export function construirReporteAuditoriaNoche(entrada: EntradaConstruirAuditori
       nocheAnterior,
       promedioMismoDia,
     },
+    lineaTiempo,
     auditoriaEstado: {
       auditado: Boolean(registroAuditoria?.auditado),
       auditadoPor: registroAuditoria?.auditado_por || null,

@@ -22,24 +22,29 @@ import {
   type ReporteAuditoriaNoche,
 } from '@/lib/auditoria-noche'
 import type { ConceptoTrazabilidad } from './DrawerTrazabilidadAuditoria'
+import { BannerContinuidadCaja, BloqueSobreAuditoria } from './BloqueSobreAuditoria'
 
 interface PropsCascadaDinero {
   reporte: ReporteAuditoriaNoche
   esAdmin?: boolean
+  migracionSobrePendiente?: boolean
   confirmandoIds?: Record<string, boolean>
   confirmadasLocales?: Record<string, boolean>
   errorConfirmacionIds?: Record<string, string>
   onConfirmarTransferencia?: (pedidoId: string) => Promise<boolean>
+  onSobreGuardado?: () => void
   onAbrirTrazabilidad: (concepto: ConceptoTrazabilidad) => void
 }
 
 export default function CascadaDineroAuditoria({
   reporte,
   esAdmin = false,
+  migracionSobrePendiente = false,
   confirmandoIds = {},
   confirmadasLocales = {},
   errorConfirmacionIds = {},
   onConfirmarTransferencia,
+  onSobreGuardado,
   onAbrirTrazabilidad,
 }: PropsCascadaDinero) {
   const { cascadaCaja, metodosPago, resumenOperativo, comparativa, transferenciasCruce, pedidos } = reporte
@@ -352,13 +357,16 @@ export default function CascadaDineroAuditoria({
           </div>
 
           <div className="divide-y divide-slate-100 dark:divide-[#333] text-xs">
-            <div className="py-2.5 flex items-center justify-between">
-              <span className="font-semibold text-slate-600 dark:text-slate-300">
-                (+) Cambio inicial (con lo que arrancó la caja)
-              </span>
-              <span className="font-bold text-slate-800 dark:text-slate-100">
-                {formatearPrecio(cascadaCaja.cajaInicial)}
-              </span>
+            <div className="py-2.5 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-slate-600 dark:text-slate-300">
+                  (+) Cambio inicial (con lo que arrancó la caja)
+                </span>
+                <span className="font-bold text-slate-800 dark:text-slate-100">
+                  {formatearPrecio(cascadaCaja.cajaInicial)}
+                </span>
+              </div>
+              <BannerContinuidadCaja continuidad={cascadaCaja.continuidadCaja} />
             </div>
 
             <button
@@ -470,6 +478,13 @@ export default function CascadaDineroAuditoria({
               </span>
             </div>
           </div>
+
+          <BloqueSobreAuditoria
+            reporte={reporte}
+            esAdmin={esAdmin}
+            migracionSobrePendiente={migracionSobrePendiente}
+            onSobreGuardado={onSobreGuardado}
+          />
 
           {cascadaCaja.gastosTransferencia + cascadaCaja.gastosAparte > 0 && (
             <p className="text-[11px] text-slate-500 dark:text-slate-400">

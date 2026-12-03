@@ -3,8 +3,23 @@ export const dynamic = 'force-dynamic'
 import { NextResponse } from 'next/server'
 import { obtenerSesion } from '@/lib/auth-server'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
-import { esErrorTablaInexistente, esFechaValidaYYYYMMDD } from '@/lib/auditoria-servidor'
+import {
+  esErrorColumnaInexistente,
+  esErrorTablaInexistente,
+  esFechaValidaYYYYMMDD,
+} from '@/lib/auditoria-servidor'
 import { obtenerFechaNegocio } from '@/lib/tiempo'
+
+const COLS_BASE =
+  'id, fecha, turno_tipo, efectivo_contado, efectivo_esperado, diferencia_efectivo, detalle_billetes, pagos_cadetes_origen, notas_cajero, cerrado_por, auditado, auditado_por, auditado_at, notas_jefe, updated_at'
+const COLS_CON_SOBRE = `${COLS_BASE}, fondo_para_manana, sobre_dueno`
+
+function parsearNumeroOpcional(val: unknown): number | null | 'invalido' {
+  if (val === undefined || val === null || val === '') return null
+  const num = Number(val)
+  if (!Number.isFinite(num) || num < 0 || num > 100000000) return 'invalido'
+  return num
+}
 
 export async function GET(request: Request) {
   try {
@@ -16,6 +31,7 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url)
     const fecha = searchParams.get('fecha') || obtenerFechaNegocio()
     const turnoTipo = searchParams.get('turno_tipo') || 'noche'
+    const incluirFondoAnterior = searchParams.get('incluir_fondo_anterior') === '1'
 
     if (!esFechaValidaYYYYMMDD(fecha)) {
       return NextResponse.json({ error: 'Fecha inválida (YYYY-MM-DD).' }, { status: 400 })
@@ -24,19 +40,77 @@ export async function GET(request: Request) {
     const supabase = obtenerSupabaseAdmin()
     const { data, error } = await supabase
       .from('cierres_auditoria')
-      .select('id, fecha, turno_tipo, efectivo_contado, efectivo_esperado, diferencia_efectivo, detalle_billetes, pagos_cadetes_origen, notas_cajero, cerrado_por, auditado, auditado_por, auditado_at, notas_jefe, updated_at')
+      .select(COLS_CON_SOBRE)
       .eq('fecha', fecha)
       .eq('turno_tipo', turnoTipo)
       .maybeSingle()
 
     if (error) {
+      if (esErrorColumnaInexistente(error)) {
+        const { data: dataBase, error: errBase } = await supabase
+          .from('cierres_auditoria')
+          .select(COLS_BASE)
+          .eq('fecha', fecha)
+          .eq('turno_tipo', turnoTipo)
+          .maybeSingle()
+
+        if (errBase) {
+          if (esErrorTablaInexistente(errBase)) {
+            return NextResponse.json({
+              registro: null,
+              migracionPendiente: true,
+              migracionSobrePendiente: true,
+              ultimoFondoAnterior: null,
+            })
+          }
+          throw errBase
+        }
+
+        return NextResponse.json({
+          registro: dataBase ? { ...dataBase, fondo_para_manana: null, sobre_dueno: null } : null,
+          migracionPendiente: false,
+          migracionSobrePendiente: true,
+          ultimoFondoAnterior: null,
+        })
+      }
+
       if (esErrorTablaInexistente(error)) {
-        return NextResponse.json({ registro: null, migracionPendiente: true })
+        return NextResponse.json({
+          registro: null,
+          migracionPendiente: true,
+          migracionSobrePendiente: true,
+          ultimoFondoAnterior: null,
+        })
       }
       throw error
     }
 
-    return NextResponse.json({ registro: data || null, migracionPendiente: false })
+    let ultimoFondoAnterior: { fecha: string; fondo_para_manana: number } | null = null
+    if (incluirFondoAnterior) {
+      const { data: antData, error: antErr } = await supabase
+        .from('cierres_auditoria')
+        .select('fecha, fondo_para_manana')
+        .eq('turno_tipo', turnoTipo)
+        .lt('fecha', fecha)
+        .not('fondo_para_manana', 'is', null)
+        .order('fecha', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+
+      if (!antErr && antData && antData.fondo_para_manana !== null && antData.fondo_para_manana !== undefined) {
+        ultimoFondoAnterior = {
+          fecha: antData.fecha,
+          fondo_para_manana: Number(antData.fondo_para_manana),
+        }
+      }
+    }
+
+    return NextResponse.json({
+      registro: data || null,
+      migracionPendiente: false,
+      migracionSobrePendiente: false,
+      ultimoFondoAnterior,
+    })
   } catch (error) {
     console.error('[API Cierres Auditoría GET] Error:', error)
     return NextResponse.json({ error: 'Error al consultar auditoría de cierre.' }, { status: 500 })
@@ -60,25 +134,77 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Fecha inválida.' }, { status: 400 })
     }
 
+    const fondoMananaParsed =
+      body.fondo_para_manana !== undefined ? parsearNumeroOpcional(body.fondo_para_manana) : undefined
+    const sobreDuenoParsed =
+      body.sobre_dueno !== undefined ? parsearNumeroOpcional(body.sobre_dueno) : undefined
+
+    if (fondoMananaParsed === 'invalido' || sobreDuenoParsed === 'invalido') {
+      return NextResponse.json({ error: 'Monto de sobre o fondo para mañana inválido.' }, { status: 400 })
+    }
+
     const turnoTipo = typeof body.turno_tipo === 'string' && body.turno_tipo.trim() ? body.turno_tipo.trim() : 'noche'
     const supabase = obtenerSupabaseAdmin()
 
-    // Leer existente para preservar los campos de revisión del jefe (auditado, notas_jefe)
-    const { data: existente, error: errExistente } = await supabase
+    let sobreDisponible = true
+    let existente: Record<string, any> | null = null
+
+    const { data: exConSobre, error: errExistente } = await supabase
       .from('cierres_auditoria')
-      .select('efectivo_contado, efectivo_esperado, diferencia_efectivo, detalle_billetes, pagos_cadetes_origen, notas_cajero, cerrado_por, auditado, auditado_por, auditado_at, notas_jefe')
+      .select(COLS_CON_SOBRE)
       .eq('fecha', fecha)
       .eq('turno_tipo', turnoTipo)
       .maybeSingle()
 
     if (errExistente) {
-      if (esErrorTablaInexistente(errExistente)) {
+      if (esErrorColumnaInexistente(errExistente)) {
+        sobreDisponible = false
+        const { data: exBase, error: errBase } = await supabase
+          .from('cierres_auditoria')
+          .select(COLS_BASE)
+          .eq('fecha', fecha)
+          .eq('turno_tipo', turnoTipo)
+          .maybeSingle()
+        if (errBase) {
+          if (esErrorTablaInexistente(errBase)) {
+            return NextResponse.json(
+              { error: 'Falta ejecutar la migración 008_auditoria_nocturna.sql en Supabase.', migracionPendiente: true },
+              { status: 503 }
+            )
+          }
+          throw errBase
+        }
+        existente = (exBase as Record<string, any> | null) || null
+      } else if (esErrorTablaInexistente(errExistente)) {
         return NextResponse.json(
           { error: 'Falta ejecutar la migración 008_auditoria_nocturna.sql en Supabase.', migracionPendiente: true },
           { status: 503 }
         )
+      } else {
+        throw errExistente
       }
-      throw errExistente
+    } else {
+      existente = (exConSobre as Record<string, any> | null) || null
+    }
+
+    const traeSoloSobre =
+      (body.fondo_para_manana !== undefined || body.sobre_dueno !== undefined) &&
+      body.efectivo_contado === undefined &&
+      body.efectivo_esperado === undefined &&
+      body.diferencia_efectivo === undefined &&
+      body.detalle_billetes === undefined &&
+      body.pagos_cadetes_origen === undefined &&
+      body.notas_cajero === undefined &&
+      body.cerrado_por === undefined
+
+    if (!sobreDisponible && traeSoloSobre) {
+      return NextResponse.json(
+        {
+          error: 'Falta ejecutar la migración 010_auditoria_sobre_y_adelantos.sql en Supabase para guardar el sobre.',
+          migracionSobrePendiente: true,
+        },
+        { status: 503 }
+      )
     }
 
     const payload: Record<string, unknown> = {
@@ -125,15 +251,26 @@ export async function POST(request: Request) {
       updated_at: new Date().toISOString(),
     }
 
+    if (sobreDisponible) {
+      payload.fondo_para_manana =
+        fondoMananaParsed !== undefined ? fondoMananaParsed : existente?.fondo_para_manana ?? null
+      payload.sobre_dueno =
+        sobreDuenoParsed !== undefined ? sobreDuenoParsed : existente?.sobre_dueno ?? null
+    }
+
     const { data, error } = await supabase
       .from('cierres_auditoria')
       .upsert(payload, { onConflict: 'fecha,turno_tipo' })
-      .select('id, fecha, turno_tipo, efectivo_contado, efectivo_esperado, diferencia_efectivo, detalle_billetes, pagos_cadetes_origen, notas_cajero, cerrado_por, auditado, auditado_por, auditado_at, notas_jefe, updated_at')
+      .select(sobreDisponible ? COLS_CON_SOBRE : COLS_BASE)
       .single()
 
     if (error) throw error
 
-    return NextResponse.json({ ok: true, registro: data })
+    return NextResponse.json({
+      ok: true,
+      registro: sobreDisponible ? data : { ...(data as Record<string, any>), fondo_para_manana: null, sobre_dueno: null },
+      migracionSobrePendiente: !sobreDisponible,
+    })
   } catch (error) {
     console.error('[API Cierres Auditoría POST] Error:', error)
     return NextResponse.json({ error: 'Error al guardar arqueo de auditoría.' }, { status: 500 })

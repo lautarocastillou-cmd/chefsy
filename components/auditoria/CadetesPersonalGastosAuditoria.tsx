@@ -20,11 +20,13 @@ import {
   etiquetaTipoCortesia,
   etiquetaTipoMovimiento,
   obtenerFechaNegocioArg,
+  type DeudasAcumuladasEquipo,
   type OrigenFondos,
   type ReporteAuditoriaNoche,
   type TipoCortesia,
   type TipoMovimientoCaja,
 } from '@/lib/auditoria-noche'
+import CuentaCorrienteEquipo from './CuentaCorrienteEquipo'
 import { usarCatalogo } from '@/contexto/CatalogoContexto'
 import { usarConsumosPersonal } from '@/contexto/ConsumosPersonalContexto'
 import { usarPedidos } from '@/contexto/PedidosContexto'
@@ -487,6 +489,7 @@ function FormularioMovimientoCajaRapido({
           concepto: conceptoFinal,
           monto: montoNum,
           origen_fondos: origen,
+          ...(tipo === 'adelanto_sueldo' ? { empleado_nombre: empleadoAdelanto.trim() } : {}),
         }),
       })
       if (!res.ok) {
@@ -1011,6 +1014,8 @@ function FormularioCortesiaRapida({
 
 interface PropsCadetesPersonalGastos {
   reporte: ReporteAuditoriaNoche
+  deudasAcumuladas?: DeudasAcumuladasEquipo | null
+  migracionAdelantosPendiente?: boolean
   esAdmin?: boolean
   onDatosActualizados?: () => void
   onConsumoAgregado?: () => void
@@ -1018,6 +1023,8 @@ interface PropsCadetesPersonalGastos {
 
 export default function CadetesPersonalGastosAuditoria({
   reporte,
+  deudasAcumuladas = null,
+  migracionAdelantosPendiente = false,
   esAdmin = false,
   onDatosActualizados,
   onConsumoAgregado,
@@ -1746,6 +1753,14 @@ export default function CadetesPersonalGastosAuditoria({
           )}
         </section>
       </div>
+
+      {/* Cuenta corriente acumulada del equipo */}
+      <CuentaCorrienteEquipo
+        deudasAcumuladas={deudasAcumuladas}
+        esAdmin={esAdmin}
+        migracionAdelantosPendiente={migracionAdelantosPendiente}
+        onDatosActualizados={refrescar}
+      />
 
       {/* 3. Cortesías, invitaciones y descuentos */}
       <section className="bg-white dark:bg-[#252525] border border-slate-200/80 dark:border-[#3d3d3d] rounded-2xl p-4 sm:p-5 shadow-sm space-y-3">

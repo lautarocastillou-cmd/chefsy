@@ -3,8 +3,24 @@
 // Helpers compartidos entre los endpoints de auditoría y caja.
 // ─────────────────────────────────────────────────────
 
+export function esErrorColumnaInexistente(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const err = error as { code?: string; message?: string; details?: string }
+  const code = (err.code || '').toUpperCase()
+  const msg = `${err.message || ''} ${err.details || ''}`.toLowerCase()
+  return (
+    code === '42703' ||
+    code === 'PGRST204' ||
+    (msg.includes('column') &&
+      (msg.includes('does not exist') ||
+        msg.includes('schema cache') ||
+        msg.includes('could not find')))
+  )
+}
+
 export function esErrorTablaInexistente(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false
+  if (esErrorColumnaInexistente(error)) return false
   const err = error as { code?: string; message?: string; details?: string }
   const code = (err.code || '').toUpperCase()
   const msg = `${err.message || ''} ${err.details || ''}`.toLowerCase()

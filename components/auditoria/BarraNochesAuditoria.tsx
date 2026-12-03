@@ -36,6 +36,8 @@ interface PropsBarraNochesAuditoria {
   auditado: boolean
   migracionPendiente: boolean
   migracionCortesiasPendiente?: boolean
+  migracionSobrePendiente?: boolean
+  migracionAdelantosPendiente?: boolean
   esAdmin?: boolean
   indicadorEnVivo?: React.ReactNode
   onCambiarModo: (modo: 'en_vivo' | 'fecha') => void
@@ -71,6 +73,8 @@ export default function BarraNochesAuditoria({
   auditado,
   migracionPendiente,
   migracionCortesiasPendiente = false,
+  migracionSobrePendiente = false,
+  migracionAdelantosPendiente = false,
   esAdmin = false,
   indicadorEnVivo,
   onCambiarModo,
@@ -150,6 +154,9 @@ export default function BarraNochesAuditoria({
   const archivosPendientes: string[] = []
   if (migracionPendiente) archivosPendientes.push('008_auditoria_nocturna.sql')
   if (migracionCortesiasPendiente) archivosPendientes.push('009_auditoria_cortesias_y_movimientos.sql')
+  if (migracionSobrePendiente || migracionAdelantosPendiente) {
+    archivosPendientes.push('010_auditoria_sobre_y_adelantos.sql')
+  }
 
   return (
     <div className="space-y-3">

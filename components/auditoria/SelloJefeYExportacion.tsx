@@ -5,6 +5,7 @@ import { CheckCircle2, ShieldCheck, Save } from 'lucide-react'
 import { formatearPrecio, cn } from '@/lib/utils'
 import {
   etiquetaOrigenFondos,
+  etiquetaReferenciaTurnoAnterior,
   etiquetaTipoCortesia,
   type ReporteAuditoriaNoche,
   type TipoCortesia,
@@ -97,6 +98,36 @@ export function generarTextoWhatsAppAuditoria(reporte: ReporteAuditoriaNoche): s
         }\n`
       : ''
 
+  const cont = cascadaCaja.continuidadCaja
+  let lineaContinuidad = ''
+  if (cont.estado === 'ok' && cont.fondoDeclaradoAnterior !== null) {
+    const refAnt = etiquetaReferenciaTurnoAnterior(cont.fechaAnterior, cont.diasEntreTurnos)
+    lineaContinuidad = `\n  • Continuidad de caja: OK ✅ (coincide con ${formatearPrecio(cont.fondoDeclaradoAnterior)} que dejaron ${refAnt.prefijoMin})`
+  } else if (cont.estado === 'faltante' && cont.diferencia !== null && cont.fondoDeclaradoAnterior !== null) {
+    const refAnt = etiquetaReferenciaTurnoAnterior(cont.fechaAnterior, cont.diasEntreTurnos)
+    lineaContinuidad = `\n  • ⚠ Continuidad entre turnos: ${refAnt.prefijo} dejaron ${formatearPrecio(cont.fondoDeclaradoAnterior)} ${refAnt.destino}, pero la caja arrancó con ${formatearPrecio(cont.cajaInicialActual)} — faltan ${formatearPrecio(Math.abs(cont.diferencia))} entre turnos`
+  } else if (cont.estado === 'sobrante' && cont.diferencia !== null && cont.fondoDeclaradoAnterior !== null) {
+    const refAnt = etiquetaReferenciaTurnoAnterior(cont.fechaAnterior, cont.diasEntreTurnos)
+    lineaContinuidad = `\n  • ⚠ Continuidad entre turnos: ${refAnt.prefijo} dejaron ${formatearPrecio(cont.fondoDeclaradoAnterior)} ${refAnt.destino}, pero la caja arrancó con ${formatearPrecio(cont.cajaInicialActual)} — sobran +${formatearPrecio(cont.diferencia)} al abrir`
+  }
+
+  const tieneSobre = cascadaCaja.fondoParaManana !== null || cascadaCaja.sobreDueno !== null
+  const bloqueSobre = tieneSobre
+    ? `\n\n*CIERRE DE SOBRE:*\n  • Queda en caja para mañana: ${
+        cascadaCaja.fondoParaManana !== null ? formatearPrecio(cascadaCaja.fondoParaManana) : 'Sin cargar'
+      }\n  • Sobre que se lleva el dueño: ${
+        cascadaCaja.sobreDueno !== null ? formatearPrecio(cascadaCaja.sobreDueno) : 'Sin cargar'
+      }${
+        cascadaCaja.diferenciaRepartoSobre !== null &&
+        Math.abs(cascadaCaja.diferenciaRepartoSobre) >= 1 &&
+        cascadaCaja.efectivoContado !== null
+          ? `\n  • ⚠ Caja + sobre suma ${formatearPrecio(
+              (cascadaCaja.fondoParaManana || 0) + (cascadaCaja.sobreDueno || 0)
+            )} (vs ${formatearPrecio(cascadaCaja.efectivoContado)} contados)`
+          : ''
+      }`
+    : ''
+
   return `*RESUMEN DE LA NOCHE — CHEFSY*
 *Fecha:* ${fechaTexto} (${meta.estadoTurno === 'en_vivo' ? 'TURNO ABIERTO' : 'CERRADA'})
 ----------------------------------------
@@ -106,14 +137,14 @@ export function generarTextoWhatsAppAuditoria(reporte: ReporteAuditoriaNoche): s
   • Cancelados: ${resumenOperativo.pedidosCancelados} (${formatearPrecio(resumenOperativo.montoCancelados)})
 
 *EFECTIVO EN CAJA:*
-  • Cambio inicial: ${formatearPrecio(cascadaCaja.cajaInicial)}
+  • Cambio inicial: ${formatearPrecio(cascadaCaja.cajaInicial)}${lineaContinuidad}
   • Ventas en efectivo: +${formatearPrecio(cascadaCaja.efectivoVentasTotal)}
   • Comida del equipo pagada: +${formatearPrecio(cascadaCaja.consumosPagadosActo)}
   • Plata agregada a caja: +${formatearPrecio(cascadaCaja.ingresosCajaEfectivo)}
   • Pago a cadetes (de caja): -${formatearPrecio(cascadaCaja.pagosCadetesCajaEfectivo)}
 ${lineasGastosCaja.join('\n')}
   • *Debería haber:* ${formatearPrecio(cascadaCaja.efectivoEsperadoEnCaja)}
-${estadoContado}
+${estadoContado}${bloqueSobre}
 
 *CÓMO PAGARON:*
   • Efectivo: ${formatearPrecio(metodosPago.totalesConsolidados.efectivo)}
