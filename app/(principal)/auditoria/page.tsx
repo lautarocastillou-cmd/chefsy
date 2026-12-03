@@ -235,7 +235,11 @@ export default function PaginaAuditoriaNocturna() {
 
             {/* Cadetes, empleados y gastos */}
             {(tab === 'completo' || tab === 'cadetes') && (
-              <CadetesPersonalGastosAuditoria reporte={reporte} />
+              <CadetesPersonalGastosAuditoria
+                reporte={reporte}
+                esAdmin={esAdmin}
+                onConsumoAgregado={cargarAuditoria}
+              />
             )}
 
             {/* Visto bueno del cierre */}
