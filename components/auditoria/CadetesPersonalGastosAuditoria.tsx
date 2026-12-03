@@ -391,7 +391,7 @@ const OPCIONES_TIPO_MOV: Array<{ value: TipoMovimientoCaja; label: string }> = [
   { value: 'egreso', label: 'Gasto del día' },
   { value: 'proveedor', label: 'Proveedor' },
   { value: 'adelanto_sueldo', label: 'Adelanto a empleado' },
-  { value: 'retiro_dueno', label: 'Retiro del dueño' },
+  { value: 'retiro_dueno', label: 'Retiro de Fran' },
   { value: 'ingreso', label: 'Entrada a caja' },
 ]
 
@@ -464,7 +464,7 @@ function FormularioMovimientoCajaRapido({
         ? `Adelanto a ${empleadoAdelanto.trim()} · ${conceptoFinal}`
         : `Adelanto a ${empleadoAdelanto.trim()}`
     } else if (tipo === 'retiro_dueno') {
-      if (!conceptoFinal) conceptoFinal = 'Retiro del dueño'
+      if (!conceptoFinal) conceptoFinal = 'Retiro de Fran'
     } else if (!conceptoFinal) {
       setErrorForm('Escribí brevemente en qué fue la plata.')
       return
@@ -681,7 +681,7 @@ interface PropsFormularioCortesiaRapida {
 }
 
 const OPCIONES_CORTESIA: Array<{ value: TipoCortesia; label: string; placeholderNota: string }> = [
-  { value: 'invitacion_dueno', label: 'Invitación del dueño', placeholderNota: 'Ej: Mesa de amigos de Nico' },
+  { value: 'invitacion_dueno', label: 'Invitación de Fran', placeholderNota: 'Ej: Mesa de amigos de Fran' },
   { value: 'error_cocina', label: 'Error de cocina', placeholderNota: 'Ej: Salió con cebolla y la pidió sin' },
   {
     value: 'compensacion_demora',
@@ -1630,7 +1630,7 @@ export default function CadetesPersonalGastosAuditoria({
                 )}
                 {totalesMovimientos.retiro_dueno > 0 && (
                   <span className="text-sky-600 dark:text-sky-400">
-                    Retiros del dueño: −{formatearPrecio(totalesMovimientos.retiro_dueno)}
+                    Retiros de Fran: −{formatearPrecio(totalesMovimientos.retiro_dueno)}
                   </span>
                 )}
                 {totalesMovimientos.ingreso > 0 && (

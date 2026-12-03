@@ -140,7 +140,7 @@ export async function POST(request: Request) {
       body.sobre_dueno !== undefined ? parsearNumeroOpcional(body.sobre_dueno) : undefined
 
     if (fondoMananaParsed === 'invalido' || sobreDuenoParsed === 'invalido') {
-      return NextResponse.json({ error: 'Monto de sobre o fondo para mañana inválido.' }, { status: 400 })
+      return NextResponse.json({ error: 'Monto de cierre o fondo para mañana inválido.' }, { status: 400 })
     }
 
     const turnoTipo = typeof body.turno_tipo === 'string' && body.turno_tipo.trim() ? body.turno_tipo.trim() : 'noche'
@@ -200,7 +200,7 @@ export async function POST(request: Request) {
     if (!sobreDisponible && traeSoloSobre) {
       return NextResponse.json(
         {
-          error: 'Falta ejecutar la migración 010_auditoria_sobre_y_adelantos.sql en Supabase para guardar el sobre.',
+          error: 'Falta ejecutar la migración 010_auditoria_sobre_y_adelantos.sql en Supabase para guardar el destino del efectivo.',
           migracionSobrePendiente: true,
         },
         { status: 503 }

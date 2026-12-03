@@ -78,7 +78,7 @@ export function generarTextoWhatsAppAuditoria(reporte: ReporteAuditoriaNoche): s
     lineasGastosCaja.push(`  • Adelantos a empleados (de caja): -${formatearPrecio(cascadaCaja.adelantosCajaEfectivo)}`)
   }
   if (cascadaCaja.retirosDuenoCajaEfectivo > 0) {
-    lineasGastosCaja.push(`  • Retiros del dueño (de caja): -${formatearPrecio(cascadaCaja.retirosDuenoCajaEfectivo)}`)
+    lineasGastosCaja.push(`  • Retiros de Fran (de caja): -${formatearPrecio(cascadaCaja.retirosDuenoCajaEfectivo)}`)
   }
   if (lineasGastosCaja.length === 0) {
     lineasGastosCaja.push('  • Gastos y retiros (de caja): -$0')
@@ -113,15 +113,15 @@ export function generarTextoWhatsAppAuditoria(reporte: ReporteAuditoriaNoche): s
 
   const tieneSobre = cascadaCaja.fondoParaManana !== null || cascadaCaja.sobreDueno !== null
   const bloqueSobre = tieneSobre
-    ? `\n\n*CIERRE DE SOBRE:*\n  • Queda en caja para mañana: ${
+    ? `\n\n*DESTINO DEL EFECTIVO:*\n  • Queda en caja para mañana: ${
         cascadaCaja.fondoParaManana !== null ? formatearPrecio(cascadaCaja.fondoParaManana) : 'Sin cargar'
-      }\n  • Sobre que se lleva el dueño: ${
+      }\n  • Se lleva Fran: ${
         cascadaCaja.sobreDueno !== null ? formatearPrecio(cascadaCaja.sobreDueno) : 'Sin cargar'
       }${
         cascadaCaja.diferenciaRepartoSobre !== null &&
         Math.abs(cascadaCaja.diferenciaRepartoSobre) >= 1 &&
         cascadaCaja.efectivoContado !== null
-          ? `\n  • ⚠ Caja + sobre suma ${formatearPrecio(
+          ? `\n  • ⚠ Caja + Fran suma ${formatearPrecio(
               (cascadaCaja.fondoParaManana || 0) + (cascadaCaja.sobreDueno || 0)
             )} (vs ${formatearPrecio(cascadaCaja.efectivoContado)} contados)`
           : ''

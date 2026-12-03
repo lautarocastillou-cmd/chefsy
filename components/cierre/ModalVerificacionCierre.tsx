@@ -314,7 +314,7 @@ export default function ModalVerificacionCierre({
       if (res.ok) {
         onArqueoGuardado?.()
         if (mostrarToast) {
-          setMensajeExito('Conteo de caja, sobre y nota guardados para el resumen de la noche.')
+          setMensajeExito('Conteo de caja, destino del efectivo y nota guardados para el resumen de la noche.')
           setTimeout(() => setMensajeExito(null), 3000)
         }
       }
@@ -1092,10 +1092,10 @@ export default function ModalVerificacionCierre({
                 <div className="bg-white dark:bg-[#222] border border-slate-200 dark:border-[#333] p-4 rounded-2xl space-y-3">
                   <div>
                     <h5 className="text-sm font-black text-slate-800 dark:text-slate-100">
-                      Cierre de sobre — ¿Cómo queda la plata?
+                      Destino del efectivo — ¿Cómo queda la plata?
                     </h5>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Anotá cuánta plata queda en la caja para abrir mañana y cuánto va al sobre del dueño.
+                      Anotá cuánta plata queda en la caja para abrir mañana y cuánto se lleva Fran.
                     </p>
                   </div>
 
@@ -1152,7 +1152,7 @@ export default function ModalVerificacionCierre({
                     <div className="space-y-1">
                       <div className="flex items-center justify-between gap-2">
                         <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">
-                          Sobre que se lleva el dueño ($)
+                          Se lleva Fran ($)
                         </label>
                         {!sobreEditadoManualmente && tieneFondoValido && tieneInputValido && (
                           <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300">
@@ -1190,7 +1190,7 @@ export default function ModalVerificacionCierre({
                     if (Math.abs(desfase) < 1) {
                       return (
                         <div className="bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/40 rounded-xl px-3 py-2 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
-                          ✓ Cierra exacto: {formatearPrecio(fondoMananaNum)} en caja + {formatearPrecio(sobreDuenoNum)} en sobre = {formatearPrecio(efectivoContadoNum)}
+                          ✓ Cierra exacto: {formatearPrecio(fondoMananaNum)} en caja + {formatearPrecio(sobreDuenoNum)} se lleva Fran = {formatearPrecio(efectivoContadoNum)}
                         </div>
                       )
                     }
@@ -1199,8 +1199,8 @@ export default function ModalVerificacionCierre({
                       <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 rounded-xl px-3 py-2 text-[11px] text-amber-800 dark:text-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <span className="font-semibold">
                           {desfase < 0
-                            ? `Ojo: entre la caja y el sobre suman ${formatearPrecio(suma)}. Faltan asignar ${formatearPrecio(Math.abs(desfase))} de los ${formatearPrecio(efectivoContadoNum)} que contaste.`
-                            : `Ojo: entre la caja y el sobre suman ${formatearPrecio(suma)}. Te pasaste por ${formatearPrecio(desfase)} sobre los ${formatearPrecio(efectivoContadoNum)} que contaste.`}
+                            ? `Ojo: entre la caja y lo que se lleva Fran suman ${formatearPrecio(suma)}. Faltan asignar ${formatearPrecio(Math.abs(desfase))} de los ${formatearPrecio(efectivoContadoNum)} que contaste.`
+                            : `Ojo: entre la caja y lo que se lleva Fran suman ${formatearPrecio(suma)}. Te pasaste por ${formatearPrecio(desfase)} de los ${formatearPrecio(efectivoContadoNum)} que contaste.`}
                         </span>
                         {fondoMananaNum <= efectivoContadoNum && (
                           <button
@@ -1211,7 +1211,7 @@ export default function ModalVerificacionCierre({
                             }}
                             className="shrink-0 min-h-[34px] px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer"
                           >
-                            Ajustar sobre a {formatearPrecio(sobreAjustado)}
+                            Ajustar a {formatearPrecio(sobreAjustado)}
                           </button>
                         )}
                       </div>
@@ -1241,7 +1241,7 @@ export default function ModalVerificacionCierre({
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-all cursor-pointer disabled:opacity-50"
                     >
                       <Save size={14} />
-                      {guardandoArqueo ? 'Guardando...' : 'Guardar conteo, sobre y nota'}
+                      {guardandoArqueo ? 'Guardando...' : 'Guardar conteo y cierre'}
                     </button>
                   </div>
                 </div>

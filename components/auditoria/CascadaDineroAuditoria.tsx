@@ -194,12 +194,12 @@ export default function CascadaDineroAuditoria({
         titulo: m.concepto,
         monto: Number(m.monto) || 0,
         esNegativo: true,
-        badge: 'Retiro del dueño',
+        badge: 'Retiro de Fran',
         detalle: m.creado_por ? `Por ${m.creado_por}` : 'Retiro en efectivo',
       }))
     onAbrirTrazabilidad({
-      titulo: 'Retiros del dueño en efectivo',
-      subtitulo: 'Plata que retiró el dueño de la caja durante la noche.',
+      titulo: 'Retiros de Fran en efectivo',
+      subtitulo: 'Plata que retiró Fran de la caja durante la noche.',
       montoTotal: cascadaCaja.retirosDuenoCajaEfectivo,
       items,
     })
@@ -460,7 +460,7 @@ export default function CascadaDineroAuditoria({
                 className="w-full py-2.5 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-[#2d2d2d] rounded-lg px-1.5 -mx-1.5 transition-colors cursor-pointer text-left"
               >
                 <span className="font-semibold text-sky-700 dark:text-sky-400 flex items-center gap-1.5">
-                  (−) Retiros del dueño (en efectivo)
+                  (−) Retiros de Fran (en efectivo)
                   <ChevronRight size={13} className="text-slate-400" />
                 </span>
                 <span className="font-bold text-sky-600 dark:text-sky-400">

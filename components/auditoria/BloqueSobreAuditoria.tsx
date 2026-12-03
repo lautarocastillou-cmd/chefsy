@@ -146,12 +146,12 @@ export function BloqueSobreAuditoria({
       })
       if (!res.ok) {
         const err = await res.json().catch(() => ({}))
-        throw new Error(err.error || 'No se pudo guardar el reparto de sobre.')
+        throw new Error(err.error || 'No se pudo guardar el destino del efectivo.')
       }
       setEditando(false)
       onSobreGuardado?.()
     } catch (err: any) {
-      setErrorMsg(err?.message || 'No se pudo guardar el reparto de sobre.')
+      setErrorMsg(err?.message || 'No se pudo guardar el destino del efectivo.')
     } finally {
       setGuardando(false)
     }
@@ -167,7 +167,7 @@ export function BloqueSobreAuditoria({
         <div className="flex items-center gap-2">
           <Wallet size={15} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
           <h4 className="text-xs font-black text-slate-800 dark:text-slate-100">
-            Cierre de sobre (caja mañana vs. dueño)
+            Destino del efectivo (caja mañana vs. Fran)
           </h4>
         </div>
 
@@ -184,7 +184,7 @@ export function BloqueSobreAuditoria({
 
       {migracionSobrePendiente && (
         <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 rounded-lg px-2.5 py-1.5">
-          Para guardar el cierre de sobre falta correr la actualización SQL <code className="font-mono">010_auditoria_sobre_y_adelantos.sql</code>.
+          Para guardar el destino del efectivo falta correr la actualización SQL <code className="font-mono">010_auditoria_sobre_y_adelantos.sql</code>.
         </p>
       )}
 
@@ -234,7 +234,7 @@ export function BloqueSobreAuditoria({
 
             <label className="space-y-1 block">
               <span className="block text-[11px] font-bold text-slate-700 dark:text-slate-200">
-                Sobre que se lleva el dueño ($)
+                Se lleva Fran ($)
               </span>
               <input
                 type="number"
@@ -291,7 +291,7 @@ export function BloqueSobreAuditoria({
             </div>
             <div className="rounded-xl bg-white dark:bg-[#252525] border border-slate-200/80 dark:border-[#363636] p-2.5 flex items-center justify-between">
               <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                Sobre para el dueño
+                Se lleva Fran
               </span>
               <strong className="text-sm font-black text-emerald-700 dark:text-emerald-300">
                 {formatearPrecio(cascadaCaja.sobreDueno ?? 0)}
@@ -303,7 +303,7 @@ export function BloqueSobreAuditoria({
             Math.abs(cascadaCaja.diferenciaRepartoSobre) <= 10 ? (
               <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
                 <CheckCircle2 size={13} className="shrink-0" />
-                La suma del sobre más lo que quedó para mañana coincide con el efectivo contado.
+                La suma de lo que queda para mañana más lo que se lleva Fran coincide con el efectivo contado.
               </p>
             ) : (
               <p className="text-[11px] font-bold text-amber-700 dark:text-amber-300 flex items-start gap-1.5">
@@ -326,7 +326,7 @@ export function BloqueSobreAuditoria({
       ) : (
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            Todavía no cargaron cuánto quedó en caja ni cuánto fue al sobre.
+            Todavía no cargaron cuánto quedó en caja ni cuánto se llevó Fran.
           </p>
           {esAdmin && !migracionSobrePendiente && (
             <button
@@ -334,7 +334,7 @@ export function BloqueSobreAuditoria({
               onClick={() => setEditando(true)}
               className="min-h-[44px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors cursor-pointer print:hidden"
             >
-              Cargar sobre y plata para mañana
+              Cargar plata para mañana y Fran
             </button>
           )}
         </div>

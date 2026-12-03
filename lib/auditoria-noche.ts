@@ -102,13 +102,13 @@ export function etiquetaTipoMovimiento(tipo?: string | null): string {
   if (tipo === 'egreso') return 'Gasto del día'
   if (tipo === 'proveedor') return 'Proveedor'
   if (tipo === 'adelanto_sueldo') return 'Adelanto a empleado'
-  if (tipo === 'retiro_dueno') return 'Retiro del dueño'
+  if (tipo === 'retiro_dueno') return 'Retiro de Fran'
   if (tipo === 'ingreso') return 'Entrada a caja'
   return 'Movimiento'
 }
 
 export function etiquetaTipoCortesia(tipo?: string | null): string {
-  if (tipo === 'invitacion_dueno') return 'Invitación del dueño'
+  if (tipo === 'invitacion_dueno') return 'Invitación de Fran'
   if (tipo === 'error_cocina') return 'Error de cocina'
   if (tipo === 'compensacion_demora') return 'Compensación por demora'
   if (tipo === 'descuento') return 'Descuento / promo'
@@ -2154,8 +2154,8 @@ export function construirReporteAuditoriaNoche(entrada: EntradaConstruirAuditori
       id: 'sobre_descuadrado',
       severidad: 'advertencia',
       categoria: 'caja',
-      titulo: 'El sobre y la plata para mañana no coinciden con lo contado',
-      descripcion: `Contaron $${efectivoContado.toLocaleString('es-AR')}, pero caja para mañana ($${(fondoParaManana || 0).toLocaleString('es-AR')}) + sobre ($${(sobreDueno || 0).toLocaleString('es-AR')}) suman $${((fondoParaManana || 0) + (sobreDueno || 0)).toLocaleString('es-AR')}.`,
+      titulo: 'Lo que queda para mañana y lo que se lleva Fran no coinciden con lo contado',
+      descripcion: `Contaron $${efectivoContado.toLocaleString('es-AR')}, pero caja para mañana ($${(fondoParaManana || 0).toLocaleString('es-AR')}) + se lleva Fran ($${(sobreDueno || 0).toLocaleString('es-AR')}) suman $${((fondoParaManana || 0) + (sobreDueno || 0)).toLocaleString('es-AR')}.`,
       monto: diferenciaRepartoSobre,
     })
   }

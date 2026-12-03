@@ -187,7 +187,7 @@ export default function VistaSemanalAuditoria({
           <div className="bg-slate-50 dark:bg-[#1e1e1e] rounded-xl p-3 border border-slate-100 dark:border-[#333] min-w-0">
             <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1">
               <Wallet size={12} className="text-sky-500 shrink-0" />
-              Retiros del dueño
+              Retiros de Fran
             </span>
             <strong className="text-lg font-black text-slate-900 dark:text-slate-100 tabular-nums truncate block mt-0.5">
               {migracionPendiente ? 'No disponible' : formatearPrecio(totales.retirosDuenoTotal)}
@@ -260,7 +260,7 @@ export default function VistaSemanalAuditoria({
               <th className="py-3 px-4">Venta real</th>
               <th className="py-3 px-4">Pedidos</th>
               <th className="py-3 px-4">Caja</th>
-              <th className="py-3 px-4">Retiros dueño</th>
+              <th className="py-3 px-4">Retiros Fran</th>
               <th className="py-3 px-4">Estado</th>
               <th className="py-3 px-4 text-right">Detalle</th>
             </tr>

@@ -1352,7 +1352,7 @@ _Generado automáticamente desde Chefsy_`.trim()
                   Gastos, Retiros e Ingresos de Caja
                 </h2>
                 <p className="text-[11px] text-gray-400 dark:text-[#777]">
-                  Anotá compras de la noche, retiros del dueño o plata de cambio que entra para que la caja cierre justo.
+                  Anotá compras de la noche, retiros de Fran o plata de cambio que entra para que la caja cierre justo.
                 </p>
               </div>
             </div>
@@ -1375,7 +1375,7 @@ _Generado automáticamente desde Chefsy_`.trim()
               <option value="egreso">Gasto del día</option>
               <option value="proveedor">Pago a proveedor</option>
               <option value="adelanto_sueldo">Adelanto a empleado</option>
-              <option value="retiro_dueno">Retiro del dueño</option>
+              <option value="retiro_dueno">Retiro de Fran</option>
               <option value="ingreso">Entrada a caja / Cambio</option>
             </select>
 
