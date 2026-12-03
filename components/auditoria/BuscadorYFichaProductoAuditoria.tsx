@@ -20,7 +20,12 @@ import {
   ChevronUp,
 } from 'lucide-react'
 import { formatearPrecio, cn } from '@/lib/utils'
-import { etiquetaMetodoPago, type PedidoAuditado, type ProductoAuditado } from '@/lib/auditoria-noche'
+import {
+  etiquetaMetodoPago,
+  etiquetaTipoCortesia,
+  type PedidoAuditado,
+  type ProductoAuditado,
+} from '@/lib/auditoria-noche'
 
 interface PropsBuscadorYFicha {
   productos: ProductoAuditado[]
@@ -301,7 +306,7 @@ export default function BuscadorYFichaProductoAuditoria({
 
             <div className="bg-white dark:bg-[#262626] border border-slate-200/80 dark:border-[#383838] rounded-xl p-3 space-y-2">
               <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                Empleados, cancelados y stock
+                Empleados, cortesías, cancelados y stock
               </p>
 
               <div className="flex items-center justify-between gap-2">
@@ -314,6 +319,26 @@ export default function BuscadorYFichaProductoAuditoria({
                     {productoFicha.consumoPersonal.registros
                       .map((r) => `${r.persona} · ${r.tipo_pago === 'pagado' ? 'pagó en caja' : 'anotado a sueldo'}`)
                       .join(', ')}
+                    )
+                  </strong>
+                ) : (
+                  <span className="text-slate-400">0 unidades</span>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                  <Gift size={13} className="text-purple-500" /> Cortesías e invitaciones
+                </span>
+                {productoFicha.cortesias.unidades > 0 ? (
+                  <strong className="text-purple-600 dark:text-purple-400 text-right">
+                    {textoUnidades(productoFicha.cortesias.unidades)} (
+                    {Array.from(
+                      new Set(productoFicha.cortesias.registros.map((r) => etiquetaTipoCortesia(r.tipo)))
+                    ).join(' · ')}
+                    {productoFicha.cortesias.valorEstimado > 0
+                      ? ` · aprox. ${formatearPrecio(productoFicha.cortesias.valorEstimado)} · no suma en caja`
+                      : ''}
                     )
                   </strong>
                 ) : (
@@ -359,7 +384,7 @@ export default function BuscadorYFichaProductoAuditoria({
                 </div>
                 {productoFicha.kardex.tieneReceta && (
                   <p className="text-[10px] text-slate-400">
-                    Compara lo descontado en stock contra (vendidas + consumo de empleados).
+                    Compara lo descontado en stock contra (vendidas + consumo de empleados + cortesías con stock).
                   </p>
                 )}
               </div>

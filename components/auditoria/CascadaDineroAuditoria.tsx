@@ -17,6 +17,7 @@ import {
 import { formatearPrecio, cn } from '@/lib/utils'
 import {
   etiquetaMetodoPago,
+  etiquetaTipoMovimiento,
   pluralDiaSemana,
   type ReporteAuditoriaNoche,
 } from '@/lib/auditoria-noche'
@@ -24,11 +25,21 @@ import type { ConceptoTrazabilidad } from './DrawerTrazabilidadAuditoria'
 
 interface PropsCascadaDinero {
   reporte: ReporteAuditoriaNoche
+  esAdmin?: boolean
+  confirmandoIds?: Record<string, boolean>
+  confirmadasLocales?: Record<string, boolean>
+  errorConfirmacionIds?: Record<string, string>
+  onConfirmarTransferencia?: (pedidoId: string) => Promise<boolean>
   onAbrirTrazabilidad: (concepto: ConceptoTrazabilidad) => void
 }
 
 export default function CascadaDineroAuditoria({
   reporte,
+  esAdmin = false,
+  confirmandoIds = {},
+  confirmadasLocales = {},
+  errorConfirmacionIds = {},
+  onConfirmarTransferencia,
   onAbrirTrazabilidad,
 }: PropsCascadaDinero) {
   const { cascadaCaja, metodosPago, resumenOperativo, comparativa, transferenciasCruce, pedidos } = reporte
@@ -133,23 +144,71 @@ export default function CascadaDineroAuditoria({
     })
   }
 
-  const abrirGastosCaja = () => {
+  const abrirIngresosCaja = () => {
     const items = reporte.movimientosCaja
-      .filter((m) => m.tipo !== 'ingreso' && m.origen_fondos === 'caja_efectivo')
+      .filter((m) => m.tipo === 'ingreso' && m.origen_fondos === 'caja_efectivo')
+      .map((m) => ({
+        id: m.id,
+        titulo: m.concepto,
+        monto: Number(m.monto) || 0,
+        badge: etiquetaTipoMovimiento(m.tipo),
+        detalle: m.creado_por ? `Por ${m.creado_por}` : m.categoria,
+      }))
+    onAbrirTrazabilidad({
+      titulo: 'Entradas a caja (efectivo)',
+      subtitulo: 'Plata que se agregó a la caja (por ejemplo cambio chico o refuerzo).',
+      montoTotal: cascadaCaja.ingresosCajaEfectivo,
+      items,
+    })
+  }
+
+  const abrirGastosOperativosCaja = () => {
+    const items = reporte.movimientosCaja
+      .filter((m) => m.tipo !== 'ingreso' && m.tipo !== 'retiro_dueno' && m.origen_fondos === 'caja_efectivo')
       .map((m) => ({
         id: m.id,
         titulo: m.concepto,
         monto: Number(m.monto) || 0,
         esNegativo: true,
-        badge: m.categoria,
-        detalle: `${m.tipo === 'retiro_dueno' ? 'Retiro del dueño' : 'Gasto'}${m.creado_por ? ` · Por ${m.creado_por}` : ''}`,
+        badge: etiquetaTipoMovimiento(m.tipo),
+        detalle: `${etiquetaTipoMovimiento(m.tipo)}${m.creado_por ? ` · Por ${m.creado_por}` : ''}`,
       }))
     onAbrirTrazabilidad({
-      titulo: 'Gastos y retiros en efectivo',
-      subtitulo: 'Plata que salió de la caja durante la noche (compras, gastos o retiros).',
-      montoTotal: cascadaCaja.egresosCajaEfectivo + cascadaCaja.retirosDuenoCajaEfectivo,
+      titulo: 'Gastos, proveedores y adelantos en efectivo',
+      subtitulo: 'Plata que salió de la caja para gastos del local, proveedores o adelantos.',
+      montoTotal: cascadaCaja.egresosCajaEfectivo,
       items,
     })
+  }
+
+  const abrirRetirosDuenoCaja = () => {
+    const items = reporte.movimientosCaja
+      .filter((m) => m.tipo === 'retiro_dueno' && m.origen_fondos === 'caja_efectivo')
+      .map((m) => ({
+        id: m.id,
+        titulo: m.concepto,
+        monto: Number(m.monto) || 0,
+        esNegativo: true,
+        badge: 'Retiro del dueño',
+        detalle: m.creado_por ? `Por ${m.creado_por}` : 'Retiro en efectivo',
+      }))
+    onAbrirTrazabilidad({
+      titulo: 'Retiros del dueño en efectivo',
+      subtitulo: 'Plata que retiró el dueño de la caja durante la noche.',
+      montoTotal: cascadaCaja.retirosDuenoCajaEfectivo,
+      items,
+    })
+  }
+
+  const detalleSubgruposEgresos: string[] = []
+  if (cascadaCaja.gastosDiaCajaEfectivo > 0) {
+    detalleSubgruposEgresos.push(`Gastos ${formatearPrecio(cascadaCaja.gastosDiaCajaEfectivo)}`)
+  }
+  if (cascadaCaja.proveedoresCajaEfectivo > 0) {
+    detalleSubgruposEgresos.push(`Proveedores ${formatearPrecio(cascadaCaja.proveedoresCajaEfectivo)}`)
+  }
+  if (cascadaCaja.adelantosCajaEfectivo > 0) {
+    detalleSubgruposEgresos.push(`Adelantos ${formatearPrecio(cascadaCaja.adelantosCajaEfectivo)}`)
   }
 
   const abrirConsumosPagados = () => {
@@ -336,14 +395,19 @@ export default function CascadaDineroAuditoria({
             </button>
 
             {cascadaCaja.ingresosCajaEfectivo > 0 && (
-              <div className="py-2.5 flex items-center justify-between">
-                <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                  (+) Plata agregada a la caja (refuerzo de cambio)
+              <button
+                type="button"
+                onClick={abrirIngresosCaja}
+                className="w-full py-2.5 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-[#2d2d2d] rounded-lg px-1.5 -mx-1.5 transition-colors cursor-pointer text-left"
+              >
+                <span className="font-semibold text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
+                  (+) Entradas a caja (cambio u otros)
+                  <ChevronRight size={13} className="text-slate-400" />
                 </span>
                 <span className="font-bold text-emerald-600 dark:text-emerald-400">
                   +{formatearPrecio(cascadaCaja.ingresosCajaEfectivo)}
                 </span>
-              </div>
+              </button>
             )}
 
             <button
@@ -362,17 +426,40 @@ export default function CascadaDineroAuditoria({
 
             <button
               type="button"
-              onClick={abrirGastosCaja}
-              className="w-full py-2.5 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-[#2d2d2d] rounded-lg px-1.5 -mx-1.5 transition-colors cursor-pointer text-left"
+              onClick={abrirGastosOperativosCaja}
+              className="w-full py-2.5 flex items-center justify-between gap-2 hover:bg-slate-50 dark:hover:bg-[#2d2d2d] rounded-lg px-1.5 -mx-1.5 transition-colors cursor-pointer text-left"
             >
-              <span className="font-semibold text-rose-700 dark:text-rose-400 flex items-center gap-1.5">
-                (−) Gastos del turno y retiros en efectivo
-                <ChevronRight size={13} className="text-slate-400" />
-              </span>
-              <span className="font-bold text-rose-600 dark:text-rose-400">
-                −{formatearPrecio(cascadaCaja.egresosCajaEfectivo + cascadaCaja.retirosDuenoCajaEfectivo)}
+              <div className="min-w-0">
+                <span className="font-semibold text-rose-700 dark:text-rose-400 flex items-center gap-1.5">
+                  (−) Gastos, proveedores y adelantos (efectivo)
+                  <ChevronRight size={13} className="text-slate-400 shrink-0" />
+                </span>
+                {detalleSubgruposEgresos.length > 0 && (
+                  <span className="text-[10px] font-medium text-slate-400 block">
+                    {detalleSubgruposEgresos.join(' · ')}
+                  </span>
+                )}
+              </div>
+              <span className="font-bold text-rose-600 dark:text-rose-400 shrink-0">
+                −{formatearPrecio(cascadaCaja.egresosCajaEfectivo)}
               </span>
             </button>
+
+            {cascadaCaja.retirosDuenoCajaEfectivo > 0 && (
+              <button
+                type="button"
+                onClick={abrirRetirosDuenoCaja}
+                className="w-full py-2.5 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-[#2d2d2d] rounded-lg px-1.5 -mx-1.5 transition-colors cursor-pointer text-left"
+              >
+                <span className="font-semibold text-sky-700 dark:text-sky-400 flex items-center gap-1.5">
+                  (−) Retiros del dueño (en efectivo)
+                  <ChevronRight size={13} className="text-slate-400" />
+                </span>
+                <span className="font-bold text-sky-600 dark:text-sky-400">
+                  −{formatearPrecio(cascadaCaja.retirosDuenoCajaEfectivo)}
+                </span>
+              </button>
+            )}
 
             <div className="pt-3 mt-1 flex items-center justify-between bg-emerald-50 dark:bg-emerald-950/30 p-3 rounded-xl border border-emerald-200 dark:border-emerald-800/50">
               <span className="text-xs font-black uppercase tracking-wider text-emerald-900 dark:text-emerald-200">
@@ -383,6 +470,14 @@ export default function CascadaDineroAuditoria({
               </span>
             </div>
           </div>
+
+          {cascadaCaja.gastosTransferencia + cascadaCaja.gastosAparte > 0 && (
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Además se anotaron{' '}
+              <strong>{formatearPrecio(cascadaCaja.gastosTransferencia + cascadaCaja.gastosAparte)}</strong>{' '}
+              pagados por transferencia o plata aparte (no restan de la caja).
+            </p>
+          )}
 
           {cascadaCaja.notasCajero && (
             <div className="bg-slate-50 dark:bg-[#2b2b2b] border border-slate-200 dark:border-[#3d3d3d] rounded-xl p-3 text-xs">
@@ -527,7 +622,10 @@ export default function CascadaDineroAuditoria({
       </div>
 
       {/* Control de Transferencias (Mercado Pago / Banco) */}
-      <section className="bg-white dark:bg-[#252525] border border-slate-200/80 dark:border-[#3d3d3d] rounded-2xl p-5 shadow-sm space-y-4">
+      <section
+        id="control-transferencias-auditoria"
+        className="scroll-mt-32 bg-white dark:bg-[#252525] border border-slate-200/80 dark:border-[#3d3d3d] rounded-2xl p-4 sm:p-5 shadow-sm space-y-4"
+      >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 dark:border-[#363636] pb-3">
           <div>
             <h2 className="text-sm font-black text-slate-800 dark:text-slate-100 flex items-center gap-2">
@@ -538,7 +636,7 @@ export default function CascadaDineroAuditoria({
               Chequeá si cada pedido por transferencia realmente entró a la cuenta.
             </p>
           </div>
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-bold">
               Confirmadas: {formatearPrecio(transferenciasCruce.totalConfirmadas)}
             </span>
@@ -555,60 +653,174 @@ export default function CascadaDineroAuditoria({
             No hubo pedidos por transferencia esta noche.
           </p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead className="text-[10px] uppercase text-slate-400 border-b border-slate-100 dark:border-[#333]">
-                <tr>
-                  <th className="py-2 pr-3">Hora / Nº</th>
-                  <th className="py-2 pr-3">Cliente</th>
-                  <th className="py-2 pr-3">Monto</th>
-                  <th className="py-2 pr-3">¿Entró?</th>
-                  <th className="py-2">Aviso en el celu</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-[#333]">
-                {transferenciasCruce.items.map((item) => (
-                  <tr key={item.pedidoId} className="hover:bg-slate-50/60 dark:hover:bg-[#2b2b2b]">
-                    <td className="py-2.5 pr-3 font-mono text-slate-500">
-                      {item.hora || '—'} · #{item.pedidoId.slice(-4).toUpperCase()}
-                    </td>
-                    <td className="py-2.5 pr-3 font-bold text-slate-800 dark:text-slate-100">
-                      {item.cliente}
-                      {item.esMixto && (
-                        <span className="ml-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-purple-100 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300">
-                          Combinado
+          <>
+            {/* Móvil: Tarjetas apiladas con Confirmar en 1 toque */}
+            <div className="sm:hidden space-y-2">
+              {transferenciasCruce.items.map((item) => {
+                const estaConfirmada = Boolean(item.pagoConfirmado || confirmadasLocales[item.pedidoId])
+                const confirmando = Boolean(confirmandoIds[item.pedidoId])
+                const errorItem = errorConfirmacionIds[item.pedidoId]
+
+                return (
+                  <div
+                    key={`mob_${item.pedidoId}`}
+                    className={cn(
+                      'rounded-xl border p-3 space-y-2',
+                      estaConfirmada
+                        ? 'bg-slate-50 dark:bg-[#2a2a2a] border-slate-200/80 dark:border-[#383838]'
+                        : 'bg-rose-50/40 dark:bg-rose-950/15 border-rose-200/80 dark:border-rose-900/40'
+                    )}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-xs font-black text-slate-900 dark:text-slate-100">
+                            {item.cliente}
+                          </span>
+                          {item.esMixto && (
+                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-purple-100 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300">
+                              Combinado
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[11px] font-mono text-slate-500">
+                          {item.hora || '—'} · #{item.pedidoId.slice(-4).toUpperCase()}
                         </span>
-                      )}
-                    </td>
-                    <td className="py-2.5 pr-3 font-black text-slate-800 dark:text-slate-100">
-                      {formatearPrecio(item.montoTransferencia)}
-                    </td>
-                    <td className="py-2.5 pr-3">
-                      {item.pagoConfirmado ? (
-                        <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-bold">
-                          <CheckCircle2 size={13} /> Confirmada
+                      </div>
+                      <strong className="text-sm font-black text-slate-900 dark:text-slate-100 shrink-0 tabular-nums">
+                        {formatearPrecio(item.montoTransferencia)}
+                      </strong>
+                    </div>
+
+                    <p className="text-[11px]">
+                      {item.notificacionCoincidente ? (
+                        <span className="font-semibold text-indigo-700 dark:text-indigo-300">
+                          Aviso en celu: {item.notificacionCoincidente.billetera}
+                          {item.notificacionCoincidente.remitente
+                            ? ` · ${item.notificacionCoincidente.remitente}`
+                            : ''}
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 font-bold">
+                        <span className="text-slate-400">No llegó aviso al celu</span>
+                      )}
+                    </p>
+
+                    <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-200/70 dark:border-[#383838]">
+                      {estaConfirmada ? (
+                        <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                          <CheckCircle2 size={13} /> Confirmada ✓
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-xs font-bold text-rose-600 dark:text-rose-400">
                           <Clock size={13} /> Sin confirmar
                         </span>
                       )}
-                    </td>
-                    <td className="py-2.5">
-                      {item.notificacionCoincidente ? (
-                        <span className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
-                          {item.notificacionCoincidente.billetera}
-                          {item.notificacionCoincidente.remitente ? ` · ${item.notificacionCoincidente.remitente}` : ''}
-                        </span>
-                      ) : (
-                        <span className="text-[11px] text-slate-400">No llegó aviso al celu</span>
+
+                      {!estaConfirmada && esAdmin && onConfirmarTransferencia && (
+                        <button
+                          type="button"
+                          disabled={confirmando}
+                          onClick={() => onConfirmarTransferencia(item.pedidoId)}
+                          className="min-h-[38px] px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 active:scale-95 disabled:opacity-50 text-white text-xs font-bold cursor-pointer transition-all print:hidden"
+                        >
+                          {confirmando ? 'Confirmando...' : 'Confirmar'}
+                        </button>
                       )}
-                    </td>
+                    </div>
+
+                    {errorItem && (
+                      <p className="text-[10px] font-bold text-rose-600 dark:text-rose-400">
+                        {errorItem}
+                      </p>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+
+            {/* Desktop: Tabla clásica con botón Confirmar en 1 toque */}
+            <div className="hidden sm:block overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="text-[10px] uppercase text-slate-400 border-b border-slate-100 dark:border-[#333]">
+                  <tr>
+                    <th className="py-2 pr-3">Hora / Nº</th>
+                    <th className="py-2 pr-3">Cliente</th>
+                    <th className="py-2 pr-3">Monto</th>
+                    <th className="py-2 pr-3">¿Entró?</th>
+                    <th className="py-2">Aviso en el celu</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-[#333]">
+                  {transferenciasCruce.items.map((item) => {
+                    const estaConfirmada = Boolean(item.pagoConfirmado || confirmadasLocales[item.pedidoId])
+                    const confirmando = Boolean(confirmandoIds[item.pedidoId])
+                    const errorItem = errorConfirmacionIds[item.pedidoId]
+
+                    return (
+                      <tr key={item.pedidoId} className="hover:bg-slate-50/60 dark:hover:bg-[#2b2b2b]">
+                        <td className="py-2.5 pr-3 font-mono text-slate-500">
+                          {item.hora || '—'} · #{item.pedidoId.slice(-4).toUpperCase()}
+                        </td>
+                        <td className="py-2.5 pr-3 font-bold text-slate-800 dark:text-slate-100">
+                          {item.cliente}
+                          {item.esMixto && (
+                            <span className="ml-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-purple-100 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300">
+                              Combinado
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 pr-3 font-black text-slate-800 dark:text-slate-100">
+                          {formatearPrecio(item.montoTransferencia)}
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            {estaConfirmada ? (
+                              <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-bold">
+                                <CheckCircle2 size={13} /> Confirmada ✓
+                              </span>
+                            ) : (
+                              <>
+                                <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 font-bold">
+                                  <Clock size={13} /> Sin confirmar
+                                </span>
+                                {esAdmin && onConfirmarTransferencia && (
+                                  <button
+                                    type="button"
+                                    disabled={confirmando}
+                                    onClick={() => onConfirmarTransferencia(item.pedidoId)}
+                                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-bold cursor-pointer transition-colors print:hidden"
+                                  >
+                                    {confirmando ? 'Confirmando...' : 'Confirmar'}
+                                  </button>
+                                )}
+                              </>
+                            )}
+                          </div>
+                          {errorItem && (
+                            <p className="text-[10px] font-bold text-rose-600 dark:text-rose-400 mt-0.5">
+                              {errorItem}
+                            </p>
+                          )}
+                        </td>
+                        <td className="py-2.5">
+                          {item.notificacionCoincidente ? (
+                            <span className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                              {item.notificacionCoincidente.billetera}
+                              {item.notificacionCoincidente.remitente
+                                ? ` · ${item.notificacionCoincidente.remitente}`
+                                : ''}
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">No llegó aviso al celu</span>
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
 
         {transferenciasCruce.notificacionesHuerfanas.length > 0 && (

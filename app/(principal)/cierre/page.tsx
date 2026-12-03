@@ -36,7 +36,12 @@ import {
   Trash2,
 } from 'lucide-react'
 import { Pedido, TipoTurno, CadetePagoExtra } from '@/tipos'
-import type { OrigenFondos, MovimientoCajaAuditoria, TipoMovimientoCaja } from '@/lib/auditoria-noche'
+import {
+  etiquetaTipoMovimiento,
+  type OrigenFondos,
+  type MovimientoCajaAuditoria,
+  type TipoMovimientoCaja,
+} from '@/lib/auditoria-noche'
 import { usarConsumosPersonal } from '@/contexto/ConsumosPersonalContexto'
 import MetricasHistoricas from '@/components/cierre/MetricasHistoricas'
 import ModalPagoExtraCadete from '@/components/cadeteria/ModalPagoExtraCadete'
@@ -1358,9 +1363,11 @@ _Generado automáticamente desde Chefsy_`.trim()
               onChange={(e) => setNuevoMovTipo(e.target.value as TipoMovimientoCaja)}
               className="sm:col-span-2 bg-white dark:bg-[#222] border border-slate-200 dark:border-[#444] rounded-lg px-2.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none"
             >
-              <option value="egreso">Gasto / Compra</option>
+              <option value="egreso">Gasto del día</option>
+              <option value="proveedor">Pago a proveedor</option>
+              <option value="adelanto_sueldo">Adelanto a empleado</option>
               <option value="retiro_dueno">Retiro del dueño</option>
-              <option value="ingreso">Ingreso / Cambio</option>
+              <option value="ingreso">Entrada a caja / Cambio</option>
             </select>
 
             <input
@@ -1455,7 +1462,7 @@ _Generado automáticamente desde Chefsy_`.trim()
                           </span>
                         </div>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {m.tipo === 'retiro_dueno' ? 'Retiro del dueño' : m.tipo === 'ingreso' ? 'Ingreso' : 'Gasto'}
+                          {etiquetaTipoMovimiento(m.tipo)}
                           {m.creado_por ? ` • Por ${m.creado_por}` : ''}
                         </p>
                       </div>

@@ -268,3 +268,71 @@ export async function registrarConsumoPersonalKardex(
     console.error('[Stock Motor] Error registrando consumo personal en Kardex:', error)
   }
 }
+
+/**
+ * Registra deducción por Cortesía / Invitación / Error en el Kardex.
+ */
+export async function registrarCortesiaKardex(
+  productoId: string,
+  productoNombre: string,
+  cantidad: number,
+  motivo: string,
+  usuarioNombre: string,
+  referenciaId?: string
+): Promise<void> {
+  try {
+    const supabase = obtenerSupabaseAdmin()
+    const cant = Math.max(1, Number(cantidad) || 1)
+
+    const { data: recetas } = await supabase
+      .from('stock_recetas')
+      .select('insumo_id, cantidad')
+      .eq('producto_id', productoId)
+
+    if (recetas && recetas.length > 0) {
+      const idsInsumos = recetas.map((r) => r.insumo_id)
+      const { data: insumos } = await supabase
+        .from('stock_insumos')
+        .select('id, nombre, stock_actual, unidad_medida')
+        .in('id', idsInsumos)
+
+      if (insumos && insumos.length > 0) {
+        const ahoraIso = new Date().toISOString()
+        const updates: PromiseLike<any>[] = []
+        const kardex: any[] = []
+
+        for (const rec of recetas) {
+          const ins = insumos.find((i) => i.id === rec.insumo_id)
+          if (!ins) continue
+          const delta = (Number(rec.cantidad) || 0) * cant
+          const stockAnterior = Number(ins.stock_actual) || 0
+          const stockNuevo = stockAnterior - delta
+
+          updates.push(
+            supabase.from('stock_insumos').update({ stock_actual: stockNuevo, updated_at: ahoraIso }).eq('id', ins.id)
+          )
+
+          kardex.push({
+            insumo_id: ins.id,
+            insumo_nombre: ins.nombre,
+            tipo_movimiento: 'cortesia' as TipoMovimientoStock,
+            cantidad_delta: -delta,
+            stock_anterior: stockAnterior,
+            stock_nuevo: stockNuevo,
+            unidad_medida: ins.unidad_medida || 'unidades',
+            motivo: `Cortesía: ${motivo || productoNombre} (${cant}x ${productoNombre})`,
+            usuario_nombre: usuarioNombre || 'Admin',
+            referencia_id: referenciaId || null,
+          })
+        }
+
+        await Promise.all([
+          ...updates,
+          kardex.length > 0 ? supabase.from('stock_movimientos').insert(kardex) : Promise.resolve(),
+        ])
+      }
+    }
+  } catch (error) {
+    console.error('[Stock Motor] Error registrando cortesía en Kardex:', error)
+  }
+}

@@ -250,3 +250,146 @@ test('auditoría de producto ("Coca") cruza métodos de pago, canales, personal,
   assert.ok(idsAlertas.includes('tr_pendientes'))
   assert.ok(idsAlertas.includes('cancelados_post_cocina'))
 })
+
+test('separa gastos del día, proveedores, adelantos y retiros, y aísla cortesías de la caja', () => {
+  const reporte = construirReporteAuditoriaNoche({
+    fecha: '2026-12-02',
+    modo: 'fecha',
+    cajaInicial: 10000,
+    montoBaseCadete: 0,
+    turnoActivo: false,
+    catalogo: [{ id: 'burger-1', nombre: 'Chefsy Clásica', categoriaId: 'burgers' }],
+    stockRecetas: [{ producto_id: 'burger-1', insumo_id: 'ins-carne', cantidad: 1 }],
+    stockMovimientos: [
+      {
+        id: 'sm-v',
+        created_at: '2026-12-03T01:00:00.000Z',
+        insumo_id: 'ins-carne',
+        insumo_nombre: 'Medallón',
+        tipo_movimiento: 'venta_automatica',
+        cantidad_delta: -2,
+        stock_anterior: 50,
+        stock_nuevo: 48,
+        unidad_medida: 'u.',
+        usuario_nombre: 'Cocina',
+        referencia_id: 'ped-1',
+      },
+      {
+        id: 'sm-c',
+        created_at: '2026-12-03T01:15:00.000Z',
+        insumo_id: 'ins-carne',
+        insumo_nombre: 'Medallón',
+        tipo_movimiento: 'cortesia',
+        cantidad_delta: -1,
+        stock_anterior: 48,
+        stock_nuevo: 47,
+        unidad_medida: 'u.',
+        usuario_nombre: 'Admin',
+        referencia_id: 'cort-1',
+      },
+    ],
+    pedidos: [
+      {
+        id: 'ped-1',
+        cliente: 'Juan',
+        tipoEntrega: 'retiro',
+        total: 20000,
+        estado: 'entregado',
+        metodoPago: 'efectivo',
+        fecha: '2026-12-02',
+        hora: '21:30',
+        productos: [{ idCatalogo: 'burger-1', nombre: 'Chefsy Clásica', cantidad: 2, precio: 10000 }],
+      },
+    ],
+    movimientosCaja: [
+      {
+        id: 'mov-1',
+        fecha: '2026-12-02',
+        turno_tipo: 'noche',
+        tipo: 'egreso',
+        categoria: 'Gasto del día',
+        concepto: 'Hielo',
+        monto: 2000,
+        origen_fondos: 'caja_efectivo',
+      },
+      {
+        id: 'mov-2',
+        fecha: '2026-12-02',
+        turno_tipo: 'noche',
+        tipo: 'proveedor',
+        categoria: 'Proveedor',
+        concepto: 'Panadería',
+        monto: 5000,
+        origen_fondos: 'caja_efectivo',
+      },
+      {
+        id: 'mov-3',
+        fecha: '2026-12-02',
+        turno_tipo: 'noche',
+        tipo: 'adelanto_sueldo',
+        categoria: 'Adelanto a empleado',
+        concepto: 'Adelanto a Lucas',
+        monto: 3000,
+        origen_fondos: 'caja_efectivo',
+      },
+      {
+        id: 'mov-4',
+        fecha: '2026-12-02',
+        turno_tipo: 'noche',
+        tipo: 'retiro_dueno',
+        categoria: 'Retiro del dueño',
+        concepto: 'Sobre dueño',
+        monto: 4000,
+        origen_fondos: 'caja_efectivo',
+      },
+    ],
+    cortesias: [
+      {
+        id: 'cort-1',
+        fecha: '2026-12-02',
+        turno_tipo: 'noche',
+        tipo: 'invitacion_dueno',
+        producto_id: 'burger-1',
+        producto_nombre: 'Chefsy Clásica',
+        cantidad: 1,
+        valor_estimado: 10000,
+        motivo: 'Amigo del dueño',
+        descontar_stock: true,
+      },
+      {
+        id: 'cort-2',
+        fecha: '2026-12-02',
+        turno_tipo: 'noche',
+        tipo: 'descuento',
+        producto_id: null,
+        producto_nombre: 'Descuento 10% mesa 2',
+        cantidad: 1,
+        valor_estimado: 2500,
+        motivo: 'Promo habitual',
+        descontar_stock: false,
+      },
+    ],
+  })
+
+  assert.equal(reporte.cascadaCaja.gastosDiaCajaEfectivo, 2000)
+  assert.equal(reporte.cascadaCaja.proveedoresCajaEfectivo, 5000)
+  assert.equal(reporte.cascadaCaja.adelantosCajaEfectivo, 3000)
+  assert.equal(reporte.cascadaCaja.egresosCajaEfectivo, 10000)
+  assert.equal(reporte.cascadaCaja.retirosDuenoCajaEfectivo, 4000)
+  // Caja: 10000 + 20000 - 10000 (egresos) - 4000 (retiro) = 16000 (cortesías NO tocan caja)
+  assert.equal(reporte.cascadaCaja.efectivoEsperadoEnCaja, 16000)
+  assert.equal(reporte.cascadaCaja.totalGeneradoNoche, 20000)
+
+  assert.equal(reporte.cortesias.totalUnidades, 2)
+  assert.equal(reporte.cortesias.totalUnidadesStock, 1)
+  assert.equal(reporte.cortesias.totalValorEstimado, 12500)
+
+  const burger = reporte.productos.find((p) => p.id === 'burger-1')
+  assert.ok(burger)
+  assert.equal(burger.cortesias.unidades, 1)
+  assert.equal(burger.cortesias.unidadesConStock, 1)
+  assert.equal(burger.kardex.unidadesDescontadas, 3)
+  assert.equal(burger.kardex.diferenciaVsVentas, 0)
+  // El descuento libre sin producto_id no contamina la lista de productos
+  assert.equal(reporte.productos.length, 1)
+})

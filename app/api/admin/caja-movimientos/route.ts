@@ -6,7 +6,7 @@ import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { esErrorTablaInexistente, esFechaValidaYYYYMMDD } from '@/lib/auditoria-servidor'
 import { obtenerFechaNegocio } from '@/lib/tiempo'
 
-const TIPOS_VALIDOS = ['egreso', 'retiro_dueno', 'ingreso'] as const
+const TIPOS_VALIDOS = ['egreso', 'proveedor', 'adelanto_sueldo', 'retiro_dueno', 'ingreso'] as const
 const ORIGENES_VALIDOS = ['caja_efectivo', 'transferencia', 'aparte'] as const
 
 export async function GET(request: Request) {
@@ -108,6 +108,16 @@ export async function POST(request: Request) {
       if (esErrorTablaInexistente(error)) {
         return NextResponse.json(
           { error: 'Falta ejecutar la migración 008_auditoria_nocturna.sql en Supabase.', migracionPendiente: true },
+          { status: 503 }
+        )
+      }
+      if ((error as { code?: string }).code === '23514') {
+        return NextResponse.json(
+          {
+            error:
+              'Falta ejecutar la migración 009_auditoria_cortesias_y_movimientos.sql en Supabase para habilitar Proveedores y Adelantos.',
+            migracionPendiente: true,
+          },
           { status: 503 }
         )
       }

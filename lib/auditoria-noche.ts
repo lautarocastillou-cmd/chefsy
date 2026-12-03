@@ -8,7 +8,18 @@
 // ─────────────────────────────────────────────────────
 
 export type OrigenFondos = 'caja_efectivo' | 'transferencia' | 'aparte'
-export type TipoMovimientoCaja = 'egreso' | 'retiro_dueno' | 'ingreso'
+export type TipoMovimientoCaja =
+  | 'egreso'
+  | 'proveedor'
+  | 'adelanto_sueldo'
+  | 'retiro_dueno'
+  | 'ingreso'
+export type TipoCortesia =
+  | 'invitacion_dueno'
+  | 'error_cocina'
+  | 'compensacion_demora'
+  | 'descuento'
+  | 'otro'
 export type SeveridadAlerta = 'critica' | 'advertencia' | 'info'
 
 export interface DesglosePagoPedido {
@@ -85,6 +96,23 @@ export function pluralDiaSemana(diaNombre: string): string {
   if (limpio === 'sabado' || limpio === 'sábado') return 'sábados'
   if (limpio === 'domingo') return 'domingos'
   return limpio || 'días'
+}
+
+export function etiquetaTipoMovimiento(tipo?: string | null): string {
+  if (tipo === 'egreso') return 'Gasto del día'
+  if (tipo === 'proveedor') return 'Proveedor'
+  if (tipo === 'adelanto_sueldo') return 'Adelanto a empleado'
+  if (tipo === 'retiro_dueno') return 'Retiro del dueño'
+  if (tipo === 'ingreso') return 'Entrada a caja'
+  return 'Movimiento'
+}
+
+export function etiquetaTipoCortesia(tipo?: string | null): string {
+  if (tipo === 'invitacion_dueno') return 'Invitación del dueño'
+  if (tipo === 'error_cocina') return 'Error de cocina'
+  if (tipo === 'compensacion_demora') return 'Compensación por demora'
+  if (tipo === 'descuento') return 'Descuento / promo'
+  return 'Otro'
 }
 
 export interface ItemPedidoEntrada {
@@ -179,6 +207,53 @@ export interface MovimientoCajaAuditoria {
   created_at?: string | null
 }
 
+export interface CortesiaNocheAuditoria {
+  id: string
+  fecha: string
+  turno_tipo?: string | null
+  tipo: TipoCortesia
+  producto_id?: string | null
+  producto_nombre: string
+  categoria_nombre?: string | null
+  cantidad: number
+  valor_estimado: number
+  motivo?: string | null
+  descontar_stock?: boolean | null
+  creado_por?: string | null
+  created_at?: string | null
+}
+
+export interface DiaResumenSemanal {
+  fecha: string
+  diaCorto: string
+  ventas: number
+  pedidos: number
+  estado: 'en_vivo' | 'cerrada' | 'auditada' | 'sin_actividad'
+  efectivoEsperado: number | null
+  efectivoContado: number | null
+  diferenciaCaja: number | null
+  retirosDueno: number
+  cantidadRetirosDueno: number
+  gastosCaja: number
+}
+
+export interface ResumenSemanalAuditoria {
+  desde: string
+  hasta: string
+  dias: DiaResumenSemanal[]
+  totales: {
+    ventas: number
+    pedidos: number
+    nochesConActividad: number
+    nochesAuditadas: number
+    nochesConConteo: number
+    diferenciaCajaAcumulada: number | null
+    retirosDuenoTotal: number
+    cantidadRetirosDueno: number
+    gastosCajaTotal: number
+  }
+}
+
 export interface RegistroCierreAuditoria {
   fecha: string
   turno_tipo: string
@@ -270,6 +345,7 @@ export interface EntradaConstruirAuditoria {
   pagosExtrasCadetes?: PagoExtraCadeteAuditoria[]
   consumosPersonal?: ConsumoPersonalAuditoria[]
   movimientosCaja?: MovimientoCajaAuditoria[]
+  cortesias?: CortesiaNocheAuditoria[]
   registroAuditoria?: RegistroCierreAuditoria | null
   notificacionesPagos?: NotificacionPagoAuditoria[]
   stockMovimientos?: MovimientoStockAuditoria[]
@@ -329,6 +405,20 @@ export interface ProductoAuditado {
       cantidad: number
       tipo_pago: string
       total: number
+      fecha: string
+    }>
+  }
+  cortesias: {
+    unidades: number
+    unidadesConStock: number
+    valorEstimado: number
+    registros: Array<{
+      id: string
+      tipo: TipoCortesia
+      cantidad: number
+      valorEstimado: number
+      motivo: string
+      descontarStock: boolean
       fecha: string
     }>
   }
@@ -461,6 +551,9 @@ export interface ReporteAuditoriaNoche {
     efectivoMixtos: number
     efectivoVentasTotal: number
     ingresosCajaEfectivo: number
+    gastosDiaCajaEfectivo: number
+    proveedoresCajaEfectivo: number
+    adelantosCajaEfectivo: number
     egresosCajaEfectivo: number
     retirosDuenoCajaEfectivo: number
     gastosTransferencia: number
@@ -540,6 +633,13 @@ export interface ReporteAuditoriaNoche {
     totalAnotados: number
   }
   movimientosCaja: MovimientoCajaAuditoria[]
+  cortesias: {
+    items: CortesiaNocheAuditoria[]
+    totalUnidades: number
+    totalValorEstimado: number
+    totalUnidadesStock: number
+    porTipo: Record<TipoCortesia, { registros: number; unidades: number; valorEstimado: number }>
+  }
   transferenciasCruce: {
     items: TransferenciaCruceItem[]
     totalTransferenciasEsperadas: number
@@ -849,7 +949,9 @@ export function construirReporteAuditoriaNoche(entrada: EntradaConstruirAuditori
   )
 
   let ingresosCajaEfectivo = 0
-  let egresosCajaEfectivo = 0
+  let gastosDiaCajaEfectivo = 0
+  let proveedoresCajaEfectivo = 0
+  let adelantosCajaEfectivo = 0
   let retirosDuenoCajaEfectivo = 0
   let gastosTransferencia = 0
   let gastosAparte = 0
@@ -861,13 +963,59 @@ export function construirReporteAuditoriaNoche(entrada: EntradaConstruirAuditori
     } else {
       if (m.origen_fondos === 'caja_efectivo') {
         if (m.tipo === 'retiro_dueno') retirosDuenoCajaEfectivo += monto
-        else egresosCajaEfectivo += monto
+        else if (m.tipo === 'proveedor') proveedoresCajaEfectivo += monto
+        else if (m.tipo === 'adelanto_sueldo') adelantosCajaEfectivo += monto
+        else gastosDiaCajaEfectivo += monto
       } else if (m.origen_fondos === 'transferencia') {
         gastosTransferencia += monto
       } else {
         gastosAparte += monto
       }
     }
+  })
+
+  const egresosCajaEfectivo =
+    gastosDiaCajaEfectivo + proveedoresCajaEfectivo + adelantosCajaEfectivo
+
+  // ── Cortesías, invitaciones y descuentos (no tocan caja ni ventas) ───────
+  const cortesiasFiltradas = (entrada.cortesias || []).filter((c) => {
+    const fechaMatch = /^\d{4}-\d{2}-\d{2}$/.test(c.fecha)
+      ? c.fecha === fecha
+      : obtenerFechaNegocioArg(c.fecha) === fecha
+    return fechaMatch && (!c.turno_tipo || c.turno_tipo === turnoTipo)
+  })
+
+  const cortesiasPorTipo: Record<TipoCortesia, { registros: number; unidades: number; valorEstimado: number }> = {
+    invitacion_dueno: { registros: 0, unidades: 0, valorEstimado: 0 },
+    error_cocina: { registros: 0, unidades: 0, valorEstimado: 0 },
+    compensacion_demora: { registros: 0, unidades: 0, valorEstimado: 0 },
+    descuento: { registros: 0, unidades: 0, valorEstimado: 0 },
+    otro: { registros: 0, unidades: 0, valorEstimado: 0 },
+  }
+
+  let totalCortesiasUnidades = 0
+  let totalCortesiasValor = 0
+  let totalCortesiasStock = 0
+
+  cortesiasFiltradas.forEach((c) => {
+    const cant = Math.max(1, Number(c.cantidad) || 1)
+    const val = Math.max(0, Number(c.valor_estimado) || 0)
+    const tipoKey: TipoCortesia =
+      c.tipo === 'invitacion_dueno' ||
+      c.tipo === 'error_cocina' ||
+      c.tipo === 'compensacion_demora' ||
+      c.tipo === 'descuento' ||
+      c.tipo === 'otro'
+        ? c.tipo
+        : 'otro'
+
+    totalCortesiasUnidades += cant
+    totalCortesiasValor += val
+    if (c.descontar_stock) totalCortesiasStock += cant
+
+    cortesiasPorTipo[tipoKey].registros += 1
+    cortesiasPorTipo[tipoKey].unidades += cant
+    cortesiasPorTipo[tipoKey].valorEstimado += val
   })
 
   // ── Rendición por cadete ───────────────────────────────────────────────
@@ -1053,9 +1201,11 @@ export function construirReporteAuditoriaNoche(entrada: EntradaConstruirAuditori
     facturacion: number
     comandasSet: Set<string>
     pedidoIds: Set<string>
+    cortesiaIds: Set<string>
     porMetodoPago: ProductoAuditado['porMetodoPago']
     porModalidad: ProductoAuditado['porModalidad']
     consumoPersonal: ProductoAuditado['consumoPersonal']
+    cortesias: ProductoAuditado['cortesias']
     cancelados: { unidades: number; monto: number; pedidoIds: Set<string> }
   }
 
@@ -1071,6 +1221,7 @@ export function construirReporteAuditoriaNoche(entrada: EntradaConstruirAuditori
         facturacion: 0,
         comandasSet: new Set(),
         pedidoIds: new Set(),
+        cortesiaIds: new Set(),
         porMetodoPago: {
           efectivo: { unidades: 0, monto: 0 },
           transferencia: { unidades: 0, monto: 0 },
@@ -1088,6 +1239,12 @@ export function construirReporteAuditoriaNoche(entrada: EntradaConstruirAuditori
           unidades: 0,
           montoPagado: 0,
           montoAnotado: 0,
+          registros: [],
+        },
+        cortesias: {
+          unidades: 0,
+          unidadesConStock: 0,
+          valorEstimado: 0,
           registros: [],
         },
         cancelados: {
@@ -1179,6 +1336,48 @@ export function construirReporteAuditoriaNoche(entrada: EntradaConstruirAuditori
     })
   })
 
+  // Cortesías e invitaciones por producto (solo cuando hay referencia a un producto del catálogo)
+  cortesiasFiltradas.forEach((c) => {
+    const nombreLimpio = limpiarNombreProducto(c.producto_nombre || '')
+    const rawId = (c.producto_id || '').trim()
+    const catMatch =
+      (rawId ? mapaCatalogo.get(rawId.toLowerCase()) : undefined) ||
+      (nombreLimpio ? mapaCatalogoNombre.get(normalizarTextoMatch(nombreLimpio)) : undefined)
+
+    if (!rawId && !catMatch) return
+
+    const idKey = (catMatch?.id || rawId).toLowerCase()
+    const nombreFinal = catMatch?.nombre || nombreLimpio || 'Producto'
+    const categoria = normalizarCategoriaProducto(catMatch?.categoriaId || c.categoria_nombre || '', nombreFinal)
+
+    const acc = asegurarProducto(idKey, nombreFinal, categoria)
+    const cant = Math.max(1, Number(c.cantidad) || 1)
+    const val = Math.max(0, Number(c.valor_estimado) || 0)
+    const descStock = Boolean(c.descontar_stock)
+    const tipoKey: TipoCortesia =
+      c.tipo === 'invitacion_dueno' ||
+      c.tipo === 'error_cocina' ||
+      c.tipo === 'compensacion_demora' ||
+      c.tipo === 'descuento' ||
+      c.tipo === 'otro'
+        ? c.tipo
+        : 'otro'
+
+    acc.cortesias.unidades += cant
+    if (descStock) acc.cortesias.unidadesConStock += cant
+    acc.cortesias.valorEstimado += val
+    acc.cortesiaIds.add(c.id)
+    acc.cortesias.registros.push({
+      id: c.id,
+      tipo: tipoKey,
+      cantidad: cant,
+      valorEstimado: val,
+      motivo: c.motivo || '',
+      descontarStock: descStock,
+      fecha: c.fecha,
+    })
+  })
+
   // Preparar cruce de Stock / Kardex
   const stockMovsFecha = (entrada.stockMovimientos || []).filter(
     (m) => obtenerFechaNegocioArg(m.created_at) === fecha
@@ -1221,19 +1420,23 @@ export function construirReporteAuditoriaNoche(entrada: EntradaConstruirAuditori
           const movsInsumo = stockMovsFecha.filter(
             (m) =>
               m.insumo_id === rec.insumo_id &&
-              (m.tipo_movimiento === 'venta_automatica' || m.tipo_movimiento === 'consumo_personal') &&
+              (m.tipo_movimiento === 'venta_automatica' ||
+                m.tipo_movimiento === 'consumo_personal' ||
+                m.tipo_movimiento === 'cortesia') &&
               Number(m.cantidad_delta) < 0
           )
           // Si múltiples productos comparten un insumo, filtrar por referencia_id del producto cuando sea posible
           const comparteInsumo = (productosPorInsumo.get(rec.insumo_id)?.size || 1) > 1
           const movsFiltrados = comparteInsumo
-            ? movsInsumo.filter((m) => (m.referencia_id ? p.pedidoIds.has(m.referencia_id) : false))
+            ? movsInsumo.filter((m) =>
+                m.referencia_id ? p.pedidoIds.has(m.referencia_id) || p.cortesiaIds.has(m.referencia_id) : false
+              )
             : movsInsumo
 
           const descontadoInsumo = movsFiltrados.reduce((acc, m) => acc + Math.abs(Number(m.cantidad_delta) || 0), 0)
           movimientosCount += movsFiltrados.length
           const cantReceta = Number(rec.cantidad) || 0
-          const esperado = (p.unidades + p.consumoPersonal.unidades) * cantReceta
+          const esperado = (p.unidades + p.consumoPersonal.unidades + p.cortesias.unidadesConStock) * cantReceta
           if (cantReceta > 0 && insumosDetalle.length === 0) {
             unidadesDescontadas = Math.round((descontadoInsumo / cantReceta) * 100) / 100
           }
@@ -1248,7 +1451,11 @@ export function construirReporteAuditoriaNoche(entrada: EntradaConstruirAuditori
       }
 
       const diferenciaVsVentas =
-        recetas.length > 0 ? Math.round((unidadesDescontadas - (p.unidades + p.consumoPersonal.unidades)) * 100) / 100 : 0
+        recetas.length > 0
+          ? Math.round(
+              (unidadesDescontadas - (p.unidades + p.consumoPersonal.unidades + p.cortesias.unidadesConStock)) * 100
+            ) / 100
+          : 0
 
       // Rentabilidad
       const costoUnitario =
@@ -1278,6 +1485,7 @@ export function construirReporteAuditoriaNoche(entrada: EntradaConstruirAuditori
         porMetodoPago: p.porMetodoPago,
         porModalidad: p.porModalidad,
         consumoPersonal: p.consumoPersonal,
+        cortesias: p.cortesias,
         cancelados: {
           unidades: p.cancelados.unidades,
           monto: p.cancelados.monto,
@@ -1588,6 +1796,9 @@ export function construirReporteAuditoriaNoche(entrada: EntradaConstruirAuditori
       efectivoMixtos: mxEf,
       efectivoVentasTotal,
       ingresosCajaEfectivo,
+      gastosDiaCajaEfectivo,
+      proveedoresCajaEfectivo,
+      adelantosCajaEfectivo,
       egresosCajaEfectivo,
       retirosDuenoCajaEfectivo,
       gastosTransferencia,
@@ -1680,6 +1891,13 @@ export function construirReporteAuditoriaNoche(entrada: EntradaConstruirAuditori
       totalAnotados: totalConsumosAnotadosSueldo,
     },
     movimientosCaja,
+    cortesias: {
+      items: cortesiasFiltradas,
+      totalUnidades: totalCortesiasUnidades,
+      totalValorEstimado: totalCortesiasValor,
+      totalUnidadesStock: totalCortesiasStock,
+      porTipo: cortesiasPorTipo,
+    },
     transferenciasCruce: {
       items: transferenciasCruceItems,
       totalTransferenciasEsperadas: transferenciaConsolidada,

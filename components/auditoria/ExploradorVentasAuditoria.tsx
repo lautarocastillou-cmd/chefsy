@@ -12,6 +12,8 @@ import {
   X,
   CheckCircle2,
   AlertTriangle,
+  Search,
+  SlidersHorizontal,
 } from 'lucide-react'
 import { formatearPrecio, cn } from '@/lib/utils'
 import { etiquetaMetodoPago, type PedidoAuditado } from '@/lib/auditoria-noche'
@@ -20,15 +22,39 @@ interface PropsExploradorVentas {
   pedidos: PedidoAuditado[]
   filtroPedidoIds: string[] | null
   filtroEtiqueta: string | null
+  esAdmin?: boolean
+  confirmandoIds?: Record<string, boolean>
+  confirmadasLocales?: Record<string, boolean>
+  errorConfirmacionIds?: Record<string, string>
+  onConfirmarTransferencia?: (pedidoId: string) => Promise<boolean>
   onLimpiarFiltroIds: () => void
+}
+
+function normTexto(s?: string | null): string {
+  return (s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+}
+
+function soloDigitos(s?: string | null): string {
+  return (s || '').replace(/\D/g, '')
 }
 
 export default function ExploradorVentasAuditoria({
   pedidos,
   filtroPedidoIds,
   filtroEtiqueta,
+  esAdmin = false,
+  confirmandoIds = {},
+  confirmadasLocales = {},
+  errorConfirmacionIds = {},
+  onConfirmarTransferencia,
   onLimpiarFiltroIds,
 }: PropsExploradorVentas) {
+  const [busqueda, setBusqueda] = useState('')
+  const [filtrosAbiertos, setFiltrosAbiertos] = useState(false)
   const [metodoFiltro, setMetodoFiltro] = useState<string>('todos')
   const [modalidadFiltro, setModalidadFiltro] = useState<string>('todas')
   const [cadeteFiltro, setCadeteFiltro] = useState<string>('todos')
@@ -47,6 +73,28 @@ export default function ExploradorVentasAuditoria({
     })
     return Array.from(map.entries())
   }, [pedidos])
+
+  const activosCount = useMemo(
+    () =>
+      [
+        metodoFiltro !== 'todos',
+        modalidadFiltro !== 'todas',
+        cadeteFiltro !== 'todos',
+        estadoFiltro !== 'todos',
+      ].filter(Boolean).length,
+    [metodoFiltro, modalidadFiltro, cadeteFiltro, estadoFiltro]
+  )
+
+  const hayBusquedaOFiltros = activosCount > 0 || busqueda.trim().length > 0 || Boolean(filtroPedidoIds)
+
+  const limpiarTodo = () => {
+    setBusqueda('')
+    setMetodoFiltro('todos')
+    setModalidadFiltro('todas')
+    setCadeteFiltro('todos')
+    setEstadoFiltro('todos')
+    if (filtroPedidoIds) onLimpiarFiltroIds()
+  }
 
   const pedidosFiltrados = useMemo(() => {
     let lista = [...pedidos]
@@ -74,6 +122,54 @@ export default function ExploradorVentasAuditoria({
       })
     }
 
+    const tokens = busqueda.trim().split(/\s+/).filter(Boolean)
+    if (tokens.length > 0) {
+      lista = lista.filter((p) => {
+        const idCorto = p.id.slice(-4).toLowerCase()
+        const textos = [
+          p.cliente,
+          p.direccion,
+          p.telefono,
+          p.cadete_nombre,
+          p.cadete_id,
+          p.observaciones,
+          p.id,
+          idCorto,
+          `#${idCorto}`,
+          etiquetaMetodoPago(p.metodoPago),
+          p.hora,
+          ...p.productosNormalizados.flatMap((pr) => [pr.nombre, pr.nombreOriginal]),
+        ]
+          .filter(Boolean)
+          .map((s) => normTexto(s))
+
+        const telDigitos = soloDigitos(p.telefono)
+        const montosStr = [
+          p.total,
+          p.montoEfectivo,
+          p.montoTransferencia,
+          p.montoTarjeta,
+        ]
+          .map((n) => Number(n) || 0)
+          .filter((n) => n > 0)
+          .map((n) => String(Math.round(n)))
+
+        return tokens.every((tk) => {
+          const tNorm = normTexto(tk)
+          const tSinNumeral = tNorm.replace(/^#/, '')
+          if (textos.some((txt) => txt.includes(tNorm) || (tSinNumeral && txt.includes(tSinNumeral)))) {
+            return true
+          }
+          const tDig = soloDigitos(tk)
+          if (tDig.length >= 2) {
+            if (telDigitos.includes(tDig)) return true
+            if (montosStr.some((m) => m.includes(tDig))) return true
+          }
+          return false
+        })
+      })
+    }
+
     lista.sort((a, b) => {
       if (orden === 'mayor_monto') return (Number(b.total) || 0) - (Number(a.total) || 0)
       if (orden === 'menor_monto') return (Number(a.total) || 0) - (Number(b.total) || 0)
@@ -83,7 +179,7 @@ export default function ExploradorVentasAuditoria({
     })
 
     return lista
-  }, [pedidos, filtroPedidoIds, estadoFiltro, metodoFiltro, modalidadFiltro, cadeteFiltro, orden])
+  }, [pedidos, filtroPedidoIds, estadoFiltro, metodoFiltro, modalidadFiltro, cadeteFiltro, busqueda, orden])
 
   const totalFiltrado = useMemo(() => {
     return pedidosFiltrados
@@ -94,16 +190,19 @@ export default function ExploradorVentasAuditoria({
   return (
     <section
       id="explorador-ventas-auditoria"
-      className="bg-white dark:bg-[#252525] border border-slate-200/80 dark:border-[#3d3d3d] rounded-2xl p-5 shadow-sm space-y-4"
+      className="scroll-mt-32 bg-white dark:bg-[#252525] border border-slate-200/80 dark:border-[#3d3d3d] rounded-2xl p-4 sm:p-5 shadow-sm space-y-3.5"
     >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 dark:border-[#363636] pb-3">
         <div>
           <h2 className="text-sm font-black text-slate-800 dark:text-slate-100 flex items-center gap-2">
             <ClipboardList size={16} className="text-emerald-500" />
-            Todos los pedidos de la noche ({pedidosFiltrados.length})
+            {hayBusquedaOFiltros
+              ? `Mostrando ${pedidosFiltrados.length} de ${pedidos.length} pedidos`
+              : `Todos los pedidos de la noche (${pedidos.length})`}
           </h2>
           <p className="text-[11px] text-slate-400">
-            Total de estos pedidos (sin cancelados): <strong className="text-slate-700 dark:text-slate-200">{formatearPrecio(totalFiltrado)}</strong> · Tocá un pedido para ver qué pidió y cuánto tardó
+            Total de estos pedidos (sin cancelados):{' '}
+            <strong className="text-slate-700 dark:text-slate-200">{formatearPrecio(totalFiltrado)}</strong> · Tocá un pedido para ver el detalle
           </p>
         </div>
 
@@ -119,12 +218,81 @@ export default function ExploradorVentasAuditoria({
         )}
       </div>
 
-      {/* Filtros combinables */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 print:hidden">
+      {/* Buscador libre instantáneo */}
+      <div className="relative print:hidden">
+        <Search
+          size={15}
+          className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+        />
+        <input
+          type="search"
+          inputMode="search"
+          value={busqueda}
+          onChange={(e) => setBusqueda(e.target.value)}
+          placeholder="Buscar cliente, dirección, teléfono, plato, cadete, #ID o monto (ej: 31500)..."
+          className="w-full h-11 sm:h-9 pl-9 pr-9 rounded-xl bg-slate-50 dark:bg-[#1f1f1f] border border-slate-200 dark:border-[#3d3d3d] text-base sm:text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-emerald-500/40"
+        />
+        {busqueda.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setBusqueda('')}
+            aria-label="Limpiar búsqueda"
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+          >
+            <X size={15} />
+          </button>
+        )}
+      </div>
+
+      {/* Barra compacta de filtros en móvil */}
+      <div className="flex sm:hidden items-center gap-2 print:hidden">
+        <button
+          type="button"
+          onClick={() => setFiltrosAbiertos((v) => !v)}
+          className={cn(
+            'min-h-[40px] px-3 rounded-xl border text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors',
+            filtrosAbiertos || activosCount > 0
+              ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+              : 'bg-slate-50 dark:bg-[#1f1f1f] border-slate-200 dark:border-[#3d3d3d] text-slate-700 dark:text-slate-200'
+          )}
+        >
+          <SlidersHorizontal size={14} />
+          <span>{activosCount > 0 ? `Filtros (${activosCount})` : 'Filtros'}</span>
+        </button>
+
+        <select
+          value={orden}
+          onChange={(e) => setOrden(e.target.value as any)}
+          className="flex-1 min-w-0 min-h-[40px] bg-slate-50 dark:bg-[#1f1f1f] border border-slate-200 dark:border-[#3d3d3d] rounded-xl px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 outline-none"
+        >
+          <option value="recientes">Orden: Más nuevos</option>
+          <option value="antiguos">Orden: Más viejos</option>
+          <option value="mayor_monto">Orden: Más caros</option>
+          <option value="menor_monto">Orden: Más baratos</option>
+        </select>
+
+        {hayBusquedaOFiltros && (
+          <button
+            type="button"
+            onClick={limpiarTodo}
+            className="min-h-[40px] px-2.5 rounded-xl text-xs font-bold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/30 shrink-0 cursor-pointer"
+          >
+            Limpiar
+          </button>
+        )}
+      </div>
+
+      {/* Filtros combinables (en móvil solo si filtrosAbiertos, en desktop siempre visibles) */}
+      <div
+        className={cn(
+          'grid-cols-2 sm:grid-cols-5 gap-2 print:hidden',
+          filtrosAbiertos ? 'grid' : 'hidden sm:grid'
+        )}
+      >
         <select
           value={metodoFiltro}
           onChange={(e) => setMetodoFiltro(e.target.value)}
-          className="bg-slate-50 dark:bg-[#1f1f1f] border border-slate-200 dark:border-[#3d3d3d] rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 outline-none"
+          className="min-h-[40px] sm:min-h-0 bg-slate-50 dark:bg-[#1f1f1f] border border-slate-200 dark:border-[#3d3d3d] rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 outline-none"
         >
           <option value="todos">Forma de pago: Todas</option>
           <option value="efectivo">Efectivo</option>
@@ -138,7 +306,7 @@ export default function ExploradorVentasAuditoria({
         <select
           value={modalidadFiltro}
           onChange={(e) => setModalidadFiltro(e.target.value)}
-          className="bg-slate-50 dark:bg-[#1f1f1f] border border-slate-200 dark:border-[#3d3d3d] rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 outline-none"
+          className="min-h-[40px] sm:min-h-0 bg-slate-50 dark:bg-[#1f1f1f] border border-slate-200 dark:border-[#3d3d3d] rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 outline-none"
         >
           <option value="todas">Entrega: Todas</option>
           <option value="delivery">Delivery (envío)</option>
@@ -149,7 +317,7 @@ export default function ExploradorVentasAuditoria({
         <select
           value={cadeteFiltro}
           onChange={(e) => setCadeteFiltro(e.target.value)}
-          className="bg-slate-50 dark:bg-[#1f1f1f] border border-slate-200 dark:border-[#3d3d3d] rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 outline-none"
+          className="min-h-[40px] sm:min-h-0 bg-slate-50 dark:bg-[#1f1f1f] border border-slate-200 dark:border-[#3d3d3d] rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 outline-none"
         >
           <option value="todos">Cadete: Todos</option>
           {cadetesDisponibles.map(([id, nom]) => (
@@ -162,7 +330,7 @@ export default function ExploradorVentasAuditoria({
         <select
           value={estadoFiltro}
           onChange={(e) => setEstadoFiltro(e.target.value as any)}
-          className="bg-slate-50 dark:bg-[#1f1f1f] border border-slate-200 dark:border-[#3d3d3d] rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 outline-none"
+          className="min-h-[40px] sm:min-h-0 bg-slate-50 dark:bg-[#1f1f1f] border border-slate-200 dark:border-[#3d3d3d] rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 outline-none"
         >
           <option value="todos">Estado: Todos (con cancelados)</option>
           <option value="validos">Solo pedidos concretados</option>
@@ -172,7 +340,7 @@ export default function ExploradorVentasAuditoria({
         <select
           value={orden}
           onChange={(e) => setOrden(e.target.value as any)}
-          className="col-span-2 sm:col-span-1 bg-slate-50 dark:bg-[#1f1f1f] border border-slate-200 dark:border-[#3d3d3d] rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 outline-none"
+          className="hidden sm:block bg-slate-50 dark:bg-[#1f1f1f] border border-slate-200 dark:border-[#3d3d3d] rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 outline-none"
         >
           <option value="recientes">Orden: Más nuevos primero</option>
           <option value="antiguos">Orden: Más viejos primero</option>
@@ -183,14 +351,37 @@ export default function ExploradorVentasAuditoria({
 
       {/* Listado */}
       {pedidosFiltrados.length === 0 ? (
-        <p className="text-xs text-slate-400 text-center py-6">
-          No hay pedidos con estos filtros. Probá cambiar alguno.
-        </p>
+        <div className="text-center py-6 space-y-2">
+          <p className="text-xs text-slate-400">
+            {pedidos.length === 0
+              ? 'Todavía no hay pedidos registrados en esta noche.'
+              : busqueda.trim()
+              ? `No encontramos pedidos para «${busqueda.trim()}». Probá con otro nombre, plato, teléfono o monto.`
+              : 'No hay pedidos con estos filtros. Probá cambiar alguno.'}
+          </p>
+          {pedidos.length > 0 && hayBusquedaOFiltros && (
+            <button
+              type="button"
+              onClick={limpiarTodo}
+              className="text-xs font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+            >
+              {busqueda.trim() ? 'Limpiar búsqueda y filtros' : 'Limpiar filtros'}
+            </button>
+          )}
+        </div>
       ) : (
         <div className="space-y-2">
           {pedidosFiltrados.map((p) => {
             const abierto = expandidoId === p.id
             const esCancelado = p.estado === 'cancelado'
+            const tieneTr =
+              p.metodoPago === 'transferencia' ||
+              (p.metodoPago === 'mixto' && p.desglosePago.transferencia > 0)
+            const pagoConfirmadoEfectivo =
+              Boolean(p.pago_confirmado) || Boolean(confirmadasLocales[p.id])
+            const confirmando = Boolean(confirmandoIds[p.id])
+            const errorPedido = errorConfirmacionIds[p.id]
+
             return (
               <div
                 key={p.id}
@@ -201,9 +392,16 @@ export default function ExploradorVentasAuditoria({
                     : 'bg-slate-50/70 dark:bg-[#2a2a2a] border-slate-200/70 dark:border-[#383838]'
                 )}
               >
-                <button
-                  type="button"
+                <div
+                  role="button"
+                  tabIndex={0}
                   onClick={() => setExpandidoId(abierto ? null : p.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      setExpandidoId(abierto ? null : p.id)
+                    }
+                  }}
                   className="w-full p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-left cursor-pointer"
                 >
                   <div className="min-w-0 space-y-1">
@@ -220,18 +418,33 @@ export default function ExploradorVentasAuditoria({
                       <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white dark:bg-[#1f1f1f] border border-slate-200 dark:border-[#444] text-slate-700 dark:text-slate-300">
                         {etiquetaMetodoPago(p.metodoPago)}
                       </span>
-                      {p.metodoPago === 'transferencia' && (
-                        <span
-                          className={cn(
-                            'text-[10px] font-bold px-1.5 py-0.5 rounded inline-flex items-center gap-0.5',
-                            p.pago_confirmado
-                              ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
-                              : 'bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
+                      {tieneTr && !esCancelado && (
+                        <>
+                          <span
+                            className={cn(
+                              'text-[10px] font-bold px-1.5 py-0.5 rounded inline-flex items-center gap-0.5',
+                              pagoConfirmadoEfectivo
+                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                                : 'bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
+                            )}
+                          >
+                            {pagoConfirmadoEfectivo ? <CheckCircle2 size={10} /> : <AlertTriangle size={10} />}
+                            {pagoConfirmadoEfectivo ? 'Confirmada ✓' : 'Sin confirmar'}
+                          </span>
+                          {!pagoConfirmadoEfectivo && esAdmin && onConfirmarTransferencia && (
+                            <button
+                              type="button"
+                              disabled={confirmando}
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                onConfirmarTransferencia(p.id)
+                              }}
+                              className="min-h-[30px] px-2.5 py-1 rounded-lg text-[11px] font-black bg-emerald-600 hover:bg-emerald-500 active:scale-95 disabled:opacity-60 text-white inline-flex items-center gap-1 cursor-pointer print:hidden"
+                            >
+                              {confirmando ? 'Confirmando...' : 'Confirmar'}
+                            </button>
                           )}
-                        >
-                          {p.pago_confirmado ? <CheckCircle2 size={10} /> : <AlertTriangle size={10} />}
-                          {p.pago_confirmado ? 'Plata recibida' : 'Falta confirmar'}
-                        </span>
+                        </>
                       )}
                       {esCancelado && (
                         <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-rose-500 text-white">
@@ -243,6 +456,11 @@ export default function ExploradorVentasAuditoria({
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                       {p.productosNormalizados.map((pr) => `${pr.cantidad}× ${pr.nombre}`).join(', ')}
                     </p>
+                    {errorPedido && (
+                      <p className="text-[10px] font-bold text-rose-600 dark:text-rose-400">
+                        {errorPedido}
+                      </p>
+                    )}
                   </div>
 
                   <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
@@ -266,7 +484,7 @@ export default function ExploradorVentasAuditoria({
                     </span>
                     {abierto ? <ChevronUp size={15} className="text-slate-400" /> : <ChevronDown size={15} className="text-slate-400" />}
                   </div>
-                </button>
+                </div>
 
                 {abierto && (
                   <div className="px-3.5 pb-3.5 pt-2 border-t border-slate-200/70 dark:border-[#363636] text-xs space-y-2">

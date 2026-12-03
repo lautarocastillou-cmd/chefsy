@@ -19,7 +19,8 @@ import {
   Loader2,
   Package,
   Layers,
-  Sparkles
+  Sparkles,
+  Gift
 } from 'lucide-react'
 
 // Helper estático de tipos fuera del ciclo de render
@@ -41,6 +42,12 @@ const TIPO_INFO_MAP: Record<TipoMovimientoStock, { label: string; bg: string; do
     bg: 'bg-purple-500/10 text-purple-300 border-purple-500/30',
     dot: 'bg-purple-400',
     icon: User,
+  },
+  cortesia: {
+    label: 'Cortesía / Invitación',
+    bg: 'bg-fuchsia-500/10 text-fuchsia-300 border-fuchsia-500/30',
+    dot: 'bg-fuchsia-400',
+    icon: Gift,
   },
   merma_vencimiento: {
     label: 'Merma Vencimiento',

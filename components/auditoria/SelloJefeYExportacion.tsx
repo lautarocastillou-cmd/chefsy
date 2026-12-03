@@ -3,11 +3,25 @@
 import React, { useEffect, useState } from 'react'
 import { CheckCircle2, ShieldCheck, Save } from 'lucide-react'
 import { formatearPrecio, cn } from '@/lib/utils'
-import { etiquetaOrigenFondos, type ReporteAuditoriaNoche } from '@/lib/auditoria-noche'
+import {
+  etiquetaOrigenFondos,
+  etiquetaTipoCortesia,
+  type ReporteAuditoriaNoche,
+  type TipoCortesia,
+} from '@/lib/auditoria-noche'
 
 export function generarTextoWhatsAppAuditoria(reporte: ReporteAuditoriaNoche): string {
-  const { meta, cascadaCaja, metodosPago, resumenOperativo, cadetes, productos, alertas, auditoriaEstado } =
-    reporte
+  const {
+    meta,
+    cascadaCaja,
+    metodosPago,
+    resumenOperativo,
+    cadetes,
+    cortesias,
+    productos,
+    alertas,
+    auditoriaEstado,
+  } = reporte
 
   const fechaTexto = new Date(meta.fecha + 'T12:00:00').toLocaleDateString('es-AR', {
     weekday: 'long',
@@ -52,6 +66,37 @@ export function generarTextoWhatsAppAuditoria(reporte: ReporteAuditoriaNoche): s
       ? `${metodosPago.transferencia.pendientes} sin confirmar`
       : 'todas confirmadas'
 
+  const lineasGastosCaja: string[] = []
+  if (cascadaCaja.gastosDiaCajaEfectivo > 0) {
+    lineasGastosCaja.push(`  • Gastos del día (de caja): -${formatearPrecio(cascadaCaja.gastosDiaCajaEfectivo)}`)
+  }
+  if (cascadaCaja.proveedoresCajaEfectivo > 0) {
+    lineasGastosCaja.push(`  • Proveedores (de caja): -${formatearPrecio(cascadaCaja.proveedoresCajaEfectivo)}`)
+  }
+  if (cascadaCaja.adelantosCajaEfectivo > 0) {
+    lineasGastosCaja.push(`  • Adelantos a empleados (de caja): -${formatearPrecio(cascadaCaja.adelantosCajaEfectivo)}`)
+  }
+  if (cascadaCaja.retirosDuenoCajaEfectivo > 0) {
+    lineasGastosCaja.push(`  • Retiros del dueño (de caja): -${formatearPrecio(cascadaCaja.retirosDuenoCajaEfectivo)}`)
+  }
+  if (lineasGastosCaja.length === 0) {
+    lineasGastosCaja.push('  • Gastos y retiros (de caja): -$0')
+  }
+
+  const desgloseCortesias = (Object.keys(cortesias.porTipo) as TipoCortesia[])
+    .filter((k) => cortesias.porTipo[k].unidades > 0)
+    .map((k) => `${etiquetaTipoCortesia(k)}: ${cortesias.porTipo[k].unidades} u.`)
+    .join(' | ')
+
+  const bloqueCortesias =
+    cortesias.totalUnidades > 0
+      ? `\n*CORTESÍAS / INVITACIONES:*\n  • Total: ${
+          cortesias.totalUnidades === 1 ? '1 unidad' : `${cortesias.totalUnidades} unidades`
+        } (valor est. ${formatearPrecio(cortesias.totalValorEstimado)} · no toca caja)${
+          desgloseCortesias ? `\n  • ${desgloseCortesias}` : ''
+        }\n`
+      : ''
+
   return `*RESUMEN DE LA NOCHE — CHEFSY*
 *Fecha:* ${fechaTexto} (${meta.estadoTurno === 'en_vivo' ? 'TURNO ABIERTO' : 'CERRADA'})
 ----------------------------------------
@@ -66,7 +111,7 @@ export function generarTextoWhatsAppAuditoria(reporte: ReporteAuditoriaNoche): s
   • Comida del equipo pagada: +${formatearPrecio(cascadaCaja.consumosPagadosActo)}
   • Plata agregada a caja: +${formatearPrecio(cascadaCaja.ingresosCajaEfectivo)}
   • Pago a cadetes (de caja): -${formatearPrecio(cascadaCaja.pagosCadetesCajaEfectivo)}
-  • Gastos y retiros (de caja): -${formatearPrecio(cascadaCaja.egresosCajaEfectivo + cascadaCaja.retirosDuenoCajaEfectivo)}
+${lineasGastosCaja.join('\n')}
   • *Debería haber:* ${formatearPrecio(cascadaCaja.efectivoEsperadoEnCaja)}
 ${estadoContado}
 
@@ -77,7 +122,7 @@ ${estadoContado}
 
 *CADETES:*
 ${detalleCadetes}
-
+${bloqueCortesias}
 *LO MÁS VENDIDO:*
 ${topProductos || '  • Sin ventas'}
 ${textoAlertas}
@@ -140,7 +185,10 @@ export default function SelloJefeYExportacion({
   }
 
   return (
-    <section className="bg-white dark:bg-[#252525] border border-slate-200/80 dark:border-[#3d3d3d] rounded-2xl p-5 shadow-sm space-y-3">
+    <section
+      id="sello-jefe"
+      className="scroll-mt-32 bg-white dark:bg-[#252525] border border-slate-200/80 dark:border-[#3d3d3d] rounded-2xl p-5 shadow-sm space-y-3"
+    >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 dark:border-[#363636] pb-3">
         <div className="flex items-center gap-2">
           <ShieldCheck size={18} className="text-amber-500" />

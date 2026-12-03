@@ -9,8 +9,11 @@ import { productosCatalogo } from '@/datos/productos'
 import {
   construirReporteAuditoriaNoche,
   type CatalogoRefItem,
-  type RegistroCierreAuditoria,
+  type CortesiaNocheAuditoria,
+  type DiaResumenSemanal,
   type MovimientoCajaAuditoria,
+  type RegistroCierreAuditoria,
+  type ResumenSemanalAuditoria,
 } from '@/lib/auditoria-noche'
 import {
   esErrorTablaInexistente,
@@ -64,6 +67,8 @@ export async function GET(request: Request) {
 
     const desdeVentana = `${sumarDiasFecha(fechaObjetivo, -1)}T00:00:00.000Z`
     const hastaVentana = `${sumarDiasFecha(fechaObjetivo, 2)}T23:59:59.999Z`
+    const fechaAnclaSemana = pedidosEnVivo[0]?.fecha || fechaHoyNegocio
+    const desdeSemana = sumarDiasFecha(fechaAnclaSemana, -6)
 
     // 2. Consultas en paralelo
     const [
@@ -80,6 +85,8 @@ export async function GET(request: Request) {
       movimientosCajaRes,
       auditoriaFechaRes,
       auditoriasRecientesRes,
+      cortesiasRes,
+      movimientosSemanaRes,
     ] = await Promise.all([
       modoParam === 'fecha'
         ? supabase
@@ -132,9 +139,21 @@ export async function GET(request: Request) {
         .maybeSingle(),
       supabase
         .from('cierres_auditoria')
-        .select('fecha, turno_tipo, auditado, efectivo_contado, diferencia_efectivo')
+        .select('fecha, turno_tipo, auditado, efectivo_contado, efectivo_esperado, diferencia_efectivo')
         .order('fecha', { ascending: false })
         .limit(45),
+      supabase
+        .from('cortesias_noche')
+        .select('id, fecha, turno_tipo, tipo, producto_id, producto_nombre, categoria_nombre, cantidad, valor_estimado, motivo, descontar_stock, creado_por, created_at')
+        .eq('fecha', fechaObjetivo)
+        .eq('turno_tipo', turnoTipo)
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('caja_movimientos')
+        .select('fecha, turno_tipo, tipo, monto, origen_fondos')
+        .gte('fecha', desdeSemana)
+        .lte('fecha', fechaAnclaSemana)
+        .eq('turno_tipo', turnoTipo),
     ])
 
     if (pedidosFechaRes.error) throw pedidosFechaRes.error
@@ -163,13 +182,44 @@ export async function GET(request: Request) {
       registroAuditoria = (auditoriaFechaRes.data as RegistroCierreAuditoria | null) || null
     }
 
-    const auditoriasPorFecha = new Map<string, { auditado: boolean; diferencia: number | null }>()
+    let migracionCortesiasPendiente = false
+    let cortesias: CortesiaNocheAuditoria[] = []
+    if (cortesiasRes.error) {
+      if (esErrorTablaInexistente(cortesiasRes.error)) {
+        migracionCortesiasPendiente = true
+      } else {
+        console.warn('[API Auditoria Noche] Error leyendo cortesias_noche:', cortesiasRes.error)
+      }
+    } else {
+      cortesias = (cortesiasRes.data || []) as CortesiaNocheAuditoria[]
+    }
+
+    const auditoriasPorFecha = new Map<
+      string,
+      {
+        auditado: boolean
+        efectivoContado: number | null
+        efectivoEsperado: number | null
+        diferencia: number | null
+      }
+    >()
     if (!auditoriasRecientesRes.error && Array.isArray(auditoriasRecientesRes.data)) {
       auditoriasRecientesRes.data.forEach((a: any) => {
         if (!auditoriasPorFecha.has(a.fecha)) {
           auditoriasPorFecha.set(a.fecha, {
             auditado: Boolean(a.auditado),
-            diferencia: a.diferencia_efectivo !== null && a.diferencia_efectivo !== undefined ? Number(a.diferencia_efectivo) : null,
+            efectivoContado:
+              a.efectivo_contado !== null && a.efectivo_contado !== undefined
+                ? Number(a.efectivo_contado)
+                : null,
+            efectivoEsperado:
+              a.efectivo_esperado !== null && a.efectivo_esperado !== undefined
+                ? Number(a.efectivo_esperado)
+                : null,
+            diferencia:
+              a.diferencia_efectivo !== null && a.diferencia_efectivo !== undefined
+                ? Number(a.diferencia_efectivo)
+                : null,
           })
         }
       })
@@ -205,6 +255,7 @@ export async function GET(request: Request) {
       pagosExtrasCadetes: (extrasRes.data || []) as any[],
       consumosPersonal: (consumosRes.data || []) as any[],
       movimientosCaja,
+      cortesias,
       registroAuditoria,
       notificacionesPagos: notificacionesPagos as any[],
       stockMovimientos: (stockMovsRes.data || []) as any[],
@@ -257,12 +308,128 @@ export async function GET(request: Request) {
       .sort((a, b) => b.fecha.localeCompare(a.fecha))
       .slice(0, 14)
 
+    // Resumen semanal de los últimos 7 días de negocio (orden descendente: hoy primero)
+    const DIAS_CORTOS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb']
+    const movsSemana = !movimientosSemanaRes.error && Array.isArray(movimientosSemanaRes.data)
+      ? movimientosSemanaRes.data
+      : []
+
+    const fechaVivo = pedidosEnVivo[0]?.fecha || fechaHoyNegocio
+    const hayVivo = pedidosEnVivo.length > 0 || turnoActivo
+    const diasSemana: DiaResumenSemanal[] = []
+
+    for (let offset = 0; offset >= -6; offset--) {
+      const fechaDia = sumarDiasFecha(fechaAnclaSemana, offset)
+      const dtDia = new Date(fechaDia + 'T12:00:00')
+      const diaCorto = !isNaN(dtDia.getTime()) ? DIAS_CORTOS[dtDia.getDay()] : ''
+      const aud = auditoriasPorFecha.get(fechaDia)
+
+      const movsDia = movsSemana.filter(
+        (m: any) => m.fecha === fechaDia && m.origen_fondos === 'caja_efectivo'
+      )
+      const retirosMovs = movsDia.filter((m: any) => m.tipo === 'retiro_dueno')
+      const retirosDueno = retirosMovs.reduce((acc: number, m: any) => acc + (Number(m.monto) || 0), 0)
+      const cantidadRetirosDueno = retirosMovs.length
+      const gastosCaja = movsDia
+        .filter((m: any) => m.tipo === 'egreso' || m.tipo === 'proveedor' || m.tipo === 'adelanto_sueldo')
+        .reduce((acc: number, m: any) => acc + (Number(m.monto) || 0), 0)
+
+      if (hayVivo && fechaDia === fechaVivo) {
+        const pedidosVivoValidos = pedidosEnVivo.filter((p) => p.estado !== 'cancelado')
+        const ventasVivo =
+          modoParam === 'en_vivo' && fechaDia === fechaObjetivo
+            ? reporte.cascadaCaja.totalGeneradoNoche
+            : pedidosVivoValidos.reduce(
+                (acc, p) => acc + ((Number(p.total) || 0) - (Number(p.costoEnvio) || 0)),
+                0
+              )
+        const efEsperado =
+          modoParam === 'en_vivo' && fechaDia === fechaObjetivo
+            ? reporte.cascadaCaja.efectivoEsperadoEnCaja
+            : aud?.efectivoEsperado ?? null
+        const efContado =
+          modoParam === 'en_vivo' && fechaDia === fechaObjetivo
+            ? reporte.cascadaCaja.efectivoContado
+            : aud?.efectivoContado ?? null
+        const difCaja =
+          modoParam === 'en_vivo' && fechaDia === fechaObjetivo
+            ? reporte.cascadaCaja.diferenciaEfectivo
+            : aud?.diferencia ?? null
+
+        diasSemana.push({
+          fecha: fechaDia,
+          diaCorto,
+          ventas: ventasVivo,
+          pedidos: pedidosVivoValidos.length,
+          estado: 'en_vivo',
+          efectivoEsperado: efEsperado,
+          efectivoContado: efContado,
+          diferenciaCaja: difCaja,
+          retirosDueno,
+          cantidadRetirosDueno,
+          gastosCaja,
+        })
+      } else {
+        const cierreDia =
+          cierresHistoricos.find((c) => c.fecha === fechaDia && (c.turno_tipo || 'noche') === turnoTipo) ||
+          cierresHistoricos.find((c) => c.fecha === fechaDia)
+
+        const estado: DiaResumenSemanal['estado'] = aud?.auditado
+          ? 'auditada'
+          : cierreDia
+          ? 'cerrada'
+          : 'sin_actividad'
+
+        diasSemana.push({
+          fecha: fechaDia,
+          diaCorto,
+          ventas: Number(cierreDia?.facturacion_neta) || 0,
+          pedidos: Number(cierreDia?.total_pedidos) || 0,
+          estado,
+          efectivoEsperado:
+            aud?.efectivoEsperado ??
+            (cierreDia?.efectivo_rendir !== null && cierreDia?.efectivo_rendir !== undefined
+              ? Number(cierreDia.efectivo_rendir)
+              : null),
+          efectivoContado: aud?.efectivoContado ?? null,
+          diferenciaCaja: aud?.diferencia ?? null,
+          retirosDueno,
+          cantidadRetirosDueno,
+          gastosCaja,
+        })
+      }
+    }
+
+    const diasConActividad = diasSemana.filter((d) => d.estado !== 'sin_actividad')
+    const diasConConteo = diasSemana.filter((d) => d.diferenciaCaja !== null)
+    const resumenSemanal: ResumenSemanalAuditoria = {
+      desde: desdeSemana,
+      hasta: fechaAnclaSemana,
+      dias: diasSemana,
+      totales: {
+        ventas: diasSemana.reduce((acc, d) => acc + d.ventas, 0),
+        pedidos: diasSemana.reduce((acc, d) => acc + d.pedidos, 0),
+        nochesConActividad: diasConActividad.length,
+        nochesAuditadas: diasConActividad.filter((d) => d.estado === 'auditada').length,
+        nochesConConteo: diasConConteo.length,
+        diferenciaCajaAcumulada:
+          diasConConteo.length > 0
+            ? diasConConteo.reduce((acc, d) => acc + (d.diferenciaCaja || 0), 0)
+            : null,
+        retirosDuenoTotal: diasSemana.reduce((acc, d) => acc + d.retirosDueno, 0),
+        cantidadRetirosDueno: diasSemana.reduce((acc, d) => acc + d.cantidadRetirosDueno, 0),
+        gastosCajaTotal: diasSemana.reduce((acc, d) => acc + d.gastosCaja, 0),
+      },
+    }
+
     return NextResponse.json(
       {
         ok: true,
         reporte,
         nochesRecientes,
+        resumenSemanal,
         migracionPendiente,
+        migracionCortesiasPendiente,
       },
       {
         headers: {

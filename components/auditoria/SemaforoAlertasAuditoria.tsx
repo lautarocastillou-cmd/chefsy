@@ -16,7 +16,10 @@ export default function SemaforoAlertasAuditoria({
 }: PropsSemaforoAlertas) {
   if (alertas.length === 0) {
     return (
-      <div className="bg-emerald-50 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-900/50 rounded-2xl p-4 flex items-center gap-3">
+      <div
+        id="semaforo-alertas"
+        className="scroll-mt-32 bg-emerald-50 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-900/50 rounded-2xl p-4 flex items-center gap-3"
+      >
         <div className="p-2 rounded-xl bg-emerald-500 text-white shrink-0">
           <CheckCircle2 size={18} />
         </div>
@@ -33,7 +36,7 @@ export default function SemaforoAlertasAuditoria({
   }
 
   return (
-    <div className="space-y-2.5">
+    <div id="semaforo-alertas" className="scroll-mt-32 space-y-2.5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 px-1">
         <h2 className="text-xs font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
           <ShieldAlert size={14} className="text-rose-500" />
@@ -111,9 +114,13 @@ export default function SemaforoAlertasAuditoria({
                 <button
                   type="button"
                   onClick={() => onVerPedidosAlerta(alerta)}
-                  className="shrink-0 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white dark:bg-[#222] border border-slate-200 dark:border-[#444] text-slate-700 dark:text-slate-200 hover:border-emerald-500 flex items-center gap-1 cursor-pointer print:hidden"
+                  className="shrink-0 min-h-[36px] px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white dark:bg-[#222] border border-slate-200 dark:border-[#444] text-slate-700 dark:text-slate-200 hover:border-emerald-500 flex items-center gap-1 cursor-pointer print:hidden"
                 >
-                  <span>Ver pedidos ({alerta.pedidoIds.length})</span>
+                  <span>
+                    {alerta.filtroRapido === 'transferencias_pendientes'
+                      ? `Revisar y confirmar (${alerta.pedidoIds.length})`
+                      : `Ver pedidos (${alerta.pedidoIds.length})`}
+                  </span>
                   <ArrowRight size={12} />
                 </button>
               )}

@@ -29,6 +29,7 @@ export type TipoMovimientoStock =
   | 'ingreso_mercaderia' // Compra / Reposición de proveedor
   | 'venta_automatica'   // Descuento automático por pedido/comanda
   | 'consumo_personal'   // Comida de personal
+  | 'cortesia'           // Invitación / Error de cocina / Compensación
   | 'merma_vencimiento'  // Caducidad / Vencimiento
   | 'merma_rotura'       // Rotura / Caída / Accidente
   | 'merma_cocina'       // Error de preparación / Quemado
