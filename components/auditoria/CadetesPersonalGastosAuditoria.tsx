@@ -32,10 +32,10 @@ export default function CadetesPersonalGastosAuditoria({
           <div>
             <h2 className="text-sm font-black text-slate-800 dark:text-slate-100 flex items-center gap-2">
               <Bike size={16} className="text-orange-500" />
-              Cuentas con los cadetes (lo que cobraron vs. lo que les pagamos)
+              Cadetes del turno (viajes, cobros y su pago)
             </h2>
             <p className="text-[11px] text-slate-400">
-              Controlá cuánta plata juntó cada cadete en la calle, cuánto hay que pagarle por trabajar y cuánto tiene que dejar en caja.
+              Mirá cuánto efectivo trajo cada cadete de sus viajes y cuánto corresponde pagarle por trabajar esta noche.
             </p>
           </div>
           <span className="text-xs font-black text-orange-600 dark:text-orange-400 bg-orange-50 dark:bg-orange-950/30 px-2.5 py-1 rounded-lg">
@@ -85,7 +85,7 @@ export default function CadetesPersonalGastosAuditoria({
                         </span>
                       </div>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Plata en efectivo que juntó en la calle:{' '}
+                        Efectivo que trajo de viajes:{' '}
                         <strong className="text-slate-800 dark:text-slate-200">
                           {formatearPrecio(c.efectivoCobradoClientes)}
                         </strong>{' '}
@@ -93,32 +93,39 @@ export default function CadetesPersonalGastosAuditoria({
                         {formatearPrecio(c.tarjetaClientes)}
                       </p>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Lo que le pagamos por trabajar: Envíos {formatearPrecio(c.recaudadoViajes)}
+                        Detalle de su pago: Envíos {formatearPrecio(c.recaudadoViajes)}
                         {c.base > 0 ? ` + Fijo del turno ${formatearPrecio(c.base)}` : ''}
-                        {c.totalExtras > 0 ? ` + Extras ${formatearPrecio(c.totalExtras)}` : ''} ={' '}
-                        <strong className="text-orange-600 dark:text-orange-400">{formatearPrecio(c.totalLiquidacion)}</strong>
+                        {c.totalExtras > 0 ? ` + Extras ${formatearPrecio(c.totalExtras)}` : ''}
                       </p>
                     </div>
 
                     <div className="flex items-center justify-between md:justify-end gap-3 shrink-0 border-t md:border-t-0 pt-2 md:pt-0 border-slate-200 dark:border-[#3d3d3d]">
                       <div className="md:text-right">
                         <span className="text-[10px] font-bold uppercase text-slate-400 block">
-                          {c.netoEntregarACaja >= 0 ? 'Tiene que entregar a la caja' : 'La caja le tiene que dar'}
+                          {c.id === 'sin_asignar'
+                            ? 'Envíos sin cadete'
+                            : reporte.meta.estadoTurno === 'en_vivo'
+                            ? 'A pagarle al cierre'
+                            : 'Pago del turno'}
                         </span>
                         <span
                           className={cn(
                             'text-base font-black',
-                            c.netoEntregarACaja >= 0
-                              ? 'text-emerald-600 dark:text-emerald-400'
-                              : 'text-rose-600 dark:text-rose-400'
+                            c.id === 'sin_asignar'
+                              ? 'text-slate-600 dark:text-slate-300'
+                              : 'text-orange-600 dark:text-orange-400'
                           )}
                         >
-                          {formatearPrecio(Math.abs(c.netoEntregarACaja))}
+                          {formatearPrecio(c.totalLiquidacion)}
                         </span>
                         <span className="text-[10px] text-slate-400 block">
-                          {c.origenFondos === 'caja_efectivo'
-                            ? `Cuenta: Efectivo (${formatearPrecio(c.efectivoCobradoClientes)}) − pago (${formatearPrecio(c.totalLiquidacion)})`
-                            : `Entrega todo el efectivo (${formatearPrecio(c.efectivoCobradoClientes)}), porque su pago sale aparte/transf.`}
+                          {c.id === 'sin_asignar'
+                            ? 'Asigná un cadete al pedido para sumarlo a su cuenta.'
+                            : c.origenFondos === 'caja_efectivo'
+                            ? 'Sale de la caja (el efectivo de viajes ya entra aparte)'
+                            : c.origenFondos === 'transferencia'
+                            ? 'Se paga por transferencia (no sale de caja)'
+                            : 'Se paga aparte (no sale de caja)'}
                         </span>
                       </div>
                       {abierto ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
@@ -143,6 +150,8 @@ export default function CadetesPersonalGastosAuditoria({
                         {c.pedidoIds.map((pid) => {
                           const ped = pedidosMap.get(pid)
                           if (!ped) return null
+                          const metodoLower = (ped.metodoPago || '').toLowerCase()
+                          const trajoEfectivo = metodoLower === 'efectivo' || metodoLower === 'mixto'
                           return (
                             <div
                               key={pid}
@@ -150,7 +159,14 @@ export default function CadetesPersonalGastosAuditoria({
                             >
                               <span className="truncate">
                                 <strong>{ped.hora}</strong> · {ped.cliente} ({ped.direccion || 'Sin dirección'}) ·{' '}
-                                <span className="font-bold">{etiquetaMetodoPago(ped.metodoPago)}</span>
+                                <span
+                                  className={cn(
+                                    'font-bold',
+                                    trajoEfectivo && 'text-emerald-600 dark:text-emerald-400'
+                                  )}
+                                >
+                                  {etiquetaMetodoPago(ped.metodoPago)}
+                                </span>
                               </span>
                               <span className="font-black shrink-0 ml-2">
                                 {formatearPrecio(ped.total)}{' '}
