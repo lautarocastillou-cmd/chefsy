@@ -31,6 +31,7 @@ interface PropsBarraNochesAuditoria {
   copiado: boolean
   auditado: boolean
   migracionPendiente: boolean
+  esAdmin?: boolean
   onCambiarModo: (modo: 'en_vivo' | 'fecha') => void
   onSeleccionarFecha: (fecha: string) => void
   onRefrescar: () => void
@@ -54,6 +55,7 @@ export default function BarraNochesAuditoria({
   copiado,
   auditado,
   migracionPendiente,
+  esAdmin = false,
   onCambiarModo,
   onSeleccionarFecha,
   onRefrescar,
@@ -83,24 +85,24 @@ export default function BarraNochesAuditoria({
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-slate-100 tracking-tight">
-                Auditoría Detallada de Cierre
+                Resumen y Control de la Noche
               </h1>
               {modo === 'en_vivo' ? (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> En Vivo
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> Turno abierto
                 </span>
               ) : auditado ? (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/30">
-                  <CheckCircle2 size={11} /> Auditada
+                  <CheckCircle2 size={11} /> Revisada
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-slate-200 dark:bg-[#3a3a3a] text-slate-600 dark:text-slate-300">
-                  <Lock size={11} /> Noche Cerrada
+                  <Lock size={11} /> Cerrada · Sin revisar
                 </span>
               )}
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-medium">
-              {fechaLegible} · Trazabilidad completa peso por peso y producto por producto
+              {fechaLegible} · Toda la plata, los pedidos y los gastos de la noche
             </p>
           </div>
         </div>
@@ -119,7 +121,7 @@ export default function BarraNochesAuditoria({
               )}
             >
               <Zap size={13} />
-              <span>En Vivo</span>
+              <span>Hoy (en vivo)</span>
             </button>
             <button
               type="button"
@@ -132,7 +134,7 @@ export default function BarraNochesAuditoria({
               )}
             >
               <Calendar size={13} />
-              <span>Por Fecha</span>
+              <span>Otra noche</span>
             </button>
           </div>
 
@@ -172,7 +174,7 @@ export default function BarraNochesAuditoria({
             )}
           >
             {copiado ? <Check size={14} /> : <Copy size={14} />}
-            <span className="hidden sm:inline">{copiado ? 'Copiado' : 'Copiar WhatsApp'}</span>
+            <span className="hidden sm:inline">{copiado ? '¡Copiado!' : 'Copiar para WhatsApp'}</span>
           </button>
 
           <button
@@ -188,67 +190,73 @@ export default function BarraNochesAuditoria({
 
       {/* Tira rápida de últimas noches */}
       {nochesRecientes.length > 0 && (
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 print:hidden">
-          {nochesRecientes.map((n) => {
-            const { dia, fecha } = formatearDiaCorto(n.fecha)
-            const activa =
-              (n.estado === 'en_vivo' && modo === 'en_vivo') ||
-              (n.fecha === fechaSeleccionada && (modo === 'fecha' || n.estado === 'en_vivo'))
-            return (
-              <button
-                key={`${n.fecha}_${n.estado}`}
-                type="button"
-                onClick={() => {
-                  if (n.estado === 'en_vivo') {
-                    onCambiarModo('en_vivo')
-                    onSeleccionarFecha(n.fecha)
-                  } else {
-                    onCambiarModo('fecha')
-                    onSeleccionarFecha(n.fecha)
-                  }
-                }}
-                className={cn(
-                  'shrink-0 px-3 py-2 rounded-xl border text-left transition-all cursor-pointer min-w-[128px]',
-                  activa
-                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
-                    : 'bg-white dark:bg-[#252525] border-slate-200/80 dark:border-[#3d3d3d] hover:border-emerald-400 text-slate-700 dark:text-slate-200'
-                )}
-              >
-                <div className="flex items-center justify-between gap-1.5">
-                  <span className={cn('text-[10px] font-extrabold uppercase', activa ? 'text-emerald-100' : 'text-slate-400')}>
-                    {dia} {fecha}
-                  </span>
-                  {n.estado === 'en_vivo' ? (
-                    <span className="text-[9px] font-black px-1.5 py-0.2 rounded bg-emerald-400/30 text-white">
-                      VIVO
+        <div className="space-y-1.5 print:hidden">
+          <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400 px-1">
+            Últimas noches (tocá una para verla):
+          </p>
+          <div className="flex items-center gap-2 overflow-x-auto pb-1">
+            {nochesRecientes.map((n) => {
+              const { dia, fecha } = formatearDiaCorto(n.fecha)
+              const activa =
+                (n.estado === 'en_vivo' && modo === 'en_vivo') ||
+                (n.fecha === fechaSeleccionada && (modo === 'fecha' || n.estado === 'en_vivo'))
+              return (
+                <button
+                  key={`${n.fecha}_${n.estado}`}
+                  type="button"
+                  onClick={() => {
+                    if (n.estado === 'en_vivo') {
+                      onCambiarModo('en_vivo')
+                      onSeleccionarFecha(n.fecha)
+                    } else {
+                      onCambiarModo('fecha')
+                      onSeleccionarFecha(n.fecha)
+                    }
+                  }}
+                  className={cn(
+                    'shrink-0 px-3 py-2 rounded-xl border text-left transition-all cursor-pointer min-w-[138px]',
+                    activa
+                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                      : 'bg-white dark:bg-[#252525] border-slate-200/80 dark:border-[#3d3d3d] hover:border-emerald-400 text-slate-700 dark:text-slate-200'
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className={cn('text-[10px] font-extrabold uppercase', activa ? 'text-emerald-100' : 'text-slate-400')}>
+                      {dia} {fecha}
                     </span>
-                  ) : n.estado === 'auditada' ? (
-                    <CheckCircle2 size={12} className={activa ? 'text-white' : 'text-sky-500'} />
-                  ) : null}
-                </div>
-                <p className="text-xs font-black mt-0.5">{formatearPrecio(n.facturacion)}</p>
-                <p className={cn('text-[10px]', activa ? 'text-emerald-100' : 'text-slate-400')}>
-                  {n.pedidos} ped.
-                  {n.diferenciaCaja !== null && n.diferenciaCaja !== 0
-                    ? ` · Dif ${n.diferenciaCaja > 0 ? '+' : ''}${formatearPrecio(n.diferenciaCaja)}`
-                    : ''}
-                </p>
-              </button>
-            )
-          })}
+                    {n.estado === 'en_vivo' ? (
+                      <span className="text-[9px] font-black px-1.5 py-0.2 rounded bg-emerald-400/30 text-white">
+                        HOY
+                      </span>
+                    ) : n.estado === 'auditada' ? (
+                      <CheckCircle2 size={12} className={activa ? 'text-white' : 'text-sky-500'} />
+                    ) : null}
+                  </div>
+                  <p className="text-xs font-black mt-0.5">{formatearPrecio(n.facturacion)}</p>
+                  <p className={cn('text-[10px]', activa ? 'text-emerald-100' : 'text-slate-400')}>
+                    {n.pedidos === 1 ? '1 ped.' : `${n.pedidos} ped.`}
+                    {n.diferenciaCaja !== null && n.diferenciaCaja !== 0
+                      ? n.diferenciaCaja > 0
+                        ? ` · Sobran +${formatearPrecio(n.diferenciaCaja)}`
+                        : ` · Faltan ${formatearPrecio(n.diferenciaCaja)}`
+                      : ''}
+                  </p>
+                </button>
+              )
+            })}
+          </div>
         </div>
       )}
 
-      {/* Aviso discreto si falta la migración 008 */}
-      {migracionPendiente && (
-        <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 rounded-xl px-4 py-2.5 flex items-center gap-2.5 text-xs text-amber-800 dark:text-amber-300 print:hidden">
+      {/* Aviso discreto solo para admin si falta la migración 008 */}
+      {migracionPendiente && esAdmin && (
+        <div
+          className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 rounded-xl px-4 py-2.5 flex items-center gap-2.5 text-xs text-amber-800 dark:text-amber-300 print:hidden"
+          title="Archivo pendiente: supabase/migrations/008_auditoria_nocturna.sql"
+        >
           <AlertTriangle size={16} className="shrink-0 text-amber-600 dark:text-amber-400" />
           <span>
-            Para habilitar gastos de caja, arqueo guardado y el sello de &quot;Noche Auditada&quot;, ejecutá{' '}
-            <code className="font-mono font-bold bg-amber-100 dark:bg-amber-900/50 px-1.5 py-0.5 rounded">
-              supabase/migrations/008_auditoria_nocturna.sql
-            </code>{' '}
-            en Supabase Studio.
+            Falta activar una actualización para guardar gastos, conteo de caja y el visto bueno de la noche. Avisale a soporte técnico (migración 008).
           </span>
         </div>
       )}

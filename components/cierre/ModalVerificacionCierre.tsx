@@ -184,7 +184,7 @@ export default function ModalVerificacionCierre({
         .map((p) => ({
           pedido: p,
           tipo: 'cambiar_a_transferencia' as const,
-          razon: `El pedido de ${p.cliente} por ${formatearPrecio(p.total)} figura como Efectivo. Si pagó por Transferencia, cambiarlo cuadrará la caja.`,
+          razon: `El pedido de ${p.cliente} por ${formatearPrecio(p.total)} figura como Efectivo. Si pagó por Transferencia, cambiarlo deja la caja exacta.`,
         }))
 
       return coincidenciasDirectas
@@ -196,7 +196,7 @@ export default function ModalVerificacionCierre({
         .map((p) => ({
           pedido: p,
           tipo: 'cambiar_a_efectivo' as const,
-          razon: `El pedido de ${p.cliente} por ${formatearPrecio(p.total)} figura como Transferencia. Si pagó en Efectivo en mano, cambiarlo cuadrará la caja.`,
+          razon: `El pedido de ${p.cliente} por ${formatearPrecio(p.total)} figura como Transferencia. Si pagó en Efectivo en mano, cambiarlo deja la caja exacta.`,
         }))
 
       return coincidenciasDirectas
@@ -273,7 +273,7 @@ export default function ModalVerificacionCierre({
       if (res.ok) {
         onArqueoGuardado?.()
         if (mostrarToast) {
-          setMensajeExito('Arqueo físico y notas guardados para la auditoría.')
+          setMensajeExito('Conteo de caja y nota guardados para el resumen de la noche.')
           setTimeout(() => setMensajeExito(null), 3000)
         }
       }
@@ -392,7 +392,7 @@ export default function ModalVerificacionCierre({
             )}
           >
             <Banknote size={15} />
-            <span>3. Arqueo y Cuadre de Caja</span>
+            <span>3. Conteo de Caja</span>
             {tieneInputValido && Math.abs(diferenciaEfectivo) > 0 && (
               <span className="text-[10px] font-extrabold px-1.5 py-0.2 rounded-full bg-rose-500 text-white leading-tight">
                 Dif
@@ -810,7 +810,7 @@ export default function ModalVerificacionCierre({
               {/* Input grande de Efectivo en Mano */}
               <div className="bg-slate-50/80 dark:bg-[#252525] border border-slate-200 dark:border-[#333] p-5 sm:p-6 rounded-3xl space-y-3">
                 <label className="block text-xs font-black uppercase text-slate-500 dark:text-slate-400 tracking-wider">
-                  ¿Cuánto dinero físico contaste en la caja / cajón?
+                  ¿Cuánta plata en efectivo contaste en la caja?
                 </label>
                 
                 <div className="relative">
@@ -823,13 +823,13 @@ export default function ModalVerificacionCierre({
                     step="100"
                     value={efectivoContadoInput}
                     onChange={(e) => setEfectivoContadoInput(e.target.value)}
-                    placeholder="Ingresá el total de billetes contados..."
+                    placeholder="Escribí el total contado (ej: 85000)"
                     className="w-full pl-10 pr-4 py-3.5 bg-white dark:bg-[#1a1a1a] border border-slate-300 dark:border-[#444] rounded-2xl text-xl sm:text-2xl font-black text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-emerald-500/50 transition-all"
                   />
                 </div>
 
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  El sistema comparará este número contra el efectivo teórico esperado (incluyendo caja inicial, ventas, consumos, cadetes de caja y gastos).
+                  Lo comparamos contra lo que debería haber en caja (cambio inicial + ventas en efectivo + ingresos − pagos a cadetes de caja − gastos).
                 </p>
 
                 <div className="pt-1">
@@ -839,7 +839,7 @@ export default function ModalVerificacionCierre({
                     className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
                   >
                     <Calculator size={14} />
-                    {mostrarBilletes ? 'Ocultar contador de billetes' : 'Usar contador rápido de billetes'}
+                    {mostrarBilletes ? 'Ocultar contador de billetes' : 'Contar billete por billete'}
                   </button>
 
                   {mostrarBilletes && (
@@ -856,7 +856,8 @@ export default function ModalVerificacionCierre({
                               min="0"
                               value={cant || ''}
                               onChange={(e) => actualizarBillete(denom, e.target.value)}
-                              placeholder="0"
+                              placeholder="Cant."
+                              aria-label={`Cantidad de billetes de $${denom.toLocaleString('es-AR')}`}
                               className="w-full bg-white dark:bg-[#181818] border border-slate-200 dark:border-[#383838] rounded-lg px-2 py-1 text-xs font-bold text-slate-800 dark:text-slate-100 outline-none focus:ring-1 focus:ring-emerald-500"
                             />
                             <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
@@ -873,14 +874,14 @@ export default function ModalVerificacionCierre({
               {/* Comparativa Matemática de Caja */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 <div className="bg-white dark:bg-[#222] border border-slate-200 dark:border-[#333] p-3 rounded-2xl">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Caja Inicial</span>
+                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Cambio inicial</span>
                   <span className="text-sm font-black text-slate-700 dark:text-slate-200 block mt-1">
                     {formatearPrecio(cajaInicial)}
                   </span>
                 </div>
 
                 <div className="bg-white dark:bg-[#222] border border-slate-200 dark:border-[#333] p-3 rounded-2xl">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Ventas Efectivo</span>
+                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Ventas en efectivo</span>
                   <span className="text-sm font-black text-emerald-600 dark:text-emerald-400 block mt-1">
                     +{formatearPrecio(totalEfectivo)}
                   </span>
@@ -888,7 +889,7 @@ export default function ModalVerificacionCierre({
 
                 {consumosPagadosMomento > 0 && (
                   <div className="bg-white dark:bg-[#222] border border-slate-200 dark:border-[#333] p-3 rounded-2xl">
-                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Consumos en el Acto</span>
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Consumos pagados</span>
                     <span className="text-sm font-black text-emerald-600 dark:text-emerald-400 block mt-1">
                       +{formatearPrecio(consumosPagadosMomento)}
                     </span>
@@ -915,7 +916,7 @@ export default function ModalVerificacionCierre({
 
                 {egresosCajaEfectivo > 0 && (
                   <div className="bg-white dark:bg-[#222] border border-slate-200 dark:border-[#333] p-3 rounded-2xl">
-                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Gastos / Retiros</span>
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Gastos y retiros</span>
                     <span className="text-sm font-black text-rose-600 dark:text-rose-400 block mt-1">
                       -{formatearPrecio(egresosCajaEfectivo)}
                     </span>
@@ -923,7 +924,7 @@ export default function ModalVerificacionCierre({
                 )}
 
                 <div className="bg-white dark:bg-[#222] border border-slate-200 dark:border-[#333] p-3 rounded-2xl">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Esperado en Caja</span>
+                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Debería haber</span>
                   <span className="text-sm font-black text-slate-800 dark:text-slate-100 block mt-1">
                     {formatearPrecio(efectivoEsperado)}
                   </span>
@@ -958,10 +959,10 @@ export default function ModalVerificacionCierre({
                       </div>
                       <div>
                         <h5 className="text-sm font-black text-emerald-800 dark:text-emerald-200">
-                          ¡Caja cuadrada a la perfección!
+                          ¡La caja dio exacta!
                         </h5>
                         <p className="text-xs text-emerald-700 dark:text-emerald-300 mt-0.5">
-                          El efectivo contado coincide exactamente con lo esperado ($0 de diferencia). Podés finalizar el turno con total tranquilidad.
+                          Lo que contaste coincide justo con lo que debería haber ($0 de diferencia). Ya podés finalizar el turno tranquilo.
                         </p>
                       </div>
                     </div>
@@ -983,8 +984,8 @@ export default function ModalVerificacionCierre({
                           </h5>
                           <p className="text-xs mt-0.5 opacity-90 leading-relaxed">
                             {diferenciaEfectivo < 0
-                              ? 'Es muy probable que algún pedido registrado como Efectivo haya sido pagado por Transferencia bancaria.'
-                              : 'Es muy probable que algún pedido registrado como Transferencia haya sido abonado en Efectivo billete.'}
+                              ? 'Revisá si algún pedido cargado como Efectivo se pagó por Transferencia, o si faltó anotar un gasto, retiro o pago a cadete desde caja.'
+                              : 'Revisá si algún pedido cargado como Transferencia se pagó en efectivo, o si algún gasto o cadete se pagó aparte y quedó marcado «De caja».'}
                           </p>
                         </div>
                       </div>
@@ -995,7 +996,7 @@ export default function ModalVerificacionCierre({
                           <div className="flex items-center gap-2 text-indigo-700 dark:text-indigo-300">
                             <Sparkles size={16} />
                             <h6 className="text-xs font-black uppercase tracking-wider">
-                              Sugerencia Inteligente de Cuadre
+                              Posible pedido que explica la diferencia
                             </h6>
                           </div>
 
@@ -1024,16 +1025,16 @@ export default function ModalVerificacionCierre({
                                   onClick={() => {
                                     if (sug.tipo === 'cambiar_a_transferencia') {
                                       cambiarMetodoPago(sug.pedido.id, 'transferencia')
-                                      setMensajeExito(`Se cambió el pedido de ${sug.pedido.cliente} a Transferencia. ¡Caja cuadrada!`)
+                                      setMensajeExito(`Se cambió el pedido de ${sug.pedido.cliente} a Transferencia. ¡Ahora coincide!`)
                                     } else {
                                       cambiarMetodoPago(sug.pedido.id, 'efectivo')
-                                      setMensajeExito(`Se cambió el pedido de ${sug.pedido.cliente} a Efectivo. ¡Caja cuadrada!`)
+                                      setMensajeExito(`Se cambió el pedido de ${sug.pedido.cliente} a Efectivo. ¡Ahora coincide!`)
                                     }
                                     setTimeout(() => setMensajeExito(null), 3000)
                                   }}
                                   className="px-3.5 py-2 rounded-xl text-xs font-black bg-indigo-600 hover:bg-indigo-700 text-white shrink-0 shadow-sm transition-all cursor-pointer flex items-center gap-1.5 justify-center"
                                 >
-                                  <Sparkles size={14} /> Corregir y Cuadrar Caja
+                                  <Sparkles size={14} /> Corregir método de pago
                                 </button>
                               </div>
                             ))}
@@ -1049,13 +1050,13 @@ export default function ModalVerificacionCierre({
               {fechaTurno && (
                 <div className="bg-white dark:bg-[#222] border border-slate-200 dark:border-[#333] p-4 rounded-2xl space-y-3">
                   <label className="block text-[11px] font-black uppercase text-slate-500 dark:text-slate-400 tracking-wider">
-                    Nota del cajero para el jefe (opcional)
+                    Nota para el jefe (opcional)
                   </label>
                   <textarea
                     rows={2}
                     value={notasCajero}
                     onChange={(e) => setNotasCajero(e.target.value)}
-                    placeholder="Ej: Se pagó hielo en efectivo, o diferencia de vuelto con cliente..."
+                    placeholder="Ej: Diferencia de $500 en un vuelto, o aclaración sobre un pedido cancelado..."
                     className="w-full bg-slate-50 dark:bg-[#1a1a1a] border border-slate-200 dark:border-[#383838] rounded-xl p-2.5 text-xs text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-emerald-500/40 resize-none"
                   />
                   <div className="flex justify-end">
@@ -1066,7 +1067,7 @@ export default function ModalVerificacionCierre({
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-all cursor-pointer disabled:opacity-50"
                     >
                       <Save size={14} />
-                      {guardandoArqueo ? 'Guardando...' : 'Guardar Arqueo'}
+                      {guardandoArqueo ? 'Guardando...' : 'Guardar conteo y nota'}
                     </button>
                   </div>
                 </div>
@@ -1081,7 +1082,7 @@ export default function ModalVerificacionCierre({
         <div className="px-5 sm:px-6 py-4 border-t border-slate-150 dark:border-[#2d2d2d] bg-slate-50/80 dark:bg-[#252525]/80 shrink-0 flex flex-col sm:flex-row items-center justify-between gap-3">
           <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
             <span>
-              Efectivo en caja: <strong className="text-slate-700 dark:text-slate-200">{formatearPrecio(efectivoEsperado)}</strong>
+              Debería haber en caja: <strong className="text-slate-700 dark:text-slate-200">{formatearPrecio(efectivoEsperado)}</strong>
             </span>
             <span>•</span>
             <span>
@@ -1096,7 +1097,7 @@ export default function ModalVerificacionCierre({
               disabled={finalizando}
               className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-[#333] transition-colors cursor-pointer"
             >
-              Guardar y Seguir Operando
+              Seguir operando
             </button>
 
             <button

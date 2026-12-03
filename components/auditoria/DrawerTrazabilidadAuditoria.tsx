@@ -32,6 +32,8 @@ export default function DrawerTrazabilidadAuditoria({
 }: PropsDrawerTrazabilidad) {
   if (!concepto) return null
 
+  const totalItems = concepto.items.length
+
   return (
     <div
       className="fixed inset-0 z-50 flex justify-end bg-slate-950/70 backdrop-blur-[2px] animate-in fade-in duration-150 print:hidden"
@@ -43,7 +45,7 @@ export default function DrawerTrazabilidadAuditoria({
         <div className="p-5 border-b border-slate-200 dark:border-[#333] flex items-start justify-between gap-3 bg-slate-50 dark:bg-[#252525]">
           <div>
             <span className="text-[10px] font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-              Trazabilidad Exacta
+              Detalle paso a paso
             </span>
             <h3 className="text-base font-black text-slate-900 dark:text-slate-100 mt-0.5">
               {concepto.titulo}
@@ -63,7 +65,7 @@ export default function DrawerTrazabilidadAuditoria({
 
         <div className="px-5 py-3 bg-emerald-50/70 dark:bg-emerald-950/25 border-b border-emerald-200/70 dark:border-emerald-900/40 flex items-center justify-between">
           <span className="text-xs font-bold text-emerald-800 dark:text-emerald-300">
-            {concepto.items.length} registro(s) que componen este monto
+            {totalItems === 1 ? '1 movimiento en este total' : `${totalItems} movimientos en este total`}
           </span>
           <span className="text-base font-black text-emerald-900 dark:text-emerald-200">
             {formatearPrecio(concepto.montoTotal)}
@@ -71,9 +73,9 @@ export default function DrawerTrazabilidadAuditoria({
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
-          {concepto.items.length === 0 ? (
+          {totalItems === 0 ? (
             <p className="text-xs text-slate-400 text-center py-10">
-              No hay movimientos individuales registrados para este concepto.
+              No hubo movimientos de este tipo en la noche.
             </p>
           ) : (
             concepto.items.map((item) => (
@@ -129,10 +131,10 @@ export default function DrawerTrazabilidadAuditoria({
                       {item.pedido.tipoEntrega === 'delivery'
                         ? `Delivery (${item.pedido.cadete_nombre || 'Sin cadete'})`
                         : item.pedido.tipoEntrega === 'retiro'
-                        ? 'Retiro'
+                        ? 'Retiro en local'
                         : 'Salón'}
                     </span>
-                    <span className="font-mono">#{item.pedido.id.slice(-4).toUpperCase()}</span>
+                    <span className="font-mono">Pedido #{item.pedido.id.slice(-4).toUpperCase()}</span>
                   </div>
                 )}
               </div>

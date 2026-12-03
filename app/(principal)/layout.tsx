@@ -69,14 +69,14 @@ function ContenidoPrincipal({ children }: { children: React.ReactNode }) {
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span className="font-black text-sm md:text-base text-slate-900 dark:text-slate-100 truncate">
-                  Chefsy · Auditoría Nocturna
+                  Chefsy · Control de la Noche
                 </span>
                 <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50">
-                  <ShieldCheck size={11} /> Modo Jefe
+                  <ShieldCheck size={11} /> Solo lectura
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                Sesión: {usuarioActivo?.nombre || usuarioActivo?.usuario}
+                Hola, {usuarioActivo?.nombre || usuarioActivo?.usuario} · Solo consulta
               </p>
             </div>
           </div>

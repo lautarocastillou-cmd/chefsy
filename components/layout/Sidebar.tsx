@@ -30,7 +30,7 @@ const elementosNavegacion = [
   { href: '/pedidos',       etiqueta: 'Pedidos',         icono: ClipboardList },
   { href: '/cadeteria', etiqueta: 'Cadetería', icono: Radar },
   { href: '/cierre',        etiqueta: 'Cierre de Caja',  icono: Wallet },
-  { href: '/auditoria',     etiqueta: 'Auditoría Jefe',  icono: ShieldCheck },
+  { href: '/auditoria',     etiqueta: 'Control de la Noche', icono: ShieldCheck },
   { href: '/productos',     etiqueta: 'Productos',       icono: UtensilsCrossed },
   { href: '/clientes',      etiqueta: 'Clientes',        icono: Users },
   { href: '/dev-tools',     etiqueta: 'Tienda Diseño',   icono: Paintbrush },

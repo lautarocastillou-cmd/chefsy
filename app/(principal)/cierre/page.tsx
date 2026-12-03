@@ -242,7 +242,7 @@ export default function PaginaCierreCaja() {
   }
 
   const handleEliminarMovimientoCaja = async (id: string) => {
-    if (!window.confirm('¿Eliminar este movimiento de caja?')) return
+    if (!window.confirm('¿Seguro que querés eliminar este movimiento?')) return
     try {
       const res = await fetch(`/api/admin/caja-movimientos?id=${id}`, { method: 'DELETE' })
       if (res.ok) {
@@ -579,9 +579,9 @@ export default function PaginaCierreCaja() {
 *Ticket Promedio:* ${formatearPrecio(ticketPromedio)}
 
 *Estado de la Caja:*
-- Caja Inicial: ${formatearPrecio(cajaInicialEfectiva)}
-- Efectivo Ventas: ${formatearPrecio(efectivoTotal)}${totalConsumosPagadosActo > 0 ? `\n- Consumos Pagados en el Acto: +${formatearPrecio(totalConsumosPagadosActo)}` : ''}
-- *Físico a Rendir:* ${formatearPrecio(efectivoARendir)}
+- Cambio inicial: ${formatearPrecio(cajaInicialEfectiva)}
+- Ventas en efectivo: ${formatearPrecio(efectivoTotal)}${totalConsumosPagadosActo > 0 ? `\n- Consumos pagados en el momento: +${formatearPrecio(totalConsumosPagadosActo)}` : ''}${ingresosCajaEfectivo > 0 ? `\n- Ingresos a caja: +${formatearPrecio(ingresosCajaEfectivo)}` : ''}${pagosCadetesCajaEfectivo > 0 ? `\n- Pagos a cadetes (de caja): -${formatearPrecio(pagosCadetesCajaEfectivo)}` : ''}${egresosCajaEfectivo > 0 ? `\n- Gastos y retiros (de caja): -${formatearPrecio(egresosCajaEfectivo)}` : ''}
+- *Efectivo a rendir:* ${formatearPrecio(efectivoARendir)}
 
 *Por Método de Pago:*
 - Efectivo: ${formatearPrecio(efectivoTotal)} (${efectivoCount} ped.)
@@ -804,16 +804,16 @@ _Generado automáticamente desde Chefsy_`.trim()
           <Link
             href="/auditoria"
             className="bg-amber-50 dark:bg-amber-950/30 hover:bg-amber-100 dark:hover:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shadow-sm active:scale-95 flex items-center gap-1.5"
-            title="Abrir vista ejecutiva de Auditoría Nocturna para el jefe"
+            title="Abrir el resumen completo de la noche (vista del jefe)"
           >
             <ShieldCheck size={16} />
-            Auditoría Jefe
+            Control de la Noche
           </Link>
           <button
             onClick={() => setModalVerificacionAbierto(true)}
             disabled={pedidosFiltradosPorTurno.length === 0}
             className="bg-slate-100 dark:bg-[#333] hover:bg-slate-200 dark:hover:bg-[#404040] disabled:opacity-50 disabled:cursor-not-allowed text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-[#444] px-4 py-2 rounded-xl text-xs font-bold transition-all shadow-sm active:scale-95 flex items-center gap-1.5 cursor-pointer"
-            title="Verificar y conciliar transferencias, arqueo físico y métodos de pago"
+            title="Revisar transferencias, contar la plata de la caja y corregir métodos de pago"
           >
             <CheckCheck size={16} />
             Verificar Caja
@@ -1018,33 +1018,33 @@ _Generado automáticamente desde Chefsy_`.trim()
           </div>
         </div>
 
-        {/* Tarjeta Extra: Total Efectivo a Rendir */}
+        {/* Tarjeta Extra: Efectivo que debería haber en caja */}
         <div className="bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/50 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <p className="text-xs font-bold text-emerald-800 dark:text-emerald-500 uppercase tracking-wider mb-1">Efectivo Físico a Rendir</p>
+            <p className="text-xs font-bold text-emerald-800 dark:text-emerald-500 uppercase tracking-wider mb-1">Efectivo que debería haber en caja</p>
             <p className="text-2xl font-black text-emerald-900 dark:text-emerald-400">{formatearPrecio(efectivoARendir)}</p>
           </div>
           <div className="sm:text-right text-xs text-emerald-700 dark:text-emerald-400 font-medium space-y-0.5">
-            <p>Caja Inicial: {formatearPrecio(cajaInicialEfectiva)}</p>
-            <p>Efectivo Ventas: {formatearPrecio(efectivoTotal)}</p>
+            <p>Cambio inicial: {formatearPrecio(cajaInicialEfectiva)}</p>
+            <p>Ventas en efectivo: +{formatearPrecio(efectivoTotal)}</p>
             {totalConsumosPagadosActo > 0 && (
               <p className="font-bold text-emerald-800 dark:text-emerald-300">
-                Consumos en el Acto: +{formatearPrecio(totalConsumosPagadosActo)}
+                Consumos pagados en el momento: +{formatearPrecio(totalConsumosPagadosActo)}
               </p>
             )}
             {ingresosCajaEfectivo > 0 && (
               <p className="font-bold text-emerald-800 dark:text-emerald-300">
-                Ingresos Manuales Caja: +{formatearPrecio(ingresosCajaEfectivo)}
+                Ingresos a caja: +{formatearPrecio(ingresosCajaEfectivo)}
               </p>
             )}
             {pagosCadetesCajaEfectivo > 0 && (
               <p className="font-bold text-rose-700 dark:text-rose-400">
-                Pago a Cadetes (de Caja): -{formatearPrecio(pagosCadetesCajaEfectivo)}
+                Pagos a cadetes (de caja): -{formatearPrecio(pagosCadetesCajaEfectivo)}
               </p>
             )}
             {egresosCajaEfectivo > 0 && (
               <p className="font-bold text-rose-700 dark:text-rose-400">
-                Gastos / Retiros (de Caja): -{formatearPrecio(egresosCajaEfectivo)}
+                Gastos y retiros (de caja): -{formatearPrecio(egresosCajaEfectivo)}
               </p>
             )}
           </div>
@@ -1182,9 +1182,14 @@ _Generado automáticamente desde Chefsy_`.trim()
           <div className="border-b border-slate-100 dark:border-[#3d3d3d] pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <Bike size={18} className="text-orange-500" />
-              <h2 className="text-sm font-bold text-gray-800 dark:text-[#e6e6e6]">
-                Liquidación a Cadetes (Viajes + Base + Extras)
-              </h2>
+              <div>
+                <h2 className="text-sm font-bold text-gray-800 dark:text-[#e6e6e6]">
+                  Liquidación a Cadetes (Viajes + Base + Extras)
+                </h2>
+                <p className="text-[11px] text-slate-400">
+                  Elegí cómo se paga cada cadete. Solo los pagos «De caja» se descuentan del efectivo a rendir.
+                </p>
+              </div>
             </div>
             
             <div className="flex items-center gap-2 flex-wrap">
@@ -1270,34 +1275,50 @@ _Generado automáticamente desde Chefsy_`.trim()
                       <span className="text-base font-black text-emerald-600 dark:text-emerald-400">{formatearPrecio(c.total)}</span>
                     </div>
                     {c.id !== 'sin_asignar' && (
-                      <div className="inline-flex items-center gap-1 bg-white dark:bg-[#232323] p-0.5 rounded-lg border border-slate-200 dark:border-[#444]">
-                        {([
-                          { key: 'caja_efectivo', label: 'De Caja ($)' },
-                          { key: 'transferencia', label: 'Transf.' },
-                          { key: 'aparte', label: 'Aparte' },
-                        ] as const).map((opt) => {
-                          const actual = pagosCadetesOrigen[c.id] || 'caja_efectivo'
-                          const activo = actual === opt.key
-                          return (
-                            <button
-                              key={opt.key}
-                              type="button"
-                              onClick={() => handleCambiarOrigenCadete(c.id, opt.key)}
-                              className={cn(
-                                'px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer',
-                                activo
-                                  ? opt.key === 'caja_efectivo'
-                                    ? 'bg-emerald-600 text-white shadow-xs'
-                                    : opt.key === 'transferencia'
-                                    ? 'bg-indigo-600 text-white shadow-xs'
-                                    : 'bg-slate-600 text-white shadow-xs'
-                                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-                              )}
-                            >
-                              {opt.label}
-                            </button>
-                          )
-                        })}
+                      <div className="flex flex-col sm:items-end gap-1">
+                        <span className="text-[10px] text-slate-400 font-semibold">¿De dónde sale el pago?</span>
+                        <div className="inline-flex items-center gap-1 bg-white dark:bg-[#232323] p-0.5 rounded-lg border border-slate-200 dark:border-[#444]">
+                          {([
+                            {
+                              key: 'caja_efectivo',
+                              label: 'De caja ($)',
+                              title: 'Sale del efectivo de la caja (se descuenta de la plata a rendir)',
+                            },
+                            {
+                              key: 'transferencia',
+                              label: 'Transferencia',
+                              title: 'Se paga por transferencia o Mercado Pago (no sale del efectivo de caja)',
+                            },
+                            {
+                              key: 'aparte',
+                              label: 'Plata aparte',
+                              title: 'Se paga con plata aparte o fuera de la caja del turno (no descuenta efectivo)',
+                            },
+                          ] as const).map((opt) => {
+                            const actual = pagosCadetesOrigen[c.id] || 'caja_efectivo'
+                            const activo = actual === opt.key
+                            return (
+                              <button
+                                key={opt.key}
+                                type="button"
+                                title={opt.title}
+                                onClick={() => handleCambiarOrigenCadete(c.id, opt.key)}
+                                className={cn(
+                                  'px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer',
+                                  activo
+                                    ? opt.key === 'caja_efectivo'
+                                      ? 'bg-emerald-600 text-white shadow-xs'
+                                      : opt.key === 'transferencia'
+                                      ? 'bg-indigo-600 text-white shadow-xs'
+                                      : 'bg-slate-600 text-white shadow-xs'
+                                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                                )}
+                              >
+                                {opt.label}
+                              </button>
+                            )
+                          })}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -1317,13 +1338,16 @@ _Generado automáticamente desde Chefsy_`.trim()
                   Gastos, Retiros e Ingresos de Caja
                 </h2>
                 <p className="text-[11px] text-gray-400 dark:text-[#777]">
-                  Compras de la noche, retiros del dueño o refuerzos de cambio para cuadrar la caja física
+                  Anotá compras de la noche, retiros del dueño o plata de cambio que entra para que la caja cierre justo.
                 </p>
               </div>
             </div>
             {migracionAuditoriaPendiente && (
-              <span className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50">
-                Requiere migración 008_auditoria_nocturna.sql
+              <span
+                className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50"
+                title="Falta aplicar la migración 008_auditoria_nocturna.sql en Supabase"
+              >
+                Gastos y retiros aún no habilitados en este local
               </span>
             )}
           </div>
@@ -1335,7 +1359,7 @@ _Generado automáticamente desde Chefsy_`.trim()
               className="sm:col-span-2 bg-white dark:bg-[#222] border border-slate-200 dark:border-[#444] rounded-lg px-2.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none"
             >
               <option value="egreso">Gasto / Compra</option>
-              <option value="retiro_dueno">Retiro Dueño</option>
+              <option value="retiro_dueno">Retiro del dueño</option>
               <option value="ingreso">Ingreso / Cambio</option>
             </select>
 
@@ -1343,7 +1367,7 @@ _Generado automáticamente desde Chefsy_`.trim()
               type="text"
               value={nuevoMovCategoria}
               onChange={(e) => setNuevoMovCategoria(e.target.value)}
-              placeholder="Categoría (ej: Hielo)"
+              placeholder="Rubro (ej: Hielo, Insumos)"
               className="sm:col-span-2 bg-white dark:bg-[#222] border border-slate-200 dark:border-[#444] rounded-lg px-2.5 py-2 text-xs text-slate-700 dark:text-slate-200 outline-none"
             />
 
@@ -1352,7 +1376,7 @@ _Generado automáticamente desde Chefsy_`.trim()
               required
               value={nuevoMovConcepto}
               onChange={(e) => setNuevoMovConcepto(e.target.value)}
-              placeholder="Concepto (ej: 3 bolsas de hielo)"
+              placeholder="Detalle (ej: 3 bolsas de hielo)"
               className="sm:col-span-3 bg-white dark:bg-[#222] border border-slate-200 dark:border-[#444] rounded-lg px-2.5 py-2 text-xs text-slate-700 dark:text-slate-200 outline-none"
             />
 
@@ -1363,7 +1387,7 @@ _Generado automáticamente desde Chefsy_`.trim()
               step="1"
               value={nuevoMovMonto}
               onChange={(e) => setNuevoMovMonto(e.target.value)}
-              placeholder="Monto $"
+              placeholder="Monto ($)"
               className="sm:col-span-2 bg-white dark:bg-[#222] border border-slate-200 dark:border-[#444] rounded-lg px-2.5 py-2 text-xs font-bold text-slate-800 dark:text-slate-100 outline-none"
             />
 
@@ -1372,9 +1396,11 @@ _Generado automáticamente desde Chefsy_`.trim()
               onChange={(e) => setNuevoMovOrigen(e.target.value as OrigenFondos)}
               className="sm:col-span-2 bg-white dark:bg-[#222] border border-slate-200 dark:border-[#444] rounded-lg px-2.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none"
             >
-              <option value="caja_efectivo">De Caja ($)</option>
-              <option value="transferencia">Transferencia</option>
-              <option value="aparte">Aparte</option>
+              <option value="caja_efectivo">
+                {nuevoMovTipo === 'ingreso' ? 'Entra a caja (efectivo)' : 'Sale de caja (efectivo)'}
+              </option>
+              <option value="transferencia">Transferencia (no toca caja)</option>
+              <option value="aparte">Plata aparte (no toca caja)</option>
             </select>
 
             <button
@@ -1390,7 +1416,7 @@ _Generado automáticamente desde Chefsy_`.trim()
 
           {movimientosCaja.length === 0 ? (
             <p className="text-xs text-gray-400 dark:text-[#686868] text-center py-3">
-              No hay gastos, retiros ni ingresos manuales registrados en esta fecha.
+              No hay gastos, retiros ni ingresos anotados en esta fecha.
             </p>
           ) : (
             <div className="space-y-2">
@@ -1422,14 +1448,14 @@ _Generado automáticamente desde Chefsy_`.trim()
                           </span>
                           <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300">
                             {m.origen_fondos === 'caja_efectivo'
-                              ? 'Caja ($)'
+                              ? 'Efectivo de caja'
                               : m.origen_fondos === 'transferencia'
                               ? 'Transferencia'
-                              : 'Aparte'}
+                              : 'Plata aparte'}
                           </span>
                         </div>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {m.tipo === 'retiro_dueno' ? 'Retiro dueño' : m.tipo === 'ingreso' ? 'Ingreso' : 'Gasto'}
+                          {m.tipo === 'retiro_dueno' ? 'Retiro del dueño' : m.tipo === 'ingreso' ? 'Ingreso' : 'Gasto'}
                           {m.creado_por ? ` • Por ${m.creado_por}` : ''}
                         </p>
                       </div>

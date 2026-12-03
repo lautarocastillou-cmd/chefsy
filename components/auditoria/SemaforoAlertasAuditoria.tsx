@@ -22,10 +22,10 @@ export default function SemaforoAlertasAuditoria({
         </div>
         <div>
           <p className="text-sm font-black text-emerald-900 dark:text-emerald-200">
-            Noche limpia — sin inconsistencias detectadas
+            ¡Todo en orden! Cierra perfecto
           </p>
           <p className="text-xs text-emerald-700 dark:text-emerald-400">
-            Todas las transferencias, métodos de pago, cadetes y arqueo cierran sin alertas automáticas.
+            La caja, las transferencias, los pagos y los cadetes coinciden sin diferencias.
           </p>
         </div>
       </div>
@@ -34,11 +34,14 @@ export default function SemaforoAlertasAuditoria({
 
   return (
     <div className="space-y-2.5">
-      <div className="flex items-center justify-between px-1">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 px-1">
         <h2 className="text-xs font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
           <ShieldAlert size={14} className="text-rose-500" />
-          Semáforo de Auditoría ({alertas.length} {alertas.length === 1 ? 'punto a revisar' : 'puntos a revisar'})
+          Cosas para revisar ({alertas.length})
         </h2>
+        <span className="text-[11px] text-slate-400">
+          Rojo = revisar antes de cerrar · Amarillo = tener en cuenta
+        </span>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
@@ -96,9 +99,9 @@ export default function SemaforoAlertasAuditoria({
                   >
                     {alerta.descripcion}
                   </p>
-                  {alerta.monto !== undefined && (
+                  {alerta.monto !== undefined && alerta.id !== 'diferencia_caja' && (
                     <p className="text-xs font-black mt-1 text-slate-800 dark:text-slate-100">
-                      Impacto: {formatearPrecio(Math.abs(alerta.monto))}
+                      Monto a revisar: {formatearPrecio(Math.abs(alerta.monto))}
                     </p>
                   )}
                 </div>
@@ -110,7 +113,7 @@ export default function SemaforoAlertasAuditoria({
                   onClick={() => onVerPedidosAlerta(alerta)}
                   className="shrink-0 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white dark:bg-[#222] border border-slate-200 dark:border-[#444] text-slate-700 dark:text-slate-200 hover:border-emerald-500 flex items-center gap-1 cursor-pointer print:hidden"
                 >
-                  <span>Ver ({alerta.pedidoIds.length})</span>
+                  <span>Ver pedidos ({alerta.pedidoIds.length})</span>
                   <ArrowRight size={12} />
                 </button>
               )}

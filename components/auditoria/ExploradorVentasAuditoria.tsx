@@ -14,7 +14,7 @@ import {
   AlertTriangle,
 } from 'lucide-react'
 import { formatearPrecio, cn } from '@/lib/utils'
-import type { PedidoAuditado } from '@/lib/auditoria-noche'
+import { etiquetaMetodoPago, type PedidoAuditado } from '@/lib/auditoria-noche'
 
 interface PropsExploradorVentas {
   pedidos: PedidoAuditado[]
@@ -41,7 +41,7 @@ export default function ExploradorVentasAuditoria({
     pedidos.forEach((p) => {
       if (p.tipoEntrega === 'delivery') {
         const key = p.cadete_id || p.cadete_nombre || 'sin_asignar'
-        const nom = p.cadete_nombre || (p.cadete_id ? p.cadete_id : 'Sin Cadete')
+        const nom = p.cadete_nombre || (p.cadete_id ? p.cadete_id : 'Sin cadete asignado')
         if (!map.has(key)) map.set(key, nom)
       }
     })
@@ -100,10 +100,10 @@ export default function ExploradorVentasAuditoria({
         <div>
           <h2 className="text-sm font-black text-slate-800 dark:text-slate-100 flex items-center gap-2">
             <ClipboardList size={16} className="text-emerald-500" />
-            Explorador Completo de Ventas de la Noche ({pedidosFiltrados.length})
+            Todos los pedidos de la noche ({pedidosFiltrados.length})
           </h2>
           <p className="text-[11px] text-slate-400">
-            Total válido visible: <strong className="text-slate-700 dark:text-slate-200">{formatearPrecio(totalFiltrado)}</strong> · Tocá cualquier pedido para ver la comanda y tiempos
+            Total de estos pedidos (sin cancelados): <strong className="text-slate-700 dark:text-slate-200">{formatearPrecio(totalFiltrado)}</strong> · Tocá un pedido para ver qué pidió y cuánto tardó
           </p>
         </div>
 
@@ -113,7 +113,7 @@ export default function ExploradorVentasAuditoria({
             onClick={onLimpiarFiltroIds}
             className="self-start sm:self-auto px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/60 flex items-center gap-1.5 cursor-pointer print:hidden"
           >
-            <span>Filtro alerta: {filtroEtiqueta || 'Activo'}</span>
+            <span>Mostrando aviso: {filtroEtiqueta || 'Activo'} (quitar)</span>
             <X size={13} />
           </button>
         )}
@@ -126,13 +126,13 @@ export default function ExploradorVentasAuditoria({
           onChange={(e) => setMetodoFiltro(e.target.value)}
           className="bg-slate-50 dark:bg-[#1f1f1f] border border-slate-200 dark:border-[#3d3d3d] rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 outline-none"
         >
-          <option value="todos">Todos los pagos</option>
+          <option value="todos">Forma de pago: Todas</option>
           <option value="efectivo">Efectivo</option>
           <option value="transferencia">Transferencia</option>
           <option value="tarjeta">Tarjeta</option>
-          <option value="mixto">Mixto</option>
+          <option value="mixto">Pago combinado</option>
           <option value="puntos">Puntos</option>
-          <option value="sin_especificar">Sin especificar</option>
+          <option value="sin_especificar">Sin definir</option>
         </select>
 
         <select
@@ -140,10 +140,10 @@ export default function ExploradorVentasAuditoria({
           onChange={(e) => setModalidadFiltro(e.target.value)}
           className="bg-slate-50 dark:bg-[#1f1f1f] border border-slate-200 dark:border-[#3d3d3d] rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 outline-none"
         >
-          <option value="todas">Todas las entregas</option>
-          <option value="delivery">Delivery</option>
-          <option value="retiro">Retiro Local</option>
-          <option value="consumo_local">Consumo Salón</option>
+          <option value="todas">Entrega: Todas</option>
+          <option value="delivery">Delivery (envío)</option>
+          <option value="retiro">Retira en el local</option>
+          <option value="consumo_local">Comió en el local</option>
         </select>
 
         <select
@@ -151,7 +151,7 @@ export default function ExploradorVentasAuditoria({
           onChange={(e) => setCadeteFiltro(e.target.value)}
           className="bg-slate-50 dark:bg-[#1f1f1f] border border-slate-200 dark:border-[#3d3d3d] rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 outline-none"
         >
-          <option value="todos">Todos los cadetes</option>
+          <option value="todos">Cadete: Todos</option>
           {cadetesDisponibles.map(([id, nom]) => (
             <option key={id} value={id}>
               {nom}
@@ -164,8 +164,8 @@ export default function ExploradorVentasAuditoria({
           onChange={(e) => setEstadoFiltro(e.target.value as any)}
           className="bg-slate-50 dark:bg-[#1f1f1f] border border-slate-200 dark:border-[#3d3d3d] rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 outline-none"
         >
-          <option value="todos">Todos (incl. cancelados)</option>
-          <option value="validos">Solo válidos</option>
+          <option value="todos">Estado: Todos (con cancelados)</option>
+          <option value="validos">Solo pedidos concretados</option>
           <option value="cancelados">Solo cancelados</option>
         </select>
 
@@ -174,17 +174,17 @@ export default function ExploradorVentasAuditoria({
           onChange={(e) => setOrden(e.target.value as any)}
           className="col-span-2 sm:col-span-1 bg-slate-50 dark:bg-[#1f1f1f] border border-slate-200 dark:border-[#3d3d3d] rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 outline-none"
         >
-          <option value="recientes">Más recientes</option>
-          <option value="antiguos">Más antiguos</option>
-          <option value="mayor_monto">Mayor monto</option>
-          <option value="menor_monto">Menor monto</option>
+          <option value="recientes">Orden: Más nuevos primero</option>
+          <option value="antiguos">Orden: Más viejos primero</option>
+          <option value="mayor_monto">Orden: Más caros primero</option>
+          <option value="menor_monto">Orden: Más baratos primero</option>
         </select>
       </div>
 
       {/* Listado */}
       {pedidosFiltrados.length === 0 ? (
         <p className="text-xs text-slate-400 text-center py-6">
-          No hay ventas que coincidan con los filtros seleccionados.
+          No hay pedidos con estos filtros. Probá cambiar alguno.
         </p>
       ) : (
         <div className="space-y-2">
@@ -212,13 +212,13 @@ export default function ExploradorVentasAuditoria({
                         {p.cliente}
                       </span>
                       <span className="text-[10px] font-mono text-slate-400">
-                        #{p.id.slice(-4).toUpperCase()}
+                        Pedido #{p.id.slice(-4).toUpperCase()}
                       </span>
                       <span className="text-[10px] text-slate-500 inline-flex items-center gap-1">
                         <Clock size={10} /> {p.hora || '—'}
                       </span>
-                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white dark:bg-[#1f1f1f] border border-slate-200 dark:border-[#444] uppercase text-slate-700 dark:text-slate-300">
-                        {p.metodoPago}
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white dark:bg-[#1f1f1f] border border-slate-200 dark:border-[#444] text-slate-700 dark:text-slate-300">
+                        {etiquetaMetodoPago(p.metodoPago)}
                       </span>
                       {p.metodoPago === 'transferencia' && (
                         <span
@@ -230,18 +230,18 @@ export default function ExploradorVentasAuditoria({
                           )}
                         >
                           {p.pago_confirmado ? <CheckCircle2 size={10} /> : <AlertTriangle size={10} />}
-                          {p.pago_confirmado ? 'Impactó' : 'Sin confirmar'}
+                          {p.pago_confirmado ? 'Plata recibida' : 'Falta confirmar'}
                         </span>
                       )}
                       {esCancelado && (
                         <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-rose-500 text-white">
-                          {p.canceladoPostCocina ? 'CANCELADO POST-COCINA' : 'CANCELADO'}
+                          {p.canceladoPostCocina ? 'CANCELADO (YA EN COCINA)' : 'CANCELADO'}
                         </span>
                       )}
                     </div>
 
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                      {p.productosNormalizados.map((pr) => `${pr.cantidad}x ${pr.nombre}`).join(', ')}
+                      {p.productosNormalizados.map((pr) => `${pr.cantidad}× ${pr.nombre}`).join(', ')}
                     </p>
                   </div>
 
@@ -249,15 +249,15 @@ export default function ExploradorVentasAuditoria({
                     <span className="text-[11px] text-slate-500 inline-flex items-center gap-1">
                       {p.tipoEntrega === 'delivery' ? (
                         <>
-                          <Bike size={12} className="text-blue-500" /> {p.cadete_nombre || 'Sin cadete'}
+                          <Bike size={12} className="text-blue-500" /> {p.cadete_nombre || 'Sin cadete asignado'}
                         </>
                       ) : p.tipoEntrega === 'retiro' ? (
                         <>
-                          <Store size={12} className="text-amber-500" /> Retiro
+                          <Store size={12} className="text-amber-500" /> Retira en local
                         </>
                       ) : (
                         <>
-                          <UtensilsCrossed size={12} className="text-purple-500" /> Salón
+                          <UtensilsCrossed size={12} className="text-purple-500" /> En salón
                         </>
                       )}
                     </span>
@@ -288,24 +288,30 @@ export default function ExploradorVentasAuditoria({
                     </div>
 
                     <div className="flex flex-wrap gap-3 text-[11px] text-slate-500 dark:text-slate-400">
-                      {p.telefono && <span>Tel: {p.telefono}</span>}
-                      {p.direccion && <span>Dir: {p.direccion}</span>}
-                      {p.tiempoCocinaMin !== null && <span>Cocina: {p.tiempoCocinaMin} min</span>}
-                      {p.tiempoDeliveryMin !== null && <span>Cadete: {p.tiempoDeliveryMin} min</span>}
-                      {p.tiempoTotalMin !== null && <span>Total: {p.tiempoTotalMin} min</span>}
+                      {p.telefono && <span>Teléfono: {p.telefono}</span>}
+                      {p.direccion && <span>Dirección: {p.direccion}</span>}
+                      {p.tiempoCocinaMin !== null && <span>Tardó en cocina: {p.tiempoCocinaMin} min</span>}
+                      {p.tiempoDeliveryMin !== null && <span>Tardó el cadete: {p.tiempoDeliveryMin} min</span>}
+                      {p.tiempoTotalMin !== null && <span>Demora total: {p.tiempoTotalMin} min</span>}
                     </div>
+
+                    {p.canceladoPostCocina && (
+                      <p className="text-[11px] font-bold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/30 px-2.5 py-1.5 rounded-lg">
+                        Se canceló cuando ya se estaba preparando en cocina.
+                      </p>
+                    )}
 
                     {p.metodoPago === 'mixto' && (
                       <div className="text-[11px] font-bold text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/30 px-2.5 py-1.5 rounded-lg">
-                        Desglose Mixto: Efectivo {formatearPrecio(p.desglosePago.efectivo)} · Transferencia{' '}
+                        Pago combinado: Efectivo {formatearPrecio(p.desglosePago.efectivo)} · Transferencia{' '}
                         {formatearPrecio(p.desglosePago.transferencia)} · Tarjeta {formatearPrecio(p.desglosePago.tarjeta)}
-                        {p.desglosePago.descuadrado && ' (⚠ DESCUADRADO)'}
+                        {p.desglosePago.descuadrado && ' (⚠ La suma de los pagos no da igual al total del pedido)'}
                       </div>
                     )}
 
                     {p.observaciones && (
                       <p className="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 px-2.5 py-1.5 rounded-lg">
-                        Observación: {p.observaciones}
+                        Nota del pedido: {p.observaciones}
                       </p>
                     )}
                   </div>

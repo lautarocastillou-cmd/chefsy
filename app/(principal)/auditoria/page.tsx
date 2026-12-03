@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { obtenerFechaNegocio } from '@/lib/tiempo'
 import { cn } from '@/lib/utils'
+import { usarAuth } from '@/contexto/AuthContexto'
 import type { AlertaAuditoria, ReporteAuditoriaNoche } from '@/lib/auditoria-noche'
 import BarraNochesAuditoria, { type NocheRecienteItem } from '@/components/auditoria/BarraNochesAuditoria'
 import SemaforoAlertasAuditoria from '@/components/auditoria/SemaforoAlertasAuditoria'
@@ -18,6 +19,9 @@ import ErrorBoundary from '@/components/ui/ErrorBoundary'
 type TabAuditoria = 'completo' | 'caja' | 'productos' | 'ventas' | 'cadetes'
 
 export default function PaginaAuditoriaNocturna() {
+  const { usuarioActivo } = usarAuth()
+  const esAdmin = usuarioActivo?.rol === 'admin'
+
   const [modo, setModo] = useState<'en_vivo' | 'fecha'>('en_vivo')
   const [fechaSeleccionada, setFechaSeleccionada] = useState(() => obtenerFechaNegocio())
   const [tab, setTab] = useState<TabAuditoria>('completo')
@@ -48,7 +52,7 @@ export default function PaginaAuditoriaNocturna() {
       })
       if (!res.ok) {
         const err = await res.json().catch(() => ({}))
-        throw new Error(err.error || 'No se pudo cargar la auditoría.')
+        throw new Error(err.error || 'No pudimos cargar el resumen de la noche. Probá actualizar.')
       }
       const data = await res.json()
       setReporte(data.reporte || null)
@@ -58,7 +62,7 @@ export default function PaginaAuditoriaNocturna() {
         setFechaSeleccionada(data.reporte.meta.fecha)
       }
     } catch (e: any) {
-      setErrorMsg(e?.message || 'Error cargando auditoría de la noche.')
+      setErrorMsg(e?.message || 'No pudimos cargar el resumen de la noche. Probá actualizar.')
     } finally {
       setCargando(false)
     }
@@ -112,7 +116,7 @@ export default function PaginaAuditoriaNocturna() {
   }
 
   return (
-    <ErrorBoundary contexto="Auditoría Nocturna Jefe">
+    <ErrorBoundary contexto="Resumen de la noche">
       <div className="space-y-5 pb-12 auditoria-print-root">
         <BarraNochesAuditoria
           modo={modo}
@@ -122,6 +126,7 @@ export default function PaginaAuditoriaNocturna() {
           copiado={copiado}
           auditado={Boolean(reporte?.auditoriaEstado.auditado)}
           migracionPendiente={migracionPendiente}
+          esAdmin={esAdmin}
           onCambiarModo={(m) => {
             setFiltroPedidoIds(null)
             setFiltroEtiqueta(null)
@@ -142,11 +147,11 @@ export default function PaginaAuditoriaNocturna() {
         {/* Navegación por vistas */}
         <div className="flex items-center gap-1.5 overflow-x-auto bg-white dark:bg-[#252525] border border-slate-200/80 dark:border-[#3d3d3d] p-1.5 rounded-2xl shadow-xs print:hidden">
           {([
-            { id: 'completo', label: 'Resumen Completo' },
-            { id: 'caja', label: 'Caja y Pagos' },
-            { id: 'productos', label: 'Buscador y Productos' },
-            { id: 'ventas', label: 'Todas las Ventas' },
-            { id: 'cadetes', label: 'Cadetes, Personal y Gastos' },
+            { id: 'completo', label: 'Resumen completo' },
+            { id: 'caja', label: 'Caja y pagos' },
+            { id: 'productos', label: 'Qué se vendió' },
+            { id: 'ventas', label: 'Todos los pedidos' },
+            { id: 'cadetes', label: 'Cadetes, empleados y gastos' },
           ] as const).map((t) => (
             <button
               key={t.id}
@@ -173,11 +178,11 @@ export default function PaginaAuditoriaNocturna() {
         {cargando && !reporte ? (
           <div className="bg-white dark:bg-[#252525] border border-slate-200/80 dark:border-[#3d3d3d] rounded-2xl p-12 flex flex-col items-center justify-center gap-3">
             <div className="w-8 h-8 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin" />
-            <p className="text-xs font-bold text-slate-400">Calculando auditoría detallada de la noche...</p>
+            <p className="text-xs font-bold text-slate-400">Armando el resumen de la noche...</p>
           </div>
         ) : reporte ? (
           <div className={cn('space-y-5 transition-opacity', cargando && 'opacity-60')}>
-            {/* Semáforo de alertas siempre arriba en Completo y Caja */}
+            {/* Cosas para revisar */}
             {(tab === 'completo' || tab === 'caja') && (
               <SemaforoAlertasAuditoria
                 alertas={reporte.alertas}
@@ -185,7 +190,7 @@ export default function PaginaAuditoriaNocturna() {
               />
             )}
 
-            {/* Cascada de caja, bolsillos y cruce MP */}
+            {/* Cuenta de caja y medios de pago */}
             {(tab === 'completo' || tab === 'caja') && (
               <CascadaDineroAuditoria
                 reporte={reporte}
@@ -193,7 +198,7 @@ export default function PaginaAuditoriaNocturna() {
               />
             )}
 
-            {/* Buscador total + Ficha de producto */}
+            {/* Buscador + ficha por producto */}
             {(tab === 'completo' || tab === 'productos') && (
               <div id="buscador-ficha-auditoria">
                 <BuscadorYFichaProductoAuditoria
@@ -207,7 +212,7 @@ export default function PaginaAuditoriaNocturna() {
               </div>
             )}
 
-            {/* Ranking de productos, categorías, rentabilidad y pulso horario */}
+            {/* Qué se vendió, categorías, ganancia y ventas por hora */}
             {(tab === 'completo' || tab === 'productos') && (
               <RankingRentabilidadPulsoAuditoria
                 reporte={reporte}
@@ -215,7 +220,7 @@ export default function PaginaAuditoriaNocturna() {
               />
             )}
 
-            {/* Explorador de ventas */}
+            {/* Todos los pedidos */}
             {(tab === 'completo' || tab === 'ventas') && (
               <ExploradorVentasAuditoria
                 pedidos={reporte.pedidos}
@@ -228,12 +233,12 @@ export default function PaginaAuditoriaNocturna() {
               />
             )}
 
-            {/* Cadetes, personal y gastos */}
+            {/* Cadetes, empleados y gastos */}
             {(tab === 'completo' || tab === 'cadetes') && (
               <CadetesPersonalGastosAuditoria reporte={reporte} />
             )}
 
-            {/* Sello del jefe */}
+            {/* Visto bueno del cierre */}
             <SelloJefeYExportacion
               fecha={reporte.meta.fecha}
               turnoTipo={reporte.meta.turnoTipo}

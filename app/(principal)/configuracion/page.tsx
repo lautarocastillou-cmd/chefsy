@@ -137,7 +137,7 @@ function PestanaUsuarios() {
                           ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300'
                           : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400'
                       }`}>
-                        {u.rol === 'jefe' ? 'Jefe / Auditor' : u.rol}
+                        {u.rol === 'jefe' ? 'Jefe · Solo lectura' : u.rol === 'admin' ? 'Admin' : 'Cadete'}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right">
@@ -225,9 +225,14 @@ function PestanaUsuarios() {
               className="w-full bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-3 py-2 rounded-xl text-sm outline-none focus:ring-2 focus:ring-chefsy/50"
             >
               <option value="cadete">Cadete / Empleado</option>
-              <option value="jefe">Jefe / Auditor (Solo Lectura)</option>
+              <option value="jefe">Jefe (Solo ver Control de la Noche)</option>
               <option value="admin">Administrador</option>
             </select>
+            {nuevoUsuario.rol === 'jefe' && (
+              <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-1.5 leading-snug">
+                Solo puede consultar el Control de la Noche y dejar notas. No puede crear ni modificar pedidos.
+              </p>
+            )}
           </div>
 
           <button

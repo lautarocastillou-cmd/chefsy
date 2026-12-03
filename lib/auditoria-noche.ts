@@ -64,6 +64,29 @@ export function desglosarPagoPedido(p: {
   }
 }
 
+export function etiquetaMetodoPago(metodo?: string | null): string {
+  const m = (metodo || '').trim().toLowerCase()
+  if (m === 'efectivo') return 'Efectivo'
+  if (m === 'transferencia') return 'Transferencia'
+  if (m === 'tarjeta') return 'Tarjeta'
+  if (m === 'mixto') return 'Pago combinado'
+  if (m === 'puntos') return 'Puntos'
+  return 'Sin definir'
+}
+
+export function etiquetaOrigenFondos(origen?: string | null): string {
+  if (origen === 'caja_efectivo') return 'De la caja (efectivo)'
+  if (origen === 'transferencia') return 'Por transferencia'
+  return 'Plata aparte'
+}
+
+export function pluralDiaSemana(diaNombre: string): string {
+  const limpio = (diaNombre || '').trim().toLowerCase()
+  if (limpio === 'sabado' || limpio === 'sábado') return 'sábados'
+  if (limpio === 'domingo') return 'domingos'
+  return limpio || 'días'
+}
+
 export interface ItemPedidoEntrada {
   id?: string
   idCatalogo?: string
@@ -868,7 +891,7 @@ export function construirReporteAuditoriaNoche(entrada: EntradaConstruirAuditori
 
   deliveryPedidos.forEach((p) => {
     const key = p.cadete_id || p.cadete_nombre || 'sin_asignar'
-    const nombre = p.cadete_nombre || (p.cadete_id ? p.cadete_id : 'Sin Cadete Asignado')
+    const nombre = p.cadete_nombre || (p.cadete_id ? p.cadete_id : 'Sin cadete')
     if (!cadeteGrupos.has(key)) {
       cadeteGrupos.set(key, {
         id: key,
@@ -1360,6 +1383,7 @@ export function construirReporteAuditoriaNoche(entrada: EntradaConstruirAuditori
 
   const pedidosTrPendientes = pedidosConTransferencia.filter((p) => !p.pago_confirmado)
   if (pedidosTrPendientes.length > 0) {
+    const n = pedidosTrPendientes.length
     const montoPend = pedidosTrPendientes.reduce(
       (acc, p) => acc + (p.metodoPago === 'mixto' ? p.desglosePago.transferencia : Number(p.total) || 0),
       0
@@ -1368,10 +1392,10 @@ export function construirReporteAuditoriaNoche(entrada: EntradaConstruirAuditori
       id: 'tr_pendientes',
       severidad: 'critica',
       categoria: 'transferencias',
-      titulo: `${pedidosTrPendientes.length} transferencia(s) sin confirmar impacto`,
-      descripcion: 'Todavía no están marcadas como acreditadas en Mercado Pago / Banco.',
+      titulo: n === 1 ? '1 transferencia sin confirmar' : `${n} transferencias sin confirmar`,
+      descripcion: 'Revisá en Mercado Pago o tu banco si esta plata ya entró.',
       monto: montoPend,
-      cantidad: pedidosTrPendientes.length,
+      cantidad: n,
       pedidoIds: pedidosTrPendientes.map((p) => p.id),
       filtroRapido: 'transferencias_pendientes',
     })
@@ -1381,14 +1405,16 @@ export function construirReporteAuditoriaNoche(entrada: EntradaConstruirAuditori
     (p) => (p.metodoPago || 'sin_especificar').trim().toLowerCase() === 'sin_especificar'
   )
   if (pedidosSinEspecificar.length > 0) {
+    const n = pedidosSinEspecificar.length
     alertas.push({
       id: 'sin_especificar',
       severidad: 'critica',
       categoria: 'pagos',
-      titulo: `${pedidosSinEspecificar.length} pedido(s) sin método de pago`,
-      descripcion: 'No suman ni a efectivo, ni a transferencia, ni a tarjeta hasta asignarlos.',
+      titulo: n === 1 ? '1 pedido sin forma de pago' : `${n} pedidos sin forma de pago`,
+      descripcion:
+        'Falta indicar si pagaron en efectivo, transferencia o tarjeta (todavía no suman en la caja).',
       monto: pedidosSinEspecificar.reduce((acc, p) => acc + (Number(p.total) || 0), 0),
-      cantidad: pedidosSinEspecificar.length,
+      cantidad: n,
       pedidoIds: pedidosSinEspecificar.map((p) => p.id),
       filtroRapido: 'sin_especificar',
     })
@@ -1396,17 +1422,19 @@ export function construirReporteAuditoriaNoche(entrada: EntradaConstruirAuditori
 
   const mixtosDescuadrados = pedidosValidos.filter((p) => p.metodoPago === 'mixto' && p.desglosePago.descuadrado)
   if (mixtosDescuadrados.length > 0) {
+    const n = mixtosDescuadrados.length
     alertas.push({
       id: 'mixtos_descuadrados',
       severidad: 'critica',
       categoria: 'pagos',
-      titulo: `${mixtosDescuadrados.length} pago(s) mixto(s) descuadrado(s)`,
-      descripcion: 'La suma de efectivo + transferencia + tarjeta no coincide con el total del pedido.',
+      titulo:
+        n === 1 ? '1 pago combinado que no da la cuenta' : `${n} pagos combinados que no dan la cuenta`,
+      descripcion: 'Lo que cargaron en efectivo, transferencia y tarjeta no suma el total del pedido.',
       monto: mixtosDescuadrados.reduce(
         (acc, p) => acc + Math.abs(p.desglosePago.sumaMixto - (Number(p.total) || 0)),
         0
       ),
-      cantidad: mixtosDescuadrados.length,
+      cantidad: n,
       pedidoIds: mixtosDescuadrados.map((p) => p.id),
       filtroRapido: 'mixtos_descuadrados',
     })
@@ -1419,35 +1447,41 @@ export function construirReporteAuditoriaNoche(entrada: EntradaConstruirAuditori
       categoria: 'caja',
       titulo:
         diferenciaEfectivo < 0
-          ? `Faltante de caja detectado (${Math.abs(diferenciaEfectivo).toLocaleString('es-AR')})`
-          : `Sobrante de caja detectado (+${diferenciaEfectivo.toLocaleString('es-AR')})`,
-      descripcion: 'Diferencia entre el efectivo real contado en arqueo y el efectivo teórico esperado.',
+          ? `Faltan $${Math.abs(diferenciaEfectivo).toLocaleString('es-AR')} en la caja`
+          : `Sobran $${diferenciaEfectivo.toLocaleString('es-AR')} en la caja`,
+      descripcion:
+        'Lo que contaron en billetes no coincide con lo que debería haber según las ventas y gastos.',
       monto: diferenciaEfectivo,
     })
   }
 
   const canceladosPostCocina = pedidosCancelados.filter((p) => p.canceladoPostCocina)
   if (canceladosPostCocina.length > 0) {
+    const n = canceladosPostCocina.length
     alertas.push({
       id: 'cancelados_post_cocina',
       severidad: 'critica',
       categoria: 'cancelados',
-      titulo: `${canceladosPostCocina.length} pedido(s) cancelado(s) después de pasar por cocina`,
-      descripcion: 'Entraron a preparación y luego fueron cancelados — revisar posible merma o error.',
+      titulo:
+        n === 1
+          ? '1 pedido cancelado después de cocinarse'
+          : `${n} pedidos cancelados después de cocinarse`,
+      descripcion: 'Ya se estaban preparando cuando los cancelaron. Revisá si se perdió comida o fue un error.',
       monto: canceladosPostCocina.reduce((acc, p) => acc + (Number(p.total) || 0), 0),
-      cantidad: canceladosPostCocina.length,
+      cantidad: n,
       pedidoIds: canceladosPostCocina.map((p) => p.id),
       filtroRapido: 'cancelados',
     })
   } else if (pedidosCancelados.length > 0) {
+    const n = pedidosCancelados.length
     alertas.push({
       id: 'cancelados_normales',
       severidad: 'advertencia',
       categoria: 'cancelados',
-      titulo: `${pedidosCancelados.length} pedido(s) cancelado(s) en el turno`,
-      descripcion: 'Pedidos anulados antes de cocina.',
+      titulo: n === 1 ? '1 pedido cancelado' : `${n} pedidos cancelados`,
+      descripcion: 'Se cancelaron antes de entrar a cocina (no se perdió comida).',
       monto: pedidosCancelados.reduce((acc, p) => acc + (Number(p.total) || 0), 0),
-      cantidad: pedidosCancelados.length,
+      cantidad: n,
       pedidoIds: pedidosCancelados.map((p) => p.id),
       filtroRapido: 'cancelados',
     })
@@ -1455,28 +1489,33 @@ export function construirReporteAuditoriaNoche(entrada: EntradaConstruirAuditori
 
   const deliverySinCadete = deliveryPedidos.filter((p) => !p.cadete_id && !p.cadete_nombre)
   if (deliverySinCadete.length > 0) {
+    const n = deliverySinCadete.length
     alertas.push({
       id: 'delivery_sin_cadete',
       severidad: 'advertencia',
       categoria: 'cadetes',
-      titulo: `${deliverySinCadete.length} envío(s) delivery sin cadete asignado`,
-      descripcion: 'Figuran sin repartidor asignado para la liquidación de viajes.',
+      titulo: n === 1 ? '1 envío sin cadete' : `${n} envíos sin cadete`,
+      descripcion: 'Falta elegir qué cadete lo llevó para calcularle bien el pago.',
       monto: deliverySinCadete.reduce((acc, p) => acc + (Number(p.total) || 0), 0),
-      cantidad: deliverySinCadete.length,
+      cantidad: n,
       pedidoIds: deliverySinCadete.map((p) => p.id),
       filtroRapido: 'sin_cadete',
     })
   }
 
   if (notificacionesHuerfanas.length > 0) {
+    const n = notificacionesHuerfanas.length
     alertas.push({
       id: 'notifs_huerfanas',
       severidad: 'info',
       categoria: 'transferencias',
-      titulo: `${notificacionesHuerfanas.length} transferencia(s) recibida(s) sin pedido asociado`,
-      descripcion: 'Ingresaron avisos de billetera/banco esa noche que no coinciden automáticamente con un pedido.',
-      monto: notificacionesHuerfanas.reduce((acc, n) => acc + (Number(n.monto) || 0), 0),
-      cantidad: notificacionesHuerfanas.length,
+      titulo:
+        n === 1
+          ? '1 transferencia sin pedido vinculado'
+          : `${n} transferencias sin pedido vinculado`,
+      descripcion: 'Llegó plata a Mercado Pago o al banco, pero no se pudo asociar a ningún pedido.',
+      monto: notificacionesHuerfanas.reduce((acc, notif) => acc + (Number(notif.monto) || 0), 0),
+      cantidad: n,
     })
   }
 

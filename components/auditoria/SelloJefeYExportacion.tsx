@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react'
 import { CheckCircle2, ShieldCheck, Save } from 'lucide-react'
 import { formatearPrecio, cn } from '@/lib/utils'
-import type { ReporteAuditoriaNoche } from '@/lib/auditoria-noche'
+import { etiquetaOrigenFondos, type ReporteAuditoriaNoche } from '@/lib/auditoria-noche'
 
 export function generarTextoWhatsAppAuditoria(reporte: ReporteAuditoriaNoche): string {
   const { meta, cascadaCaja, metodosPago, resumenOperativo, cadetes, productos, alertas, auditoriaEstado } =
@@ -20,7 +20,7 @@ export function generarTextoWhatsAppAuditoria(reporte: ReporteAuditoriaNoche): s
     .filter((p) => p.unidades > 0)
     .sort((a, b) => b.unidades - a.unidades)
     .slice(0, 5)
-    .map((p, i) => `  ${i + 1}. ${p.nombre}: ${p.unidades} u. (${formatearPrecio(p.facturacion)})`)
+    .map((p, i) => `  ${i + 1}. ${p.nombre}: ${p.unidades} unid. (${formatearPrecio(p.facturacion)})`)
     .join('\n')
 
   const detalleCadetes =
@@ -28,46 +28,60 @@ export function generarTextoWhatsAppAuditoria(reporte: ReporteAuditoriaNoche): s
       ? cadetes
           .map(
             (c) =>
-              `  • ${c.nombre}: ${c.cantidadViajes} viajes | Cobró Ef: ${formatearPrecio(c.efectivoCobradoClientes)} | Liq: ${formatearPrecio(c.totalLiquidacion)} (${c.origenFondos === 'caja_efectivo' ? 'Caja $' : c.origenFondos})`
+              `  • ${c.nombre}: ${c.cantidadViajes === 1 ? '1 envío' : `${c.cantidadViajes} envíos`} | Cobró en efectivo: ${formatearPrecio(c.efectivoCobradoClientes)} | Se le pagó: ${formatearPrecio(c.totalLiquidacion)} (${etiquetaOrigenFondos(c.origenFondos)})`
           )
           .join('\n')
       : '  • Sin cadetes'
 
   const textoAlertas =
     alertas.length > 0
-      ? `\n*ALERTAS (${alertas.length}):*\n` + alertas.map((a) => `  ⚠ ${a.titulo}`).join('\n')
-      : '\n*ALERTAS:* Sin inconsistencias'
+      ? `\n*PARA REVISAR (${alertas.length}):*\n` + alertas.map((a) => `  ⚠ ${a.titulo}`).join('\n')
+      : '\n*CONTROL:* Todo en orden ✅'
 
-  return `*AUDITORÍA DE CIERRE — CHEFSY*
-*Fecha:* ${fechaTexto} (${meta.estadoTurno === 'en_vivo' ? 'EN VIVO' : 'CERRADA'})
+  const estadoContado =
+    cascadaCaja.efectivoContado !== null
+      ? cascadaCaja.diferenciaEfectivo === 0
+        ? `  • *Contaron:* ${formatearPrecio(cascadaCaja.efectivoContado)} (Cierra justo ✅)`
+        : (cascadaCaja.diferenciaEfectivo || 0) > 0
+        ? `  • *Contaron:* ${formatearPrecio(cascadaCaja.efectivoContado)} (Sobran +${formatearPrecio(cascadaCaja.diferenciaEfectivo || 0)})`
+        : `  • *Contaron:* ${formatearPrecio(cascadaCaja.efectivoContado)} (Faltan ${formatearPrecio(cascadaCaja.diferenciaEfectivo || 0)})`
+      : '  • *Contaron:* Falta contar billetes'
+
+  const estadoTransf =
+    metodosPago.transferencia.pendientes > 0
+      ? `${metodosPago.transferencia.pendientes} sin confirmar`
+      : 'todas confirmadas'
+
+  return `*RESUMEN DE LA NOCHE — CHEFSY*
+*Fecha:* ${fechaTexto} (${meta.estadoTurno === 'en_vivo' ? 'TURNO ABIERTO' : 'CERRADA'})
 ----------------------------------------
-*Total Generado Local:* ${formatearPrecio(cascadaCaja.totalGeneradoNoche)}
-  • Bruto: ${formatearPrecio(cascadaCaja.facturacionBruta)} | Envíos: -${formatearPrecio(cascadaCaja.totalCostosEnvio)}
-  • Pedidos válidos: ${resumenOperativo.totalPedidosValidos} | Ticket prom: ${formatearPrecio(resumenOperativo.ticketPromedio)}
+*Venta real del local:* ${formatearPrecio(cascadaCaja.totalGeneradoNoche)}
+  • Total cobrado: ${formatearPrecio(cascadaCaja.facturacionBruta)} | Envíos (cadetes): -${formatearPrecio(cascadaCaja.totalCostosEnvio)}
+  • Pedidos: ${resumenOperativo.totalPedidosValidos} | Promedio por pedido: ${formatearPrecio(resumenOperativo.ticketPromedio)}
   • Cancelados: ${resumenOperativo.pedidosCancelados} (${formatearPrecio(resumenOperativo.montoCancelados)})
 
-*CAJA FÍSICA ($):*
-  • Caja Inicial: ${formatearPrecio(cascadaCaja.cajaInicial)}
-  • Efectivo Ventas: +${formatearPrecio(cascadaCaja.efectivoVentasTotal)}
-  • Consumos Pagados: +${formatearPrecio(cascadaCaja.consumosPagadosActo)}
-  • Ingresos Caja: +${formatearPrecio(cascadaCaja.ingresosCajaEfectivo)}
-  • Cadetes (Caja): -${formatearPrecio(cascadaCaja.pagosCadetesCajaEfectivo)}
-  • Gastos/Retiros (Caja): -${formatearPrecio(cascadaCaja.egresosCajaEfectivo + cascadaCaja.retirosDuenoCajaEfectivo)}
-  • *Esperado en Caja:* ${formatearPrecio(cascadaCaja.efectivoEsperadoEnCaja)}
-${cascadaCaja.efectivoContado !== null ? `  • *Contado Real:* ${formatearPrecio(cascadaCaja.efectivoContado)} (Dif: ${formatearPrecio(cascadaCaja.diferenciaEfectivo || 0)})` : '  • *Contado Real:* Pendiente'}
+*EFECTIVO EN CAJA:*
+  • Cambio inicial: ${formatearPrecio(cascadaCaja.cajaInicial)}
+  • Ventas en efectivo: +${formatearPrecio(cascadaCaja.efectivoVentasTotal)}
+  • Comida del equipo pagada: +${formatearPrecio(cascadaCaja.consumosPagadosActo)}
+  • Plata agregada a caja: +${formatearPrecio(cascadaCaja.ingresosCajaEfectivo)}
+  • Pago a cadetes (de caja): -${formatearPrecio(cascadaCaja.pagosCadetesCajaEfectivo)}
+  • Gastos y retiros (de caja): -${formatearPrecio(cascadaCaja.egresosCajaEfectivo + cascadaCaja.retirosDuenoCajaEfectivo)}
+  • *Debería haber:* ${formatearPrecio(cascadaCaja.efectivoEsperadoEnCaja)}
+${estadoContado}
 
-*BOLSILLOS:*
+*CÓMO PAGARON:*
   • Efectivo: ${formatearPrecio(metodosPago.totalesConsolidados.efectivo)}
-  • Transferencias: ${formatearPrecio(metodosPago.totalesConsolidados.transferencia)} (${metodosPago.transferencia.pendientes} pend.)
+  • Transferencias: ${formatearPrecio(metodosPago.totalesConsolidados.transferencia)} (${estadoTransf})
   • Tarjeta: ${formatearPrecio(metodosPago.totalesConsolidados.tarjeta)}
 
 *CADETES:*
 ${detalleCadetes}
 
-*TOP PRODUCTOS (UNIDADES):*
+*LO MÁS VENDIDO:*
 ${topProductos || '  • Sin ventas'}
 ${textoAlertas}
-${auditoriaEstado.auditado ? `\n✅ *Auditada por:* ${auditoriaEstado.auditadoPor}` : ''}
+${auditoriaEstado.auditado ? `\n✅ *Revisada por:* ${auditoriaEstado.auditadoPor}` : ''}
 ----------------------------------------`.trim()
 }
 
@@ -113,13 +127,13 @@ export default function SelloJefeYExportacion({
         if (data.auditoriaEstado) {
           onActualizado(data.auditoriaEstado)
         }
-        setMensaje(marcarAuditado ? 'Noche marcada como auditada.' : 'Revisión actualizada.')
+        setMensaje(marcarAuditado ? '¡Listo! Noche marcada como revisada.' : 'Nota guardada.')
       } else {
         const err = await res.json().catch(() => ({}))
-        setMensaje(err.error || 'No se pudo guardar la revisión.')
+        setMensaje(err.error || 'No se pudo guardar. Probá de nuevo.')
       }
     } catch {
-      setMensaje('Error de conexión al guardar la revisión.')
+      setMensaje('Sin conexión. No se pudo guardar, probá de nuevo.')
     } finally {
       setGuardando(false)
     }
@@ -132,10 +146,10 @@ export default function SelloJefeYExportacion({
           <ShieldCheck size={18} className="text-amber-500" />
           <div>
             <h2 className="text-sm font-black text-slate-800 dark:text-slate-100">
-              Revisión y Sello del Jefe
+              Visto bueno del cierre
             </h2>
             <p className="text-[11px] text-slate-400">
-              Dejá constancia de que auditaste la noche y anotá cualquier observación
+              Confirmá que ya revisaste los números de la noche y dejá una nota si hace falta.
             </p>
           </div>
         </div>
@@ -143,7 +157,7 @@ export default function SelloJefeYExportacion({
         {auditoriaEstado.auditado && (
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800/60">
             <CheckCircle2 size={14} />
-            Auditada por {auditoriaEstado.auditadoPor || 'Jefe'}
+            Revisada por {auditoriaEstado.auditadoPor || 'Encargado'}
             {auditoriaEstado.auditadoAt
               ? ` · ${new Date(auditoriaEstado.auditadoAt).toLocaleString('es-AR', {
                   day: '2-digit',
@@ -160,7 +174,7 @@ export default function SelloJefeYExportacion({
         rows={2}
         value={notas}
         onChange={(e) => setNotas(e.target.value)}
-        placeholder="Observaciones del jefe sobre este cierre..."
+        placeholder="Ej: Faltaron $1.000 por compra de hielo sin ticket, o todo OK..."
         className="w-full bg-slate-50 dark:bg-[#1e1e1e] border border-slate-200 dark:border-[#3c3c3c] rounded-xl p-3 text-xs text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-amber-500/40 resize-none"
       />
 
@@ -178,7 +192,7 @@ export default function SelloJefeYExportacion({
                 disabled={guardando || migracionPendiente}
                 className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-[#333] hover:bg-slate-200 text-slate-700 dark:text-slate-200 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
-                <Save size={13} /> Actualizar Nota
+                <Save size={13} /> Guardar nota
               </button>
               <button
                 type="button"
@@ -186,7 +200,7 @@ export default function SelloJefeYExportacion({
                 disabled={guardando || migracionPendiente}
                 className="px-3.5 py-2 rounded-xl text-xs font-bold bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50 cursor-pointer disabled:opacity-50"
               >
-                Quitar Sello
+                Sacar visto bueno
               </button>
             </>
           ) : (
@@ -199,7 +213,7 @@ export default function SelloJefeYExportacion({
               )}
             >
               <CheckCircle2 size={15} />
-              {guardando ? 'Guardando...' : 'Marcar Noche como Auditada ✓'}
+              {guardando ? 'Guardando...' : 'Ya revisé esta noche ✓'}
             </button>
           )}
         </div>

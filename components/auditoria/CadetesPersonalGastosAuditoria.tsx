@@ -10,7 +10,7 @@ import {
   ChevronUp,
 } from 'lucide-react'
 import { formatearPrecio, cn } from '@/lib/utils'
-import type { ReporteAuditoriaNoche } from '@/lib/auditoria-noche'
+import { etiquetaMetodoPago, type ReporteAuditoriaNoche } from '@/lib/auditoria-noche'
 
 interface PropsCadetesPersonalGastos {
   reporte: ReporteAuditoriaNoche
@@ -26,25 +26,27 @@ export default function CadetesPersonalGastosAuditoria({
 
   return (
     <div className="space-y-5">
-      {/* Rendición Detallada de Cadetes */}
+      {/* Cuentas con los Cadetes */}
       <section className="bg-white dark:bg-[#252525] border border-slate-200/80 dark:border-[#3d3d3d] rounded-2xl p-5 shadow-sm space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 dark:border-[#363636] pb-3">
           <div>
             <h2 className="text-sm font-black text-slate-800 dark:text-slate-100 flex items-center gap-2">
               <Bike size={16} className="text-orange-500" />
-              Rendición de Cadetes (Dinero en Calle vs Liquidación)
+              Cuentas con los cadetes (lo que cobraron vs. lo que les pagamos)
             </h2>
             <p className="text-[11px] text-slate-400">
-              Audita cuánto efectivo cobró cada cadete, cuánto le corresponde y cómo se le pagó
+              Controlá cuánta plata juntó cada cadete en la calle, cuánto hay que pagarle por trabajar y cuánto tiene que dejar en caja.
             </p>
           </div>
           <span className="text-xs font-black text-orange-600 dark:text-orange-400 bg-orange-50 dark:bg-orange-950/30 px-2.5 py-1 rounded-lg">
-            Liquidación Total: {formatearPrecio(reporte.cascadaCaja.totalLiquidacionCadetes)}
+            Total a pagar a cadetes: {formatearPrecio(reporte.cascadaCaja.totalLiquidacionCadetes)}
           </span>
         </div>
 
         {cadetes.length === 0 ? (
-          <p className="text-xs text-slate-400 text-center py-4">Sin entregas ni extras de cadetes en esta noche.</p>
+          <p className="text-xs text-slate-400 text-center py-4">
+            No hubo envíos ni extras de cadetes esta noche.
+          </p>
         ) : (
           <div className="space-y-3">
             {cadetes.map((c) => {
@@ -63,7 +65,7 @@ export default function CadetesPersonalGastosAuditoria({
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-sm font-black text-slate-800 dark:text-slate-100">{c.nombre}</span>
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-200 dark:bg-[#3f3f3f] text-slate-700 dark:text-slate-200">
-                          {c.cantidadViajes} viajes
+                          {c.cantidadViajes === 1 ? '1 viaje' : `${c.cantidadViajes} viajes`}
                         </span>
                         <span
                           className={cn(
@@ -76,19 +78,23 @@ export default function CadetesPersonalGastosAuditoria({
                           )}
                         >
                           {c.origenFondos === 'caja_efectivo'
-                            ? 'Pagado de Caja ($)'
+                            ? 'Se paga desde la caja (efectivo)'
                             : c.origenFondos === 'transferencia'
-                            ? 'Pagado por Transf.'
-                            : 'Pagado Aparte'}
+                            ? 'Se paga por transferencia'
+                            : 'Se paga aparte (no sale de caja)'}
                         </span>
                       </div>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Cobró a clientes: <strong className="text-slate-800 dark:text-slate-200">{formatearPrecio(c.efectivoCobradoClientes)}</strong> ef. ·{' '}
-                        {formatearPrecio(c.transferenciaClientes)} transf. · {formatearPrecio(c.tarjetaClientes)} tarj.
+                        Plata en efectivo que juntó en la calle:{' '}
+                        <strong className="text-slate-800 dark:text-slate-200">
+                          {formatearPrecio(c.efectivoCobradoClientes)}
+                        </strong>{' '}
+                        · Pedidos por transferencia: {formatearPrecio(c.transferenciaClientes)} · Tarjeta:{' '}
+                        {formatearPrecio(c.tarjetaClientes)}
                       </p>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Liquidación: Viajes {formatearPrecio(c.recaudadoViajes)}
-                        {c.base > 0 ? ` + Base ${formatearPrecio(c.base)}` : ''}
+                        Lo que le pagamos por trabajar: Envíos {formatearPrecio(c.recaudadoViajes)}
+                        {c.base > 0 ? ` + Fijo del turno ${formatearPrecio(c.base)}` : ''}
                         {c.totalExtras > 0 ? ` + Extras ${formatearPrecio(c.totalExtras)}` : ''} ={' '}
                         <strong className="text-orange-600 dark:text-orange-400">{formatearPrecio(c.totalLiquidacion)}</strong>
                       </p>
@@ -97,7 +103,7 @@ export default function CadetesPersonalGastosAuditoria({
                     <div className="flex items-center justify-between md:justify-end gap-3 shrink-0 border-t md:border-t-0 pt-2 md:pt-0 border-slate-200 dark:border-[#3d3d3d]">
                       <div className="md:text-right">
                         <span className="text-[10px] font-bold uppercase text-slate-400 block">
-                          {c.netoEntregarACaja >= 0 ? 'Neto entrega a Caja' : 'Caja le debe'}
+                          {c.netoEntregarACaja >= 0 ? 'Tiene que entregar a la caja' : 'La caja le tiene que dar'}
                         </span>
                         <span
                           className={cn(
@@ -108,6 +114,11 @@ export default function CadetesPersonalGastosAuditoria({
                           )}
                         >
                           {formatearPrecio(Math.abs(c.netoEntregarACaja))}
+                        </span>
+                        <span className="text-[10px] text-slate-400 block">
+                          {c.origenFondos === 'caja_efectivo'
+                            ? `Cuenta: Efectivo (${formatearPrecio(c.efectivoCobradoClientes)}) − pago (${formatearPrecio(c.totalLiquidacion)})`
+                            : `Entrega todo el efectivo (${formatearPrecio(c.efectivoCobradoClientes)}), porque su pago sale aparte/transf.`}
                         </span>
                       </div>
                       {abierto ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
@@ -123,7 +134,7 @@ export default function CadetesPersonalGastosAuditoria({
                               key={ext.id}
                               className="text-[11px] px-2 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50"
                             >
-                              +{formatearPrecio(ext.monto)} ({ext.motivo})
+                              Extra: +{formatearPrecio(ext.monto)} ({ext.motivo})
                             </span>
                           ))}
                         </div>
@@ -138,12 +149,12 @@ export default function CadetesPersonalGastosAuditoria({
                               className="bg-white dark:bg-[#222] rounded-lg px-2.5 py-1.5 flex items-center justify-between text-[11px]"
                             >
                               <span className="truncate">
-                                <strong>{ped.hora}</strong> · {ped.cliente} ({ped.direccion || 'Sin dir.'}) ·{' '}
-                                <span className="uppercase font-bold">{ped.metodoPago}</span>
+                                <strong>{ped.hora}</strong> · {ped.cliente} ({ped.direccion || 'Sin dirección'}) ·{' '}
+                                <span className="font-bold">{etiquetaMetodoPago(ped.metodoPago)}</span>
                               </span>
                               <span className="font-black shrink-0 ml-2">
                                 {formatearPrecio(ped.total)}{' '}
-                                <span className="text-orange-500 font-normal">(env {formatearPrecio(ped.costoEnvio || 0)})</span>
+                                <span className="text-orange-500 font-normal">(envío {formatearPrecio(ped.costoEnvio || 0)})</span>
                               </span>
                             </div>
                           )
@@ -158,26 +169,28 @@ export default function CadetesPersonalGastosAuditoria({
         )}
       </section>
 
-      {/* Consumos de Personal y Gastos/Retiros de Caja */}
+      {/* Consumos de Empleados y Gastos/Retiros de Caja */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <section className="bg-white dark:bg-[#252525] border border-slate-200/80 dark:border-[#3d3d3d] rounded-2xl p-5 shadow-sm space-y-3">
-          <div className="flex items-center justify-between border-b border-slate-100 dark:border-[#363636] pb-2.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap border-b border-slate-100 dark:border-[#363636] pb-2.5">
             <h3 className="text-sm font-black text-slate-800 dark:text-slate-100 flex items-center gap-2">
               <Coffee size={16} className="text-amber-500" />
-              Consumos del Personal
+              Lo que consumieron los empleados
             </h3>
             <div className="flex items-center gap-2 text-[11px] font-bold">
               <span className="text-emerald-600 dark:text-emerald-400">
-                Caja: +{formatearPrecio(consumosPersonal.totalPagados)}
+                Pagaron en caja: +{formatearPrecio(consumosPersonal.totalPagados)}
               </span>
               <span className="text-amber-600 dark:text-amber-400">
-                Sueldo: {formatearPrecio(consumosPersonal.totalAnotados)}
+                A descontar del sueldo: {formatearPrecio(consumosPersonal.totalAnotados)}
               </span>
             </div>
           </div>
 
           {consumosPersonal.pagados.length === 0 && consumosPersonal.anotados.length === 0 ? (
-            <p className="text-xs text-slate-400 text-center py-4">Sin consumos de personal en esta noche.</p>
+            <p className="text-xs text-slate-400 text-center py-4">
+              Ningún empleado anotó consumos esta noche.
+            </p>
           ) : (
             <div className="space-y-2 text-xs">
               {[...consumosPersonal.pagados, ...consumosPersonal.anotados].map((c) => (
@@ -200,7 +213,7 @@ export default function CadetesPersonalGastosAuditoria({
                           : 'bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
                       )}
                     >
-                      {c.tipo_pago === 'pagado' ? 'Pagado' : 'A sueldo'}
+                      {c.tipo_pago === 'pagado' ? 'Pagó en caja' : 'Descontar del sueldo'}
                     </span>
                     <strong className="text-slate-800 dark:text-slate-100">
                       {formatearPrecio(c.total || c.precio * c.cantidad)}
@@ -216,17 +229,30 @@ export default function CadetesPersonalGastosAuditoria({
           <div className="flex items-center justify-between border-b border-slate-100 dark:border-[#363636] pb-2.5">
             <h3 className="text-sm font-black text-slate-800 dark:text-slate-100 flex items-center gap-2">
               <ArrowDownCircle size={16} className="text-rose-500" />
-              Gastos, Retiros e Ingresos de Caja
+              Gastos, retiros y entradas de caja
             </h3>
-            <span className="text-[11px] font-bold text-slate-500">{movimientosCaja.length} mov.</span>
+            <span className="text-[11px] font-bold text-slate-500">
+              {movimientosCaja.length === 1 ? '1 movimiento' : `${movimientosCaja.length} movimientos`}
+            </span>
           </div>
 
           {movimientosCaja.length === 0 ? (
-            <p className="text-xs text-slate-400 text-center py-4">Sin gastos ni retiros registrados.</p>
+            <p className="text-xs text-slate-400 text-center py-4">
+              No hubo gastos, retiros ni entradas extras de plata.
+            </p>
           ) : (
             <div className="space-y-2 text-xs">
               {movimientosCaja.map((m) => {
                 const esIng = m.tipo === 'ingreso'
+                const etiquetaTipo =
+                  m.tipo === 'ingreso' ? 'Ingreso' : m.tipo === 'retiro_dueno' ? 'Retiro del dueño' : 'Gasto'
+                const etiquetaOrigen =
+                  m.origen_fondos === 'caja_efectivo'
+                    ? 'Efectivo de caja'
+                    : m.origen_fondos === 'transferencia'
+                    ? 'Transferencia'
+                    : 'Plata aparte (no toca caja)'
+
                 return (
                   <div
                     key={m.id}
@@ -241,12 +267,7 @@ export default function CadetesPersonalGastosAuditoria({
                       <div className="min-w-0">
                         <p className="font-bold text-slate-800 dark:text-slate-100 truncate">{m.concepto}</p>
                         <p className="text-[10px] text-slate-400">
-                          {m.categoria} ·{' '}
-                          {m.origen_fondos === 'caja_efectivo'
-                            ? 'Caja ($)'
-                            : m.origen_fondos === 'transferencia'
-                            ? 'Transferencia'
-                            : 'Aparte'}
+                          {etiquetaTipo} · {m.categoria} · {etiquetaOrigen}
                           {m.creado_por ? ` · ${m.creado_por}` : ''}
                         </p>
                       </div>

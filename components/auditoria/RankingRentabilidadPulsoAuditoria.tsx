@@ -19,11 +19,22 @@ import {
   CartesianGrid,
 } from 'recharts'
 import { formatearPrecio, cn } from '@/lib/utils'
-import type { ReporteAuditoriaNoche } from '@/lib/auditoria-noche'
+import type { ProductoAuditado, ReporteAuditoriaNoche } from '@/lib/auditoria-noche'
 
 interface PropsRankingPulso {
   reporte: ReporteAuditoriaNoche
   onAuditarProducto: (id: string) => void
+}
+
+function resumirPagosProducto(p: ProductoAuditado): string {
+  const partes: string[] = []
+  if (p.porMetodoPago.efectivo.unidades > 0) partes.push(`${p.porMetodoPago.efectivo.unidades} Efectivo`)
+  if (p.porMetodoPago.transferencia.unidades > 0) partes.push(`${p.porMetodoPago.transferencia.unidades} Transf.`)
+  if (p.porMetodoPago.tarjeta.unidades > 0) partes.push(`${p.porMetodoPago.tarjeta.unidades} Tarjeta`)
+  if (p.porMetodoPago.mixto.unidades > 0) partes.push(`${p.porMetodoPago.mixto.unidades} Combinado`)
+  if (p.porMetodoPago.puntos.unidades > 0) partes.push(`${p.porMetodoPago.puntos.unidades} Puntos`)
+  if (p.porMetodoPago.sinEspecificar.unidades > 0) partes.push(`${p.porMetodoPago.sinEspecificar.unidades} Sin def.`)
+  return partes.join(' · ') || '—'
 }
 
 export default function RankingRentabilidadPulsoAuditoria({
@@ -46,7 +57,7 @@ export default function RankingRentabilidadPulsoAuditoria({
 
   return (
     <div className="space-y-5">
-      {/* Destacados #1 Unidades y #1 Facturación */}
+      {/* Destacados #1 Cantidad y #1 Plata */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
         <div className="bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/50 rounded-2xl p-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -55,14 +66,19 @@ export default function RankingRentabilidadPulsoAuditoria({
             </div>
             <div className="min-w-0">
               <span className="text-[10px] font-black uppercase tracking-wider text-amber-700 dark:text-amber-400">
-                Producto Más Vendido (Unidades)
+                El producto más pedido (cantidad)
               </span>
               <p className="text-base font-black text-slate-900 dark:text-slate-100 truncate">
-                {rankingTopUnidades ? rankingTopUnidades.nombre : 'Sin ventas'}
+                {rankingTopUnidades ? rankingTopUnidades.nombre : 'Todavía sin ventas'}
               </p>
               {rankingTopUnidades && (
                 <p className="text-xs text-slate-600 dark:text-slate-300">
-                  <strong>{rankingTopUnidades.unidades} u.</strong> ({rankingTopUnidades.participacionUnidadesPct}% del volumen) ·{' '}
+                  <strong>
+                    {rankingTopUnidades.unidades === 1
+                      ? '1 unidad'
+                      : `${rankingTopUnidades.unidades} unidades`}
+                  </strong>{' '}
+                  ({rankingTopUnidades.participacionUnidadesPct}% de todo lo vendido) ·{' '}
                   {formatearPrecio(rankingTopUnidades.facturacion)}
                 </p>
               )}
@@ -74,7 +90,7 @@ export default function RankingRentabilidadPulsoAuditoria({
               onClick={() => onAuditarProducto(rankingTopUnidades.id)}
               className="shrink-0 px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-white dark:bg-[#222] border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 hover:bg-amber-100 cursor-pointer print:hidden"
             >
-              Auditar
+              Ver detalle
             </button>
           )}
         </div>
@@ -86,15 +102,18 @@ export default function RankingRentabilidadPulsoAuditoria({
             </div>
             <div className="min-w-0">
               <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
-                Producto #1 en Facturación ($)
+                El producto que más plata dejó ($)
               </span>
               <p className="text-base font-black text-slate-900 dark:text-slate-100 truncate">
-                {rankingTopFacturacion ? rankingTopFacturacion.nombre : 'Sin ventas'}
+                {rankingTopFacturacion ? rankingTopFacturacion.nombre : 'Todavía sin ventas'}
               </p>
               {rankingTopFacturacion && (
                 <p className="text-xs text-slate-600 dark:text-slate-300">
                   <strong>{formatearPrecio(rankingTopFacturacion.facturacion)}</strong> (
-                  {rankingTopFacturacion.participacionFacturacionPct}% de ventas) · {rankingTopFacturacion.unidades} u.
+                  {rankingTopFacturacion.participacionFacturacionPct}% de la plata vendida) ·{' '}
+                  {rankingTopFacturacion.unidades === 1
+                    ? '1 unidad'
+                    : `${rankingTopFacturacion.unidades} unidades`}
                 </p>
               )}
             </div>
@@ -105,7 +124,7 @@ export default function RankingRentabilidadPulsoAuditoria({
               onClick={() => onAuditarProducto(rankingTopFacturacion.id)}
               className="shrink-0 px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-white dark:bg-[#222] border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 cursor-pointer print:hidden"
             >
-              Auditar
+              Ver detalle
             </button>
           )}
         </div>
@@ -116,17 +135,17 @@ export default function RankingRentabilidadPulsoAuditoria({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 dark:border-[#363636] pb-3">
           <div>
             <h2 className="text-sm font-black text-slate-800 dark:text-slate-100">
-              Todos los Productos Vendidos en la Noche ({productosVendidos.length})
+              Qué se vendió en la noche ({productosVendidos.length} productos)
             </h2>
             <p className="text-[11px] text-slate-400">
-              Tocá cualquier producto para abrir su ficha detallada de pagos, canales, personal y stock
+              Tocá un producto para ver cómo lo pagaron, si fue delivery o local, consumo de empleados y stock.
             </p>
           </div>
           <div className="flex items-center gap-1 bg-slate-100 dark:bg-[#2f2f2f] p-1 rounded-xl text-[11px] font-bold print:hidden">
             {([
-              { id: 'unidades', label: 'Por Unidades' },
-              { id: 'facturacion', label: 'Por Plata ($)' },
-              { id: 'ganancia', label: 'Por Ganancia' },
+              { id: 'unidades', label: 'Más pedidos' },
+              { id: 'facturacion', label: 'Más plata ($)' },
+              { id: 'ganancia', label: 'Más ganancia' },
             ] as const).map((op) => (
               <button
                 key={op.id}
@@ -147,7 +166,9 @@ export default function RankingRentabilidadPulsoAuditoria({
         </div>
 
         {productosVendidos.length === 0 ? (
-          <p className="text-xs text-slate-400 text-center py-6">Sin productos vendidos en esta noche.</p>
+          <p className="text-xs text-slate-400 text-center py-6">
+            Todavía no se vendió ningún producto esta noche.
+          </p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
@@ -156,10 +177,10 @@ export default function RankingRentabilidadPulsoAuditoria({
                   <th className="py-2 pr-3">#</th>
                   <th className="py-2 pr-3">Producto</th>
                   <th className="py-2 pr-3">Categoría</th>
-                  <th className="py-2 pr-3 text-right">Unid.</th>
-                  <th className="py-2 pr-3 text-right">Facturación</th>
-                  <th className="py-2 pr-3 text-right">Ef / Tr / Tj / Mx</th>
-                  <th className="py-2 text-right">Ganancia Est.</th>
+                  <th className="py-2 pr-3 text-right">Vendidos</th>
+                  <th className="py-2 pr-3 text-right">Total vendido</th>
+                  <th className="py-2 pr-3">Cómo se pagó</th>
+                  <th className="py-2 text-right">Ganancia aprox.</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-[#333]">
@@ -174,7 +195,7 @@ export default function RankingRentabilidadPulsoAuditoria({
                       {p.nombre}
                       {p.consumoPersonal.unidades > 0 && (
                         <span className="ml-1.5 text-[10px] font-semibold text-amber-600 dark:text-amber-400">
-                          (+{p.consumoPersonal.unidades} pers.)
+                          (+{p.consumoPersonal.unidades} empleados)
                         </span>
                       )}
                     </td>
@@ -185,9 +206,8 @@ export default function RankingRentabilidadPulsoAuditoria({
                     <td className="py-2.5 pr-3 text-right font-black text-slate-900 dark:text-slate-100">
                       {formatearPrecio(p.facturacion)}
                     </td>
-                    <td className="py-2.5 pr-3 text-right font-mono text-[11px] text-slate-500">
-                      {p.porMetodoPago.efectivo.unidades}/{p.porMetodoPago.transferencia.unidades}/
-                      {p.porMetodoPago.tarjeta.unidades}/{p.porMetodoPago.mixto.unidades}
+                    <td className="py-2.5 pr-3 text-[11px] text-slate-600 dark:text-slate-300">
+                      {resumirPagosProducto(p)}
                     </td>
                     <td className="py-2.5 text-right font-bold">
                       {p.rentabilidad.tieneCosto ? (
@@ -195,7 +215,7 @@ export default function RankingRentabilidadPulsoAuditoria({
                           {formatearPrecio(p.rentabilidad.gananciaEstimada)} ({p.rentabilidad.margenPct}%)
                         </span>
                       ) : (
-                        <span className="text-slate-400">—</span>
+                        <span className="text-slate-400 font-normal">Sin costo cargado</span>
                       )}
                     </td>
                   </tr>
@@ -206,24 +226,31 @@ export default function RankingRentabilidadPulsoAuditoria({
         )}
       </section>
 
-      {/* Mix por Categoría + Rentabilidad + Pulso Horario */}
+      {/* Ventas por categoría + Ganancia aproximada + Ventas por hora */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* Categorías y Rentabilidad */}
         <div className="lg:col-span-5 space-y-4">
           <section className="bg-white dark:bg-[#252525] border border-slate-200/80 dark:border-[#3d3d3d] rounded-2xl p-5 shadow-sm space-y-3">
-            <h3 className="text-sm font-black text-slate-800 dark:text-slate-100 flex items-center gap-2">
-              <PieChart size={16} className="text-indigo-500" />
-              Mix por Categoría
-            </h3>
+            <div>
+              <h3 className="text-sm font-black text-slate-800 dark:text-slate-100 flex items-center gap-2">
+                <PieChart size={16} className="text-indigo-500" />
+                Ventas por categoría
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                Cuánta plata y cuántas unidades trajo cada rubro
+              </p>
+            </div>
             {categorias.length === 0 ? (
-              <p className="text-xs text-slate-400">Sin datos</p>
+              <p className="text-xs text-slate-400">Todavía no hay ventas para mostrar.</p>
             ) : (
               <div className="space-y-2.5">
                 {categorias.map((c) => (
                   <div key={c.categoria} className="space-y-1 text-xs">
                     <div className="flex justify-between font-semibold">
                       <span className="text-slate-700 dark:text-slate-200">
-                        {c.categoria} <span className="text-slate-400">({c.unidades} u.)</span>
+                        {c.categoria}{' '}
+                        <span className="text-slate-400">
+                          ({c.unidades === 1 ? '1 unidad' : `${c.unidades} unidades`})
+                        </span>
                       </span>
                       <span className="font-black text-slate-900 dark:text-slate-100">
                         {formatearPrecio(c.facturacion)} · {c.porcentajeFacturacion}%
@@ -242,77 +269,87 @@ export default function RankingRentabilidadPulsoAuditoria({
           </section>
 
           <section className="bg-white dark:bg-[#252525] border border-slate-200/80 dark:border-[#3d3d3d] rounded-2xl p-5 shadow-sm space-y-2.5">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <h3 className="text-sm font-black text-slate-800 dark:text-slate-100 flex items-center gap-2">
                 <DollarSign size={16} className="text-emerald-500" />
-                Rentabilidad Estimada
+                Ganancia aproximada de la comida
               </h3>
               <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 dark:bg-[#333] text-slate-600 dark:text-slate-300">
-                {rentabilidadResumen.productosConCosto}/{rentabilidadResumen.totalProductosVendidos} con costo ({rentabilidadResumen.coberturaPct}%)
+                En {rentabilidadResumen.productosConCosto} de {rentabilidadResumen.totalProductosVendidos} productos con costo ({rentabilidadResumen.coberturaPct}%)
               </span>
             </div>
             {rentabilidadResumen.productosConCosto === 0 ? (
               <p className="text-xs text-slate-400">
-                Cargá costos de insumos en Productos / Métricas para calcular margen bruto de la noche.
+                Para ver cuánto te deja la comida, cargá cuánto te sale hacer cada plato en Productos.
               </p>
             ) : (
-              <div className="grid grid-cols-3 gap-2 text-xs pt-1">
-                <div className="bg-slate-50 dark:bg-[#2c2c2c] p-2.5 rounded-xl">
-                  <span className="text-[10px] text-slate-400 block">Costo Insumos</span>
-                  <strong className="text-rose-600 dark:text-rose-400">
-                    {formatearPrecio(rentabilidadResumen.costoMercaderiaTotal)}
-                  </strong>
+              <>
+                <div className="grid grid-cols-3 gap-2 text-xs pt-1">
+                  <div className="bg-slate-50 dark:bg-[#2c2c2c] p-2.5 rounded-xl">
+                    <span className="text-[10px] text-slate-400 block">Costo de mercadería</span>
+                    <strong className="text-rose-600 dark:text-rose-400">
+                      {formatearPrecio(rentabilidadResumen.costoMercaderiaTotal)}
+                    </strong>
+                  </div>
+                  <div className="bg-slate-50 dark:bg-[#2c2c2c] p-2.5 rounded-xl">
+                    <span className="text-[10px] text-slate-400 block">Ganancia sobre comida</span>
+                    <strong className="text-emerald-600 dark:text-emerald-400">
+                      {formatearPrecio(rentabilidadResumen.gananciaBrutaEstimada)}
+                    </strong>
+                  </div>
+                  <div className="bg-slate-50 dark:bg-[#2c2c2c] p-2.5 rounded-xl">
+                    <span className="text-[10px] text-slate-400 block">% que te queda libre</span>
+                    <strong className="text-slate-800 dark:text-slate-100">
+                      {rentabilidadResumen.margenPromedioPct}%
+                    </strong>
+                  </div>
                 </div>
-                <div className="bg-slate-50 dark:bg-[#2c2c2c] p-2.5 rounded-xl">
-                  <span className="text-[10px] text-slate-400 block">Ganancia Bruta</span>
-                  <strong className="text-emerald-600 dark:text-emerald-400">
-                    {formatearPrecio(rentabilidadResumen.gananciaBrutaEstimada)}
-                  </strong>
-                </div>
-                <div className="bg-slate-50 dark:bg-[#2c2c2c] p-2.5 rounded-xl">
-                  <span className="text-[10px] text-slate-400 block">Margen</span>
-                  <strong className="text-slate-800 dark:text-slate-100">
-                    {rentabilidadResumen.margenPromedioPct}%
-                  </strong>
-                </div>
-              </div>
+                <p className="text-[10px] text-slate-400 leading-snug">
+                  Total vendido menos costo de mercadería (no descuenta sueldos, alquiler ni gastos fijos).
+                </p>
+              </>
             )}
           </section>
         </div>
 
-        {/* Pulso Horario y Velocidad */}
+        {/* Ventas por hora y demoras */}
         <section className="lg:col-span-7 bg-white dark:bg-[#252525] border border-slate-200/80 dark:border-[#3d3d3d] rounded-2xl p-5 shadow-sm space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-black text-slate-800 dark:text-slate-100 flex items-center gap-2">
                 <Clock size={16} className="text-amber-500" />
-                Pulso Horario & Tiempos de la Noche
+                Ventas por hora y demoras
               </h3>
               <p className="text-[11px] text-slate-400">
-                Facturación y pedidos franja por franja + velocidad operativa real
+                Cuánta plata entró cada hora y cuánto tardó en promedio cada pedido.
               </p>
             </div>
-            <div className="flex items-center gap-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
               {slaResumen.promCocinaMin !== null && (
                 <span className="px-2 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 font-bold">
-                  Cocina: {slaResumen.promCocinaMin} min
+                  Prom. cocina: {slaResumen.promCocinaMin} min
                 </span>
               )}
               {slaResumen.promDeliveryMin !== null && (
                 <span className="px-2 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/30 text-blue-800 dark:text-blue-300 font-bold">
-                  Envío: {slaResumen.promDeliveryMin} min
+                  Prom. envío: {slaResumen.promDeliveryMin} min
                 </span>
               )}
               {slaResumen.promTotalMin !== null && (
-                <span className="px-2 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 font-bold">
-                  Total: {slaResumen.promTotalMin} min
+                <span
+                  className="px-2 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 font-bold"
+                  title="Desde que entra el pedido hasta que se entrega"
+                >
+                  Prom. total: {slaResumen.promTotalMin} min
                 </span>
               )}
             </div>
           </div>
 
           {pulsoHorario.length === 0 ? (
-            <p className="text-xs text-slate-400 text-center py-10">Sin datos horarios para graficar.</p>
+            <p className="text-xs text-slate-400 text-center py-10">
+              Todavía no hay pedidos para mostrar por hora.
+            </p>
           ) : (
             <div className="h-56 w-full">
               <ResponsiveContainer width="100%" height="100%">
@@ -323,7 +360,7 @@ export default function RankingRentabilidadPulsoAuditoria({
                   <Tooltip
                     formatter={(value: any, name: any) =>
                       name === 'facturacion'
-                        ? [formatearPrecio(Number(value) || 0), 'Facturación']
+                        ? [formatearPrecio(Number(value) || 0), 'Plata vendida']
                         : [value, 'Pedidos']
                     }
                   />

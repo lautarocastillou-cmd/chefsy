@@ -20,7 +20,7 @@ import {
   ChevronUp,
 } from 'lucide-react'
 import { formatearPrecio, cn } from '@/lib/utils'
-import type { PedidoAuditado, ProductoAuditado } from '@/lib/auditoria-noche'
+import { etiquetaMetodoPago, type PedidoAuditado, type ProductoAuditado } from '@/lib/auditoria-noche'
 
 interface PropsBuscadorYFicha {
   productos: ProductoAuditado[]
@@ -37,6 +37,10 @@ function normalizar(str: string): string {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .trim()
+}
+
+function textoUnidades(n: number): string {
+  return n === 1 ? '1 unidad' : `${n} unidades`
 }
 
 export default function BuscadorYFichaProductoAuditoria({
@@ -72,7 +76,6 @@ export default function BuscadorYFichaProductoAuditoria({
     })
   }, [pedidos, q])
 
-  // Ficha activa: producto elegido explícitamente o primer producto coincidente cuando la búsqueda apunta a productos
   const productoFicha = useMemo(() => {
     if (productoSeleccionadoId) {
       return productos.find((p) => p.id === productoSeleccionadoId) || null
@@ -95,10 +98,10 @@ export default function BuscadorYFichaProductoAuditoria({
         <div>
           <h2 className="text-sm font-black text-slate-800 dark:text-slate-100 flex items-center gap-2">
             <Search size={16} className="text-emerald-500" />
-            Buscador Total de la Noche & Auditoría por Producto
+            Buscar un producto, cliente o pedido
           </h2>
           <p className="text-[11px] text-slate-400">
-            Buscá &quot;coca&quot;, un cliente, teléfono, #ID, cadete o monto para ver en qué se vendió cada unidad
+            Escribí un producto (ej: coca), nombre de cliente, teléfono, nro. de pedido, cadete o monto para ver todo el detalle.
           </p>
         </div>
 
@@ -111,7 +114,7 @@ export default function BuscadorYFichaProductoAuditoria({
             }}
             className="self-start sm:self-auto px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 dark:bg-[#333] text-slate-600 dark:text-slate-300 hover:bg-slate-200 flex items-center gap-1 cursor-pointer print:hidden"
           >
-            <X size={12} /> Limpiar búsqueda
+            <X size={12} /> Borrar búsqueda
           </button>
         )}
       </div>
@@ -126,16 +129,16 @@ export default function BuscadorYFichaProductoAuditoria({
             onCambiarBusqueda(e.target.value)
             if (productoSeleccionadoId) onSeleccionarProducto(null)
           }}
-          placeholder="Ej: coca, burger, juan, 15000, #A4F1..."
+          placeholder="Ej: coca, hamburguesa, Juan, 15000 o número de pedido..."
           className="w-full pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-[#1e1e1e] border border-slate-200 dark:border-[#3c3c3c] rounded-xl text-sm text-slate-800 dark:text-slate-100 placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-emerald-500/40"
         />
       </div>
 
-      {/* Chips de productos coincidentes si hay más de 1 */}
+      {/* Chips de productos coincidentes */}
       {q && productosCoincidentes.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-[10px] font-bold uppercase text-slate-400 mr-1">
-            Productos encontrados ({productosCoincidentes.length}):
+            Tocá un producto para ver su detalle ({productosCoincidentes.length}):
           </span>
           {productosCoincidentes.slice(0, 12).map((p) => {
             const activo = productoFicha?.id === p.id
@@ -153,7 +156,7 @@ export default function BuscadorYFichaProductoAuditoria({
               >
                 <span>{p.nombre}</span>
                 <span className={cn('text-[10px]', activo ? 'text-emerald-100' : 'text-slate-400')}>
-                  ({p.unidades} u.)
+                  ({p.unidades === 1 ? '1 vendida' : `${p.unidades} vendidas`})
                 </span>
               </button>
             )
@@ -179,20 +182,20 @@ export default function BuscadorYFichaProductoAuditoria({
                   </span>
                 </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Presente en <strong>{productoFicha.comandasCount}</strong> pedidos · {productoFicha.participacionFacturacionPct}% de la facturación
+                  Salió en <strong>{productoFicha.comandasCount === 1 ? '1 pedido' : `${productoFicha.comandasCount} pedidos`}</strong> · Es el {productoFicha.participacionFacturacionPct}% de la plata vendida
                 </p>
               </div>
             </div>
 
             <div className="flex items-center gap-4">
               <div className="text-right">
-                <span className="text-[10px] font-bold uppercase text-slate-400 block">Unidades Vendidas</span>
+                <span className="text-[10px] font-bold uppercase text-slate-400 block">Cantidad vendida</span>
                 <span className="text-lg font-black text-emerald-600 dark:text-emerald-400">
-                  {productoFicha.unidades} u.
+                  {textoUnidades(productoFicha.unidades)}
                 </span>
               </div>
               <div className="text-right">
-                <span className="text-[10px] font-bold uppercase text-slate-400 block">Recaudación</span>
+                <span className="text-[10px] font-bold uppercase text-slate-400 block">Total vendido</span>
                 <span className="text-lg font-black text-slate-900 dark:text-slate-100">
                   {formatearPrecio(productoFicha.facturacion)}
                 </span>
@@ -200,10 +203,10 @@ export default function BuscadorYFichaProductoAuditoria({
             </div>
           </div>
 
-          {/* ¿En qué se pagó? */}
+          {/* ¿Cómo lo pagaron? */}
           <div>
             <p className="text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
-              ¿En qué método de pago se vendió?
+              ¿Cómo lo pagaron los clientes?
             </p>
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
               <div className="bg-white dark:bg-[#262626] border border-slate-200/80 dark:border-[#383838] rounded-xl p-2.5">
@@ -211,7 +214,7 @@ export default function BuscadorYFichaProductoAuditoria({
                   <Banknote size={12} /> Efectivo
                 </span>
                 <p className="font-black text-slate-800 dark:text-slate-100 mt-1">
-                  {productoFicha.porMetodoPago.efectivo.unidades} u.
+                  {textoUnidades(productoFicha.porMetodoPago.efectivo.unidades)}
                 </p>
                 <p className="text-[10px] text-slate-400">{formatearPrecio(productoFicha.porMetodoPago.efectivo.monto)}</p>
               </div>
@@ -221,7 +224,7 @@ export default function BuscadorYFichaProductoAuditoria({
                   <Smartphone size={12} /> Transferencia
                 </span>
                 <p className="font-black text-slate-800 dark:text-slate-100 mt-1">
-                  {productoFicha.porMetodoPago.transferencia.unidades} u.
+                  {textoUnidades(productoFicha.porMetodoPago.transferencia.unidades)}
                 </p>
                 <p className="text-[10px] text-slate-400">{formatearPrecio(productoFicha.porMetodoPago.transferencia.monto)}</p>
               </div>
@@ -231,27 +234,29 @@ export default function BuscadorYFichaProductoAuditoria({
                   <CreditCard size={12} /> Tarjeta
                 </span>
                 <p className="font-black text-slate-800 dark:text-slate-100 mt-1">
-                  {productoFicha.porMetodoPago.tarjeta.unidades} u.
+                  {textoUnidades(productoFicha.porMetodoPago.tarjeta.unidades)}
                 </p>
                 <p className="text-[10px] text-slate-400">{formatearPrecio(productoFicha.porMetodoPago.tarjeta.monto)}</p>
               </div>
 
               <div className="bg-white dark:bg-[#262626] border border-slate-200/80 dark:border-[#383838] rounded-xl p-2.5">
                 <span className="inline-flex items-center gap-1 text-[10px] font-bold text-purple-600 dark:text-purple-400">
-                  <Layers size={12} /> Mixto
+                  <Layers size={12} /> Pago combinado
                 </span>
                 <p className="font-black text-slate-800 dark:text-slate-100 mt-1">
-                  {productoFicha.porMetodoPago.mixto.unidades} u.
+                  {textoUnidades(productoFicha.porMetodoPago.mixto.unidades)}
                 </p>
                 <p className="text-[10px] text-slate-400">{formatearPrecio(productoFicha.porMetodoPago.mixto.monto)}</p>
               </div>
 
               <div className="bg-white dark:bg-[#262626] border border-slate-200/80 dark:border-[#383838] rounded-xl p-2.5">
                 <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-600 dark:text-amber-400">
-                  <Gift size={12} /> Puntos / Otro
+                  <Gift size={12} /> Puntos o sin definir
                 </span>
                 <p className="font-black text-slate-800 dark:text-slate-100 mt-1">
-                  {productoFicha.porMetodoPago.puntos.unidades + productoFicha.porMetodoPago.sinEspecificar.unidades} u.
+                  {textoUnidades(
+                    productoFicha.porMetodoPago.puntos.unidades + productoFicha.porMetodoPago.sinEspecificar.unidades
+                  )}
                 </p>
                 <p className="text-[10px] text-slate-400">
                   {formatearPrecio(
@@ -262,96 +267,115 @@ export default function BuscadorYFichaProductoAuditoria({
             </div>
           </div>
 
-          {/* Canal + Cruce Personal + Cancelados + Stock/Kardex */}
+          {/* ¿Cómo salió del local? + Empleados, cancelados y stock */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
             <div className="bg-white dark:bg-[#262626] border border-slate-200/80 dark:border-[#383838] rounded-xl p-3 space-y-2">
               <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                Salida por Canal de Entrega
+                ¿Cómo salió del local?
               </p>
               <div className="flex items-center justify-between">
                 <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
-                  <Bike size={13} className="text-blue-500" /> Delivery
+                  <Bike size={13} className="text-blue-500" /> Delivery (envío)
                 </span>
                 <strong>
-                  {productoFicha.porModalidad.delivery.unidades} u. ({formatearPrecio(productoFicha.porModalidad.delivery.monto)})
+                  {textoUnidades(productoFicha.porModalidad.delivery.unidades)} ({formatearPrecio(productoFicha.porModalidad.delivery.monto)})
                 </strong>
               </div>
               <div className="flex items-center justify-between">
                 <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
-                  <Store size={13} className="text-amber-500" /> Retiro Local
+                  <Store size={13} className="text-amber-500" /> Retira en el local
                 </span>
                 <strong>
-                  {productoFicha.porModalidad.retiro.unidades} u. ({formatearPrecio(productoFicha.porModalidad.retiro.monto)})
+                  {textoUnidades(productoFicha.porModalidad.retiro.unidades)} ({formatearPrecio(productoFicha.porModalidad.retiro.monto)})
                 </strong>
               </div>
               <div className="flex items-center justify-between">
                 <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
-                  <UtensilsCrossed size={13} className="text-purple-500" /> Consumo Salón
+                  <UtensilsCrossed size={13} className="text-purple-500" /> Comió en el local
                 </span>
                 <strong>
-                  {productoFicha.porModalidad.consumo_local.unidades} u. ({formatearPrecio(productoFicha.porModalidad.consumo_local.monto)})
+                  {textoUnidades(productoFicha.porModalidad.consumo_local.unidades)} ({formatearPrecio(productoFicha.porModalidad.consumo_local.monto)})
                 </strong>
               </div>
             </div>
 
             <div className="bg-white dark:bg-[#262626] border border-slate-200/80 dark:border-[#383838] rounded-xl p-3 space-y-2">
               <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                Cruce Personal, Cancelados y Stock
+                Empleados, cancelados y stock
               </p>
 
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
-                  <Coffee size={13} className="text-amber-500" /> Consumos Personal
+                  <Coffee size={13} className="text-amber-500" /> Consumo de empleados
                 </span>
                 {productoFicha.consumoPersonal.unidades > 0 ? (
-                  <strong className="text-amber-600 dark:text-amber-400">
-                    {productoFicha.consumoPersonal.unidades} u. (
-                    {productoFicha.consumoPersonal.registros.map((r) => `${r.persona} · ${r.tipo_pago}`).join(', ')})
+                  <strong className="text-amber-600 dark:text-amber-400 text-right">
+                    {textoUnidades(productoFicha.consumoPersonal.unidades)} (
+                    {productoFicha.consumoPersonal.registros
+                      .map((r) => `${r.persona} · ${r.tipo_pago === 'pagado' ? 'pagó en caja' : 'anotado a sueldo'}`)
+                      .join(', ')}
+                    )
                   </strong>
                 ) : (
-                  <span className="text-slate-400">0 u.</span>
+                  <span className="text-slate-400">0 unidades</span>
                 )}
               </div>
 
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
-                  <AlertTriangle size={13} className="text-rose-500" /> En Pedidos Cancelados
+                  <AlertTriangle size={13} className="text-rose-500" /> En pedidos cancelados
                 </span>
                 {productoFicha.cancelados.unidades > 0 ? (
-                  <strong className="text-rose-600 dark:text-rose-400">
-                    {productoFicha.cancelados.unidades} u. ({formatearPrecio(productoFicha.cancelados.monto)})
+                  <strong className="text-rose-600 dark:text-rose-400 text-right">
+                    {textoUnidades(productoFicha.cancelados.unidades)} ({formatearPrecio(productoFicha.cancelados.monto)} · no suma arriba)
                   </strong>
                 ) : (
-                  <span className="text-slate-400">0 u.</span>
+                  <span className="text-slate-400">0 unidades</span>
                 )}
               </div>
 
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
-                  <Boxes size={13} className="text-emerald-500" /> Stock / Kardex
-                </span>
-                {productoFicha.kardex.tieneReceta ? (
-                  <strong>
-                    Descontó {productoFicha.kardex.unidadesDescontadas} u.
-                    {productoFicha.kardex.diferenciaVsVentas !== 0 && (
-                      <span className="text-amber-600 dark:text-amber-400 ml-1">
-                        (Dif {productoFicha.kardex.diferenciaVsVentas > 0 ? '+' : ''}
-                        {productoFicha.kardex.diferenciaVsVentas})
-                      </span>
-                    )}
-                  </strong>
-                ) : (
-                  <span className="text-slate-400">Sin receta en stock</span>
+              <div className="space-y-0.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                    <Boxes size={13} className="text-emerald-500" /> Stock descontado
+                  </span>
+                  {productoFicha.kardex.tieneReceta ? (
+                    <strong className="text-right">
+                      Se descontaron {productoFicha.kardex.unidadesDescontadas} unid.
+                      {productoFicha.kardex.diferenciaVsVentas > 0 && (
+                        <span className="text-amber-600 dark:text-amber-400 ml-1">
+                          (Se descontaron {productoFicha.kardex.diferenciaVsVentas} de más)
+                        </span>
+                      )}
+                      {productoFicha.kardex.diferenciaVsVentas < 0 && (
+                        <span className="text-amber-600 dark:text-amber-400 ml-1">
+                          (Faltaron descontar {Math.abs(productoFicha.kardex.diferenciaVsVentas)})
+                        </span>
+                      )}
+                    </strong>
+                  ) : (
+                    <span className="text-slate-400">Sin receta cargada (no descuenta stock)</span>
+                  )}
+                </div>
+                {productoFicha.kardex.tieneReceta && (
+                  <p className="text-[10px] text-slate-400">
+                    Compara lo descontado en stock contra (vendidas + consumo de empleados).
+                  </p>
                 )}
               </div>
             </div>
           </div>
 
-          {/* Lista exacta de pedidos donde salió este producto */}
+          {/* Lista de pedidos donde salió este producto */}
           <div className="space-y-2">
-            <p className="text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Pedidos exactos donde apareció &quot;{productoFicha.nombre}&quot; ({pedidosDeLaFicha.length})
-            </p>
+            <div>
+              <p className="text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Pedidos donde salió &quot;{productoFicha.nombre}&quot; ({pedidosDeLaFicha.length})
+              </p>
+              <p className="text-[11px] text-slate-400">
+                Tocá un pedido para ver todo lo que pidió
+              </p>
+            </div>
             <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
               {pedidosDeLaFicha.map((ped) => {
                 const itemMatch = ped.productosNormalizados.filter((pr) => pr.idKey === productoFicha.id)
@@ -380,10 +404,10 @@ export default function BuscadorYFichaProductoAuditoria({
                           {ped.cliente}
                         </span>
                         <span className="text-[10px] font-mono text-slate-400">
-                          {ped.hora} · #{ped.id.slice(-4).toUpperCase()}
+                          {ped.hora} · Pedido #{ped.id.slice(-4).toUpperCase()}
                         </span>
-                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-[#333] text-slate-600 dark:text-slate-300 uppercase">
-                          {ped.metodoPago}
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-[#333] text-slate-600 dark:text-slate-300">
+                          {etiquetaMetodoPago(ped.metodoPago)}
                         </span>
                         {ped.estado === 'cancelado' && (
                           <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-700">
@@ -404,20 +428,20 @@ export default function BuscadorYFichaProductoAuditoria({
                         {ped.productosNormalizados.map((pr, idx) => (
                           <div key={idx} className="flex justify-between">
                             <span>
-                              <strong>{pr.cantidad}x</strong> {pr.nombreOriginal}
+                              <strong>{pr.cantidad}×</strong> {pr.nombreOriginal}
                             </span>
                             <span>{formatearPrecio(pr.subtotal)}</span>
                           </div>
                         ))}
                         {ped.metodoPago === 'mixto' && (
                           <p className="text-[10px] text-purple-600 dark:text-purple-300 font-semibold pt-1">
-                            Pago mixto: Ef {formatearPrecio(ped.desglosePago.efectivo)} · Transf{' '}
-                            {formatearPrecio(ped.desglosePago.transferencia)} · Tarj{' '}
+                            Pagó combinado: Efectivo {formatearPrecio(ped.desglosePago.efectivo)} · Transferencia{' '}
+                            {formatearPrecio(ped.desglosePago.transferencia)} · Tarjeta{' '}
                             {formatearPrecio(ped.desglosePago.tarjeta)}
                           </p>
                         )}
                         {ped.observaciones && (
-                          <p className="text-[10px] text-amber-700 dark:text-amber-300">Obs: {ped.observaciones}</p>
+                          <p className="text-[10px] text-amber-700 dark:text-amber-300">Nota: {ped.observaciones}</p>
                         )}
                       </div>
                     )}
@@ -429,14 +453,18 @@ export default function BuscadorYFichaProductoAuditoria({
         </div>
       )}
 
-      {/* Resultados de texto si no es un producto (ej: buscó cliente, cadete o monto) */}
+      {/* Resultados de texto si no es un producto */}
       {q && !productoFicha && (
         <div className="space-y-2">
           <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
-            {pedidosCoincidentesTexto.length} pedido(s) coinciden con &quot;{busqueda}&quot;
+            {pedidosCoincidentesTexto.length === 1
+              ? `1 pedido encontrado para "${busqueda}"`
+              : `${pedidosCoincidentesTexto.length} pedidos encontrados para "${busqueda}"`}
           </p>
           {pedidosCoincidentesTexto.length === 0 ? (
-            <p className="text-xs text-slate-400 py-3">No se encontraron ventas ni productos con ese criterio.</p>
+            <p className="text-xs text-slate-400 py-3">
+              No encontramos ningún producto ni pedido con &quot;{busqueda}&quot;. Probá con otra palabra.
+            </p>
           ) : (
             <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
               {pedidosCoincidentesTexto.map((ped) => (
@@ -448,14 +476,14 @@ export default function BuscadorYFichaProductoAuditoria({
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-black text-slate-800 dark:text-slate-100">{ped.cliente}</span>
                       <span className="font-mono text-[10px] text-slate-400">
-                        {ped.hora} · #{ped.id.slice(-4).toUpperCase()}
+                        {ped.hora} · Pedido #{ped.id.slice(-4).toUpperCase()}
                       </span>
-                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white dark:bg-[#222] border border-slate-200 dark:border-[#444] uppercase">
-                        {ped.metodoPago}
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white dark:bg-[#222] border border-slate-200 dark:border-[#444]">
+                        {etiquetaMetodoPago(ped.metodoPago)}
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      {ped.productosNormalizados.map((pr) => `${pr.cantidad}x ${pr.nombre}`).join(', ')}
+                      {ped.productosNormalizados.map((pr) => `${pr.cantidad}× ${pr.nombre}`).join(', ')}
                     </p>
                   </div>
                   <span className="font-black text-emerald-600 dark:text-emerald-400 shrink-0">
