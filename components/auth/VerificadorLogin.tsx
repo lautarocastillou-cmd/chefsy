@@ -5,17 +5,99 @@ import { useSearchParams, useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 import LoginPage from './LoginPage'
 
+interface ContextoAcceso {
+  navegador: string
+  sistema: string
+  dispositivo: 'móvil' | 'tablet' | 'escritorio'
+  idioma: string
+  zonaHoraria: string
+  pantalla: string
+  ventana: string
+  touch: boolean
+  conexion?: string
+  origen?: string
+  ip?: string
+}
+
+function obtenerContextoAcceso(): ContextoAcceso {
+  if (typeof navigator === 'undefined' || typeof window === 'undefined') {
+    return {
+      navegador: 'Desconocido',
+      sistema: 'Desconocido',
+      dispositivo: 'escritorio',
+      idioma: 'Desconocido',
+      zonaHoraria: 'Desconocida',
+      pantalla: 'Desconocida',
+      ventana: 'Desconocida',
+      touch: false,
+    }
+  }
+
+  const ua = navigator.userAgent
+  const plataforma = String((navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform || navigator.platform || '')
+  const fuenteSistema = `${ua} ${plataforma}`.toLowerCase()
+  const esMovil = /android|iphone|ipod|mobile/i.test(fuenteSistema)
+  const esTablet = /ipad|tablet/i.test(fuenteSistema) || (esMovil && Math.min(window.screen.width, window.screen.height) >= 600)
+
+  let navegador = 'Navegador desconocido'
+  if (/edg\//i.test(ua)) navegador = 'Microsoft Edge'
+  else if (/opr\//i.test(ua)) navegador = 'Opera'
+  else if (/firefox\//i.test(ua)) navegador = 'Firefox'
+  else if (/crios\//i.test(ua)) navegador = 'Chrome iOS'
+  else if (/chrome\//i.test(ua)) navegador = 'Google Chrome'
+  else if (/safari\//i.test(ua) && !/chrome|crios/i.test(ua)) navegador = 'Safari'
+
+  let sistema = 'Sistema desconocido'
+  if (/windows/i.test(fuenteSistema)) sistema = 'Windows'
+  else if (/android/i.test(fuenteSistema)) sistema = 'Android'
+  else if (/iphone|ipad|ipod/i.test(fuenteSistema)) sistema = 'iOS / iPadOS'
+  else if (/mac os|macintosh/i.test(fuenteSistema)) sistema = 'macOS'
+  else if (/linux/i.test(fuenteSistema)) sistema = 'Linux'
+
+  const conexion = (navigator as Navigator & { connection?: { effectiveType?: string } }).connection?.effectiveType
+
+  return {
+    navegador,
+    sistema,
+    dispositivo: esTablet ? 'tablet' : esMovil ? 'móvil' : 'escritorio',
+    idioma: navigator.language || 'Desconocido',
+    zonaHoraria: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Desconocida',
+    pantalla: `${window.screen.width}×${window.screen.height}`,
+    ventana: `${window.innerWidth}×${window.innerHeight}`,
+    touch: navigator.maxTouchPoints > 0,
+    ...(conexion ? { conexion } : {}),
+    origen: (() => {
+      if (!document.referrer) return undefined
+      try { return new URL(document.referrer).hostname } catch { return undefined }
+    })(),
+  }
+}
+
 function VerificadorLoginContenido() {
   const searchParams = useSearchParams()
   const router = useRouter()
   const [estado, setEstado] = useState<'esperando' | 'aprobado' | 'rechazado'>('esperando')
   const [clientId] = useState(() => Math.random().toString(36).substring(2, 15) + Date.now().toString(36))
+  const [contextoAcceso, setContextoAcceso] = useState<ContextoAcceso>(() => obtenerContextoAcceso())
   
   const accesoSecreto = searchParams.get('acceso')
 
   useEffect(() => {
     // Si usó el link secreto o ya está aprobado o rechazado, no hacer nada
     if (accesoSecreto === 'coquisan' || estado === 'aprobado' || estado === 'rechazado') return
+
+    const cargarIpObservada = async () => {
+      try {
+        const respuesta = await fetch('/api/auth/contexto', { cache: 'no-store' })
+        if (!respuesta.ok) return
+        const datos = await respuesta.json() as { ip?: string }
+        if (datos.ip) setContextoAcceso((actual) => ({ ...actual, ip: datos.ip }))
+      } catch {
+        // La identificación del dispositivo sigue funcionando aunque falle esta consulta.
+      }
+    }
+
+    void cargarIpObservada()
 
     const channel = supabase.channel('canal_autorizaciones')
     let interval: NodeJS.Timeout
@@ -36,7 +118,7 @@ function VerificadorLoginContenido() {
             channel.send({
               type: 'broadcast',
               event: 'peticion_acceso',
-              payload: { clientId, timestamp: Date.now() }
+               payload: { clientId, timestamp: Date.now(), contexto: contextoAcceso }
             })
           }, 3000)
         }
@@ -46,7 +128,7 @@ function VerificadorLoginContenido() {
       if (interval) clearInterval(interval)
       supabase.removeChannel(channel)
     }
-  }, [clientId, accesoSecreto, estado, router])
+  }, [clientId, accesoSecreto, estado, router, contextoAcceso])
 
   // Si tiene el acceso secreto o el admin lo aprobó
   if (accesoSecreto === 'coquisan' || estado === 'aprobado') {

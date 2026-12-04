@@ -7,6 +7,19 @@ import { ShieldAlert, Check, X } from 'lucide-react'
 interface Peticion {
   clientId: string
   timestamp: number
+  contexto?: {
+    navegador?: string
+    sistema?: string
+    dispositivo?: string
+    idioma?: string
+    zonaHoraria?: string
+    pantalla?: string
+    ventana?: string
+    touch?: boolean
+    conexion?: string
+    origen?: string
+    ip?: string
+  }
 }
 
 export default function NotificadorAccesos() {
@@ -64,15 +77,26 @@ export default function NotificadorAccesos() {
     <div className="fixed top-4 right-4 z-[9999] flex flex-col gap-3 max-w-sm w-full">
       {peticiones.map(pet => (
         <div key={pet.clientId} className="bg-slate-900 border border-amber-500/30 shadow-2xl shadow-amber-500/10 rounded-2xl p-4 flex flex-col gap-3 animate-in slide-in-from-right fade-in duration-300">
-          <div className="flex items-start gap-3">
+           <div className="flex items-start gap-3">
             <div className="bg-amber-500/20 p-2 rounded-xl text-amber-500 shrink-0">
               <ShieldAlert size={24} />
             </div>
-            <div>
-              <h4 className="text-white font-bold text-sm">Intento de Acceso</h4>
-              <p className="text-slate-400 text-xs mt-0.5">Alguien quiere entrar al panel. Si no sos vos o un empleado, rechazalo.</p>
-            </div>
-          </div>
+             <div className="min-w-0">
+               <h4 className="text-white font-bold text-sm">Intento de Acceso</h4>
+               <p className="text-slate-400 text-xs mt-0.5">Alguien quiere entrar al panel. Si no sos vos o un empleado, rechazalo.</p>
+             </div>
+           </div>
+           <div className="rounded-xl border border-white/10 bg-slate-950/70 p-3 text-[11px] text-slate-300 space-y-1.5">
+             <p className="font-bold text-slate-200">
+               {pet.contexto?.dispositivo || 'Dispositivo desconocido'} · {pet.contexto?.sistema || 'Sistema desconocido'}
+             </p>
+             <p><span className="text-slate-500">Navegador:</span> {pet.contexto?.navegador || 'Desconocido'}</p>
+             <p><span className="text-slate-500">Pantalla:</span> {pet.contexto?.pantalla || 'Desconocida'} · ventana {pet.contexto?.ventana || 'desconocida'}</p>
+             <p><span className="text-slate-500">Idioma:</span> {pet.contexto?.idioma || 'Desconocido'} · {pet.contexto?.zonaHoraria || 'zona horaria desconocida'}</p>
+             <p><span className="text-slate-500">Red:</span> {pet.contexto?.conexion || 'no disponible'}{pet.contexto?.touch ? ' · pantalla táctil' : ''}</p>
+             <p><span className="text-slate-500">IP observada:</span> {pet.contexto?.ip || 'no disponible'}</p>
+             {pet.contexto?.origen && <p className="truncate"><span className="text-slate-500">Origen:</span> {pet.contexto.origen}</p>}
+           </div>
           <div className="flex items-center gap-2 mt-1">
             <button
               onClick={() => responder(pet.clientId, 'rechazado')}
