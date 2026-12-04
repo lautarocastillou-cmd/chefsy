@@ -12,6 +12,7 @@ import {
   normalizarConfiguracionCarta,
   obtenerUrlsEliminadasStorage,
   type ConfiguracionCarta,
+  type ProductoVinculadoCarta,
 } from '@/lib/carta-digital'
 
 const ID_FILA_CARTA_DIGITAL = 98
@@ -138,5 +139,72 @@ export async function obtenerEstadoHorarioCartaServidor(): Promise<EstadoHorario
       etiquetaCorta: 'Lun a Sáb 20:30–01:00',
       detalle: 'Horarios de atención',
     }
+  }
+}
+
+/**
+ * Carga productos de Chefsy (precio, stock y foto pública en tienda_metadata)
+ * para vincular zonas de la carta o mostrar precios/fotos en vivo en /carta.
+ */
+export async function obtenerProductosParaCartaServidor(
+  soloIds?: string[]
+): Promise<ProductoVinculadoCarta[]> {
+  try {
+    if (Array.isArray(soloIds) && soloIds.length === 0) {
+      return []
+    }
+
+    const supabase = obtenerSupabaseAdmin()
+    let queryProd = supabase
+      .from('productos')
+      .select('id, nombre, precio, activo, stock')
+      .order('nombre', { ascending: true })
+
+    if (Array.isArray(soloIds) && soloIds.length > 0) {
+      queryProd = queryProd.in('id', soloIds)
+    }
+
+    const { data: productos, error: errProd } = await queryProd
+    if (errProd || !productos || productos.length === 0) {
+      return []
+    }
+
+    const ids = productos.map((p: any) => String(p.id))
+    const { data: metas } = await supabase
+      .from('tienda_metadata')
+      .select('producto_id, descripcion_publica, imagen_url')
+      .in('producto_id', ids)
+
+    const metaPorId = new Map<string, { imagenUrl?: string; descripcion?: string }>()
+    for (const m of metas || []) {
+      const imgRaw = typeof m.imagen_url === 'string' ? m.imagen_url : ''
+      const primeraImg = imgRaw ? imgRaw.split('|')[0].trim() : ''
+      metaPorId.set(String(m.producto_id), {
+        imagenUrl: primeraImg || undefined,
+        descripcion:
+          typeof m.descripcion_publica === 'string' && m.descripcion_publica.trim()
+            ? m.descripcion_publica.trim().slice(0, 180)
+            : undefined,
+      })
+    }
+
+    return productos.map((p: any) => {
+      const id = String(p.id)
+      const meta = metaPorId.get(id)
+      const activo = p.activo !== false
+      const stockNum = typeof p.stock === 'number' ? p.stock : null
+      return {
+        id,
+        nombre: String(p.nombre || '').trim(),
+        precio: Number(p.precio) || 0,
+        imagenUrl: meta?.imagenUrl,
+        descripcion: meta?.descripcion,
+        activo,
+        sinStock: !activo || (stockNum !== null && stockNum <= 0),
+      }
+    })
+  } catch (err) {
+    console.warn('[Carta Digital] No se pudieron cargar productos vinculados:', err)
+    return []
   }
 }

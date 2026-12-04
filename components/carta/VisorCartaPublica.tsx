@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
-import { MessageCircle, Store, FileText, ArrowUp, WifiOff, X } from 'lucide-react'
+import { MessageCircle, Store, FileText, ArrowUp, WifiOff, X, Sparkles, Plus, Minus, ShoppingBag, Trash2 } from 'lucide-react'
 import BannerTituloCarta from '@/components/carta/BannerTituloCarta'
 import ImagenHojaCarta from '@/components/carta/ImagenHojaCarta'
 import {
@@ -13,6 +13,7 @@ import {
   type ConfiguracionCarta,
   type HojaCarta,
   type InfoConexionRedCarta,
+  type ProductoVinculadoCarta,
 } from '@/lib/carta-digital'
 import type { EstadoHorarioCarta } from '@/lib/carta-digital-servidor'
 
@@ -20,20 +21,86 @@ interface PropsVisorCartaPublica {
   config: ConfiguracionCarta
   hojas: HojaCarta[]
   estadoHorario: EstadoHorarioCarta
+  productosVinculados?: Record<string, ProductoVinculadoCarta>
+}
+
+interface ItemBandejaCarta {
+  clave: string
+  nombre: string
+  cantidad: number
+  precio?: number
+  imagenUrl?: string
+  descripcion?: string
+}
+
+function formatearPrecioCarta(valor: number): string {
+  return '$' + Math.round(valor).toLocaleString('es-AR')
+}
+
+interface VueloBandeja {
+  id: number
+  nombre: string
+  x: number
+  y: number
+  dx: number
+  dy: number
 }
 
 export default function VisorCartaPublica({
   config,
   hojas,
   estadoHorario,
+  productosVinculados = {},
 }: PropsVisorCartaPublica) {
   const [indiceActivo, setIndiceActivo] = useState(0)
   const [mostrarSubir, setMostrarSubir] = useState(false)
   const [sinConexion, setSinConexion] = useState(false)
   const [ahorroDatos, setAhorroDatos] = useState(false)
-  const [zonaParaConfirmar, setZonaParaConfirmar] = useState<NonNullable<HojaCarta['zonasPedido']>[number] | null>(null)
+  const [bandeja, setBandeja] = useState<ItemBandejaCarta[]>([])
+  const [bandejaAbierta, setBandejaAbierta] = useState(false)
+  const [notaPedido, setNotaPedido] = useState('')
+  const [hojasPulsando, setHojasPulsando] = useState<Record<string, boolean>>({})
+  const [mostrarChipDescubrimiento, setMostrarChipDescubrimiento] = useState(false)
+  const [vuelosActivos, setVuelosActivos] = useState<VueloBandeja[]>([])
+  const [bandejaPop, setBandejaPop] = useState(false)
   const hojasRefs = useRef<Array<HTMLElement | null>>([])
   const chipsContainerRef = useRef<HTMLDivElement | null>(null)
+  const bandejaRef = useRef<HTMLElement | null>(null)
+  const hojasAnimadasRef = useRef<Set<string>>(new Set())
+  const vueloIdRef = useRef(0)
+
+  const tieneZonasInteractivas = useMemo(
+    () => hojas.some((h) => h.tipo !== 'titulo' && (h.zonasPedido?.length ?? 0) > 0),
+    [hojas]
+  )
+
+  const totalItemsBandeja = useMemo(
+    () => bandeja.reduce((acc, item) => acc + item.cantidad, 0),
+    [bandeja]
+  )
+
+  const resumenSubtotalBandeja = useMemo(() => {
+    let subtotal = 0
+    let conPrecio = 0
+    let sinPrecio = 0
+    for (const item of bandeja) {
+      if (typeof item.precio === 'number' && item.precio > 0) {
+        subtotal += item.precio * item.cantidad
+        conPrecio += item.cantidad
+      } else {
+        sinPrecio += item.cantidad
+      }
+    }
+    return { subtotal, conPrecio, sinPrecio }
+  }, [bandeja])
+
+  const cantidadesPorClave = useMemo(() => {
+    const mapa = new Map<string, number>()
+    for (const item of bandeja) {
+      mapa.set(item.clave, item.cantidad)
+    }
+    return mapa
+  }, [bandeja])
 
   const urlsImagenesActivas = useMemo(
     () =>
@@ -304,6 +371,56 @@ export default function VisorCartaPublica({
     }
   }, [chipActivoIdx, tieneIndiceTitulos])
 
+  // ── Chip temporal de descubribilidad (se oculta solo tras 4.8s o al tocar) ──
+  useEffect(() => {
+    if (!tieneZonasInteractivas) return
+    setMostrarChipDescubrimiento(true)
+    const timer = window.setTimeout(() => {
+      setMostrarChipDescubrimiento(false)
+    }, 4800)
+    return () => window.clearTimeout(timer)
+  }, [tieneZonasInteractivas])
+
+  // ── Pulso inicial de 1.5s la primera vez que entra en vista cada hoja con zonas ──
+  useEffect(() => {
+    if (!tieneZonasInteractivas) return
+    const timers: number[] = []
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting || entry.intersectionRatio < 0.2) continue
+          const hojaId = (entry.target as HTMLElement).dataset.hojaId
+          if (!hojaId || hojasAnimadasRef.current.has(hojaId)) continue
+          hojasAnimadasRef.current.add(hojaId)
+          setHojasPulsando((prev) => ({ ...prev, [hojaId]: true }))
+          const t = window.setTimeout(() => {
+            setHojasPulsando((prev) => {
+              if (!prev[hojaId]) return prev
+              const copia = { ...prev }
+              delete copia[hojaId]
+              return copia
+            })
+          }, 1900)
+          timers.push(t)
+        }
+      },
+      { threshold: [0.2, 0.45] }
+    )
+
+    hojas.forEach((hoja, idx) => {
+      if (hoja.tipo !== 'titulo' && (hoja.zonasPedido?.length ?? 0) > 0) {
+        const el = hojasRefs.current[idx]
+        if (el) observer.observe(el)
+      }
+    })
+
+    return () => {
+      observer.disconnect()
+      timers.forEach((t) => window.clearTimeout(t))
+    }
+  }, [hojas, tieneZonasInteractivas])
+
   const irAHoja = (indice: number) => {
     const el = hojasRefs.current[indice]
     if (!el) return
@@ -313,12 +430,119 @@ export default function VisorCartaPublica({
     setIndiceActivo(indice)
   }
 
-  const enlaceWhatsAppZona = (zona: NonNullable<HojaCarta['zonasPedido']>[number]) => {
-    const telefono = config.whatsappTelefono.replace(/\D/g, '')
-    const mensajeBase = config.whatsappMensaje.trim() || 'Hola Chefsy, quiero hacer un pedido.'
-    const mensaje = mensajeBase + '\n\nQuiero pedir: ' + zona.nombre
-    return 'https://wa.me/' + telefono + '?text=' + encodeURIComponent(mensaje)
+  const tocarZonaPedido = (
+    evento: React.MouseEvent<HTMLButtonElement>,
+    hojaId: string,
+    zona: NonNullable<HojaCarta['zonasPedido']>[number]
+  ) => {
+    evento.preventDefault()
+    const prod = zona.productoId ? productosVinculados[zona.productoId] : undefined
+    if (prod?.sinStock) return
+    setMostrarChipDescubrimiento(false)
+
+    // Vibración háptica suave en Android/dispositivos compatibles
+    try {
+      if (typeof window !== 'undefined' && typeof window.navigator?.vibrate === 'function') {
+        window.navigator.vibrate(15)
+      }
+    } catch {
+      // Ignorar en navegadores sin soporte
+    }
+
+    const clave = `${hojaId}:${zona.id}`
+    const nombreMostrar = zona.nombre || prod?.nombre || 'Producto'
+    setBandeja((prev) => {
+      const existente = prev.find((item) => item.clave === clave)
+      if (existente) {
+        return prev.map((item) =>
+          item.clave === clave ? { ...item, cantidad: item.cantidad + 1 } : item
+        )
+      }
+      return [
+        ...prev,
+        {
+          clave,
+          nombre: nombreMostrar,
+          cantidad: 1,
+          precio: prod && prod.precio > 0 ? prod.precio : undefined,
+          imagenUrl: prod?.imagenUrl,
+          descripcion: prod?.descripcion,
+        },
+      ]
+    })
+
+    // Micro-animación de vuelo desde el plato hacia la bandeja
+    const origenRect = evento.currentTarget.getBoundingClientRect()
+    const startX = origenRect.left + origenRect.width / 2
+    const startY = origenRect.top + origenRect.height / 2
+    const destinoRect = bandejaRef.current?.getBoundingClientRect()
+    const endX = destinoRect ? destinoRect.left + destinoRect.width / 2 : window.innerWidth - 76
+    const endY = destinoRect ? destinoRect.top + destinoRect.height / 2 : window.innerHeight - 40
+
+    const idVuelo = ++vueloIdRef.current
+    setVuelosActivos((prev) => [
+      ...prev.slice(-4),
+      {
+        id: idVuelo,
+        nombre: zona.nombre,
+        x: startX,
+        y: startY,
+        dx: endX - startX,
+        dy: endY - startY,
+      },
+    ])
+
+    window.setTimeout(() => {
+      setBandejaPop(true)
+      window.setTimeout(() => setBandejaPop(false), 360)
+    }, 360)
+
+    window.setTimeout(() => {
+      setVuelosActivos((prev) => prev.filter((v) => v.id !== idVuelo))
+    }, 560)
   }
+
+  const actualizarCantidadBandeja = (clave: string, delta: number) => {
+    try {
+      if (typeof window !== 'undefined' && typeof window.navigator?.vibrate === 'function') {
+        window.navigator.vibrate(10)
+      }
+    } catch {
+      // Ignorar
+    }
+    setBandeja((prev) =>
+      prev
+        .map((item) =>
+          item.clave === clave ? { ...item, cantidad: item.cantidad + delta } : item
+        )
+        .filter((item) => item.cantidad > 0)
+    )
+  }
+
+  const enlaceWhatsAppBandeja = useMemo(() => {
+    const telefono = config.whatsappTelefono.replace(/\D/g, '')
+    const mensajeBase = config.whatsappMensaje.trim() || '¡Hola Chefsy! Quiero hacer un pedido desde la carta:'
+    const lineas = bandeja
+      .map((item) => {
+        const sub =
+          typeof item.precio === 'number' && item.precio > 0
+            ? ` (${formatearPrecioCarta(item.precio * item.cantidad)})`
+            : ''
+        return `• ${item.cantidad}x ${item.nombre}${sub}`
+      })
+      .join('\n')
+    const notaLimpia = notaPedido.trim()
+    const partes = [mensajeBase, lineas]
+    if (resumenSubtotalBandeja.subtotal > 0) {
+      const etiqueta =
+        resumenSubtotalBandeja.sinPrecio > 0 ? 'Subtotal parcial' : 'Subtotal estimado'
+      partes.push(`${etiqueta}: ${formatearPrecioCarta(resumenSubtotalBandeja.subtotal)}`)
+    }
+    if (notaLimpia) {
+      partes.push(`Nota: ${notaLimpia}`)
+    }
+    return `https://wa.me/${telefono}?text=${encodeURIComponent(partes.join('\n\n'))}`
+  }, [bandeja, config.whatsappMensaje, config.whatsappTelefono, notaPedido, resumenSubtotalBandeja])
 
   return (
     <div className="min-h-dvh bg-[#efede8] text-stone-900 select-none touch-pan-y [-webkit-touch-callout:none] flex flex-col">
@@ -390,12 +614,7 @@ export default function VisorCartaPublica({
           </div>
         </div>
 
-        {/* ÔöÇÔöÇ ├ìndice r├ípido por secciones (t├¡tulos separadores o hojas nombradas) ÔöÇÔöÇ */}
-        <div className="mx-3 mb-3 flex items-start gap-2 rounded-2xl border border-[#2A6348]/15 bg-[#2A6348]/[0.06] px-3 py-2.5 text-[11px] leading-relaxed text-stone-600 sm:mx-0" role="note">
-          <span className="mt-0.5 text-[#2A6348]" aria-hidden="true">✦</span>
-          <p><strong className="font-extrabold text-stone-800">¿Te gusta algo?</strong> Tocá una zona marcada de la carta. Vas a ver el nombre del producto y confirmarás antes de abrir WhatsApp.</p>
-        </div>
-
+        {/* ── Índice rápido por secciones (títulos separadores o hojas nombradas) ── */}
         {tieneIndiceTitulos && (
           <nav
             aria-label="Secciones de la carta"
@@ -480,34 +699,71 @@ export default function VisorCartaPublica({
               const esLcp = idx === indicePrimeraImagen
               const numeroHojaImagen =
                 hojas.slice(0, idx + 1).filter((h) => h.tipo !== 'titulo').length || idx + 1
+              const estaPulsando = Boolean(hojasPulsando[hoja.id])
               return (
                 <article
                   key={hoja.id}
                   data-hoja-index={idx}
+                  data-hoja-id={hoja.id}
                   ref={(el) => {
                     hojasRefs.current[idx] = el
                   }}
                   className="relative w-full bg-white sm:rounded-md sm:border sm:border-stone-300/70 sm:shadow-[0_2px_14px_rgba(24,24,20,0.08)] overflow-hidden"
                 >
-                  {hoja.zonasPedido?.map((zona) => (
-                    <a
-                      key={zona.id}
-                      href="#confirmar-pedido" onClick={(evento) => { evento.preventDefault(); setZonaParaConfirmar(zona) }}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="absolute z-10 border border-dashed border-emerald-500/30 bg-emerald-400/[0.02] hover:border-emerald-500/75 hover:bg-emerald-400/10 focus-visible:border-emerald-500 focus-visible:bg-emerald-400/15"
-                      style={{ left: zona.x + '%', top: zona.y + '%', width: zona.ancho + '%', height: zona.alto + '%' }}
-                      aria-label={'Pedir ' + zona.nombre}
-                    />
-                  ))}
+                  {hoja.zonasPedido?.map((zona, zonaIdx) => {
+                    const cantidad = cantidadesPorClave.get(`${hoja.id}:${zona.id}`) || 0
+                    const prod = zona.productoId ? productosVinculados[zona.productoId] : undefined
+                    const sinStock = Boolean(prod?.sinStock)
+                    return (
+                      <button
+                        key={zona.id}
+                        type="button"
+                        disabled={sinStock}
+                        onClick={(evento) => tocarZonaPedido(evento, hoja.id, zona)}
+                        className={`absolute z-10 rounded-md border transition-all duration-150 ${
+                          sinStock
+                            ? 'border-stone-400/50 bg-stone-900/35 cursor-not-allowed'
+                            : cantidad > 0
+                              ? 'border-emerald-300/90 bg-emerald-400/20 shadow-[0_0_0_2px_rgba(16,185,129,0.28)] cursor-pointer active:scale-[0.97]'
+                              : 'border-dashed border-emerald-400/30 bg-emerald-400/[0.02] hover:border-emerald-300/80 hover:bg-emerald-400/12 focus-visible:border-emerald-400 focus-visible:bg-emerald-400/15 cursor-pointer active:scale-[0.97]'
+                        } ${estaPulsando && cantidad === 0 && !sinStock ? 'carta-zona-pulso' : ''}`}
+                        style={{
+                          left: zona.x + '%',
+                          top: zona.y + '%',
+                          width: zona.ancho + '%',
+                          height: zona.alto + '%',
+                          animationDelay: estaPulsando ? `${Math.min(zonaIdx * 65, 420)}ms` : undefined,
+                        }}
+                        aria-label={
+                          sinStock
+                            ? `${zona.nombre} sin stock hoy`
+                            : cantidad > 0
+                              ? `${zona.nombre} (${cantidad} en tu pedido). Tocar para sumar otro`
+                              : `Agregar ${zona.nombre} al pedido`
+                        }
+                      >
+                        {sinStock ? (
+                          <span className="pointer-events-none absolute -top-2.5 right-0 rounded-full bg-stone-900/90 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-stone-200 shadow-sm ring-1 ring-white/30">
+                            Sin stock
+                          </span>
+                        ) : (
+                          cantidad > 0 && (
+                            <span className="pointer-events-none absolute -top-2.5 -right-2 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#2A6348] px-1.5 text-[10px] font-black text-white shadow-md ring-2 ring-white">
+                              ×{cantidad}
+                            </span>
+                          )
+                        )}
+                      </button>
+                    )
+                  })}
                   <ImagenHojaCarta
                     hoja={hoja}
                     esLcp={esLcp}
                     numeroHoja={numeroHojaImagen}
                     alt={
                       hoja.titulo.trim()
-                        ? `${config.titulo} ÔÇö ${hoja.titulo.trim()}`
-                        : `${config.titulo} ÔÇö hoja ${numeroHojaImagen}`
+                        ? `${config.titulo} — ${hoja.titulo.trim()}`
+                        : `${config.titulo} — hoja ${numeroHojaImagen}`
                     }
                   />
                 </article>
@@ -516,7 +772,7 @@ export default function VisorCartaPublica({
           </div>
         )}
 
-        {/* ÔöÇÔöÇ Pie editorial discreto ÔöÇÔöÇ */}
+        {/* ── Pie editorial discreto ── */}
         {hojas.length > 0 && (
           <footer className="mt-8 px-4 text-center space-y-2 text-xs text-stone-500">
             {fechaActualizacion && (
@@ -529,16 +785,194 @@ export default function VisorCartaPublica({
         )}
       </main>
 
-      {/* ÔöÇÔöÇ Bot├│n discreto volver arriba (solo tras scrollear) ÔöÇÔöÇ */}
-      {zonaParaConfirmar && (
-        <div id="confirmar-pedido" className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-3 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="confirmar-pedido-titulo" onClick={() => setZonaParaConfirmar(null)}>
-          <div className="w-full max-w-md rounded-3xl border border-stone-200 bg-white p-5 shadow-2xl" onClick={(evento) => evento.stopPropagation()}>
-            <div className="flex items-start justify-between gap-3"><div><p className="text-[10px] font-black uppercase tracking-widest text-[#2A6348]">Confirmar pedido</p><h2 id="confirmar-pedido-titulo" className="mt-1 text-lg font-black text-stone-900">{zonaParaConfirmar.nombre}</h2><p className="mt-1 text-sm leading-relaxed text-stone-500">¿Querés pedir este producto por WhatsApp?</p></div><button type="button" onClick={() => setZonaParaConfirmar(null)} aria-label="Cerrar confirmación" className="rounded-full p-2 text-stone-400 hover:bg-stone-100"><X size={18} /></button></div>
-            <div className="mt-5 grid grid-cols-2 gap-2"><button type="button" onClick={() => setZonaParaConfirmar(null)} className="rounded-2xl bg-stone-100 px-4 py-3 text-sm font-bold text-stone-700 hover:bg-stone-200">Cancelar</button><a href={enlaceWhatsAppZona(zonaParaConfirmar)} target="_blank" rel="noopener noreferrer" onClick={() => setZonaParaConfirmar(null)} className="inline-flex items-center justify-center gap-2 rounded-2xl bg-[#2A6348] px-4 py-3 text-sm font-bold text-white hover:bg-[#22503a]"><MessageCircle size={16} />Confirmar</a></div>
+      {/* ── Chip flotante temporal de descubribilidad ── */}
+      {mostrarChipDescubrimiento && (
+        <button
+          type="button"
+          onClick={() => setMostrarChipDescubrimiento(false)}
+          className="carta-chip-entrada fixed left-1/2 z-40 inline-flex max-w-[calc(100vw-2rem)] items-center gap-1.5 rounded-full bg-stone-900/92 px-3.5 py-2 text-xs font-semibold text-white shadow-lg ring-1 ring-white/15 backdrop-blur-xs cursor-pointer"
+          style={{ top: tieneIndiceTitulos ? '6.6rem' : '4.25rem' }}
+        >
+          <Sparkles size={13} className="shrink-0 text-emerald-300" />
+          <span className="truncate">Tocá cualquier plato para armar tu pedido</span>
+        </button>
+      )}
+
+      {/* ── Micro-animación de vuelo desde el plato hacia la bandeja ── */}
+      {vuelosActivos.length > 0 && (
+        <div className="pointer-events-none fixed inset-0 z-50 overflow-hidden" aria-hidden="true">
+          {vuelosActivos.map((vuelo) => (
+            <span
+              key={vuelo.id}
+              className="carta-vuelo-pill fixed inline-flex max-w-[190px] items-center gap-1 truncate rounded-full bg-[#2A6348] px-3 py-1 text-xs font-bold text-white shadow-xl ring-2 ring-white/90"
+              style={
+                {
+                  left: `${vuelo.x}px`,
+                  top: `${vuelo.y}px`,
+                  '--fly-dx': `${vuelo.dx}px`,
+                  '--fly-dy': `${vuelo.dy}px`,
+                } as React.CSSProperties
+              }
+            >
+              +1 {vuelo.nombre}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* ── Bottom-sheet resumen de bandeja para enviar por WhatsApp ── */}
+      {bandejaAbierta && (
+        <div
+          id="bandeja-pedido-carta"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-3 sm:items-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="bandeja-pedido-titulo"
+          onClick={() => setBandejaAbierta(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl border border-stone-200 bg-white p-5 shadow-2xl"
+            onClick={(evento) => evento.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[10px] font-black uppercase tracking-widest text-[#2A6348]">
+                  Tu pedido desde la carta
+                </p>
+                <h2 id="bandeja-pedido-titulo" className="mt-0.5 text-lg font-black text-stone-900">
+                  {totalItemsBandeja === 1 ? '1 plato elegido' : `${totalItemsBandeja} platos elegidos`}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBandejaAbierta(false)}
+                aria-label="Cerrar pedido"
+                className="rounded-full p-2 text-stone-400 hover:bg-stone-100 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {bandeja.length === 0 ? (
+              <p className="mt-4 text-sm text-stone-500">
+                Tocá cualquier plato en la carta para agregarlo a tu pedido.
+              </p>
+            ) : (
+              <>
+                <ul className="mt-4 max-h-60 space-y-2 overflow-y-auto pr-1">
+                  {bandeja.map((item) => (
+                    <li
+                      key={item.clave}
+                      className="flex items-center justify-between gap-2.5 rounded-2xl bg-stone-50 px-3 py-2.5 border border-stone-200/70"
+                    >
+                      {item.imagenUrl && (
+                        <img
+                          src={item.imagenUrl}
+                          alt={item.nombre}
+                          className="h-11 w-11 shrink-0 rounded-xl object-cover border border-stone-200 bg-white"
+                        />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-bold text-stone-800 truncate">
+                          {item.nombre}
+                        </p>
+                        {typeof item.precio === 'number' && item.precio > 0 && (
+                          <p className="mt-0.5 text-[11px] font-semibold tabular-nums text-[#2A6348]">
+                            {formatearPrecioCarta(item.precio * item.cantidad)}
+                            {item.cantidad > 1 && (
+                              <span className="ml-1 font-normal text-stone-400">
+                                ({formatearPrecioCarta(item.precio)} c/u)
+                              </span>
+                            )}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => actualizarCantidadBandeja(item.clave, -1)}
+                          aria-label={`Quitar uno de ${item.nombre}`}
+                          className="flex h-7 w-7 items-center justify-center rounded-full bg-white border border-stone-200 text-stone-600 hover:bg-stone-100 cursor-pointer"
+                        >
+                          <Minus size={13} />
+                        </button>
+                        <span className="w-6 text-center text-xs font-black tabular-nums text-stone-900">
+                          {item.cantidad}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => actualizarCantidadBandeja(item.clave, 1)}
+                          aria-label={`Sumar uno de ${item.nombre}`}
+                          className="flex h-7 w-7 items-center justify-center rounded-full bg-[#2A6348] text-white hover:bg-[#22503a] cursor-pointer"
+                        >
+                          <Plus size={13} />
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+
+                {resumenSubtotalBandeja.subtotal > 0 && (
+                  <div className="mt-3 flex items-center justify-between rounded-2xl bg-[#2A6348]/[0.07] px-3.5 py-2.5 border border-[#2A6348]/15">
+                    <div>
+                      <p className="text-xs font-bold text-stone-700">
+                        {resumenSubtotalBandeja.sinPrecio > 0 ? 'Subtotal parcial' : 'Subtotal estimado'}
+                      </p>
+                      {resumenSubtotalBandeja.sinPrecio > 0 && (
+                        <p className="text-[10px] text-stone-500">
+                          Algunos platos elegidos no tienen precio vinculado
+                        </p>
+                      )}
+                    </div>
+                    <span className="text-base font-black tabular-nums text-[#2A6348]">
+                      {formatearPrecioCarta(resumenSubtotalBandeja.subtotal)}
+                    </span>
+                  </div>
+                )}
+
+                <div className="mt-3">
+                  <input
+                    type="text"
+                    value={notaPedido}
+                    onChange={(e) => setNotaPedido(e.target.value)}
+                    maxLength={140}
+                    placeholder="Aclaración opcional (ej: sin aceitunas, bien cocida)"
+                    className="w-full rounded-2xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-xs font-medium text-stone-800 placeholder:text-stone-400 outline-none focus:border-[#2A6348] focus:bg-white"
+                  />
+                </div>
+
+                <div className="mt-4 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBandeja([])
+                      setNotaPedido('')
+                      setBandejaAbierta(false)
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-2xl bg-stone-100 px-3.5 py-3 text-xs font-bold text-stone-600 hover:bg-stone-200 cursor-pointer"
+                    aria-label="Vaciar pedido"
+                  >
+                    <Trash2 size={14} />
+                    <span>Vaciar</span>
+                  </button>
+                  <a
+                    href={enlaceWhatsAppBandeja}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setBandejaAbierta(false)}
+                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-[#2A6348] px-4 py-3 text-sm font-bold text-white hover:bg-[#22503a] shadow-sm"
+                  >
+                    <MessageCircle size={16} />
+                    <span>Enviar por WhatsApp</span>
+                  </a>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}
 
+      {/* ── Botón discreto volver arriba (solo tras scrollear) ── */}
       {mostrarSubir && (
         <button
           type="button"
@@ -550,16 +984,44 @@ export default function VisorCartaPublica({
         </button>
       )}
 
-      {/* ÔöÇÔöÇ Bot├│n flotante para pedir por WhatsApp ÔöÇÔöÇ */}
-      <a
-        href={whatsappUrl}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 sm:bottom-6 sm:right-6 z-30 inline-flex items-center gap-2 h-12 px-5 rounded-full bg-[#2A6348] hover:bg-[#22503a] active:bg-[#1b402e] text-white text-sm font-semibold shadow-[0_6px_20px_rgba(20,52,37,0.3)] transition-colors"
-      >
-        <MessageCircle size={18} strokeWidth={2.2} />
-        <span>Pedir por WhatsApp</span>
-      </a>
+      {/* ── Botón flotante bandeja / WhatsApp ── */}
+      {totalItemsBandeja > 0 ? (
+        <button
+          ref={(el) => {
+            bandejaRef.current = el
+          }}
+          type="button"
+          onClick={() => setBandejaAbierta(true)}
+          className={`fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 sm:bottom-6 sm:right-6 z-30 inline-flex items-center gap-2.5 h-12 pl-4 pr-3 rounded-full bg-[#2A6348] hover:bg-[#22503a] active:bg-[#1b402e] text-white text-sm font-bold shadow-[0_8px_24px_rgba(20,52,37,0.38)] ring-2 ring-white/80 transition-colors cursor-pointer ${
+            bandejaPop ? 'carta-bandeja-pop' : ''
+          }`}
+        >
+          <ShoppingBag size={17} strokeWidth={2.3} />
+          <span>
+            {resumenSubtotalBandeja.subtotal > 0
+              ? `Ver pedido · ${formatearPrecioCarta(resumenSubtotalBandeja.subtotal)}`
+              : 'Ver pedido'}
+          </span>
+          <span className="flex h-6 min-w-6 items-center justify-center rounded-full bg-white px-1.5 text-xs font-black tabular-nums text-[#2A6348]">
+            {totalItemsBandeja}
+          </span>
+        </button>
+      ) : (
+        <a
+          ref={(el) => {
+            bandejaRef.current = el
+          }}
+          href={whatsappUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={`fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 sm:bottom-6 sm:right-6 z-30 inline-flex items-center gap-2 h-12 px-5 rounded-full bg-[#2A6348] hover:bg-[#22503a] active:bg-[#1b402e] text-white text-sm font-semibold shadow-[0_6px_20px_rgba(20,52,37,0.3)] transition-colors ${
+            bandejaPop ? 'carta-bandeja-pop' : ''
+          }`}
+        >
+          <MessageCircle size={18} strokeWidth={2.2} />
+          <span>Pedir por WhatsApp</span>
+        </a>
+      )}
     </div>
   )
 }

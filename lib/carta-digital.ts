@@ -29,6 +29,17 @@ export interface ZonaPedidoCarta {
   y: number
   ancho: number
   alto: number
+  productoId?: string
+}
+
+export interface ProductoVinculadoCarta {
+  id: string
+  nombre: string
+  precio: number
+  imagenUrl?: string
+  descripcion?: string
+  activo: boolean
+  sinStock: boolean
 }
 
 export interface EstiloTituloCarta {
@@ -288,7 +299,16 @@ function normalizarZonasPedido(entrada: unknown): ZonaPedidoCarta[] {
     if (!nombre || valores.some((valor) => !Number.isFinite(valor) || valor < 0 || valor > 100)) return []
     const [x, y, ancho, alto] = valores
     if (ancho < 1 || alto < 1 || x + ancho > 100 || y + alto > 100) return []
-    return [{ id: typeof (zona as any).id === 'string' ? (zona as any).id.slice(0, 80) : `zona-${indice}`, nombre, x, y, ancho, alto }]
+    const productoIdRaw = typeof (zona as any).productoId === 'string' ? (zona as any).productoId.trim().slice(0, 80) : ''
+    return [{
+      id: typeof (zona as any).id === 'string' ? (zona as any).id.slice(0, 80) : `zona-${indice}`,
+      nombre,
+      x,
+      y,
+      ancho,
+      alto,
+      ...(productoIdRaw ? { productoId: productoIdRaw } : {}),
+    }]
   })
 }
 

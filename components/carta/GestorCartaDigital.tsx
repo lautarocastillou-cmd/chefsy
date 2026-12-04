@@ -42,6 +42,7 @@ import {
   type ConfiguracionCarta,
   type EstiloTituloCarta,
   type HojaCarta,
+  type ProductoVinculadoCarta,
   type ZonaPedidoCarta,
 } from '@/lib/carta-digital'
 
@@ -61,6 +62,7 @@ export default function GestorCartaDigital() {
   const [urlPublica, setUrlPublica] = useState(URL_PUBLICA_DISPLAY)
   const [tituloEditandoId, setTituloEditandoId] = useState<string | null>(null)
   const [zonasEditandoId, setZonasEditandoId] = useState<string | null>(null)
+  const [productosDisponibles, setProductosDisponibles] = useState<ProductoVinculadoCarta[]>([])
 
   const inputMultipleRef = useRef<HTMLInputElement | null>(null)
   const inputReemplazoRef = useRef<HTMLInputElement | null>(null)
@@ -114,8 +116,14 @@ export default function GestorCartaDigital() {
     try {
       const res = await fetch('/api/admin/carta', { cache: 'no-store' })
       if (!res.ok) throw new Error('No se pudo cargar la carta.')
-      const data = (await res.json()) as ConfiguracionCarta
-      setConfig(data)
+      const data = (await res.json()) as ConfiguracionCarta & {
+        productosDisponibles?: ProductoVinculadoCarta[]
+      }
+      const { productosDisponibles: prods, ...carta } = data
+      setConfig(carta)
+      if (Array.isArray(prods)) {
+        setProductosDisponibles(prods)
+      }
       setHayCambiosPendientes(false)
     } catch (err: any) {
       notificarError(err?.message || 'Error al cargar la carta digital.')
@@ -968,6 +976,7 @@ export default function GestorCartaDigital() {
                       <EditorZonasPedidoCarta
                         hoja={hoja}
                         zonas={hoja.zonasPedido || []}
+                        productos={productosDisponibles}
                         onCambiar={(zonas) => actualizarZonasPedido(hoja.id, zonas)}
                         onGuardar={() => void guardarZonasPedido(hoja.id)}
                         guardando={guardando}

@@ -11,6 +11,7 @@ import { responderError } from '@/lib/api-error'
 import {
   guardarConfiguracionCartaServidor,
   obtenerConfiguracionCartaServidor,
+  obtenerProductosParaCartaServidor,
 } from '@/lib/carta-digital-servidor'
 
 export const dynamic = 'force-dynamic'
@@ -25,10 +26,14 @@ export async function GET() {
       )
     }
 
-    const config = await obtenerConfiguracionCartaServidor()
-    return NextResponse.json(config, {
-      headers: { 'Cache-Control': 'no-store' },
-    })
+    const [config, productosDisponibles] = await Promise.all([
+      obtenerConfiguracionCartaServidor(),
+      obtenerProductosParaCartaServidor(),
+    ])
+    return NextResponse.json(
+      { ...config, productosDisponibles },
+      { headers: { 'Cache-Control': 'no-store' } }
+    )
   } catch (err) {
     return responderError(err, {
       contexto: '[API Carta GET]',

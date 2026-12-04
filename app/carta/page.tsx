@@ -1,9 +1,14 @@
 import type { Metadata, Viewport } from 'next'
 import VisorCartaPublica from '@/components/carta/VisorCartaPublica'
-import { obtenerHojasVisibles, obtenerPrimeraImagenVisible } from '@/lib/carta-digital'
+import {
+  obtenerHojasVisibles,
+  obtenerPrimeraImagenVisible,
+  type ProductoVinculadoCarta,
+} from '@/lib/carta-digital'
 import {
   obtenerConfiguracionCartaServidor,
   obtenerEstadoHorarioCartaServidor,
+  obtenerProductosParaCartaServidor,
 } from '@/lib/carta-digital-servidor'
 
 export const dynamic = 'force-dynamic'
@@ -64,11 +69,27 @@ export default async function PaginaCartaDigital() {
   ])
   const hojasVisibles = obtenerHojasVisibles(config)
 
+  const idsVinculados = Array.from(
+    new Set(
+      hojasVisibles.flatMap((h) =>
+        (h.zonasPedido || [])
+          .map((z) => z.productoId)
+          .filter((id): id is string => Boolean(id))
+      )
+    )
+  )
+  const listaProductos = await obtenerProductosParaCartaServidor(idsVinculados)
+  const productosVinculados: Record<string, ProductoVinculadoCarta> = {}
+  for (const prod of listaProductos) {
+    productosVinculados[prod.id] = prod
+  }
+
   return (
     <VisorCartaPublica
       config={config}
       hojas={hojasVisibles}
       estadoHorario={estadoHorario}
+      productosVinculados={productosVinculados}
     />
   )
 }

@@ -1,20 +1,35 @@
 'use client'
 
-import React, { useRef, useState } from 'react'
-import { Check, ScanSearch, Trash2, X } from 'lucide-react'
-import type { HojaCarta, ZonaPedidoCarta } from '@/lib/carta-digital'
+import React, { useMemo, useRef, useState } from 'react'
+import { Check, Link2, ScanSearch, Trash2, X } from 'lucide-react'
+import type { HojaCarta, ProductoVinculadoCarta, ZonaPedidoCarta } from '@/lib/carta-digital'
 
 interface SugerenciaOCR extends ZonaPedidoCarta { confianza: number }
 
 interface Props {
   hoja: HojaCarta
   zonas: ZonaPedidoCarta[]
+  productos?: ProductoVinculadoCarta[]
   onCambiar: (zonas: ZonaPedidoCarta[]) => void
   onGuardar: () => void
   guardando: boolean
 }
 
-export default function EditorZonasPedidoCarta({ hoja, zonas, onCambiar, onGuardar, guardando }: Props) {
+function normalizarComparacion(texto: string): string {
+  return texto
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function formatearPrecioARS(valor: number): string {
+  return '$' + Math.round(valor).toLocaleString('es-AR')
+}
+
+export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], onCambiar, onGuardar, guardando }: Props) {
   const superficieRef = useRef<HTMLDivElement | null>(null)
   const [dibujando, setDibujando] = useState<{ x: number; y: number } | null>(null)
   const [puntoActual, setPuntoActual] = useState<{ x: number; y: number } | null>(null)
@@ -23,6 +38,24 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, onCambiar, onGuard
   const [sugerenciasOCR, setSugerenciasOCR] = useState<SugerenciaOCR[]>([])
   const [ocrEnCurso, setOcrEnCurso] = useState(false)
   const [ocrError, setOcrError] = useState<string | null>(null)
+
+  const productosPorId = useMemo(() => {
+    const mapa = new Map<string, ProductoVinculadoCarta>()
+    for (const p of productos) mapa.set(p.id, p)
+    return mapa
+  }, [productos])
+
+  const buscarProductoCoincidente = (texto: string): ProductoVinculadoCarta | undefined => {
+    const limpio = normalizarComparacion(texto)
+    if (limpio.length < 3) return undefined
+    return (
+      productos.find((p) => normalizarComparacion(p.nombre) === limpio) ||
+      productos.find((p) => {
+        const norm = normalizarComparacion(p.nombre)
+        return norm.length >= 4 && (norm.includes(limpio) || limpio.includes(norm))
+      })
+    )
+  }
 
   const punto = (evento: React.PointerEvent) => {
     const rect = superficieRef.current?.getBoundingClientRect()
@@ -172,9 +205,29 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, onCambiar, onGuard
     }
   }
 
+  const cambiarProductoZona = (zona: ZonaPedidoCarta, productoId: string) => {
+    const prod = productoId ? productosPorId.get(productoId) : undefined
+    onCambiar(
+      zonas.map((item) => {
+        if (item.id !== zona.id) return item
+        const { productoId: _prev, ...resto } = item
+        if (!prod) return resto
+        return {
+          ...resto,
+          productoId: prod.id,
+          nombre: item.nombre === 'Nuevo producto' || !item.nombre.trim() ? prod.nombre : item.nombre,
+        }
+      })
+    )
+  }
+
   const agregarSugerenciaOCR = (sugerencia: SugerenciaOCR) => {
     const { confianza: _confianza, ...zona } = sugerencia
-    onCambiar([...zonas, zona])
+    const coincidente = buscarProductoCoincidente(zona.nombre)
+    onCambiar([
+      ...zonas,
+      coincidente ? { ...zona, productoId: coincidente.id } : zona,
+    ])
     setSugerenciasOCR((actuales) => actuales.filter((actual) => actual.id !== sugerencia.id))
   }
 
@@ -182,7 +235,7 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, onCambiar, onGuard
     <div className="mt-3 space-y-3 rounded-2xl border border-sky-200 bg-sky-50/70 p-3 dark:border-sky-900/60 dark:bg-sky-950/20">
       <div>
         <p className="text-xs font-black text-sky-900 dark:text-sky-200">Zonas para pedir</p>
-        <p className="mt-0.5 text-[11px] leading-relaxed text-sky-700 dark:text-sky-300">Dibujá un rectángulo sobre cada producto y poné su nombre. El cliente podrá tocar esa zona desde la carta.</p>
+        <p className="mt-0.5 text-[11px] leading-relaxed text-sky-700 dark:text-sky-300">Dibujá un rectángulo sobre cada producto y poné su nombre. Opcionalmente vinculalo a un producto de Chefsy para mostrar foto real, precio y subtotal en vivo.</p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" onClick={() => void ejecutarOCR()} disabled={ocrEnCurso} className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3 py-2 text-xs font-extrabold text-white disabled:opacity-50">
@@ -198,9 +251,109 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, onCambiar, onGuard
         {dibujando && puntoActual && <div className="pointer-events-none absolute border-2 border-dashed border-emerald-500 bg-emerald-400/20" style={{ left: Math.min(dibujando.x, puntoActual.x) + "%", top: Math.min(dibujando.y, puntoActual.y) + "%", width: Math.abs(puntoActual.x - dibujando.x) + "%", height: Math.abs(puntoActual.y - dibujando.y) + "%" }} />}
         {preview && <div className="pointer-events-none absolute border-2 border-emerald-500 bg-emerald-400/25" style={{ left: preview.x + "%", top: preview.y + "%", width: preview.ancho + "%", height: preview.alto + "%" }} />}
       </div>
-      {preview && <div className="flex items-center gap-2"><input autoFocus value={preview.nombre} onChange={(e) => setPreview({ ...preview, nombre: e.target.value })} onPointerDown={(e) => e.stopPropagation()} className="min-w-0 flex-1 rounded-xl border border-sky-200 bg-white px-3 py-2 text-xs font-semibold outline-none dark:border-sky-800 dark:bg-slate-950 dark:text-white" placeholder="Nombre del producto" /><button type="button" onClick={confirmarPreview} className="rounded-xl bg-emerald-600 p-2 text-white" aria-label="Confirmar zona"><Check size={15} /></button><button type="button" onClick={() => setPreview(null)} className="rounded-xl bg-slate-200 p-2 text-slate-600" aria-label="Cancelar zona"><X size={15} /></button></div>}
-      {sugerenciasOCR.length > 0 && <div className="space-y-1.5 rounded-xl border border-amber-200 bg-amber-50 p-2 dark:border-amber-900/60 dark:bg-amber-950/20"><p className="text-[11px] font-black text-amber-800 dark:text-amber-200">Sugerencias del OCR</p>{sugerenciasOCR.map((sugerencia) => <div key={sugerencia.id} className="flex items-center gap-2 rounded-lg bg-white px-2 py-1.5 dark:bg-slate-950"><span className="min-w-0 flex-1 truncate text-xs font-semibold text-slate-700 dark:text-slate-200">{sugerencia.nombre} <span className="text-[10px] text-amber-600">({sugerencia.confianza}%)</span></span><button type="button" onClick={() => agregarSugerenciaOCR(sugerencia)} className="rounded-lg bg-amber-500 px-2 py-1 text-[10px] font-bold text-white">Agregar zona</button></div>)}</div>}
-      {zonas.length > 0 && <div className="space-y-1.5">{zonas.map((zona) => <div key={zona.id} className="flex items-center gap-2 rounded-xl bg-white px-2.5 py-2 dark:bg-slate-950">{zonaEditandoId === zona.id ? <input autoFocus value={zona.nombre} onChange={(e) => cambiarNombreZona(zona, e.target.value)} onBlur={() => setZonaEditandoId(null)} className="min-w-0 flex-1 rounded-lg border border-sky-200 bg-transparent px-2 py-1 text-xs font-semibold text-slate-700 outline-none dark:border-sky-800 dark:text-slate-200" /> : <button type="button" onClick={() => setZonaEditandoId(zona.id)} className="min-w-0 flex-1 truncate text-left text-xs font-semibold text-slate-700 dark:text-slate-200">{zona.nombre}</button>}<button type="button" onClick={() => onCambiar(zonas.filter((item) => item.id !== zona.id))} className="rounded-lg p-1 text-rose-500" aria-label={`Eliminar zona ${zona.nombre}`}><Trash2 size={14} /></button></div>)}</div>}
+      {preview && (
+        <div className="space-y-2 rounded-xl border border-emerald-200 bg-white p-2.5 dark:border-emerald-900/50 dark:bg-slate-950">
+          <div className="flex items-center gap-2">
+            <input autoFocus value={preview.nombre} onChange={(e) => setPreview({ ...preview, nombre: e.target.value })} onPointerDown={(e) => e.stopPropagation()} className="min-w-0 flex-1 rounded-xl border border-sky-200 bg-white px-3 py-2 text-xs font-semibold outline-none dark:border-sky-800 dark:bg-slate-900 dark:text-white" placeholder="Nombre del producto" />
+            <button type="button" onClick={confirmarPreview} className="rounded-xl bg-emerald-600 p-2 text-white" aria-label="Confirmar zona"><Check size={15} /></button>
+            <button type="button" onClick={() => setPreview(null)} className="rounded-xl bg-slate-200 p-2 text-slate-600" aria-label="Cancelar zona"><X size={15} /></button>
+          </div>
+          {productos.length > 0 && (
+            <div className="flex items-center gap-2">
+              <Link2 size={13} className="shrink-0 text-emerald-600" />
+              <select
+                value={preview.productoId || ''}
+                onChange={(e) => {
+                  const id = e.target.value
+                  const prod = id ? productosPorId.get(id) : undefined
+                  setPreview((actual) => {
+                    if (!actual) return actual
+                    const { productoId: _prev, ...resto } = actual
+                    if (!prod) return resto
+                    return {
+                      ...resto,
+                      productoId: prod.id,
+                      nombre: actual.nombre === 'Nuevo producto' || !actual.nombre.trim() ? prod.nombre : actual.nombre,
+                    }
+                  })
+                }}
+                onPointerDown={(e) => e.stopPropagation()}
+                className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              >
+                <option value="">Sin vincular a catálogo (texto libre)</option>
+                {productos.map((prod) => (
+                  <option key={prod.id} value={prod.id}>
+                    {prod.nombre} — {formatearPrecioARS(prod.precio)}{prod.sinStock ? ' (Sin stock)' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+      )}
+      {sugerenciasOCR.length > 0 && (
+        <div className="space-y-1.5 rounded-xl border border-amber-200 bg-amber-50 p-2 dark:border-amber-900/60 dark:bg-amber-950/20">
+          <p className="text-[11px] font-black text-amber-800 dark:text-amber-200">Sugerencias del OCR</p>
+          {sugerenciasOCR.map((sugerencia) => {
+            const match = buscarProductoCoincidente(sugerencia.nombre)
+            return (
+              <div key={sugerencia.id} className="flex items-center gap-2 rounded-lg bg-white px-2 py-1.5 dark:bg-slate-950">
+                <span className="min-w-0 flex-1 truncate text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  {sugerencia.nombre} <span className="text-[10px] text-amber-600">({sugerencia.confianza}%)</span>
+                  {match && <span className="ml-1.5 inline-flex items-center gap-0.5 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">→ {formatearPrecioARS(match.precio)}</span>}
+                </span>
+                <button type="button" onClick={() => agregarSugerenciaOCR(sugerencia)} className="rounded-lg bg-amber-500 px-2 py-1 text-[10px] font-bold text-white">Agregar zona</button>
+              </div>
+            )
+          })}
+        </div>
+      )}
+      {zonas.length > 0 && (
+        <div className="space-y-1.5">
+          {zonas.map((zona) => {
+            const prodVinculado = zona.productoId ? productosPorId.get(zona.productoId) : undefined
+            return (
+              <div key={zona.id} className="space-y-1.5 rounded-xl bg-white px-2.5 py-2 dark:bg-slate-950">
+                <div className="flex items-center gap-2">
+                  {prodVinculado?.imagenUrl && (
+                    <img src={prodVinculado.imagenUrl} alt={prodVinculado.nombre} className="h-7 w-7 shrink-0 rounded-lg object-cover border border-slate-200 dark:border-slate-800" />
+                  )}
+                  {zonaEditandoId === zona.id ? (
+                    <input autoFocus value={zona.nombre} onChange={(e) => cambiarNombreZona(zona, e.target.value)} onBlur={() => setZonaEditandoId(null)} className="min-w-0 flex-1 rounded-lg border border-sky-200 bg-transparent px-2 py-1 text-xs font-semibold text-slate-700 outline-none dark:border-sky-800 dark:text-slate-200" />
+                  ) : (
+                    <button type="button" onClick={() => setZonaEditandoId(zona.id)} className="min-w-0 flex-1 truncate text-left text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      {zona.nombre}
+                    </button>
+                  )}
+                  {prodVinculado && (
+                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-extrabold ${prodVinculado.sinStock ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'}`}>
+                      {formatearPrecioARS(prodVinculado.precio)}{prodVinculado.sinStock ? ' · Sin stock' : ''}
+                    </span>
+                  )}
+                  <button type="button" onClick={() => onCambiar(zonas.filter((item) => item.id !== zona.id))} className="rounded-lg p-1 text-rose-500" aria-label={`Eliminar zona ${zona.nombre}`}><Trash2 size={14} /></button>
+                </div>
+                {productos.length > 0 && (
+                  <div className="flex items-center gap-1.5 pl-0.5">
+                    <Link2 size={12} className={`shrink-0 ${prodVinculado ? 'text-emerald-600' : 'text-slate-400'}`} />
+                    <select
+                      value={zona.productoId || ''}
+                      onChange={(e) => cambiarProductoZona(zona, e.target.value)}
+                      className="min-w-0 flex-1 rounded-lg border border-slate-200/80 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-600 outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
+                    >
+                      <option value="">Sin vincular a Chefsy (solo nombre)</option>
+                      {productos.map((prod) => (
+                        <option key={prod.id} value={prod.id}>
+                          {prod.nombre} — {formatearPrecioARS(prod.precio)}{prod.sinStock ? ' (Sin stock)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
       <button type="button" onClick={onGuardar} disabled={guardando} className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3 py-2 text-xs font-extrabold text-white disabled:opacity-50"><Check size={13} /> Guardar zonas</button>
     </div>
   )
