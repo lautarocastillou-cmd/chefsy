@@ -1,4 +1,4 @@
-'use client'
+﻿'use client'
 
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
@@ -58,7 +58,7 @@ export default function VisorCartaPublica({
     [config.updatedAt]
   )
 
-  // Índice de chips: si hay títulos separadores o láminas con título, mostramos solo esos saltos limpios
+  // ├ìndice de chips: si hay t├¡tulos separadores o l├íminas con t├¡tulo, mostramos solo esos saltos limpios
   const chipsSecciones = useMemo(() => {
     const conTitulo = hojas
       .map((hoja, idx) => ({ hoja, idx, etiqueta: hoja.titulo.trim() }))
@@ -71,7 +71,7 @@ export default function VisorCartaPublica({
 
   const tieneIndiceTitulos = chipsSecciones.length > 0
 
-  // Contador de hojas de imagen (excluyendo separadores de título para que "2 / 6" cuente páginas reales)
+  // Contador de hojas de imagen (excluyendo separadores de t├¡tulo para que "2 / 6" cuente p├íginas reales)
   const infoPaginasImagen = useMemo(() => {
     const indicesImagen: number[] = []
     hojas.forEach((h, idx) => {
@@ -79,17 +79,17 @@ export default function VisorCartaPublica({
     })
     const total = indicesImagen.length
     if (total === 0) return { actual: 0, total: 0 }
-    // Encontrar la página de imagen actual o más cercana hacia atrás/adelante
+    // Encontrar la p├ígina de imagen actual o m├ís cercana hacia atr├ís/adelante
     let actualPos = indicesImagen.findIndex((idx) => idx === indiceActivo)
     if (actualPos === -1) {
-      // Si el elemento activo es un título, apuntamos a la primera imagen que viene después (o la última anterior)
+      // Si el elemento activo es un t├¡tulo, apuntamos a la primera imagen que viene despu├®s (o la ├║ltima anterior)
       const siguienteIdx = indicesImagen.findIndex((idx) => idx > indiceActivo)
       actualPos = siguienteIdx !== -1 ? siguienteIdx : total - 1
     }
     return { actual: actualPos + 1, total }
   }, [hojas, indiceActivo])
 
-  // Chip activo: el último chip cuyo índice sea <= indiceActivo
+  // Chip activo: el ├║ltimo chip cuyo ├¡ndice sea <= indiceActivo
   const chipActivoIdx = useMemo(() => {
     if (!tieneIndiceTitulos) return -1
     let elegido = chipsSecciones[0].idx
@@ -103,13 +103,13 @@ export default function VisorCartaPublica({
     return elegido
   }, [chipsSecciones, indiceActivo, tieneIndiceTitulos])
 
-  // Índice de la primera imagen real para priorizar LCP
+  // ├ìndice de la primera imagen real para priorizar LCP
   const indicePrimeraImagen = useMemo(
     () => hojas.findIndex((h) => h.tipo !== 'titulo'),
     [hojas]
   )
 
-  // ── Modo offline exclusivo de /carta (Service Worker + ahorro de datos 2G) ──
+  // ÔöÇÔöÇ Modo offline exclusivo de /carta (Service Worker + ahorro de datos 2G) ÔöÇÔöÇ
   useEffect(() => {
     if (typeof window === 'undefined') return
 
@@ -140,11 +140,11 @@ export default function VisorCartaPublica({
           urls: urlsImagenesActivas,
           urlsRetener: urlsImagenesRetener,
           // En 2G o Ahorro de datos evitamos precargar todas las hojas de golpe
-          // para no saturar la descarga de la hoja que el cliente está viendo.
+          // para no saturar la descarga de la hoja que el cliente est├í viendo.
           soloLimpiar: esLenta,
         })
       } catch {
-        // Ignorar si el worker está cerrándose
+        // Ignorar si el worker est├í cerr├índose
       }
     }
 
@@ -185,7 +185,7 @@ export default function VisorCartaPublica({
     }
   }, [urlsImagenesActivas, urlsImagenesRetener])
 
-  // ── Bloqueo estricto de zoom (pinch iOS/Android, doble toque y Ctrl+rueda) ──
+  // ÔöÇÔöÇ Bloqueo estricto de zoom (pinch iOS/Android, doble toque y Ctrl+rueda) ÔöÇÔöÇ
   // Evita que personas mayores queden "perdidas" con la pantalla ampliada.
   useEffect(() => {
     let ultimoTouchEnd = 0
@@ -246,7 +246,7 @@ export default function VisorCartaPublica({
     }
   }, [])
 
-  // ── Seguimiento de sección/página actual al hacer scroll ───────────────────
+  // ÔöÇÔöÇ Seguimiento de secci├│n/p├ígina actual al hacer scroll ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ
   useEffect(() => {
     if (hojas.length <= 1) return
 
@@ -321,7 +321,7 @@ export default function VisorCartaPublica({
 
   return (
     <div className="min-h-dvh bg-[#efede8] text-stone-900 select-none touch-pan-y [-webkit-touch-callout:none] flex flex-col">
-      {/* ── Cabecera sticky sobria estilo visor de documento ── */}
+      {/* ÔöÇÔöÇ Cabecera sticky sobria estilo visor de documento ÔöÇÔöÇ */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-xs border-b border-stone-200/90">
         <div className="max-w-3xl mx-auto px-3 sm:px-4 h-14 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -340,7 +340,7 @@ export default function VisorCartaPublica({
               {sinConexion ? (
                 <p className="text-[11px] font-semibold text-amber-700 flex items-center gap-1.5 truncate mt-0.5">
                   <WifiOff size={11} className="shrink-0" />
-                  <span>Sin conexión · Carta guardada</span>
+                  <span>Sin conexi├│n ┬À Carta guardada</span>
                 </p>
               ) : (
                 config.mostrarEstadoHorario && (
@@ -362,7 +362,7 @@ export default function VisorCartaPublica({
           <div className="flex items-center gap-2 shrink-0">
             {ahorroDatos && !sinConexion && (
               <span
-                title="Conexión lenta o ahorro de datos: cargamos cada hoja a medida que bajás"
+                title="Conexi├│n lenta o ahorro de datos: cargamos cada hoja a medida que baj├ís"
                 className="text-[10px] font-bold text-stone-600 bg-stone-100 border border-stone-200/80 px-2 py-1 rounded-full"
               >
                 Ahorro
@@ -389,7 +389,7 @@ export default function VisorCartaPublica({
           </div>
         </div>
 
-        {/* ── Índice rápido por secciones (títulos separadores o hojas nombradas) ── */}
+        {/* ÔöÇÔöÇ ├ìndice r├ípido por secciones (t├¡tulos separadores o hojas nombradas) ÔöÇÔöÇ */}
         {tieneIndiceTitulos && (
           <nav
             aria-label="Secciones de la carta"
@@ -418,7 +418,7 @@ export default function VisorCartaPublica({
         )}
       </header>
 
-      {/* ── Cuerpo del visor estilo PDF ── */}
+      {/* ÔöÇÔöÇ Cuerpo del visor estilo PDF ÔöÇÔöÇ */}
       <main className="flex-1 w-full max-w-[780px] mx-auto px-0 sm:px-4 py-2 sm:py-6 pb-28 sm:pb-24">
         {hojas.length === 0 ? (
           <div className="mx-4 my-12 bg-white border border-stone-200 rounded-2xl p-8 text-center max-w-md sm:mx-auto space-y-4">
@@ -426,9 +426,9 @@ export default function VisorCartaPublica({
               <FileText size={22} />
             </div>
             <div className="space-y-1.5">
-              <h2 className="text-base font-bold text-stone-900">Carta en actualización</h2>
+              <h2 className="text-base font-bold text-stone-900">Carta en actualizaci├│n</h2>
               <p className="text-sm text-stone-500 leading-relaxed">
-                Estamos cargando las hojas nuevas de nuestra carta. Mientras tanto podés pedir por WhatsApp o ver la tienda online.
+                Estamos cargando las hojas nuevas de nuestra carta. Mientras tanto pod├®s pedir por WhatsApp o ver la tienda online.
               </p>
             </div>
             <div className="flex flex-col sm:flex-row gap-2.5 pt-2 justify-center">
@@ -500,8 +500,8 @@ export default function VisorCartaPublica({
                     numeroHoja={numeroHojaImagen}
                     alt={
                       hoja.titulo.trim()
-                        ? `${config.titulo} — ${hoja.titulo.trim()}`
-                        : `${config.titulo} — hoja ${numeroHojaImagen}`
+                        ? `${config.titulo} ÔÇö ${hoja.titulo.trim()}`
+                        : `${config.titulo} ÔÇö hoja ${numeroHojaImagen}`
                     }
                   />
                 </article>
@@ -510,7 +510,7 @@ export default function VisorCartaPublica({
           </div>
         )}
 
-        {/* ── Pie editorial discreto ── */}
+        {/* ÔöÇÔöÇ Pie editorial discreto ÔöÇÔöÇ */}
         {hojas.length > 0 && (
           <footer className="mt-8 px-4 text-center space-y-2 text-xs text-stone-500">
             {fechaActualizacion && (
@@ -523,7 +523,7 @@ export default function VisorCartaPublica({
         )}
       </main>
 
-      {/* ── Botón discreto volver arriba (solo tras scrollear) ── */}
+      {/* ÔöÇÔöÇ Bot├│n discreto volver arriba (solo tras scrollear) ÔöÇÔöÇ */}
       {mostrarSubir && (
         <button
           type="button"
@@ -535,7 +535,7 @@ export default function VisorCartaPublica({
         </button>
       )}
 
-      {/* ── Botón flotante para pedir por WhatsApp ── */}
+      {/* ÔöÇÔöÇ Bot├│n flotante para pedir por WhatsApp ÔöÇÔöÇ */}
       <a
         href={whatsappUrl}
         target="_blank"
