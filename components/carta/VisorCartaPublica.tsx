@@ -31,6 +31,7 @@ export default function VisorCartaPublica({
   const [mostrarSubir, setMostrarSubir] = useState(false)
   const [sinConexion, setSinConexion] = useState(false)
   const [ahorroDatos, setAhorroDatos] = useState(false)
+  const [zonaParaConfirmar, setZonaParaConfirmar] = useState<NonNullable<HojaCarta['zonasPedido']>[number] | null>(null)
   const hojasRefs = useRef<Array<HTMLElement | null>>([])
   const chipsContainerRef = useRef<HTMLDivElement | null>(null)
 
