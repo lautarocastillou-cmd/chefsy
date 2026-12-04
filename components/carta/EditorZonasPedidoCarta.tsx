@@ -79,53 +79,93 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, onCambiar, onGuard
     onCambiar(zonas.map((item) => (item.id === zona.id ? { ...item, nombre } : item)))
   }
 
+  const prepararCanvasOCR = async (url: string): Promise<HTMLCanvasElement> => {
+    const respuesta = await fetch(url, { mode: 'cors' })
+    if (!respuesta.ok) {
+      throw new Error(`No se pudo descargar la imagen (${respuesta.status})`)
+    }
+    const blob = await respuesta.blob()
+    const bitmap = await createImageBitmap(blob)
+    try {
+      const canvas = document.createElement('canvas')
+      canvas.width = bitmap.width
+      canvas.height = bitmap.height
+      const ctx = canvas.getContext('2d')
+      if (!ctx) throw new Error('No se pudo inicializar el lienzo OCR')
+      ctx.drawImage(bitmap, 0, 0)
+      return canvas
+    } finally {
+      bitmap.close?.()
+    }
+  }
+
   const ejecutarOCR = async () => {
     setOcrEnCurso(true)
     setOcrError(null)
     setSugerenciasOCR([])
     let worker: any = null
     try {
+      const urlOrigen = hoja.imagenFallbackUrl || hoja.imagenUrl
+      const canvas = await prepararCanvasOCR(urlOrigen)
+      const anchoImagen = canvas.width || hoja.ancho || 1
+      const altoImagen = canvas.height || hoja.alto || 1
+
       const modulo = await import('tesseract.js')
-      worker = await modulo.createWorker("spa", 1, {
+      worker = await modulo.createWorker('spa', modulo.OEM.LSTM_ONLY, {
         workerPath: '/ocr/worker/worker.min.js',
+        workerBlobURL: false,
         corePath: '/ocr/core',
         langPath: '/ocr/lang',
         logger: () => undefined,
       })
-      const resultado = await worker.recognize(hoja.imagenUrl)
-      const data = resultado.data as any
-      const anchoImagen = Number(data.width) || hoja.ancho || 1
-      const altoImagen = Number(data.height) || hoja.alto || 1
-      const grupos = new Map<string, any>()
+      await worker.setParameters({
+        tessedit_pageseg_mode: modulo.PSM.SPARSE_TEXT,
+      })
 
-      for (const palabra of data.words || []) {
-        const texto = String(palabra.text || '').trim().replace(/\s+/g, ' ')
-        const confianza = Number(palabra.confidence || 0)
-        const caja = palabra.bbox
-        if (!texto || texto.length < 2 || confianza < 40 || !caja) continue
-        const clave = `${palabra.block_num || 0}-${palabra.par_num || 0}-${palabra.line_num || 0}`
-        const actual = grupos.get(clave) || { texto: [], izquierda: caja.x0, arriba: caja.y0, derecha: caja.x1, abajo: caja.y1, confianza: [] }
-        actual.texto.push(texto)
-        actual.izquierda = Math.min(actual.izquierda, caja.x0)
-        actual.arriba = Math.min(actual.arriba, caja.y0)
-        actual.derecha = Math.max(actual.derecha, caja.x1)
-        actual.abajo = Math.max(actual.abajo, caja.y1)
-        actual.confianza.push(confianza)
-        grupos.set(clave, actual)
+      const resultado = await worker.recognize(canvas, {}, { blocks: true })
+      const bloques = Array.isArray(resultado?.data?.blocks) ? resultado.data.blocks : []
+      const nuevasSugerencias: SugerenciaOCR[] = []
+      let indice = 0
+
+      for (const bloque of bloques) {
+        for (const parrafo of bloque.paragraphs || []) {
+          for (const linea of parrafo.lines || []) {
+            const textoBruto = String(linea.text || '').trim().replace(/\s+/g, ' ')
+            const texto = textoBruto
+              .replace(/\.{2,}.*$/, '')
+              .replace(/\$\s*[\d.,]+.*$/, '')
+              .trim()
+            const confianza = Math.round(Number(linea.confidence || 0))
+            const caja = linea.bbox
+            if (!texto || texto.length < 3 || confianza < 40 || !caja) continue
+            if (/^[\d$.,\s/-]+$/.test(texto)) continue
+
+            const x = Math.max(0, Math.min(99, (caja.x0 / anchoImagen) * 100))
+            const y = Math.max(0, Math.min(99, (caja.y0 / altoImagen) * 100))
+            const ancho = Math.min(100 - x, ((caja.x1 - caja.x0) / anchoImagen) * 100)
+            const alto = Math.min(100 - y, ((caja.y1 - caja.y0) / altoImagen) * 100)
+            if (ancho < 1 || alto < 1 || ancho > 85 || alto > 50) continue
+
+            nuevasSugerencias.push({
+              id: `ocr-${Date.now()}-${indice++}`,
+              nombre: texto.slice(0, 80),
+              x,
+              y,
+              ancho,
+              alto,
+              confianza,
+            })
+          }
+        }
       }
 
-      setSugerenciasOCR(Array.from(grupos.values()).map((grupo, indice) => ({
-        id: `ocr-${Date.now()}-${indice}`,
-        nombre: grupo.texto.join(" "),
-        x: (grupo.izquierda / anchoImagen) * 100,
-        y: (grupo.arriba / altoImagen) * 100,
-        ancho: ((grupo.derecha - grupo.izquierda) / anchoImagen) * 100,
-        alto: ((grupo.abajo - grupo.arriba) / altoImagen) * 100,
-        confianza: Math.round(grupo.confianza.reduce((total: number, valor: number) => total + valor, 0) / grupo.confianza.length),
-      })).filter((sugerencia) => sugerencia.ancho >= 1 && sugerencia.alto >= 1))
+      if (nuevasSugerencias.length === 0) {
+        setOcrError('No se detectó texto claro en esta hoja. Podés dibujar las zonas manualmente.')
+      }
+      setSugerenciasOCR(nuevasSugerencias)
     } catch (error) {
       console.error('[Carta OCR] Error:', error)
-      setOcrError("No se pudo analizar esta imagen. Revisá que la hoja sea accesible y probá de nuevo.")
+      setOcrError('No se pudo analizar esta imagen. Revisá que la hoja sea accesible y probá de nuevo.')
     } finally {
       await worker?.terminate?.().catch(() => undefined)
       setOcrEnCurso(false)
@@ -133,7 +173,6 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, onCambiar, onGuard
   }
 
   const agregarSugerenciaOCR = (sugerencia: SugerenciaOCR) => {
-    if (zonas.some((zona) => zona.nombre.toLowerCase() === sugerencia.nombre.toLowerCase())) return
     const { confianza: _confianza, ...zona } = sugerencia
     onCambiar([...zonas, zona])
     setSugerenciasOCR((actuales) => actuales.filter((actual) => actual.id !== sugerencia.id))
