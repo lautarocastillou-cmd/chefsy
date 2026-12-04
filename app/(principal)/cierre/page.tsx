@@ -1723,7 +1723,7 @@ _Generado automáticamente desde Chefsy_`.trim()
                   <input
                     type="number"
                     min="0"
-                    step="100"
+                    step="1"
                     required
                     value={cajaInicialInput}
                     onChange={(e) => setCajaInicialInput(e.target.value)}

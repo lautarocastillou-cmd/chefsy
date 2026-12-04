@@ -861,7 +861,7 @@ export default function ModalVerificacionCierre({
                   <input
                     type="number"
                     min="0"
-                    step="100"
+                    step="1"
                     value={efectivoContadoInput}
                     onChange={(e) => setEfectivoContadoInput(e.target.value)}
                     placeholder="Escribí el total contado (ej: 85000)"
@@ -1131,7 +1131,7 @@ export default function ModalVerificacionCierre({
                         type="number"
                         inputMode="numeric"
                         min="0"
-                        step="100"
+                        step="1"
                         value={fondoMananaInput}
                         onChange={(e) => {
                           const val = e.target.value
@@ -1164,7 +1164,7 @@ export default function ModalVerificacionCierre({
                         type="number"
                         inputMode="numeric"
                         min="0"
-                        step="100"
+                        step="1"
                         value={sobreDuenoInput}
                         onChange={(e) => {
                           const val = e.target.value
