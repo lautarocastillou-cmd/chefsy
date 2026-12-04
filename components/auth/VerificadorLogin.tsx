@@ -106,7 +106,15 @@ function VerificadorLoginContenido() {
     void cargarIpObservada()
 
     const channel = supabase.channel('canal_autorizaciones')
+    canalRef.current = channel
     let interval: NodeJS.Timeout
+    const enviarPeticion = () => {
+      void channel.send({
+        type: 'broadcast',
+        event: 'peticion_acceso',
+        payload: { clientId, timestamp: Date.now(), contexto: contextoAccesoRef.current },
+      })
+    }
 
     channel
       .on('broadcast', { event: `respuesta_${clientId}` }, (payload) => {
@@ -119,14 +127,8 @@ function VerificadorLoginContenido() {
       })
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') {
-          // Enviar ping cada 3 segundos para que los admins online lo vean
-          interval = setInterval(() => {
-            channel.send({
-              type: 'broadcast',
-              event: 'peticion_acceso',
-               payload: { clientId, timestamp: Date.now(), contexto: contextoAcceso }
-            })
-          }, 3000)
+          enviarPeticion()
+          interval = setInterval(enviarPeticion, 3000)
         }
       })
 

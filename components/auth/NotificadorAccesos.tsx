@@ -39,7 +39,7 @@ export default function NotificadorAccesos() {
           const index = prev.findIndex(p => p.clientId === data.clientId)
           if (index > -1) {
             const nuevas = [...prev]
-            nuevas[index].timestamp = data.timestamp
+            nuevas[index] = data
             return nuevas
           }
           return [...prev, data]
