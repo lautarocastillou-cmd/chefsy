@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
-import { MessageCircle, Store, FileText, ArrowUp, WifiOff, X, Sparkles, Plus, Minus, ShoppingBag, Trash2 } from 'lucide-react'
+import { MessageCircle, Store, FileText, ArrowUp, WifiOff, X, Plus, Minus, ShoppingBag, Trash2 } from 'lucide-react'
 import BannerTituloCarta from '@/components/carta/BannerTituloCarta'
 import ImagenHojaCarta from '@/components/carta/ImagenHojaCarta'
 import {
@@ -790,10 +790,9 @@ export default function VisorCartaPublica({
         <button
           type="button"
           onClick={() => setMostrarChipDescubrimiento(false)}
-          className="carta-chip-entrada fixed left-1/2 z-40 inline-flex max-w-[calc(100vw-2rem)] items-center gap-1.5 rounded-full bg-stone-900/92 px-3.5 py-2 text-xs font-semibold text-white shadow-lg ring-1 ring-white/15 backdrop-blur-xs cursor-pointer"
+          className="carta-chip-entrada fixed left-1/2 z-40 inline-flex max-w-[calc(100vw-2rem)] items-center justify-center rounded-full bg-stone-900 px-4 py-2 text-xs font-semibold text-white shadow-xl ring-1 ring-white/20 cursor-pointer"
           style={{ top: tieneIndiceTitulos ? '6.6rem' : '4.25rem' }}
         >
-          <Sparkles size={13} className="shrink-0 text-emerald-300" />
           <span className="truncate">Tocá cualquier plato para armar tu pedido</span>
         </button>
       )}
