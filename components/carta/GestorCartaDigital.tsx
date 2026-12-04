@@ -14,6 +14,7 @@ import {
   FileText,
   GripVertical,
   Loader2,
+  MapPin,
   Printer,
   QrCode,
   RefreshCw,
@@ -27,6 +28,7 @@ import {
 import { notificarError, notificarExito } from '@/lib/notificaciones'
 import BannerTituloCarta from '@/components/carta/BannerTituloCarta'
 import EditorTituloCarta from '@/components/carta/EditorTituloCarta'
+import EditorZonasPedidoCarta from '@/components/carta/EditorZonasPedidoCarta'
 import {
   crearConfiguracionCartaDefault,
   crearEstiloTituloDefault,
@@ -40,6 +42,7 @@ import {
   type ConfiguracionCarta,
   type EstiloTituloCarta,
   type HojaCarta,
+  type ZonaPedidoCarta,
 } from '@/lib/carta-digital'
 
 const URL_PUBLICA_DISPLAY = 'https://chefsy.xyz/carta'
@@ -57,6 +60,7 @@ export default function GestorCartaDigital() {
   const [indiceSobre, setIndiceSobre] = useState<number | null>(null)
   const [urlPublica, setUrlPublica] = useState(URL_PUBLICA_DISPLAY)
   const [tituloEditandoId, setTituloEditandoId] = useState<string | null>(null)
+  const [zonasEditandoId, setZonasEditandoId] = useState<string | null>(null)
 
   const inputMultipleRef = useRef<HTMLInputElement | null>(null)
   const inputReemplazoRef = useRef<HTMLInputElement | null>(null)
@@ -335,6 +339,19 @@ export default function GestorCartaDigital() {
       hojas: prev.hojas.map((h) => (h.id === hojaId ? { ...h, titulo } : h)),
     }))
     setHayCambiosPendientes(true)
+  }
+
+  const actualizarZonasPedido = (hojaId: string, zonas: ZonaPedidoCarta[]) => {
+    setConfig((prev) => ({
+      ...prev,
+      hojas: prev.hojas.map((h) => (h.id === hojaId ? { ...h, zonasPedido: zonas } : h)),
+    }))
+    setHayCambiosPendientes(true)
+  }
+
+  const guardarZonasPedido = async (hojaId: string) => {
+    await persistirCarta(config, 'Zonas de pedido guardadas.')
+    setZonasEditandoId((actual) => (actual === hojaId ? null : actual))
   }
 
   const agregarSeparadorTitulo = async () => {
@@ -896,6 +913,16 @@ export default function GestorCartaDigital() {
                               <SlidersHorizontal size={14} />
                             </button>
                           ) : (
+                            <>
+                            <button
+                              type="button"
+                              onClick={() => setZonasEditandoId((prev) => (prev === hoja.id ? null : hoja.id))}
+                              title="Marcar productos para pedir"
+                              aria-label={`Editar zonas de pedido de hoja ${idx + 1}`}
+                              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${zonasEditandoId === hoja.id ? 'bg-sky-600 text-white' : 'text-slate-500 hover:text-sky-600 hover:bg-slate-100 dark:hover:bg-slate-800'}`}
+                            >
+                              <MapPin size={14} />
+                            </button>
                             <button
                               type="button"
                               onClick={() => iniciarReemplazoImagen(hoja.id)}
@@ -906,6 +933,7 @@ export default function GestorCartaDigital() {
                             >
                               <RefreshCw size={14} />
                             </button>
+                            </>
                           )}
 
                           <button
@@ -934,6 +962,15 @@ export default function GestorCartaDigital() {
                         }
                         onCambiarEstilo={(parcial) => actualizarEstiloSeparador(hoja.id, parcial)}
                         onGuardar={() => void persistirCarta(config, 'Título separador guardado.')}
+                      />
+                    )}
+                    {zonasEditandoId === hoja.id && !esTitulo && (
+                      <EditorZonasPedidoCarta
+                        hoja={hoja}
+                        zonas={hoja.zonasPedido || []}
+                        onCambiar={(zonas) => actualizarZonasPedido(hoja.id, zonas)}
+                        onGuardar={() => void guardarZonasPedido(hoja.id)}
+                        guardando={guardando}
                       />
                     )}
                   </div>

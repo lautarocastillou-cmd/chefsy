@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
-import { MessageCircle, Store, FileText, ArrowUp, WifiOff, X } from 'lucide-react'
+import { MessageCircle, Store, FileText, ArrowUp, WifiOff } from 'lucide-react'
 import BannerTituloCarta from '@/components/carta/BannerTituloCarta'
 import ImagenHojaCarta from '@/components/carta/ImagenHojaCarta'
 import {
@@ -31,9 +31,6 @@ export default function VisorCartaPublica({
   const [mostrarSubir, setMostrarSubir] = useState(false)
   const [sinConexion, setSinConexion] = useState(false)
   const [ahorroDatos, setAhorroDatos] = useState(false)
-  const [hojaParaPedir, setHojaParaPedir] = useState<HojaCarta | null>(null)
-  const temporizadorPulsacionRef = useRef<number | null>(null)
-  const inicioPulsacionRef = useRef<{ x: number; y: number } | null>(null)
   const hojasRefs = useRef<Array<HTMLElement | null>>([])
   const chipsContainerRef = useRef<HTMLDivElement | null>(null)
 
@@ -315,36 +312,11 @@ export default function VisorCartaPublica({
     setIndiceActivo(indice)
   }
 
-  const enlaceHoja = (hoja: HojaCarta) => {
-    const base = typeof window === 'undefined' ? 'https://chefsy.xyz/carta' : window.location.origin + '/carta'
-    return base + '#carta-hoja-' + encodeURIComponent(hoja.id)
-  }
-
-  const enlaceWhatsAppHoja = (hoja: HojaCarta) => {
-    const indice = hojas.findIndex((item) => item.id === hoja.id)
-    const numero = hojas.slice(0, indice + 1).filter((item) => item.tipo !== 'titulo').length || indice + 1
-    const etiqueta = hoja.titulo.trim() || 'hoja ' + numero
-    const mensajeBase = config.whatsappMensaje.trim() || 'Hola Chefsy, quiero pedir algo de la carta.'
-    const mensaje = mensajeBase + '\n\nEstoy viendo ' + etiqueta + ': ' + enlaceHoja(hoja)
+  const enlaceWhatsAppZona = (zona: NonNullable<HojaCarta['zonasPedido']>[number]) => {
     const telefono = config.whatsappTelefono.replace(/\D/g, '')
+    const mensajeBase = config.whatsappMensaje.trim() || 'Hola Chefsy, quiero hacer un pedido.'
+    const mensaje = mensajeBase + '\n\nQuiero pedir: ' + zona.nombre
     return 'https://wa.me/' + telefono + '?text=' + encodeURIComponent(mensaje)
-  }
-
-  const cancelarPulsacion = () => {
-    if (temporizadorPulsacionRef.current !== null) { window.clearTimeout(temporizadorPulsacionRef.current); temporizadorPulsacionRef.current = null }
-    inicioPulsacionRef.current = null
-  }
-
-  const iniciarPulsacion = (evento: React.PointerEvent, hoja: HojaCarta) => {
-    if (evento.pointerType === 'mouse' && evento.button !== 0) return
-    cancelarPulsacion()
-    inicioPulsacionRef.current = { x: evento.clientX, y: evento.clientY }
-    temporizadorPulsacionRef.current = window.setTimeout(() => { cancelarPulsacion(); setHojaParaPedir(hoja) }, 650)
-  }
-
-  const moverPulsacion = (evento: React.PointerEvent) => {
-    const inicio = inicioPulsacionRef.current
-    if (inicio && Math.hypot(evento.clientX - inicio.x, evento.clientY - inicio.y) > 12) cancelarPulsacion()
   }
 
   return (
@@ -505,15 +477,23 @@ export default function VisorCartaPublica({
               return (
                 <article
                   key={hoja.id}
-                  id={`carta-hoja-${hoja.id}`}
                   data-hoja-index={idx}
                   ref={(el) => {
                     hojasRefs.current[idx] = el
                   }}
-                  className="w-full bg-white sm:rounded-md sm:border sm:border-stone-300/70 sm:shadow-[0_2px_14px_rgba(24,24,20,0.08)] overflow-hidden"
-                  onPointerDown={(evento) => iniciarPulsacion(evento, hoja)} onPointerMove={moverPulsacion} onPointerUp={cancelarPulsacion} onPointerCancel={cancelarPulsacion}
-                  onContextMenu={(evento) => { evento.preventDefault(); setHojaParaPedir(hoja) }}
+                  className="relative w-full bg-white sm:rounded-md sm:border sm:border-stone-300/70 sm:shadow-[0_2px_14px_rgba(24,24,20,0.08)] overflow-hidden"
                 >
+                  {hoja.zonasPedido?.map((zona) => (
+                    <a
+                      key={zona.id}
+                      href={enlaceWhatsAppZona(zona)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="absolute z-10 border-2 border-transparent bg-transparent hover:border-emerald-400/80 hover:bg-emerald-400/10 focus-visible:border-emerald-500 focus-visible:bg-emerald-400/15"
+                      style={{ left: zona.x + '%', top: zona.y + '%', width: zona.ancho + '%', height: zona.alto + '%' }}
+                      aria-label={'Pedir ' + zona.nombre}
+                    />
+                  ))}
                   <ImagenHojaCarta
                     hoja={hoja}
                     esLcp={esLcp}
@@ -544,15 +524,6 @@ export default function VisorCartaPublica({
       </main>
 
       {/* ── Botón discreto volver arriba (solo tras scrollear) ── */}
-      {hojaParaPedir && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-3 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="carta-pedir-hoja-titulo" onClick={() => setHojaParaPedir(null)}>
-          <div className="w-full max-w-md rounded-3xl border border-stone-200 bg-white p-5 shadow-2xl" onClick={(evento) => evento.stopPropagation()}>
-            <div className="flex items-start justify-between gap-3"><div><p className="text-[10px] font-black uppercase tracking-widest text-[#2A6348]">Carta Chefsy</p><h2 id="carta-pedir-hoja-titulo" className="mt-1 text-lg font-black text-stone-900">{hojaParaPedir.titulo.trim() || 'Esta hoja de la carta'}</h2><p className="mt-1 text-sm text-stone-500">Podés pedir algo de esta parte de la carta por WhatsApp.</p></div><button type="button" onClick={() => setHojaParaPedir(null)} aria-label="Cerrar opciones de pedido" className="rounded-full p-2 text-stone-400 hover:bg-stone-100"><X size={18} /></button></div>
-            <div className="mt-5 grid gap-2 sm:grid-cols-2"><a href={enlaceWhatsAppHoja(hojaParaPedir)} target="_blank" rel="noopener noreferrer" onClick={() => setHojaParaPedir(null)} className="inline-flex items-center justify-center gap-2 rounded-2xl bg-[#2A6348] px-4 py-3 text-sm font-bold text-white"><MessageCircle size={16} />Pedir por WhatsApp</a><button type="button" onClick={() => { const i=hojas.findIndex((h) => h.id===hojaParaPedir.id); setHojaParaPedir(null); if(i>=0) irAHoja(i) }} className="rounded-2xl bg-stone-100 px-4 py-3 text-sm font-bold text-stone-700">Seguir mirando</button></div>
-          </div>
-        </div>
-      )}
-
       {mostrarSubir && (
         <button
           type="button"

@@ -22,6 +22,15 @@ export type AlturaTituloCarta = 'compacta' | 'media' | 'amplia'
 export type AlineacionTituloCarta = 'left' | 'center' | 'right'
 export type DecoracionTituloCarta = 'ninguna' | 'lineas' | 'borde-inferior' | 'acento-lateral'
 
+export interface ZonaPedidoCarta {
+  id: string
+  nombre: string
+  x: number
+  y: number
+  ancho: number
+  alto: number
+}
+
 export interface EstiloTituloCarta {
   fuente: FuenteTituloCarta
   tamano: TamanoTituloCarta
@@ -46,6 +55,7 @@ export interface HojaCarta {
   activa: boolean
   orden: number
   creadaEn: string
+  zonasPedido?: ZonaPedidoCarta[]
 }
 
 export interface ConfiguracionCarta {
@@ -265,7 +275,21 @@ export function normalizarHojaCarta(entrada: any, indice: number, ahoraIso: stri
     activa: entrada.activa !== false,
     orden: indice,
     creadaEn,
+    zonasPedido: normalizarZonasPedido(entrada.zonasPedido),
   }
+}
+
+function normalizarZonasPedido(entrada: unknown): ZonaPedidoCarta[] {
+  if (!Array.isArray(entrada)) return []
+  return entrada.slice(0, 40).flatMap((zona, indice) => {
+    if (!zona || typeof zona !== 'object') return []
+    const nombre = limpiarTextoPlano((zona as any).nombre, 80, '')
+    const valores = ['x', 'y', 'ancho', 'alto'].map((campo) => Number((zona as any)[campo]))
+    if (!nombre || valores.some((valor) => !Number.isFinite(valor) || valor < 0 || valor > 100)) return []
+    const [x, y, ancho, alto] = valores
+    if (ancho < 1 || alto < 1 || x + ancho > 100 || y + alto > 100) return []
+    return [{ id: typeof (zona as any).id === 'string' ? (zona as any).id.slice(0, 80) : `zona-${indice}`, nombre, x, y, ancho, alto }]
+  })
 }
 
 export function normalizarConfiguracionCarta(
