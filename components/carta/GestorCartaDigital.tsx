@@ -706,9 +706,9 @@ export default function GestorCartaDigital() {
                 return (
                   <div
                     key={hoja.id}
-                    draggable={!editandoEsteTitulo}
+                    draggable={!editandoEsteTitulo && zonasEditandoId !== hoja.id}
                     onDragStart={() => {
-                      if (!editandoEsteTitulo) setIndiceDrag(idx)
+                      if (!editandoEsteTitulo && zonasEditandoId !== hoja.id) setIndiceDrag(idx)
                     }}
                     onDragOver={(e) => {
                       e.preventDefault()

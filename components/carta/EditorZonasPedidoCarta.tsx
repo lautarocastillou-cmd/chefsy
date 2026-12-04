@@ -30,6 +30,8 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, onCambiar, onGuard
     if (evento.pointerType === 'mouse' && evento.button !== 0) return
     const inicio = punto(evento)
     if (!inicio) return
+    evento.preventDefault()
+    evento.stopPropagation()
     evento.currentTarget.setPointerCapture?.(evento.pointerId)
     setDibujando(inicio)
     setPreview(null)
@@ -38,6 +40,8 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, onCambiar, onGuard
   const terminar = (evento: React.PointerEvent) => {
     if (!dibujando) return
     const fin = punto(evento)
+    evento.preventDefault()
+    evento.stopPropagation()
     setDibujando(null)
     if (!fin) return
     const x = Math.min(dibujando.x, fin.x)
@@ -64,10 +68,17 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, onCambiar, onGuard
         ref={superficieRef}
         className="relative mx-auto w-full max-w-sm touch-none select-none overflow-hidden rounded-xl border border-sky-300 bg-white shadow-sm"
         onPointerDown={iniciar}
+        onPointerMove={(evento) => {
+          if (dibujando) {
+            evento.preventDefault()
+            evento.stopPropagation()
+          }
+        }}
         onPointerUp={terminar}
         onPointerCancel={() => { setDibujando(null); setPreview(null) }}
+        onDragStart={(evento) => evento.preventDefault()}
       >
-        <img src={hoja.imagenUrl} alt="Hoja para marcar zonas" className="block h-auto w-full pointer-events-none" draggable={false} />
+        <img src={hoja.imagenUrl} alt="Hoja para marcar zonas" className="block h-auto w-full pointer-events-none" draggable={false} onDragStart={(evento) => evento.preventDefault()} />
         {zonas.map((zona) => (
           <div key={zona.id} className="pointer-events-none absolute border-2 border-sky-500 bg-sky-400/20" style={{ left: `${zona.x}%`, top: `${zona.y}%`, width: `${zona.ancho}%`, height: `${zona.alto}%` }}>
             <span className="absolute -top-5 left-0 whitespace-nowrap rounded bg-sky-600 px-1.5 py-0.5 text-[10px] font-bold text-white">{zona.nombre}</span>
