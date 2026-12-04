@@ -86,7 +86,12 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, onCambiar, onGuard
     let worker: any = null
     try {
       const modulo = await import('tesseract.js')
-      worker = await modulo.createWorker("spa", 1, { logger: () => undefined })
+      worker = await modulo.createWorker("spa", 1, {
+        workerPath: '/ocr/worker/worker.min.js',
+        corePath: '/ocr/core',
+        langPath: '/ocr/lang',
+        logger: () => undefined,
+      })
       const resultado = await worker.recognize(hoja.imagenUrl)
       const data = resultado.data as any
       const anchoImagen = Number(data.width) || hoja.ancho || 1
