@@ -391,6 +391,11 @@ export default function VisorCartaPublica({
         </div>
 
         {/* ÔöÇÔöÇ ├ìndice r├ípido por secciones (t├¡tulos separadores o hojas nombradas) ÔöÇÔöÇ */}
+        <div className="mx-3 mb-3 flex items-start gap-2 rounded-2xl border border-[#2A6348]/15 bg-[#2A6348]/[0.06] px-3 py-2.5 text-[11px] leading-relaxed text-stone-600 sm:mx-0" role="note">
+          <span className="mt-0.5 text-[#2A6348]" aria-hidden="true">✦</span>
+          <p><strong className="font-extrabold text-stone-800">¿Te gusta algo?</strong> Tocá una zona marcada de la carta. Vas a ver el nombre del producto y confirmarás antes de abrir WhatsApp.</p>
+        </div>
+
         {tieneIndiceTitulos && (
           <nav
             aria-label="Secciones de la carta"
@@ -490,7 +495,7 @@ export default function VisorCartaPublica({
                       href="#confirmar-pedido" onClick={(evento) => { evento.preventDefault(); setZonaParaConfirmar(zona) }}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="absolute z-10 border-2 border-transparent bg-transparent hover:border-emerald-400/80 hover:bg-emerald-400/10 focus-visible:border-emerald-500 focus-visible:bg-emerald-400/15"
+                      className="absolute z-10 border border-dashed border-emerald-500/30 bg-emerald-400/[0.02] hover:border-emerald-500/75 hover:bg-emerald-400/10 focus-visible:border-emerald-500 focus-visible:bg-emerald-400/15"
                       style={{ left: zona.x + '%', top: zona.y + '%', width: zona.ancho + '%', height: zona.alto + '%' }}
                       aria-label={'Pedir ' + zona.nombre}
                     />
