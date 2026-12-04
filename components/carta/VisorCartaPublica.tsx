@@ -1,4 +1,4 @@
-﻿'use client'
+'use client'
 
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
@@ -486,7 +486,7 @@ export default function VisorCartaPublica({
                   {hoja.zonasPedido?.map((zona) => (
                     <a
                       key={zona.id}
-                      href={enlaceWhatsAppZona(zona)}
+                      href="#confirmar-pedido" onClick={(evento) => { evento.preventDefault(); setZonaParaConfirmar(zona) }}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="absolute z-10 border-2 border-transparent bg-transparent hover:border-emerald-400/80 hover:bg-emerald-400/10 focus-visible:border-emerald-500 focus-visible:bg-emerald-400/15"
@@ -524,6 +524,15 @@ export default function VisorCartaPublica({
       </main>
 
       {/* ÔöÇÔöÇ Bot├│n discreto volver arriba (solo tras scrollear) ÔöÇÔöÇ */}
+      {zonaParaConfirmar && (
+        <div id="confirmar-pedido" className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-3 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="confirmar-pedido-titulo" onClick={() => setZonaParaConfirmar(null)}>
+          <div className="w-full max-w-md rounded-3xl border border-stone-200 bg-white p-5 shadow-2xl" onClick={(evento) => evento.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3"><div><p className="text-[10px] font-black uppercase tracking-widest text-[#2A6348]">Confirmar pedido</p><h2 id="confirmar-pedido-titulo" className="mt-1 text-lg font-black text-stone-900">{zonaParaConfirmar.nombre}</h2><p className="mt-1 text-sm leading-relaxed text-stone-500">¿Querés pedir este producto por WhatsApp?</p></div><button type="button" onClick={() => setZonaParaConfirmar(null)} aria-label="Cerrar confirmación" className="rounded-full p-2 text-stone-400 hover:bg-stone-100"><X size={18} /></button></div>
+            <div className="mt-5 grid grid-cols-2 gap-2"><button type="button" onClick={() => setZonaParaConfirmar(null)} className="rounded-2xl bg-stone-100 px-4 py-3 text-sm font-bold text-stone-700 hover:bg-stone-200">Cancelar</button><a href={enlaceWhatsAppZona(zonaParaConfirmar)} target="_blank" rel="noopener noreferrer" onClick={() => setZonaParaConfirmar(null)} className="inline-flex items-center justify-center gap-2 rounded-2xl bg-[#2A6348] px-4 py-3 text-sm font-bold text-white hover:bg-[#22503a]"><MessageCircle size={16} />Confirmar</a></div>
+          </div>
+        </div>
+      )}
+
       {mostrarSubir && (
         <button
           type="button"
