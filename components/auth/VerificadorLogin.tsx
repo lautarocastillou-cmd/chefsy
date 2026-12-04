@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, Suspense } from 'react'
+import { useState, useEffect, Suspense, useRef } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 import LoginPage from './LoginPage'
@@ -79,6 +79,8 @@ function VerificadorLoginContenido() {
   const [estado, setEstado] = useState<'esperando' | 'aprobado' | 'rechazado'>('esperando')
   const [clientId] = useState(() => Math.random().toString(36).substring(2, 15) + Date.now().toString(36))
   const [contextoAcceso, setContextoAcceso] = useState<ContextoAcceso>(() => obtenerContextoAcceso())
+  const contextoAccesoRef = useRef(contextoAcceso)
+  const canalRef = useRef<any>(null)
   
   const accesoSecreto = searchParams.get('acceso')
 
@@ -91,7 +93,11 @@ function VerificadorLoginContenido() {
         const respuesta = await fetch('/api/auth/contexto', { cache: 'no-store' })
         if (!respuesta.ok) return
         const datos = await respuesta.json() as { ip?: string }
-        if (datos.ip) setContextoAcceso((actual) => ({ ...actual, ip: datos.ip }))
+        if (datos.ip) {
+          const actualizado = { ...contextoAccesoRef.current, ip: datos.ip }
+          contextoAccesoRef.current = actualizado
+          setContextoAcceso(actualizado)
+        }
       } catch {
         // La identificación del dispositivo sigue funcionando aunque falle esta consulta.
       }
@@ -126,9 +132,10 @@ function VerificadorLoginContenido() {
 
     return () => {
       if (interval) clearInterval(interval)
+      if (canalRef.current === channel) canalRef.current = null
       supabase.removeChannel(channel)
     }
-  }, [clientId, accesoSecreto, estado, router, contextoAcceso])
+  }, [clientId, accesoSecreto, estado, router])
 
   // Si tiene el acceso secreto o el admin lo aprobó
   if (accesoSecreto === 'coquisan' || estado === 'aprobado') {
