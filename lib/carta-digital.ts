@@ -333,8 +333,10 @@ function normalizarZonasPedido(entrada: unknown): ZonaPedidoCarta[] {
     const nombre = limpiarTextoPlano((zona as any).nombre, 80, '')
     const valores = ['x', 'y', 'ancho', 'alto'].map((campo) => Number((zona as any)[campo]))
     if (!nombre || valores.some((valor) => !Number.isFinite(valor) || valor < 0 || valor > 100)) return []
-    const [x, y, ancho, alto] = valores
-    if (ancho < 1 || alto < 1 || x + ancho > 100 || y + alto > 100) return []
+    const [x, y, anchoRaw, altoRaw] = valores
+    const ancho = Math.min(anchoRaw, 100 - x)
+    const alto = Math.min(altoRaw, 100 - y)
+    if (ancho < 1 || alto < 1) return []
     const productoIdRaw = typeof (zona as any).productoId === 'string' ? (zona as any).productoId.trim().slice(0, 80) : ''
     const opciones = normalizarOpcionesZona((zona as any).opciones)
     const preguntaOpciones = opciones

@@ -45,7 +45,7 @@ interface Props {
   zonas: ZonaPedidoCarta[]
   productos?: ProductoVinculadoCarta[]
   onCambiar: (zonas: ZonaPedidoCarta[]) => void
-  onGuardar: () => void
+  onGuardar: (zonasFinales: ZonaPedidoCarta[]) => void
   guardando: boolean
 }
 
@@ -400,6 +400,26 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
   }
 
   const esModoIA = sugerenciasOCR.some((s) => s.origen === 'ia')
+
+  const manejarGuardar = () => {
+    let zonasFinales = [...zonas]
+    if (preview && preview.nombre.trim()) {
+      zonasFinales.push({ ...preview, nombre: preview.nombre.trim() })
+      setPreview(null)
+    }
+    if (esModoIA && sugerenciasOCR.length > 0) {
+      const nuevasIA = sugerenciasOCR.map(convertirSugerenciaAZona)
+      zonasFinales = [...zonasFinales, ...nuevasIA].slice(0, 40)
+      setSugerenciasOCR([])
+    }
+    onCambiar(zonasFinales)
+    onGuardar(zonasFinales)
+  }
+
+  const totalAlGuardar =
+    zonas.length +
+    (preview && preview.nombre.trim() ? 1 : 0) +
+    (esModoIA ? sugerenciasOCR.length : 0)
 
   return (
     <div className="mt-3 space-y-3 rounded-2xl border border-sky-200 bg-sky-50/70 p-3 dark:border-sky-900/60 dark:bg-sky-950/20">
@@ -764,7 +784,17 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
           })}
         </div>
       )}
-      <button type="button" onClick={onGuardar} disabled={guardando} className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3 py-2 text-xs font-extrabold text-white disabled:opacity-50"><Check size={13} /> Guardar zonas</button>
+      <button
+        type="button"
+        onClick={manejarGuardar}
+        disabled={guardando}
+        className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 px-3.5 py-2 text-xs font-extrabold text-white disabled:opacity-50 cursor-pointer"
+      >
+        <Check size={13} />
+        {totalAlGuardar > 0
+          ? `Guardar ${totalAlGuardar} ${totalAlGuardar === 1 ? 'zona' : 'zonas'}`
+          : 'Guardar zonas'}
+      </button>
     </div>
   )
 }

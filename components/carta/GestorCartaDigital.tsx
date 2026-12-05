@@ -410,9 +410,22 @@ export default function GestorCartaDigital() {
     setHayCambiosPendientes(true)
   }
 
-  const guardarZonasPedido = async (hojaId: string) => {
-    await persistirCarta(config, 'Zonas de pedido guardadas.')
-    setZonasEditandoId((actual) => (actual === hojaId ? null : actual))
+  const guardarZonasPedido = async (hojaId: string, zonasExplicitas?: ZonaPedidoCarta[]) => {
+    const siguienteConfig: ConfiguracionCarta = zonasExplicitas
+      ? {
+          ...config,
+          hojas: config.hojas.map((h) =>
+            h.id === hojaId ? { ...h, zonasPedido: zonasExplicitas } : h
+          ),
+        }
+      : config
+    if (zonasExplicitas) {
+      setConfig(siguienteConfig)
+    }
+    const ok = await persistirCarta(siguienteConfig, 'Zonas de pedido guardadas.')
+    if (ok) {
+      setZonasEditandoId((actual) => (actual === hojaId ? null : actual))
+    }
   }
 
   const agregarSeparadorTitulo = async () => {
@@ -1050,7 +1063,7 @@ export default function GestorCartaDigital() {
                         zonas={hoja.zonasPedido || []}
                         productos={productosDisponibles}
                         onCambiar={(zonas) => actualizarZonasPedido(hoja.id, zonas)}
-                        onGuardar={() => void guardarZonasPedido(hoja.id)}
+                        onGuardar={(zonasFinales) => void guardarZonasPedido(hoja.id, zonasFinales)}
                         guardando={guardando}
                       />
                     )}
