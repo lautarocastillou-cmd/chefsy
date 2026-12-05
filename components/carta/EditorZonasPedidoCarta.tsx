@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useMemo, useRef, useState } from 'react'
-import { Check, CheckCheck, GitBranch, Link2, Loader2, Plus, ScanSearch, Trash2, X } from 'lucide-react'
+import { AlignStartVertical, Check, CheckCheck, GitBranch, Link2, Loader2, Plus, ScanSearch, Trash2, X } from 'lucide-react'
 import {
   inferirOrigenZonas,
   type HojaCarta,
@@ -103,6 +103,146 @@ const ESQUINAS_REDIMENSION: Array<{
 
 function redondear2(n: number): number {
   return Math.round(n * 100) / 100
+}
+
+function mediana(valores: number[]): number {
+  if (valores.length === 0) return 0
+  const ordenados = [...valores].sort((a, b) => a - b)
+  const mid = Math.floor(ordenados.length / 2)
+  return ordenados.length % 2 === 0
+    ? (ordenados[mid - 1] + ordenados[mid]) / 2
+    : ordenados[mid]
+}
+
+/**
+ * Alinea automáticamente un conjunto de cajas agrupándolas por columnas:
+ * - Unifica borde izquierdo (x) y borde derecho (x + ancho) en cada columna.
+ * - Elimina superposiciones verticales dejando un respiro prolijo entre filas.
+ */
+function alinearCajasPorColumnas<
+  T extends { id: string; x: number; y: number; ancho: number; alto: number }
+>(cajas: T[]): T[] {
+  if (cajas.length < 2) return cajas
+
+  const columnas: T[][] = []
+  for (const caja of cajas) {
+    const centroX = caja.x + caja.ancho / 2
+    const columnaMatch = columnas.find((col) => {
+      const xMed = mediana(col.map((c) => c.x))
+      const derMed = mediana(col.map((c) => c.x + c.ancho))
+      return (
+        Math.abs(caja.x - xMed) <= 12 ||
+        (centroX >= xMed - 4 && centroX <= derMed + 4 && Math.abs(caja.ancho - (derMed - xMed)) <= 18)
+      )
+    })
+    if (columnaMatch) {
+      columnaMatch.push(caja)
+    } else {
+      columnas.push([caja])
+    }
+  }
+
+  const resultadoPorId = new Map<string, { x: number; y: number; ancho: number; alto: number }>()
+  const GAP_MIN_Y = 0.55
+
+  for (const col of columnas) {
+    if (col.length === 1) {
+      const c = col[0]
+      resultadoPorId.set(c.id, {
+        x: redondear2(c.x),
+        y: redondear2(c.y),
+        ancho: redondear2(c.ancho),
+        alto: redondear2(c.alto),
+      })
+      continue
+    }
+
+    const xCol = Math.max(0, Math.min(98, mediana(col.map((c) => c.x))))
+    const derCol = Math.max(xCol + 2, Math.min(100, mediana(col.map((c) => c.x + c.ancho))))
+    const anchoCol = Math.min(100 - xCol, derCol - xCol)
+
+    const ordenadas = [...col].sort((a, b) => a.y - b.y)
+    const ajustadas = ordenadas.map((c) => ({
+      id: c.id,
+      x: xCol,
+      y: c.y,
+      ancho: anchoCol,
+      alto: c.alto,
+    }))
+
+    for (let i = 0; i < ajustadas.length - 1; i++) {
+      const actual = ajustadas[i]
+      const sig = ajustadas[i + 1]
+      const bordeInferior = actual.y + actual.alto
+      if (bordeInferior + GAP_MIN_Y > sig.y) {
+        const puntoMedio = (bordeInferior + sig.y) / 2
+        const nuevoAltoActual = Math.max(1.5, puntoMedio - GAP_MIN_Y / 2 - actual.y)
+        const nuevoYSig = Math.min(sig.y + sig.alto - 1.5, puntoMedio + GAP_MIN_Y / 2)
+        const nuevoAltoSig = Math.max(1.5, sig.y + sig.alto - nuevoYSig)
+        actual.alto = nuevoAltoActual
+        sig.y = nuevoYSig
+        sig.alto = nuevoAltoSig
+      }
+    }
+
+    for (const item of ajustadas) {
+      resultadoPorId.set(item.id, {
+        x: redondear2(item.x),
+        y: redondear2(item.y),
+        ancho: redondear2(Math.min(100 - item.x, item.ancho)),
+        alto: redondear2(Math.min(100 - item.y, item.alto)),
+      })
+    }
+  }
+
+  return cajas.map((c) => {
+    const ajustada = resultadoPorId.get(c.id)
+    return ajustada ? { ...c, ...ajustada } : c
+  })
+}
+
+function aplicarImanBordes(
+  rect: { x: number; y: number; ancho: number; alto: number },
+  modo: ModoArrastreCaja,
+  otras: Array<{ x: number; y: number; ancho: number; alto: number }>
+): { x: number; y: number; ancho: number; alto: number } {
+  const TOLERANCIA = 0.9
+  let { x, y, ancho, alto } = rect
+  const derecha = x + ancho
+  const abajo = y + alto
+
+  for (const otra of otras) {
+    const otraDer = otra.x + otra.ancho
+    const otraAbajo = otra.y + otra.alto
+
+    if (modo === 'mover') {
+      if (Math.abs(x - otra.x) <= TOLERANCIA) x = otra.x
+      else if (Math.abs(x + ancho - otraDer) <= TOLERANCIA) x = Math.max(0, otraDer - ancho)
+      if (Math.abs(y - otra.y) <= TOLERANCIA) y = otra.y
+    } else {
+      if ((modo === 'nw' || modo === 'sw') && Math.abs(x - otra.x) <= TOLERANCIA) {
+        x = otra.x
+        ancho = Math.max(2, derecha - x)
+      }
+      if ((modo === 'ne' || modo === 'se') && Math.abs(x + ancho - otraDer) <= TOLERANCIA) {
+        ancho = Math.max(2, otraDer - x)
+      }
+      if ((modo === 'nw' || modo === 'ne') && Math.abs(y - otra.y) <= TOLERANCIA) {
+        y = otra.y
+        alto = Math.max(1.5, abajo - y)
+      }
+      if ((modo === 'sw' || modo === 'se') && Math.abs(y + alto - otraAbajo) <= TOLERANCIA) {
+        alto = Math.max(1.5, otraAbajo - y)
+      }
+    }
+  }
+
+  return {
+    x: redondear2(Math.max(0, Math.min(100 - ancho, x))),
+    y: redondear2(Math.max(0, Math.min(100 - alto, y))),
+    ancho: redondear2(Math.min(100 - x, ancho)),
+    alto: redondear2(Math.min(100 - y, alto)),
+  }
 }
 
 function calcularRectanguloArrastrado(
@@ -263,7 +403,12 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
       )
       const seMovio = arrastreCaja.seMovio || distancia > 0.4
       if (seMovio) {
-        const nuevoRect = calcularRectanguloArrastrado(arrastreCaja, actual)
+        const otrasCajas = [
+          ...zonas.filter((z) => z.id !== arrastreCaja.id),
+          ...sugerenciasOCR.filter((s) => s.id !== arrastreCaja.id),
+        ]
+        const rectBruto = calcularRectanguloArrastrado(arrastreCaja, actual)
+        const nuevoRect = aplicarImanBordes(rectBruto, arrastreCaja.modo, otrasCajas)
         actualizarRectanguloCaja(arrastreCaja.coleccion, arrastreCaja.id, nuevoRect)
         if (!arrastreCaja.seMovio) {
           setArrastreCaja((prev) => (prev ? { ...prev, seMovio: true } : null))
@@ -430,7 +575,9 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
       if (!res.ok) {
         throw new Error(data?.error || 'No se pudo analizar la carta con IA.')
       }
-      const lista = Array.isArray(data?.sugerencias) ? (data.sugerencias as SugerenciaOCR[]) : []
+      const lista = Array.isArray(data?.sugerencias)
+        ? alinearCajasPorColumnas(data.sugerencias as SugerenciaOCR[])
+        : []
       if (lista.length === 0) {
         setOcrError('La IA no encontró platos pedibles en esta hoja. Podés probar OCR o dibujarlos manualmente.')
       }
@@ -593,6 +740,15 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
     onGuardar(zonasFinales, origenFinal)
   }
 
+  const alinearTodasLasCajas = () => {
+    if (zonas.length >= 2) {
+      onCambiar(alinearCajasPorColumnas(zonas))
+    }
+    if (sugerenciasOCR.length >= 2) {
+      setSugerenciasOCR((actuales) => alinearCajasPorColumnas(actuales))
+    }
+  }
+
   const totalAlGuardar =
     zonas.length +
     (preview && preview.nombre.trim() ? 1 : 0) +
@@ -623,6 +779,17 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
           {ocrEnCurso ? <Loader2 size={14} className="animate-spin" /> : <ScanSearch size={14} />}
           {ocrEnCurso ? 'Analizando hoja...' : 'Probar OCR'}
         </button>
+        {(zonas.length >= 2 || sugerenciasOCR.length >= 2) && (
+          <button
+            type="button"
+            onClick={alinearTodasLasCajas}
+            title="Unifica bordes izquierdo/derecho por columna y elimina superposiciones"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-white hover:bg-sky-100 dark:bg-slate-900 dark:hover:bg-slate-800 border border-sky-200 dark:border-sky-800 px-3 py-2 text-xs font-extrabold text-sky-700 dark:text-sky-300 cursor-pointer"
+          >
+            <AlignStartVertical size={14} />
+            <span>Alinear cajas</span>
+          </button>
+        )}
         {sugerenciasOCR.length > 0 && (
           <span className={`text-[11px] font-semibold ${esModoIA ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}>
             {sugerenciasOCR.length} {esModoIA ? 'platos detectados por IA' : 'sugerencias encontradas'}

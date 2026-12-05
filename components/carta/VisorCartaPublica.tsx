@@ -1055,7 +1055,7 @@ export default function VisorCartaPublica({
                               ? 'carta-zona-buscada border-2 border-amber-400 bg-amber-300/20 cursor-pointer'
                               : cantidad > 0
                                 ? 'border-emerald-300/90 bg-emerald-400/20 shadow-[0_0_0_2px_rgba(16,185,129,0.28)] cursor-pointer active:scale-[0.97]'
-                                : 'border-dashed border-emerald-400/30 bg-emerald-400/[0.02] hover:border-emerald-300/80 hover:bg-emerald-400/12 focus-visible:border-emerald-400 focus-visible:bg-emerald-400/15 cursor-pointer active:scale-[0.97]'
+                                : 'border-transparent bg-transparent hover:border-emerald-300/75 hover:bg-emerald-400/12 focus-visible:border-emerald-400 focus-visible:bg-emerald-400/15 cursor-pointer active:scale-[0.97]'
                         } ${estaPulsando && cantidad === 0 && !sinStock && !resaltadaPorBusqueda ? 'carta-zona-pulso' : ''}`}
                         style={{
                           left: zona.x + '%',
