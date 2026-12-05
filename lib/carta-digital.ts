@@ -89,6 +89,7 @@ export interface ConfiguracionCarta {
   mostrarLinkTienda: boolean
   mostrarEstadoHorario: boolean
   zonasPedidoHabilitadas: boolean
+  mostrarPreciosEnVivo: boolean
   hojas: HojaCarta[]
   updatedAt: string
 }
@@ -166,6 +167,7 @@ export function crearConfiguracionCartaDefault(): ConfiguracionCarta {
     mostrarLinkTienda: true,
     mostrarEstadoHorario: true,
     zonasPedidoHabilitadas: true,
+    mostrarPreciosEnVivo: false,
     hojas: [],
     updatedAt: '',
   }
@@ -409,6 +411,7 @@ export function normalizarConfiguracionCarta(
     mostrarLinkTienda: entrada.mostrarLinkTienda !== false,
     mostrarEstadoHorario: entrada.mostrarEstadoHorario !== false,
     zonasPedidoHabilitadas: entrada.zonasPedidoHabilitadas !== false,
+    mostrarPreciosEnVivo: entrada.mostrarPreciosEnVivo === true,
     hojas: hojasLimpias,
     updatedAt:
       typeof entrada.updatedAt === 'string' && entrada.updatedAt.trim()

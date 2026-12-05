@@ -298,6 +298,18 @@
       "imagen_url",
       "created_at",
       "updated_at"
+    ],
+    "carta_eventos": [
+      "id",
+      "tipo",
+      "session_id",
+      "hoja_id",
+      "zona_id",
+      "nombre_zona",
+      "variante",
+      "producto_id",
+      "cantidad",
+      "creado_en"
     ]
   }
 }

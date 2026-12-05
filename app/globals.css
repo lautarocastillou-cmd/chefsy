@@ -504,8 +504,25 @@ dialog.chefsy-modal-dialog::backdrop {
   to   { transform: translate(-50%, 0) scale(1); opacity: 1; }
 }
 
+@keyframes cartaZonaBuscada {
+  0%, 100% {
+    background-color: rgba(251, 191, 36, 0.14);
+    border-color: rgba(251, 191, 36, 0.95);
+    box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.45);
+  }
+  50% {
+    background-color: rgba(251, 191, 36, 0.34);
+    border-color: rgba(255, 255, 255, 0.98);
+    box-shadow: 0 0 0 8px rgba(251, 191, 36, 0);
+  }
+}
+
 .carta-zona-pulso {
   animation: cartaZonaPulso 1.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.carta-zona-buscada {
+  animation: cartaZonaBuscada 0.8s ease-in-out 3;
 }
 
 .carta-vuelo-pill {
@@ -523,6 +540,7 @@ dialog.chefsy-modal-dialog::backdrop {
 
 @media (prefers-reduced-motion: reduce) {
   .carta-zona-pulso,
+  .carta-zona-buscada,
   .carta-vuelo-pill,
   .carta-bandeja-pop,
   .carta-chip-entrada {

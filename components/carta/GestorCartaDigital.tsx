@@ -32,6 +32,7 @@ import { convertirPdfAImagenes, esArchivoPdf } from '@/lib/pdf-a-imagenes'
 import BannerTituloCarta from '@/components/carta/BannerTituloCarta'
 import EditorTituloCarta from '@/components/carta/EditorTituloCarta'
 import EditorZonasPedidoCarta from '@/components/carta/EditorZonasPedidoCarta'
+import PanelAnaliticasCarta from '@/components/carta/PanelAnaliticasCarta'
 import {
   crearConfiguracionCartaDefault,
   crearEstiloTituloDefault,
@@ -1294,6 +1295,8 @@ export default function GestorCartaDigital() {
               </p>
             </div>
           )}
+
+          <PanelAnaliticasCarta hojas={config.hojas} />
         </div>
 
         {/* Columna derecha: Ajustes + Preview de link en WhatsApp */}
@@ -1433,6 +1436,51 @@ export default function GestorCartaDigital() {
                     {config.zonasPedidoHabilitadas !== false ? 'Activada' : 'Desactivada'}
                   </button>
                 </div>
+
+                {config.zonasPedidoHabilitadas !== false && (
+                  <div className="pt-2 mt-1 border-t border-slate-100 dark:border-slate-800 flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                        Precios en vivo sobre la imagen
+                      </p>
+                      <p className="mt-0.5 text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">
+                        Dibuja una etiquetita con el precio actualizado de Chefsy sobre cada zona vinculada sin editar el diseño.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={config.mostrarPreciosEnVivo === true}
+                      disabled={guardando}
+                      onClick={() => {
+                        const nuevoValor = !config.mostrarPreciosEnVivo
+                        const siguiente: ConfiguracionCarta = {
+                          ...config,
+                          mostrarPreciosEnVivo: nuevoValor,
+                        }
+                        setConfig(siguiente)
+                        void persistirCarta(
+                          siguiente,
+                          nuevoValor
+                            ? 'Precios en vivo activados sobre la carta.'
+                            : 'Precios en vivo ocultados.'
+                        )
+                      }}
+                      className={`shrink-0 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-extrabold transition-colors cursor-pointer disabled:opacity-50 ${
+                        config.mostrarPreciosEnVivo
+                          ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                          : 'bg-slate-200 hover:bg-slate-300 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      <span
+                        className={`h-2 w-2 rounded-full ${
+                          config.mostrarPreciosEnVivo ? 'bg-white' : 'bg-slate-400'
+                        }`}
+                      />
+                      {config.mostrarPreciosEnVivo ? 'Activos' : 'Ocultos'}
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 

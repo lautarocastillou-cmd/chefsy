@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
-import { MessageCircle, Store, FileText, ArrowUp, WifiOff, X, Plus, Minus, ShoppingBag, Trash2 } from 'lucide-react'
+import { MessageCircle, Store, FileText, ArrowUp, WifiOff, X, Plus, Minus, ShoppingBag, Trash2, Search } from 'lucide-react'
 import BannerTituloCarta from '@/components/carta/BannerTituloCarta'
 import ImagenHojaCarta from '@/components/carta/ImagenHojaCarta'
 import {
@@ -27,6 +27,11 @@ interface PropsVisorCartaPublica {
 
 interface ItemBandejaCarta {
   clave: string
+  hojaId: string
+  zonaId: string
+  nombreZona: string
+  variante?: string
+  productoId?: string
   nombre: string
   cantidad: number
   precio?: number
@@ -36,6 +41,50 @@ interface ItemBandejaCarta {
 
 function formatearPrecioCarta(valor: number): string {
   return '$' + Math.round(valor).toLocaleString('es-AR')
+}
+
+function normalizarBusquedaCarta(texto: string): string {
+  return texto
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+}
+
+function obtenerSessionIdCarta(): string {
+  if (typeof window === 'undefined') return ''
+  try {
+    const clave = 'chefsy_carta_sid'
+    const existente = window.sessionStorage.getItem(clave)
+    if (existente && existente.length >= 8) return existente
+    const nuevo = `s_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`
+    window.sessionStorage.setItem(clave, nuevo)
+    return nuevo
+  } catch {
+    return `s_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+  }
+}
+
+function enviarEventoAnaliticaCarta(payload: Record<string, unknown>) {
+  if (typeof window === 'undefined' || window.navigator?.onLine === false) return
+  const sessionId = obtenerSessionIdCarta()
+  if (!sessionId) return
+  const cuerpo = JSON.stringify({ ...payload, sessionId })
+  const url = '/api/public/carta/evento'
+  try {
+    if (typeof window.navigator?.sendBeacon === 'function') {
+      const blob = new Blob([cuerpo], { type: 'application/json' })
+      if (window.navigator.sendBeacon(url, blob)) return
+    }
+    void fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: cuerpo,
+      keepalive: true,
+    }).catch(() => undefined)
+  } catch {
+    // Nunca interrumpir la interacción del cliente
+  }
 }
 
 interface VueloBandeja {
@@ -72,13 +121,19 @@ export default function VisorCartaPublica({
   const [mostrarChipDescubrimiento, setMostrarChipDescubrimiento] = useState(false)
   const [vuelosActivos, setVuelosActivos] = useState<VueloBandeja[]>([])
   const [bandejaPop, setBandejaPop] = useState(false)
+  const [buscadorAbierto, setBuscadorAbierto] = useState(false)
+  const [textoBusqueda, setTextoBusqueda] = useState('')
+  const [zonaResaltadaClave, setZonaResaltadaClave] = useState<string | null>(null)
   const hojasRefs = useRef<Array<HTMLElement | null>>([])
   const chipsContainerRef = useRef<HTMLDivElement | null>(null)
   const bandejaRef = useRef<HTMLElement | null>(null)
   const hojasAnimadasRef = useRef<Set<string>>(new Set())
+  const vistaRegistradaRef = useRef(false)
+  const timerResaltadoRef = useRef<number | null>(null)
   const vueloIdRef = useRef(0)
 
   const zonasHabilitadas = config.zonasPedidoHabilitadas !== false
+  const mostrarPreciosEnVivo = zonasHabilitadas && config.mostrarPreciosEnVivo === true
 
   const tieneZonasInteractivas = useMemo(
     () =>
@@ -86,6 +141,81 @@ export default function VisorCartaPublica({
       hojas.some((h) => h.tipo !== 'titulo' && (h.zonasPedido?.length ?? 0) > 0),
     [hojas, zonasHabilitadas]
   )
+
+  // Índice buscable de todos los platos marcados en las hojas visibles
+  const indiceBusquedaPlatos = useMemo(() => {
+    if (!tieneZonasInteractivas) return []
+    const lista: Array<{
+      clave: string
+      hojaIdx: number
+      numeroHoja: number
+      tituloHoja: string
+      nombre: string
+      textoIndexado: string
+      etiquetaPrecio?: string
+      sinStock: boolean
+    }> = []
+    let numImagen = 0
+    hojas.forEach((hoja, hojaIdx) => {
+      if (hoja.tipo === 'titulo') return
+      numImagen += 1
+      for (const zona of hoja.zonasPedido || []) {
+        const tieneOpciones = (zona.opciones?.length ?? 0) > 0
+        const prod = zona.productoId ? productosVinculados[zona.productoId] : undefined
+        const preciosOps = (zona.opciones || [])
+          .map((op) => (op.productoId ? productosVinculados[op.productoId]?.precio : 0) || 0)
+          .filter((p) => p > 0)
+        let etiquetaPrecio: string | undefined
+        if (tieneOpciones && preciosOps.length > 0) {
+          const min = Math.min(...preciosOps)
+          const max = Math.max(...preciosOps)
+          etiquetaPrecio = min === max ? formatearPrecioCarta(min) : `desde ${formatearPrecioCarta(min)}`
+        } else if (prod && prod.precio > 0) {
+          etiquetaPrecio = formatearPrecioCarta(prod.precio)
+        }
+        const sinStock = tieneOpciones
+          ? zona.opciones!.every((op) => Boolean(op.productoId && productosVinculados[op.productoId]?.sinStock))
+          : Boolean(prod?.sinStock)
+        const extras = (zona.opciones || [])
+          .flatMap((op) => [op.etiqueta, op.nombrePedido || ''])
+          .join(' ')
+        lista.push({
+          clave: `${hoja.id}:${zona.id}`,
+          hojaIdx,
+          numeroHoja: numImagen,
+          tituloHoja: hoja.titulo.trim() || `Hoja ${numImagen}`,
+          nombre: zona.nombre,
+          textoIndexado: normalizarBusquedaCarta(`${zona.nombre} ${extras} ${hoja.titulo}`),
+          etiquetaPrecio,
+          sinStock,
+        })
+      }
+    })
+    return lista
+  }, [hojas, productosVinculados, tieneZonasInteractivas])
+
+  const resultadosBusqueda = useMemo(() => {
+    const q = normalizarBusquedaCarta(textoBusqueda)
+    if (q.length < 2) return []
+    const tokens = q.split(/\s+/).filter(Boolean)
+    return indiceBusquedaPlatos
+      .filter((item) => tokens.every((t) => item.textoIndexado.includes(t)))
+      .slice(0, 8)
+  }, [indiceBusquedaPlatos, textoBusqueda])
+
+  // Registrar 1 vista de carta por sesión en segundo plano
+  useEffect(() => {
+    if (vistaRegistradaRef.current) return
+    vistaRegistradaRef.current = true
+    try {
+      const marca = 'chefsy_carta_vista_enviada'
+      if (window.sessionStorage.getItem(marca) === '1') return
+      window.sessionStorage.setItem(marca, '1')
+    } catch {
+      // Continuar
+    }
+    enviarEventoAnaliticaCarta({ tipo: 'vista_carta' })
+  }, [])
 
   const totalItemsBandeja = useMemo(
     () => bandeja.reduce((acc, item) => acc + item.cantidad, 0),
@@ -446,12 +576,19 @@ export default function VisorCartaPublica({
   }
 
   const agregarItemConVuelo = (
-    clave: string,
-    nombreMostrar: string,
-    prod: ProductoVinculadoCarta | undefined,
-    startX: number,
-    startY: number
+    params: {
+      clave: string
+      hojaId: string
+      zonaId: string
+      nombreZona: string
+      variante?: string
+      nombreMostrar: string
+      prod: ProductoVinculadoCarta | undefined
+      startX: number
+      startY: number
+    }
   ) => {
+    const { clave, hojaId, zonaId, nombreZona, variante, nombreMostrar, prod, startX, startY } = params
     try {
       if (typeof window !== 'undefined' && typeof window.navigator?.vibrate === 'function') {
         window.navigator.vibrate(15)
@@ -471,6 +608,11 @@ export default function VisorCartaPublica({
         ...prev,
         {
           clave,
+          hojaId,
+          zonaId,
+          nombreZona,
+          variante,
+          productoId: prod?.id,
           nombre: nombreMostrar,
           cantidad: 1,
           precio: prod && prod.precio > 0 ? prod.precio : undefined,
@@ -542,7 +684,23 @@ export default function VisorCartaPublica({
 
     const clave = `${hojaId}:${zona.id}`
     const nombreMostrar = zona.nombre || prod?.nombre || 'Producto'
-    agregarItemConVuelo(clave, nombreMostrar, prod, startX, startY)
+    enviarEventoAnaliticaCarta({
+      tipo: 'clic_zona',
+      hojaId,
+      zonaId: zona.id,
+      nombreZona: zona.nombre,
+      productoId: prod?.id,
+    })
+    agregarItemConVuelo({
+      clave,
+      hojaId,
+      zonaId: zona.id,
+      nombreZona: zona.nombre,
+      nombreMostrar,
+      prod,
+      startX,
+      startY,
+    })
   }
 
   const elegirVarianteZona = (opcion: OpcionZonaCarta) => {
@@ -558,7 +716,38 @@ export default function VisorCartaPublica({
       `${zona.nombre} (${opcion.etiqueta})`
 
     setSelectorVariante(null)
-    agregarItemConVuelo(clave, nombreMostrar, prod, origenX, origenY)
+    enviarEventoAnaliticaCarta({
+      tipo: 'clic_variante',
+      hojaId,
+      zonaId: zona.id,
+      nombreZona: zona.nombre,
+      variante: opcion.etiqueta,
+      productoId: prod?.id,
+    })
+    agregarItemConVuelo({
+      clave,
+      hojaId,
+      zonaId: zona.id,
+      nombreZona: zona.nombre,
+      variante: opcion.etiqueta,
+      nombreMostrar,
+      prod,
+      startX: origenX,
+      startY: origenY,
+    })
+  }
+
+  const enfocarResultadoBusqueda = (hojaIdx: number, claveZona: string) => {
+    setBuscadorAbierto(false)
+    setTextoBusqueda('')
+    irAHoja(hojaIdx)
+    setZonaResaltadaClave(claveZona)
+    if (timerResaltadoRef.current) {
+      window.clearTimeout(timerResaltadoRef.current)
+    }
+    timerResaltadoRef.current = window.setTimeout(() => {
+      setZonaResaltadaClave(null)
+    }, 2500)
   }
 
   const actualizarCantidadBandeja = (clave: string, delta: number) => {
@@ -661,6 +850,24 @@ export default function VisorCartaPublica({
               </span>
             )}
 
+            {tieneZonasInteractivas && (
+              <button
+                type="button"
+                onClick={() => {
+                  setBuscadorAbierto((prev) => !prev)
+                  setTextoBusqueda('')
+                }}
+                aria-label="Buscar plato en la carta"
+                className={`inline-flex items-center justify-center w-8 h-8 rounded-full border transition-colors cursor-pointer ${
+                  buscadorAbierto
+                    ? 'bg-[#2A6348] border-[#2A6348] text-white'
+                    : 'bg-stone-100 hover:bg-stone-200/80 border-stone-200/90 text-stone-700'
+                }`}
+              >
+                {buscadorAbierto ? <X size={14} /> : <Search size={14} />}
+              </button>
+            )}
+
             {config.mostrarLinkTienda && (
               <Link
                 href="/tienda"
@@ -672,6 +879,69 @@ export default function VisorCartaPublica({
             )}
           </div>
         </div>
+
+        {/* ── Buscador rápido de platos con resaltado sobre la carta ── */}
+        {buscadorAbierto && tieneZonasInteractivas && (
+          <div className="max-w-3xl mx-auto px-3 sm:px-4 pb-2.5">
+            <div className="relative">
+              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" />
+              <input
+                type="text"
+                autoFocus
+                value={textoBusqueda}
+                onChange={(e) => setTextoBusqueda(e.target.value)}
+                placeholder="Buscar plato (ej: roquefort, lomo, especial)..."
+                className="w-full rounded-full border border-stone-300 bg-stone-50 pl-9 pr-9 py-2 text-xs font-semibold text-stone-800 placeholder:text-stone-400 outline-none focus:border-[#2A6348] focus:bg-white"
+              />
+              {textoBusqueda && (
+                <button
+                  type="button"
+                  onClick={() => setTextoBusqueda('')}
+                  aria-label="Limpiar búsqueda"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-stone-400 hover:text-stone-600 cursor-pointer"
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+            {textoBusqueda.trim().length >= 2 && (
+              <div className="mt-1.5 rounded-2xl border border-stone-200 bg-white shadow-lg overflow-hidden">
+                {resultadosBusqueda.length === 0 ? (
+                  <p className="px-3.5 py-2.5 text-xs text-stone-500">
+                    No encontramos ningún plato con &ldquo;{textoBusqueda.trim()}&rdquo;.
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-stone-100 max-h-56 overflow-y-auto">
+                    {resultadosBusqueda.map((item) => (
+                      <li key={item.clave}>
+                        <button
+                          type="button"
+                          onClick={() => enfocarResultadoBusqueda(item.hojaIdx, item.clave)}
+                          className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-left hover:bg-stone-50 transition-colors cursor-pointer"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-stone-900 truncate">
+                              {item.nombre}
+                            </p>
+                            <p className="text-[10px] text-stone-400 truncate">
+                              {item.tituloHoja}
+                              {item.sinStock ? ' · Sin stock' : ''}
+                            </p>
+                          </div>
+                          {item.etiquetaPrecio && (
+                            <span className="shrink-0 rounded-full bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 text-[10px] font-extrabold tabular-nums text-[#2A6348]">
+                              {item.etiquetaPrecio}
+                            </span>
+                          )}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* ── Índice rápido por secciones (títulos separadores o hojas nombradas) ── */}
         {tieneIndiceTitulos && (
@@ -770,12 +1040,32 @@ export default function VisorCartaPublica({
                   className="relative w-full bg-white sm:rounded-md sm:border sm:border-stone-300/70 sm:shadow-[0_2px_14px_rgba(24,24,20,0.08)] overflow-hidden"
                 >
                   {zonasHabilitadas && hoja.zonasPedido?.map((zona, zonaIdx) => {
-                    const cantidad = cantidadesPorClave.get(`${hoja.id}:${zona.id}`) || 0
+                    const claveZona = `${hoja.id}:${zona.id}`
+                    const cantidad = cantidadesPorClave.get(claveZona) || 0
                     const tieneOpciones = (zona.opciones?.length ?? 0) > 0
                     const prod = zona.productoId ? productosVinculados[zona.productoId] : undefined
                     const sinStock = tieneOpciones
                       ? zona.opciones!.every((op) => Boolean(op.productoId && productosVinculados[op.productoId]?.sinStock))
                       : Boolean(prod?.sinStock)
+                    const resaltadaPorBusqueda = zonaResaltadaClave === claveZona
+
+                    let etiquetaPrecioVivo: string | null = null
+                    if (mostrarPreciosEnVivo && !sinStock) {
+                      if (tieneOpciones) {
+                        const preciosOps = (zona.opciones || [])
+                          .map((op) => (op.productoId ? productosVinculados[op.productoId]?.precio : 0) || 0)
+                          .filter((p) => p > 0)
+                        if (preciosOps.length > 0) {
+                          const min = Math.min(...preciosOps)
+                          const max = Math.max(...preciosOps)
+                          etiquetaPrecioVivo =
+                            min === max ? formatearPrecioCarta(min) : `desde ${formatearPrecioCarta(min)}`
+                        }
+                      } else if (prod && prod.precio > 0) {
+                        etiquetaPrecioVivo = formatearPrecioCarta(prod.precio)
+                      }
+                    }
+
                     return (
                       <button
                         key={zona.id}
@@ -785,10 +1075,12 @@ export default function VisorCartaPublica({
                         className={`absolute z-10 rounded-md border transition-all duration-150 ${
                           sinStock
                             ? 'border-stone-400/50 bg-stone-900/35 cursor-not-allowed'
-                            : cantidad > 0
-                              ? 'border-emerald-300/90 bg-emerald-400/20 shadow-[0_0_0_2px_rgba(16,185,129,0.28)] cursor-pointer active:scale-[0.97]'
-                              : 'border-dashed border-emerald-400/30 bg-emerald-400/[0.02] hover:border-emerald-300/80 hover:bg-emerald-400/12 focus-visible:border-emerald-400 focus-visible:bg-emerald-400/15 cursor-pointer active:scale-[0.97]'
-                        } ${estaPulsando && cantidad === 0 && !sinStock ? 'carta-zona-pulso' : ''}`}
+                            : resaltadaPorBusqueda
+                              ? 'carta-zona-buscada border-2 border-amber-400 bg-amber-300/20 cursor-pointer'
+                              : cantidad > 0
+                                ? 'border-emerald-300/90 bg-emerald-400/20 shadow-[0_0_0_2px_rgba(16,185,129,0.28)] cursor-pointer active:scale-[0.97]'
+                                : 'border-dashed border-emerald-400/30 bg-emerald-400/[0.02] hover:border-emerald-300/80 hover:bg-emerald-400/12 focus-visible:border-emerald-400 focus-visible:bg-emerald-400/15 cursor-pointer active:scale-[0.97]'
+                        } ${estaPulsando && cantidad === 0 && !sinStock && !resaltadaPorBusqueda ? 'carta-zona-pulso' : ''}`}
                         style={{
                           left: zona.x + '%',
                           top: zona.y + '%',
@@ -814,6 +1106,11 @@ export default function VisorCartaPublica({
                               ×{cantidad}
                             </span>
                           )
+                        )}
+                        {etiquetaPrecioVivo && (
+                          <span className="pointer-events-none absolute -bottom-2 right-0.5 rounded-md bg-stone-900/95 px-1.5 py-0.5 text-[9px] font-extrabold tabular-nums text-white shadow-sm ring-1 ring-white/25">
+                            {etiquetaPrecioVivo}
+                          </span>
                         )}
                       </button>
                     )
@@ -1112,7 +1409,20 @@ export default function VisorCartaPublica({
                     href={enlaceWhatsAppBandeja}
                     target="_blank"
                     rel="noopener noreferrer"
-                    onClick={() => setBandejaAbierta(false)}
+                    onClick={() => {
+                      enviarEventoAnaliticaCarta({
+                        tipo: 'enviar_whatsapp',
+                        items: bandeja.map((item) => ({
+                          hojaId: item.hojaId,
+                          zonaId: item.zonaId,
+                          nombreZona: item.nombreZona,
+                          variante: item.variante,
+                          productoId: item.productoId,
+                          cantidad: item.cantidad,
+                        })),
+                      })
+                      setBandejaAbierta(false)
+                    }}
                     className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-[#2A6348] px-4 py-3 text-sm font-bold text-white hover:bg-[#22503a] shadow-sm"
                   >
                     <MessageCircle size={16} />
