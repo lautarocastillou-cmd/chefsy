@@ -69,9 +69,13 @@ export default function VisorCartaPublica({
   const hojasAnimadasRef = useRef<Set<string>>(new Set())
   const vueloIdRef = useRef(0)
 
+  const zonasHabilitadas = config.zonasPedidoHabilitadas !== false
+
   const tieneZonasInteractivas = useMemo(
-    () => hojas.some((h) => h.tipo !== 'titulo' && (h.zonasPedido?.length ?? 0) > 0),
-    [hojas]
+    () =>
+      zonasHabilitadas &&
+      hojas.some((h) => h.tipo !== 'titulo' && (h.zonasPedido?.length ?? 0) > 0),
+    [hojas, zonasHabilitadas]
   )
 
   const totalItemsBandeja = useMemo(
@@ -710,7 +714,7 @@ export default function VisorCartaPublica({
                   }}
                   className="relative w-full bg-white sm:rounded-md sm:border sm:border-stone-300/70 sm:shadow-[0_2px_14px_rgba(24,24,20,0.08)] overflow-hidden"
                 >
-                  {hoja.zonasPedido?.map((zona, zonaIdx) => {
+                  {zonasHabilitadas && hoja.zonasPedido?.map((zona, zonaIdx) => {
                     const cantidad = cantidadesPorClave.get(`${hoja.id}:${zona.id}`) || 0
                     const prod = zona.productoId ? productosVinculados[zona.productoId] : undefined
                     const sinStock = Boolean(prod?.sinStock)

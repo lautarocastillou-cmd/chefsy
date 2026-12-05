@@ -76,6 +76,7 @@ export interface ConfiguracionCarta {
   whatsappMensaje: string
   mostrarLinkTienda: boolean
   mostrarEstadoHorario: boolean
+  zonasPedidoHabilitadas: boolean
   hojas: HojaCarta[]
   updatedAt: string
 }
@@ -152,6 +153,7 @@ export function crearConfiguracionCartaDefault(): ConfiguracionCarta {
     whatsappMensaje: WHATSAPP_MENSAJE_DEFAULT,
     mostrarLinkTienda: true,
     mostrarEstadoHorario: true,
+    zonasPedidoHabilitadas: true,
     hojas: [],
     updatedAt: '',
   }
@@ -347,6 +349,7 @@ export function normalizarConfiguracionCarta(
     whatsappMensaje: limpiarTextoPlano(entrada.whatsappMensaje, 300, base.whatsappMensaje),
     mostrarLinkTienda: entrada.mostrarLinkTienda !== false,
     mostrarEstadoHorario: entrada.mostrarEstadoHorario !== false,
+    zonasPedidoHabilitadas: entrada.zonasPedidoHabilitadas !== false,
     hojas: hojasLimpias,
     updatedAt:
       typeof entrada.updatedAt === 'string' && entrada.updatedAt.trim()

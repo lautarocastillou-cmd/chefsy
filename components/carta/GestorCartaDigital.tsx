@@ -922,15 +922,17 @@ export default function GestorCartaDigital() {
                             </button>
                           ) : (
                             <>
-                            <button
-                              type="button"
-                              onClick={() => setZonasEditandoId((prev) => (prev === hoja.id ? null : hoja.id))}
-                              title="Marcar productos para pedir"
-                              aria-label={`Editar zonas de pedido de hoja ${idx + 1}`}
-                              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${zonasEditandoId === hoja.id ? 'bg-sky-600 text-white' : 'text-slate-500 hover:text-sky-600 hover:bg-slate-100 dark:hover:bg-slate-800'}`}
-                            >
-                              <MapPin size={14} />
-                            </button>
+                            {config.zonasPedidoHabilitadas !== false && (
+                              <button
+                                type="button"
+                                onClick={() => setZonasEditandoId((prev) => (prev === hoja.id ? null : hoja.id))}
+                                title="Marcar productos para pedir"
+                                aria-label={`Editar zonas de pedido de hoja ${idx + 1}`}
+                                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${zonasEditandoId === hoja.id ? 'bg-sky-600 text-white' : 'text-slate-500 hover:text-sky-600 hover:bg-slate-100 dark:hover:bg-slate-800'}`}
+                              >
+                                <MapPin size={14} />
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => iniciarReemplazoImagen(hoja.id)}
@@ -972,7 +974,7 @@ export default function GestorCartaDigital() {
                         onGuardar={() => void persistirCarta(config, 'Título separador guardado.')}
                       />
                     )}
-                    {zonasEditandoId === hoja.id && !esTitulo && (
+                    {config.zonasPedidoHabilitadas !== false && zonasEditandoId === hoja.id && !esTitulo && (
                       <EditorZonasPedidoCarta
                         hoja={hoja}
                         zonas={hoja.zonasPedido || []}
@@ -1084,6 +1086,52 @@ export default function GestorCartaDigital() {
                     className="w-4 h-4 accent-chefsy rounded cursor-pointer"
                   />
                 </label>
+
+                <div className="pt-2 mt-1 border-t border-slate-100 dark:border-slate-800 flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                      Carta interactiva (zonas y bandeja)
+                    </p>
+                    <p className="mt-0.5 text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">
+                      {config.zonasPedidoHabilitadas !== false
+                        ? 'Activa zonas táctiles por producto, pulso de ayuda, bandeja y detección IA/OCR.'
+                        : 'Desactivada: /carta se muestra solo como imágenes. Tus zonas guardadas no se borran.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={config.zonasPedidoHabilitadas !== false}
+                    disabled={guardando}
+                    onClick={() => {
+                      const nuevoValor = config.zonasPedidoHabilitadas === false
+                      const siguiente: ConfiguracionCarta = {
+                        ...config,
+                        zonasPedidoHabilitadas: nuevoValor,
+                      }
+                      setConfig(siguiente)
+                      if (!nuevoValor) setZonasEditandoId(null)
+                      void persistirCarta(
+                        siguiente,
+                        nuevoValor
+                          ? 'Carta interactiva activada.'
+                          : 'Carta interactiva desactivada.'
+                      )
+                    }}
+                    className={`shrink-0 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-extrabold transition-colors cursor-pointer disabled:opacity-50 ${
+                      config.zonasPedidoHabilitadas !== false
+                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                        : 'bg-slate-200 hover:bg-slate-300 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        config.zonasPedidoHabilitadas !== false ? 'bg-white' : 'bg-slate-400'
+                      }`}
+                    />
+                    {config.zonasPedidoHabilitadas !== false ? 'Activada' : 'Desactivada'}
+                  </button>
+                </div>
               </div>
             </div>
 

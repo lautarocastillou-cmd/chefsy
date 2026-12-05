@@ -69,15 +69,17 @@ export default async function PaginaCartaDigital() {
   ])
   const hojasVisibles = obtenerHojasVisibles(config)
 
-  const idsVinculados = Array.from(
-    new Set(
-      hojasVisibles.flatMap((h) =>
-        (h.zonasPedido || [])
-          .map((z) => z.productoId)
-          .filter((id): id is string => Boolean(id))
+  const idsVinculados = config.zonasPedidoHabilitadas
+    ? Array.from(
+        new Set(
+          hojasVisibles.flatMap((h) =>
+            (h.zonasPedido || [])
+              .map((z) => z.productoId)
+              .filter((id): id is string => Boolean(id))
+          )
+        )
       )
-    )
-  )
+    : []
   const listaProductos = await obtenerProductosParaCartaServidor(idsVinculados)
   const productosVinculados: Record<string, ProductoVinculadoCarta> = {}
   for (const prod of listaProductos) {
