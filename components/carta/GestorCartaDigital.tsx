@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react'
 import { notificarError, notificarExito } from '@/lib/notificaciones'
+import { convertirPdfAImagenes, esArchivoPdf } from '@/lib/pdf-a-imagenes'
 import BannerTituloCarta from '@/components/carta/BannerTituloCarta'
 import EditorTituloCarta from '@/components/carta/EditorTituloCarta'
 import EditorZonasPedidoCarta from '@/components/carta/EditorZonasPedidoCarta'
@@ -65,6 +66,7 @@ export default function GestorCartaDigital() {
   const [productosDisponibles, setProductosDisponibles] = useState<ProductoVinculadoCarta[]>([])
 
   const inputMultipleRef = useRef<HTMLInputElement | null>(null)
+  const inputPdfRef = useRef<HTMLInputElement | null>(null)
   const inputReemplazoRef = useRef<HTMLInputElement | null>(null)
   const idParaReemplazarRef = useRef<string | null>(null)
   const dialogQrRef = useRef<HTMLDialogElement | null>(null)
@@ -196,13 +198,6 @@ export default function GestorCartaDigital() {
 
   const manejarSubidaMultiple = async (archivosLista: FileList | File[] | null) => {
     if (!archivosLista || archivosLista.length === 0) return
-    const archivos = Array.from(archivosLista).filter(
-      (f) => f.type.startsWith('image/') || /\.(heic|heif|webp|png|jpe?g)$/i.test(f.name)
-    )
-    if (archivos.length === 0) {
-      notificarError('Seleccioná archivos de imagen (JPG, PNG, WebP o HEIC).')
-      return
-    }
 
     const cupoRestante = MAX_HOJAS_CARTA - config.hojas.length
     if (cupoRestante <= 0) {
@@ -210,7 +205,58 @@ export default function GestorCartaDigital() {
       return
     }
 
-    const aSubir = archivos.slice(0, cupoRestante)
+    const todos = Array.from(archivosLista)
+    const archivosValidos = todos.filter(
+      (f) =>
+        esArchivoPdf(f) ||
+        f.type.startsWith('image/') ||
+        /\.(heic|heif|webp|png|jpe?g)$/i.test(f.name)
+    )
+    if (archivosValidos.length === 0) {
+      notificarError('Seleccioná imágenes (JPG, PNG, WebP, HEIC) o un archivo PDF.')
+      return
+    }
+
+    const imagenesParaSubir: File[] = []
+    let paginasOmitidasPdf = 0
+
+    try {
+      for (const archivo of archivosValidos) {
+        if (imagenesParaSubir.length >= cupoRestante) break
+
+        if (esArchivoPdf(archivo)) {
+          const restanteParaPdf = cupoRestante - imagenesParaSubir.length
+          setSubiendoInfo(`Abriendo PDF "${archivo.name}"...`)
+          try {
+            const resultado = await convertirPdfAImagenes(archivo, {
+              maxPaginas: restanteParaPdf,
+              onProgreso: (actual, total) => {
+                setSubiendoInfo(`Desarmando PDF: página ${actual} de ${total}...`)
+              },
+            })
+            imagenesParaSubir.push(...resultado.archivos)
+            paginasOmitidasPdf += resultado.omitidasPorLimite
+          } catch (err: any) {
+            console.error('[Carta PDF] Error desarmando PDF:', err)
+            notificarError(
+              err?.message || `No se pudo desarmar "${archivo.name}". Revisá que no tenga contraseña.`
+            )
+          }
+        } else {
+          imagenesParaSubir.push(archivo)
+        }
+      }
+    } finally {
+      if (inputPdfRef.current) inputPdfRef.current.value = ''
+    }
+
+    if (imagenesParaSubir.length === 0) {
+      setSubiendoInfo(null)
+      if (inputMultipleRef.current) inputMultipleRef.current.value = ''
+      return
+    }
+
+    const aSubir = imagenesParaSubir.slice(0, cupoRestante)
     const nuevasHojas: HojaCarta[] = []
     let fallidas = 0
 
@@ -238,6 +284,7 @@ export default function GestorCartaDigital() {
 
     setSubiendoInfo(null)
     if (inputMultipleRef.current) inputMultipleRef.current.value = ''
+    if (inputPdfRef.current) inputPdfRef.current.value = ''
 
     if (nuevasHojas.length > 0) {
       const siguiente: ConfiguracionCarta = {
@@ -250,6 +297,12 @@ export default function GestorCartaDigital() {
         nuevasHojas.length === 1
           ? 'Hoja agregada y publicada en /carta.'
           : `${nuevasHojas.length} hojas agregadas y publicadas en /carta.`
+      )
+    }
+
+    if (paginasOmitidasPdf > 0) {
+      notificarError(
+        `El PDF tenía más páginas que el cupo disponible (${MAX_HOJAS_CARTA} hojas máx.). Se omitieron ${paginasOmitidasPdf}.`
       )
     }
 
@@ -625,7 +678,15 @@ export default function GestorCartaDigital() {
             <input
               ref={inputMultipleRef}
               type="file"
-              accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"
+              accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf,.heic,.heif,.pdf"
+              multiple
+              onChange={(e) => void manejarSubidaMultiple(e.target.files)}
+              className="hidden"
+            />
+            <input
+              ref={inputPdfRef}
+              type="file"
+              accept="application/pdf,.pdf"
               multiple
               onChange={(e) => void manejarSubidaMultiple(e.target.files)}
               className="hidden"
@@ -643,7 +704,7 @@ export default function GestorCartaDigital() {
                 <Loader2 size={22} className="animate-spin text-chefsy" />
                 <p className="text-xs font-bold text-slate-700 dark:text-slate-200">{subiendoInfo}</p>
                 <p className="text-[11px] text-slate-400">
-                  Optimizando a WebP en alta nitidez para lectura sin zoom...
+                  Optimizando cada hoja en alta nitidez para lectura sin zoom...
                 </p>
               </div>
             ) : (
@@ -653,10 +714,10 @@ export default function GestorCartaDigital() {
                 </div>
                 <div>
                   <p className="text-sm font-bold text-slate-800 dark:text-slate-100">
-                    Subí las imágenes de tu carta
+                    Subí imágenes o un PDF de tu carta
                   </p>
                   <p className="text-[11px] text-slate-400 mt-0.5">
-                    Podés arrastrar varias juntas (JPG, PNG, WebP o HEIC). Se comprimen livianas manteniendo los precios nítidos.
+                    Arrastrá imágenes (JPG, PNG, WebP, HEIC) o un <strong>PDF</strong>: cada página se separa y sube sola en orden.
                   </p>
                 </div>
                 <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
@@ -668,6 +729,15 @@ export default function GestorCartaDigital() {
                   >
                     <Upload size={14} />
                     <span>Seleccionar imágenes</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => inputPdfRef.current?.click()}
+                    disabled={guardando}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-950/70 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <FileText size={14} />
+                    <span>Subir PDF (desarmar)</span>
                   </button>
                   <button
                     type="button"
