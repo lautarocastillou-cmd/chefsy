@@ -22,6 +22,13 @@ export type AlturaTituloCarta = 'compacta' | 'media' | 'amplia'
 export type AlineacionTituloCarta = 'left' | 'center' | 'right'
 export type DecoracionTituloCarta = 'ninguna' | 'lineas' | 'borde-inferior' | 'acento-lateral'
 
+export interface OpcionZonaCarta {
+  id: string
+  etiqueta: string
+  nombrePedido?: string
+  productoId?: string
+}
+
 export interface ZonaPedidoCarta {
   id: string
   nombre: string
@@ -30,6 +37,8 @@ export interface ZonaPedidoCarta {
   ancho: number
   alto: number
   productoId?: string
+  preguntaOpciones?: string
+  opciones?: OpcionZonaCarta[]
 }
 
 export interface ProductoVinculadoCarta {
@@ -292,6 +301,31 @@ export function normalizarHojaCarta(entrada: any, indice: number, ahoraIso: stri
   }
 }
 
+function normalizarOpcionesZona(entrada: unknown): OpcionZonaCarta[] | undefined {
+  if (!Array.isArray(entrada) || entrada.length === 0) return undefined
+  const limpias = entrada.slice(0, 6).flatMap((op, indice) => {
+    if (!op || typeof op !== 'object') return []
+    const etiqueta = limpiarTextoPlano((op as any).etiqueta, 40, '')
+    if (!etiqueta) return []
+    const nombrePedido = limpiarTextoPlano((op as any).nombrePedido, 80, '')
+    const productoId =
+      typeof (op as any).productoId === 'string'
+        ? (op as any).productoId.trim().slice(0, 80)
+        : ''
+    const id =
+      typeof (op as any).id === 'string' && (op as any).id.trim()
+        ? (op as any).id.trim().slice(0, 80)
+        : `op-${indice}`
+    return [{
+      id,
+      etiqueta,
+      ...(nombrePedido ? { nombrePedido } : {}),
+      ...(productoId ? { productoId } : {}),
+    }]
+  })
+  return limpias.length > 0 ? limpias : undefined
+}
+
 function normalizarZonasPedido(entrada: unknown): ZonaPedidoCarta[] {
   if (!Array.isArray(entrada)) return []
   return entrada.slice(0, 40).flatMap((zona, indice) => {
@@ -302,6 +336,10 @@ function normalizarZonasPedido(entrada: unknown): ZonaPedidoCarta[] {
     const [x, y, ancho, alto] = valores
     if (ancho < 1 || alto < 1 || x + ancho > 100 || y + alto > 100) return []
     const productoIdRaw = typeof (zona as any).productoId === 'string' ? (zona as any).productoId.trim().slice(0, 80) : ''
+    const opciones = normalizarOpcionesZona((zona as any).opciones)
+    const preguntaOpciones = opciones
+      ? limpiarTextoPlano((zona as any).preguntaOpciones, 60, '')
+      : ''
     return [{
       id: typeof (zona as any).id === 'string' ? (zona as any).id.slice(0, 80) : `zona-${indice}`,
       nombre,
@@ -310,6 +348,8 @@ function normalizarZonasPedido(entrada: unknown): ZonaPedidoCarta[] {
       ancho,
       alto,
       ...(productoIdRaw ? { productoId: productoIdRaw } : {}),
+      ...(preguntaOpciones ? { preguntaOpciones } : {}),
+      ...(opciones ? { opciones } : {}),
     }]
   })
 }

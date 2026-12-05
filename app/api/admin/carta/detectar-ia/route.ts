@@ -87,10 +87,36 @@ const SCHEMA_RESPUESTA = {
           },
           productoId: {
             type: ['string', 'null'],
-            description: 'ID exacto del producto del catálogo de Chefsy si coincide con certeza en nombre y tamaño/precio; si no hay coincidencia segura, null.',
+            description: 'ID exacto del producto del catálogo de Chefsy si coincide con certeza en nombre y tamaño/precio (cuando NO tiene variantes); si no hay coincidencia segura o tiene variantes, null.',
+          },
+          preguntaOpciones: {
+            type: ['string', 'null'],
+            description: 'Solo si el plato pertenece a una sección combinada donde el cliente debe elegir variante (ej: LOMOS / MILANESAS -> "¿Lomo o Milanesa?", SIMPLE / DOBLE -> "¿Simple o Doble?"). Si el plato es único y sin ambigüedad, null.',
+          },
+          opciones: {
+            type: ['array', 'null'],
+            description: 'Solo si el plato tiene variantes en la misma fila/sección (ej: Lomo y Milanesa). Si no tiene variantes, null.',
+            items: {
+              type: 'object',
+              properties: {
+                etiqueta: {
+                  type: 'string',
+                  description: 'Etiqueta corta del botón (ej: "Lomo", "Milanesa", "Simple", "Doble").',
+                },
+                nombrePedido: {
+                  type: 'string',
+                  description: 'Nombre completo para el pedido (ej: "Lomo Completo", "Milanesa Completa").',
+                },
+                productoId: {
+                  type: ['string', 'null'],
+                  description: 'ID exacto del producto en el catálogo de Chefsy para esta variante si coincide con certeza; si no, null.',
+                },
+              },
+              required: ['etiqueta', 'nombrePedido', 'productoId'],
+            },
           },
         },
-        required: ['nombre', 'precioDetectado', 'box_2d', 'productoId'],
+        required: ['nombre', 'precioDetectado', 'box_2d', 'productoId', 'preguntaOpciones', 'opciones'],
       },
     },
   },
@@ -163,7 +189,8 @@ export async function POST(request: Request) {
       '2. Usá el contexto de la sección para dar nombres claros y sin ambigüedad (por ejemplo, si un ítem "Muzzarella" está bajo "MEDIA PIZZA", nombralo "Media Pizza Muzzarella"; si está bajo "PIZZAS", "Pizza Muzzarella").',
       '3. Limpiá puntos suspensivos, guiones y precios del campo "nombre".',
       '4. Para cada producto, devolvé su bounding box en `box_2d` como [ymin, xmin, ymax, xmax] en escala 0 a 1000, ajustada a su fila/bloque táctil (nombre + precio, y su descripción si corresponde, sin superponerse con otros productos ni con la otra columna).',
-      '5. Si el producto coincide claramente con uno del catálogo de Chefsy abajo (teniendo en cuenta nombre, variante/tamaño y precio), devolvé su `id` exacto en `productoId`; si no hay match seguro, devolvé null.',
+      '5. Si el producto está en una sección combinada (por ejemplo "LOMOS / MILANESAS", "SÁNDWICH / AL PLATO", "SIMPLE / DOBLE" o tiene dos precios en el mismo renglón para dos formatos), devolvé `preguntaOpciones` (ej: "¿Lomo o Milanesa?") y `opciones` con cada variante (`etiqueta`, `nombrePedido` completo y su `productoId` del catálogo). Si el plato es único (como una pizza individual en su propia lista), dejá `preguntaOpciones: null` y `opciones: null`.',
+      '6. Si el producto (o cada variante) coincide claramente con uno del catálogo de Chefsy abajo (teniendo en cuenta nombre, variante/tamaño y precio), devolvé su `id` exacto en `productoId`; si no hay match seguro, devolvé null.',
       '',
       'Catálogo actual de Chefsy (JSON):',
       JSON.stringify(catalogoCompacto),
@@ -243,6 +270,26 @@ export async function POST(request: Request) {
         ? Math.round(item.precioDetectado)
         : undefined
 
+      const opcionesCrudas = Array.isArray(item.opciones) ? item.opciones : []
+      const opciones = opcionesCrudas.slice(0, 6).flatMap((op: any, opIdx: number) => {
+        if (!op || typeof op !== 'object') return []
+        const etiqueta = limpiarTextoPlano(op.etiqueta, 40, '')
+        if (!etiqueta) return []
+        const nombrePedido = limpiarTextoPlano(op.nombrePedido, 80, '')
+        const opProdIdRaw = typeof op.productoId === 'string' ? op.productoId.trim() : ''
+        const opProdId = opProdIdRaw && idsCatalogoValidos.has(opProdIdRaw) ? opProdIdRaw : undefined
+        return [{
+          id: `op-${ahora}-${idx}-${opIdx}`,
+          etiqueta,
+          ...(nombrePedido ? { nombrePedido } : {}),
+          ...(opProdId ? { productoId: opProdId } : {}),
+        }]
+      })
+      const preguntaOpciones =
+        opciones.length > 0
+          ? limpiarTextoPlano(item.preguntaOpciones, 60, '¿Cómo lo preferís?')
+          : undefined
+
       return [{
         id: `ia-${ahora}-${idx}`,
         nombre,
@@ -250,7 +297,9 @@ export async function POST(request: Request) {
         y: Math.round(y * 100) / 100,
         ancho: Math.round(ancho * 100) / 100,
         alto: Math.round(alto * 100) / 100,
-        ...(productoId ? { productoId } : {}),
+        ...(productoId && opciones.length === 0 ? { productoId } : {}),
+        ...(preguntaOpciones ? { preguntaOpciones } : {}),
+        ...(opciones.length > 0 ? { opciones } : {}),
         ...(precioNum ? { precioDetectado: precioNum } : {}),
         confianza: 98,
         origen: 'ia' as const,

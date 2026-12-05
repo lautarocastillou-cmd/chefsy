@@ -1,8 +1,38 @@
 'use client'
 
 import React, { useMemo, useRef, useState } from 'react'
-import { Check, CheckCheck, Link2, Loader2, ScanSearch, Sparkles, Trash2, X } from 'lucide-react'
-import type { HojaCarta, ProductoVinculadoCarta, ZonaPedidoCarta } from '@/lib/carta-digital'
+import { Check, CheckCheck, GitBranch, Link2, Loader2, Plus, ScanSearch, Sparkles, Trash2, X } from 'lucide-react'
+import type { HojaCarta, OpcionZonaCarta, ProductoVinculadoCarta, ZonaPedidoCarta } from '@/lib/carta-digital'
+
+const PRESETS_VARIANTES: Array<{
+  id: string
+  titulo: string
+  pregunta: string
+  etiquetas: string[]
+  armarNombre: (etiqueta: string, base: string) => string
+}> = [
+  {
+    id: 'lomo-mila',
+    titulo: 'Lomo / Milanesa',
+    pregunta: '¿Lomo o Milanesa?',
+    etiquetas: ['Lomo', 'Milanesa'],
+    armarNombre: (etiqueta, base) => `${etiqueta} ${base}`.trim(),
+  },
+  {
+    id: 'sandwich-plato',
+    titulo: 'Sándwich / Al plato',
+    pregunta: '¿Cómo lo preferís?',
+    etiquetas: ['En sándwich', 'Al plato'],
+    armarNombre: (etiqueta, base) => `${base} (${etiqueta})`.trim(),
+  },
+  {
+    id: 'simple-doble',
+    titulo: 'Simple / Doble',
+    pregunta: '¿Simple o Doble?',
+    etiquetas: ['Simple', 'Doble'],
+    armarNombre: (etiqueta, base) => `${base} ${etiqueta}`.trim(),
+  },
+]
 
 interface SugerenciaOCR extends ZonaPedidoCarta {
   confianza: number
@@ -39,6 +69,7 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
   const [puntoActual, setPuntoActual] = useState<{ x: number; y: number } | null>(null)
   const [preview, setPreview] = useState<ZonaPedidoCarta | null>(null)
   const [zonaEditandoId, setZonaEditandoId] = useState<string | null>(null)
+  const [variantesAbiertaId, setVariantesAbiertaId] = useState<string | null>(null)
   const [sugerenciasOCR, setSugerenciasOCR] = useState<SugerenciaOCR[]>([])
   const [ocrEnCurso, setOcrEnCurso] = useState(false)
   const [iaEnCurso, setIaEnCurso] = useState(false)
@@ -256,11 +287,104 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
 
   const convertirSugerenciaAZona = (sugerencia: SugerenciaOCR): ZonaPedidoCarta => {
     const { confianza: _confianza, precioDetectado: _precio, origen: _origen, ...zona } = sugerencia
+    if (zona.opciones && zona.opciones.length > 0) {
+      return {
+        ...zona,
+        opciones: zona.opciones.map((op) => {
+          if (op.productoId && productosPorId.has(op.productoId)) return op
+          const coincidenteOp = buscarProductoCoincidente(op.nombrePedido || `${op.etiqueta} ${zona.nombre}`)
+          return coincidenteOp ? { ...op, productoId: coincidenteOp.id } : op
+        }),
+      }
+    }
     if (zona.productoId && productosPorId.has(zona.productoId)) {
       return zona
     }
     const coincidente = buscarProductoCoincidente(zona.nombre)
     return coincidente ? { ...zona, productoId: coincidente.id } : zona
+  }
+
+  const actualizarZonaPorId = (zonaId: string, actualizador: (z: ZonaPedidoCarta) => ZonaPedidoCarta) => {
+    onCambiar(zonas.map((z) => (z.id === zonaId ? actualizador(z) : z)))
+  }
+
+  const aplicarPresetVariantes = (zona: ZonaPedidoCarta, presetId: string) => {
+    const preset = PRESETS_VARIANTES.find((p) => p.id === presetId)
+    if (!preset) return
+    const ahora = Date.now()
+    const opciones: OpcionZonaCarta[] = preset.etiquetas.map((etiqueta, idx) => {
+      const nombrePedido = preset.armarNombre(etiqueta, zona.nombre)
+      const match = buscarProductoCoincidente(nombrePedido)
+      return {
+        id: `op-${ahora}-${idx}`,
+        etiqueta,
+        nombrePedido,
+        ...(match ? { productoId: match.id } : {}),
+      }
+    })
+    actualizarZonaPorId(zona.id, (z) => {
+      const { productoId: _directo, ...resto } = z
+      return {
+        ...resto,
+        preguntaOpciones: preset.pregunta,
+        opciones,
+      }
+    })
+    setVariantesAbiertaId(zona.id)
+  }
+
+  const agregarOpcionPersonalizada = (zona: ZonaPedidoCarta) => {
+    const actuales = zona.opciones || []
+    if (actuales.length >= 6) return
+    const nueva: OpcionZonaCarta = {
+      id: `op-${Date.now()}-${actuales.length}`,
+      etiqueta: `Opción ${actuales.length + 1}`,
+      nombrePedido: `${zona.nombre} (${actuales.length + 1})`,
+    }
+    actualizarZonaPorId(zona.id, (z) => ({
+      ...z,
+      preguntaOpciones: z.preguntaOpciones || '¿Cómo lo preferís?',
+      opciones: [...actuales, nueva],
+    }))
+    setVariantesAbiertaId(zona.id)
+  }
+
+  const actualizarOpcion = (
+    zonaId: string,
+    opcionId: string,
+    parcial: Partial<OpcionZonaCarta> & { limpiarProducto?: boolean }
+  ) => {
+    actualizarZonaPorId(zonaId, (z) => ({
+      ...z,
+      opciones: (z.opciones || []).map((op) => {
+        if (op.id !== opcionId) return op
+        const { limpiarProducto, ...campos } = parcial
+        const siguiente = { ...op, ...campos }
+        if (limpiarProducto) {
+          delete siguiente.productoId
+        }
+        return siguiente
+      }),
+    }))
+  }
+
+  const eliminarOpcion = (zonaId: string, opcionId: string) => {
+    actualizarZonaPorId(zonaId, (z) => {
+      const restantes = (z.opciones || []).filter((op) => op.id !== opcionId)
+      if (restantes.length === 0) {
+        const { opciones: _o, preguntaOpciones: _p, ...resto } = z
+        return resto
+      }
+      return { ...z, opciones: restantes }
+    })
+  }
+
+  const quitarTodasVariantes = (zonaId: string) => {
+    actualizarZonaPorId(zonaId, (z) => {
+      const { opciones: _o, preguntaOpciones: _p, ...resto } = z
+      return resto
+    })
+    if (variantesAbiertaId === zonaId) setVariantesAbiertaId(null)
   }
 
   const agregarSugerenciaOCR = (sugerencia: SugerenciaOCR) => {
@@ -415,7 +539,11 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
                   {sugerencia.origen !== 'ia' && (
                     <span className="ml-1 text-[10px] text-amber-600">({sugerencia.confianza}%)</span>
                   )}
-                  {prodVinculado ? (
+                  {sugerencia.opciones && sugerencia.opciones.length > 0 ? (
+                    <span className="ml-1.5 inline-flex items-center gap-0.5 rounded bg-violet-100 px-1.5 py-0.5 text-[10px] font-bold text-violet-700 dark:bg-violet-900/40 dark:text-violet-300">
+                      <GitBranch size={10} /> {sugerencia.opciones.map((o) => o.etiqueta).join(' / ')}
+                    </span>
+                  ) : prodVinculado ? (
                     <span className="ml-1.5 inline-flex items-center gap-0.5 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">
                       <Link2 size={10} /> {prodVinculado.nombre} · {formatearPrecioARS(prodVinculado.precio)}
                     </span>
@@ -445,10 +573,12 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
         <div className="space-y-1.5">
           {zonas.map((zona) => {
             const prodVinculado = zona.productoId ? productosPorId.get(zona.productoId) : undefined
+            const tieneVariantes = (zona.opciones?.length ?? 0) > 0
+            const variantesAbiertas = variantesAbiertaId === zona.id
             return (
               <div key={zona.id} className="space-y-1.5 rounded-xl bg-white px-2.5 py-2 dark:bg-slate-950">
                 <div className="flex items-center gap-2">
-                  {prodVinculado?.imagenUrl && (
+                  {!tieneVariantes && prodVinculado?.imagenUrl && (
                     <img src={prodVinculado.imagenUrl} alt={prodVinculado.nombre} className="h-7 w-7 shrink-0 rounded-lg object-cover border border-slate-200 dark:border-slate-800" />
                   )}
                   {zonaEditandoId === zona.id ? (
@@ -458,14 +588,35 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
                       {zona.nombre}
                     </button>
                   )}
-                  {prodVinculado && (
-                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-extrabold ${prodVinculado.sinStock ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'}`}>
-                      {formatearPrecioARS(prodVinculado.precio)}{prodVinculado.sinStock ? ' · Sin stock' : ''}
+                  {tieneVariantes ? (
+                    <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-extrabold text-violet-700 dark:bg-violet-900/40 dark:text-violet-300">
+                      <GitBranch size={10} />
+                      {zona.opciones!.map((o) => o.etiqueta).join(' / ')}
                     </span>
+                  ) : (
+                    prodVinculado && (
+                      <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-extrabold ${prodVinculado.sinStock ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'}`}>
+                        {formatearPrecioARS(prodVinculado.precio)}{prodVinculado.sinStock ? ' · Sin stock' : ''}
+                      </span>
+                    )
                   )}
-                  <button type="button" onClick={() => onCambiar(zonas.filter((item) => item.id !== zona.id))} className="rounded-lg p-1 text-rose-500" aria-label={`Eliminar zona ${zona.nombre}`}><Trash2 size={14} /></button>
+                  <button
+                    type="button"
+                    onClick={() => setVariantesAbiertaId(variantesAbiertas ? null : zona.id)}
+                    title="Configurar variantes (ej: Lomo / Milanesa)"
+                    className={`shrink-0 inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-bold transition-colors cursor-pointer ${
+                      variantesAbiertas || tieneVariantes
+                        ? 'bg-violet-600 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-violet-100 hover:text-violet-700 dark:bg-slate-900 dark:text-slate-300'
+                    }`}
+                  >
+                    <GitBranch size={11} />
+                    <span>{tieneVariantes ? 'Variantes' : '+ Variantes'}</span>
+                  </button>
+                  <button type="button" onClick={() => onCambiar(zonas.filter((item) => item.id !== zona.id))} className="rounded-lg p-1 text-rose-500 cursor-pointer" aria-label={`Eliminar zona ${zona.nombre}`}><Trash2 size={14} /></button>
                 </div>
-                {productos.length > 0 && (
+
+                {!tieneVariantes && productos.length > 0 && (
                   <div className="flex items-center gap-1.5 pl-0.5">
                     <Link2 size={12} className={`shrink-0 ${prodVinculado ? 'text-emerald-600' : 'text-slate-400'}`} />
                     <select
@@ -480,6 +631,132 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
                         </option>
                       ))}
                     </select>
+                  </div>
+                )}
+
+                {variantesAbiertas && (
+                  <div className="space-y-2 rounded-xl border border-violet-200/90 bg-violet-50/60 p-2.5 dark:border-violet-900/60 dark:bg-violet-950/20">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-extrabold uppercase tracking-wide text-violet-700 dark:text-violet-300">
+                        Atajos rápidos:
+                      </span>
+                      {PRESETS_VARIANTES.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => aplicarPresetVariantes(zona, preset.id)}
+                          className="rounded-lg bg-white hover:bg-violet-600 hover:text-white border border-violet-200 px-2 py-0.5 text-[10px] font-bold text-violet-700 transition-colors cursor-pointer dark:bg-slate-900 dark:border-violet-800 dark:text-violet-300"
+                        >
+                          {preset.titulo}
+                        </button>
+                      ))}
+                    </div>
+
+                    {tieneVariantes && (
+                      <>
+                        <input
+                          type="text"
+                          value={zona.preguntaOpciones || ''}
+                          onChange={(e) =>
+                            actualizarZonaPorId(zona.id, (z) => ({
+                              ...z,
+                              preguntaOpciones: e.target.value,
+                            }))
+                          }
+                          maxLength={60}
+                          placeholder="Pregunta al cliente (ej: ¿Lomo o Milanesa?)"
+                          className="w-full rounded-lg border border-violet-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 outline-none dark:border-violet-800 dark:bg-slate-900 dark:text-slate-200"
+                        />
+
+                        <div className="space-y-1.5">
+                          {(zona.opciones || []).map((op) => {
+                            const opProd = op.productoId ? productosPorId.get(op.productoId) : undefined
+                            return (
+                              <div key={op.id} className="space-y-1 rounded-lg bg-white p-2 border border-violet-100 dark:bg-slate-900 dark:border-violet-900/50">
+                                <div className="flex items-center gap-1.5">
+                                  <input
+                                    type="text"
+                                    value={op.etiqueta}
+                                    onChange={(e) =>
+                                      actualizarOpcion(zona.id, op.id, { etiqueta: e.target.value })
+                                    }
+                                    maxLength={40}
+                                    placeholder="Botón (ej: Lomo)"
+                                    className="w-28 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-bold text-slate-800 outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={op.nombrePedido || ''}
+                                    onChange={(e) =>
+                                      actualizarOpcion(zona.id, op.id, { nombrePedido: e.target.value })
+                                    }
+                                    maxLength={80}
+                                    placeholder="Nombre en pedido (ej: Lomo Completo)"
+                                    className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] text-slate-700 outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => eliminarOpcion(zona.id, op.id)}
+                                    aria-label={`Quitar opción ${op.etiqueta}`}
+                                    className="p-1 text-rose-500 hover:bg-rose-50 rounded-md cursor-pointer"
+                                  >
+                                    <X size={13} />
+                                  </button>
+                                </div>
+                                {productos.length > 0 && (
+                                  <div className="flex items-center gap-1.5">
+                                    <Link2 size={11} className={`shrink-0 ${opProd ? 'text-emerald-600' : 'text-slate-400'}`} />
+                                    <select
+                                      value={op.productoId || ''}
+                                      onChange={(e) => {
+                                        const id = e.target.value
+                                        const prod = id ? productosPorId.get(id) : undefined
+                                        if (!prod) {
+                                          actualizarOpcion(zona.id, op.id, { limpiarProducto: true })
+                                        } else {
+                                          actualizarOpcion(zona.id, op.id, {
+                                            productoId: prod.id,
+                                            nombrePedido: op.nombrePedido?.trim() ? op.nombrePedido : prod.nombre,
+                                          })
+                                        }
+                                      }}
+                                      className="min-w-0 flex-1 rounded-md border border-slate-200/80 bg-slate-50 px-2 py-1 text-[10px] font-medium text-slate-600 outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300"
+                                    >
+                                      <option value="">Sin vincular a Chefsy</option>
+                                      {productos.map((prod) => (
+                                        <option key={prod.id} value={prod.id}>
+                                          {prod.nombre} — {formatearPrecioARS(prod.precio)}{prod.sinStock ? ' (Sin stock)' : ''}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                )}
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </>
+                    )}
+
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => agregarOpcionPersonalizada(zona)}
+                        disabled={(zona.opciones?.length ?? 0) >= 6}
+                        className="inline-flex items-center gap-1 rounded-lg bg-violet-600 hover:bg-violet-700 px-2.5 py-1 text-[10px] font-bold text-white cursor-pointer disabled:opacity-40"
+                      >
+                        <Plus size={11} /> Agregar opción
+                      </button>
+                      {tieneVariantes && (
+                        <button
+                          type="button"
+                          onClick={() => quitarTodasVariantes(zona.id)}
+                          className="text-[10px] font-bold text-rose-600 hover:underline cursor-pointer"
+                        >
+                          Quitar variantes
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>

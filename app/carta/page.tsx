@@ -73,9 +73,12 @@ export default async function PaginaCartaDigital() {
     ? Array.from(
         new Set(
           hojasVisibles.flatMap((h) =>
-            (h.zonasPedido || [])
-              .map((z) => z.productoId)
-              .filter((id): id is string => Boolean(id))
+            (h.zonasPedido || []).flatMap((z) => [
+              ...(z.productoId ? [z.productoId] : []),
+              ...(z.opciones || [])
+                .map((op) => op.productoId)
+                .filter((id): id is string => Boolean(id)),
+            ])
           )
         )
       )

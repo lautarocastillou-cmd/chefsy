@@ -13,6 +13,7 @@ import {
   type ConfiguracionCarta,
   type HojaCarta,
   type InfoConexionRedCarta,
+  type OpcionZonaCarta,
   type ProductoVinculadoCarta,
 } from '@/lib/carta-digital'
 import type { EstadoHorarioCarta } from '@/lib/carta-digital-servidor'
@@ -46,6 +47,13 @@ interface VueloBandeja {
   dy: number
 }
 
+interface SelectorVarianteActivo {
+  hojaId: string
+  zona: NonNullable<HojaCarta['zonasPedido']>[number]
+  origenX: number
+  origenY: number
+}
+
 export default function VisorCartaPublica({
   config,
   hojas,
@@ -58,6 +66,7 @@ export default function VisorCartaPublica({
   const [ahorroDatos, setAhorroDatos] = useState(false)
   const [bandeja, setBandeja] = useState<ItemBandejaCarta[]>([])
   const [bandejaAbierta, setBandejaAbierta] = useState(false)
+  const [selectorVariante, setSelectorVariante] = useState<SelectorVarianteActivo | null>(null)
   const [notaPedido, setNotaPedido] = useState('')
   const [hojasPulsando, setHojasPulsando] = useState<Record<string, boolean>>({})
   const [mostrarChipDescubrimiento, setMostrarChipDescubrimiento] = useState(false)
@@ -101,7 +110,9 @@ export default function VisorCartaPublica({
   const cantidadesPorClave = useMemo(() => {
     const mapa = new Map<string, number>()
     for (const item of bandeja) {
-      mapa.set(item.clave, item.cantidad)
+      const partes = item.clave.split(':')
+      const claveZona = partes.length >= 2 ? `${partes[0]}:${partes[1]}` : item.clave
+      mapa.set(claveZona, (mapa.get(claveZona) || 0) + item.cantidad)
     }
     return mapa
   }, [bandeja])
@@ -434,17 +445,13 @@ export default function VisorCartaPublica({
     setIndiceActivo(indice)
   }
 
-  const tocarZonaPedido = (
-    evento: React.MouseEvent<HTMLButtonElement>,
-    hojaId: string,
-    zona: NonNullable<HojaCarta['zonasPedido']>[number]
+  const agregarItemConVuelo = (
+    clave: string,
+    nombreMostrar: string,
+    prod: ProductoVinculadoCarta | undefined,
+    startX: number,
+    startY: number
   ) => {
-    evento.preventDefault()
-    const prod = zona.productoId ? productosVinculados[zona.productoId] : undefined
-    if (prod?.sinStock) return
-    setMostrarChipDescubrimiento(false)
-
-    // Vibración háptica suave en Android/dispositivos compatibles
     try {
       if (typeof window !== 'undefined' && typeof window.navigator?.vibrate === 'function') {
         window.navigator.vibrate(15)
@@ -453,8 +460,6 @@ export default function VisorCartaPublica({
       // Ignorar en navegadores sin soporte
     }
 
-    const clave = `${hojaId}:${zona.id}`
-    const nombreMostrar = zona.nombre || prod?.nombre || 'Producto'
     setBandeja((prev) => {
       const existente = prev.find((item) => item.clave === clave)
       if (existente) {
@@ -475,10 +480,6 @@ export default function VisorCartaPublica({
       ]
     })
 
-    // Micro-animación de vuelo desde el plato hacia la bandeja
-    const origenRect = evento.currentTarget.getBoundingClientRect()
-    const startX = origenRect.left + origenRect.width / 2
-    const startY = origenRect.top + origenRect.height / 2
     const destinoRect = bandejaRef.current?.getBoundingClientRect()
     const endX = destinoRect ? destinoRect.left + destinoRect.width / 2 : window.innerWidth - 76
     const endY = destinoRect ? destinoRect.top + destinoRect.height / 2 : window.innerHeight - 40
@@ -488,7 +489,7 @@ export default function VisorCartaPublica({
       ...prev.slice(-4),
       {
         id: idVuelo,
-        nombre: zona.nombre,
+        nombre: nombreMostrar,
         x: startX,
         y: startY,
         dx: endX - startX,
@@ -504,6 +505,60 @@ export default function VisorCartaPublica({
     window.setTimeout(() => {
       setVuelosActivos((prev) => prev.filter((v) => v.id !== idVuelo))
     }, 560)
+  }
+
+  const tocarZonaPedido = (
+    evento: React.MouseEvent<HTMLButtonElement>,
+    hojaId: string,
+    zona: NonNullable<HojaCarta['zonasPedido']>[number]
+  ) => {
+    evento.preventDefault()
+    setMostrarChipDescubrimiento(false)
+
+    const origenRect = evento.currentTarget.getBoundingClientRect()
+    const startX = origenRect.left + origenRect.width / 2
+    const startY = origenRect.top + origenRect.height / 2
+
+    if (zona.opciones && zona.opciones.length > 0) {
+      const todasSinStock = zona.opciones.every((op) => {
+        const opProd = op.productoId ? productosVinculados[op.productoId] : undefined
+        return Boolean(opProd?.sinStock)
+      })
+      if (todasSinStock) return
+
+      try {
+        if (typeof window !== 'undefined' && typeof window.navigator?.vibrate === 'function') {
+          window.navigator.vibrate(10)
+        }
+      } catch {
+        // Ignorar
+      }
+      setSelectorVariante({ hojaId, zona, origenX: startX, origenY: startY })
+      return
+    }
+
+    const prod = zona.productoId ? productosVinculados[zona.productoId] : undefined
+    if (prod?.sinStock) return
+
+    const clave = `${hojaId}:${zona.id}`
+    const nombreMostrar = zona.nombre || prod?.nombre || 'Producto'
+    agregarItemConVuelo(clave, nombreMostrar, prod, startX, startY)
+  }
+
+  const elegirVarianteZona = (opcion: OpcionZonaCarta) => {
+    if (!selectorVariante) return
+    const prod = opcion.productoId ? productosVinculados[opcion.productoId] : undefined
+    if (prod?.sinStock) return
+
+    const { hojaId, zona, origenX, origenY } = selectorVariante
+    const clave = `${hojaId}:${zona.id}:${opcion.id}`
+    const nombreMostrar =
+      opcion.nombrePedido?.trim() ||
+      prod?.nombre ||
+      `${zona.nombre} (${opcion.etiqueta})`
+
+    setSelectorVariante(null)
+    agregarItemConVuelo(clave, nombreMostrar, prod, origenX, origenY)
   }
 
   const actualizarCantidadBandeja = (clave: string, delta: number) => {
@@ -716,8 +771,11 @@ export default function VisorCartaPublica({
                 >
                   {zonasHabilitadas && hoja.zonasPedido?.map((zona, zonaIdx) => {
                     const cantidad = cantidadesPorClave.get(`${hoja.id}:${zona.id}`) || 0
+                    const tieneOpciones = (zona.opciones?.length ?? 0) > 0
                     const prod = zona.productoId ? productosVinculados[zona.productoId] : undefined
-                    const sinStock = Boolean(prod?.sinStock)
+                    const sinStock = tieneOpciones
+                      ? zona.opciones!.every((op) => Boolean(op.productoId && productosVinculados[op.productoId]?.sinStock))
+                      : Boolean(prod?.sinStock)
                     return (
                       <button
                         key={zona.id}
@@ -820,6 +878,98 @@ export default function VisorCartaPublica({
               +1 {vuelo.nombre}
             </span>
           ))}
+        </div>
+      )}
+
+      {/* ── Selector rápido de variantes (ej: ¿Lomo o Milanesa?) ── */}
+      {selectorVariante && (
+        <div
+          id="selector-variante-carta"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-3 sm:items-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="selector-variante-titulo"
+          onClick={() => setSelectorVariante(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl border border-stone-200 bg-white p-5 shadow-2xl"
+            onClick={(evento) => evento.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-black uppercase tracking-widest text-[#2A6348]">
+                  {selectorVariante.zona.preguntaOpciones || '¿Cómo lo preferís?'}
+                </p>
+                <h2 id="selector-variante-titulo" className="mt-0.5 text-lg font-black text-stone-900">
+                  {selectorVariante.zona.nombre}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectorVariante(null)}
+                aria-label="Cerrar selector"
+                className="rounded-full p-2 text-stone-400 hover:bg-stone-100 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-2.5">
+              {(selectorVariante.zona.opciones || []).map((opcion) => {
+                const opProd = opcion.productoId ? productosVinculados[opcion.productoId] : undefined
+                const opSinStock = Boolean(opProd?.sinStock)
+                const subtitulo =
+                  opcion.nombrePedido &&
+                  opcion.nombrePedido.toLowerCase() !== opcion.etiqueta.toLowerCase()
+                    ? opcion.nombrePedido
+                    : opProd?.descripcion
+                return (
+                  <button
+                    key={opcion.id}
+                    type="button"
+                    disabled={opSinStock}
+                    onClick={() => elegirVarianteZona(opcion)}
+                    className={`flex items-center gap-3 rounded-2xl border p-3.5 text-left transition-all ${
+                      opSinStock
+                        ? 'border-stone-200 bg-stone-100/70 opacity-60 cursor-not-allowed'
+                        : 'border-stone-200 bg-stone-50 hover:border-[#2A6348] hover:bg-[#2A6348]/[0.06] active:scale-[0.98] cursor-pointer'
+                    }`}
+                  >
+                    {opProd?.imagenUrl && (
+                      <img
+                        src={opProd.imagenUrl}
+                        alt={opcion.etiqueta}
+                        className="h-12 w-12 shrink-0 rounded-xl object-cover border border-stone-200 bg-white"
+                      />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="text-base font-black text-stone-900">
+                        {opcion.etiqueta}
+                      </p>
+                      {subtitulo && (
+                        <p className="text-xs text-stone-500 truncate mt-0.5">
+                          {subtitulo}
+                        </p>
+                      )}
+                    </div>
+                    {opSinStock ? (
+                      <span className="shrink-0 rounded-full bg-stone-200 px-2.5 py-1 text-[10px] font-bold uppercase text-stone-600">
+                        Sin stock
+                      </span>
+                    ) : opProd && opProd.precio > 0 ? (
+                      <span className="shrink-0 rounded-full bg-[#2A6348] px-3 py-1.5 text-xs font-black tabular-nums text-white shadow-sm">
+                        {formatearPrecioCarta(opProd.precio)}
+                      </span>
+                    ) : (
+                      <span className="shrink-0 flex h-8 w-8 items-center justify-center rounded-full bg-[#2A6348] text-white">
+                        <Plus size={16} />
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
         </div>
       )}
 
