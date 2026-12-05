@@ -1,0 +1,768 @@
+'use client'
+
+import React, { useEffect, useMemo, useState } from 'react'
+import {
+  ArrowLeft,
+  Check,
+  Loader2,
+  MapPin,
+  MessageCircle,
+  Minus,
+  Plus,
+  Store,
+  Trash2,
+  Truck,
+  X,
+} from 'lucide-react'
+import { getCache, setCache } from '@/lib/localCache'
+import { generarId } from '@/lib/utils'
+import { obtenerFechaNegocio } from '@/lib/tiempo'
+import {
+  UBICACION_LOCAL,
+  buscarDireccionPorCoordenadas,
+  calcularCostoEnvio,
+  calcularDistanciaKm,
+  crearEnlaceGoogleMaps,
+  obtenerUbicacionActual,
+  type Coordenadas,
+} from '@/lib/ubicacion'
+
+export interface ItemBandejaCartaPublica {
+  clave: string
+  hojaId: string
+  zonaId: string
+  nombreZona: string
+  variante?: string
+  productoId?: string
+  nombre: string
+  cantidad: number
+  precio?: number
+  imagenUrl?: string
+  descripcion?: string
+}
+
+interface Props {
+  abierto: boolean
+  onCerrar: () => void
+  bandeja: ItemBandejaCartaPublica[]
+  notaPedido: string
+  onCambiarNota: (nota: string) => void
+  onActualizarCantidad: (clave: string, delta: number) => void
+  onVaciar: () => void
+  whatsappTelefono: string
+  whatsappMensajeBase: string
+  localAbierto: boolean
+  onRegistrarEventoEnvio: (items: ItemBandejaCartaPublica[]) => void
+}
+
+function formatearPrecio(valor: number): string {
+  return '$' + Math.round(valor).toLocaleString('es-AR')
+}
+
+export default function ModalPedidoCarta({
+  abierto,
+  onCerrar,
+  bandeja,
+  notaPedido,
+  onCambiarNota,
+  onActualizarCantidad,
+  onVaciar,
+  whatsappTelefono,
+  whatsappMensajeBase,
+  localAbierto,
+  onRegistrarEventoEnvio,
+}: Props) {
+  const [paso, setPaso] = useState<'resumen' | 'datos' | 'listo'>('resumen')
+  const [nombre, setNombre] = useState('')
+  const [telefono, setTelefono] = useState('')
+  const [tipoEntrega, setTipoEntrega] = useState<'retiro' | 'delivery'>('retiro')
+  const [coordenadas, setCoordenadas] = useState<Coordenadas | null>(null)
+  const [distanciaKm, setDistanciaKm] = useState<number>(0)
+  const [direccionDetectada, setDireccionDetectada] = useState('')
+  const [direccionManual, setDireccionManual] = useState('')
+  const [referenciaEntrega, setReferenciaEntrega] = useState('')
+  const [detectandoUbicacion, setDetectandoUbicacion] = useState(false)
+  const [errorUbicacion, setErrorUbicacion] = useState<string | null>(null)
+  const [enviando, setEnviando] = useState(false)
+  const [errorEnvio, setErrorEnvio] = useState<string | null>(null)
+  const [resultadoFinal, setResultadoFinal] = useState<{
+    pedidoId: string | null
+    registradoEnPanel: boolean
+    aviso?: string
+    whatsappUrl: string
+  } | null>(null)
+
+  // Precargar datos guardados de compras anteriores (mismo caché que /tienda)
+  useEffect(() => {
+    if (!abierto) return
+    const nombreGuardado = getCache<string>('chefsy_nombre')
+    const telGuardado = getCache<string>('chefsy_telefono')
+    const dirGuardada = getCache<string>('chefsy_direccion')
+    if (nombreGuardado && !nombre) setNombre(nombreGuardado)
+    if (telGuardado && !telefono) setTelefono(telGuardado)
+    if (dirGuardada && !direccionManual) setDireccionManual(dirGuardada)
+  }, [abierto, nombre, telefono, direccionManual])
+
+  // Si se cierra el modal, volver al paso resumen para la próxima apertura
+  useEffect(() => {
+    if (!abierto) {
+      setPaso('resumen')
+      setErrorEnvio(null)
+      setErrorUbicacion(null)
+      setResultadoFinal(null)
+    }
+  }, [abierto])
+
+  const totalItems = useMemo(
+    () => bandeja.reduce((acc, item) => acc + item.cantidad, 0),
+    [bandeja]
+  )
+
+  const resumenPrecios = useMemo(() => {
+    let subtotal = 0
+    let sinPrecio = 0
+    for (const item of bandeja) {
+      if (typeof item.precio === 'number' && item.precio > 0) {
+        subtotal += item.precio * item.cantidad
+      } else {
+        sinPrecio += item.cantidad
+      }
+    }
+    return { subtotal, sinPrecio }
+  }, [bandeja])
+
+  const costoEnvio = useMemo(() => {
+    if (tipoEntrega !== 'delivery' || !coordenadas || distanciaKm <= 0) return 0
+    return Math.max(calcularCostoEnvio(distanciaKm), 1500)
+  }, [tipoEntrega, coordenadas, distanciaKm])
+
+  const detectarMiUbicacion = async () => {
+    setDetectandoUbicacion(true)
+    setErrorUbicacion(null)
+    try {
+      const coords = await obtenerUbicacionActual()
+      const dist = Math.round(calcularDistanciaKm(UBICACION_LOCAL, coords) * 1.25 * 100) / 100
+      setCoordenadas(coords)
+      setDistanciaKm(dist)
+      const dirHumana = await buscarDireccionPorCoordenadas(coords).catch(() => '')
+      setDireccionDetectada(dirHumana || `${coords.latitud.toFixed(5)}, ${coords.longitud.toFixed(5)}`)
+    } catch (err: any) {
+      setErrorUbicacion(
+        err?.message || 'No pudimos obtener tu GPS. Podés escribir tu dirección abajo.'
+      )
+    } finally {
+      setDetectandoUbicacion(false)
+    }
+  }
+
+  const construirUrlWhatsApp = (params: {
+    pedidoId: string | null
+    nombreCliente: string
+    telefonoCliente: string
+    entrega: 'retiro' | 'delivery'
+    direccionTexto: string
+    coords: Coordenadas | null
+    envioMonto: number
+    itemsSnapshot: ItemBandejaCartaPublica[]
+    subtotalSnapshot: number
+    sinPrecioSnapshot: number
+  }) => {
+    const telDestino = whatsappTelefono.replace(/\D/g, '')
+    const partes: string[] = []
+
+    if (params.pedidoId) {
+      partes.push(`¡Hola Chefsy! Hice mi pedido desde la carta (*#${params.pedidoId}*):`)
+    } else {
+      partes.push(whatsappMensajeBase.trim() || '¡Hola Chefsy! Quiero hacer un pedido desde la carta:')
+    }
+
+    const lineasProductos = params.itemsSnapshot
+      .map((item) => {
+        const sub =
+          typeof item.precio === 'number' && item.precio > 0
+            ? ` (${formatearPrecio(item.precio * item.cantidad)})`
+            : ''
+        return `• ${item.cantidad}x ${item.nombre}${sub}`
+      })
+      .join('\n')
+    partes.push(lineasProductos)
+
+    const datosCliente = [
+      `Cliente: ${params.nombreCliente}`,
+      `Tel: ${params.telefonoCliente}`,
+      params.entrega === 'retiro'
+        ? 'Entrega: Retiro en local'
+        : `Entrega: Envío a domicilio${params.direccionTexto ? ` — ${params.direccionTexto}` : ''}`,
+    ]
+    if (params.entrega === 'delivery' && params.coords) {
+      datosCliente.push(`Ubicación: ${crearEnlaceGoogleMaps(params.coords)}`)
+    }
+    partes.push(datosCliente.join('\n'))
+
+    if (params.subtotalSnapshot > 0 || params.envioMonto > 0) {
+      const lineasTotal: string[] = []
+      if (params.subtotalSnapshot > 0) {
+        const etiqueta = params.sinPrecioSnapshot > 0 ? 'Subtotal parcial' : 'Subtotal'
+        lineasTotal.push(`${etiqueta}: ${formatearPrecio(params.subtotalSnapshot)}`)
+      }
+      if (params.envioMonto > 0) {
+        lineasTotal.push(`Envío estimado: ${formatearPrecio(params.envioMonto)}`)
+      }
+      if (params.subtotalSnapshot > 0 && params.envioMonto > 0 && params.sinPrecioSnapshot === 0) {
+        lineasTotal.push(`Total estimado: ${formatearPrecio(params.subtotalSnapshot + params.envioMonto)}`)
+      }
+      if (lineasTotal.length > 0) partes.push(lineasTotal.join('\n'))
+    }
+
+    const notaLimpia = notaPedido.trim()
+    if (notaLimpia) {
+      partes.push(`Nota: ${notaLimpia}`)
+    }
+
+    return `https://wa.me/${telDestino}?text=${encodeURIComponent(partes.join('\n\n'))}`
+  }
+
+  const confirmarYEnviar = async (evento: React.FormEvent) => {
+    evento.preventDefault()
+    if (enviando || bandeja.length === 0) return
+
+    const nombreLimpio = nombre.trim()
+    const telefonoLimpio = telefono.trim()
+    if (nombreLimpio.length < 2) {
+      setErrorEnvio('Ingresá tu nombre.')
+      return
+    }
+    if (telefonoLimpio.replace(/\D/g, '').length < 6) {
+      setErrorEnvio('Ingresá un número de WhatsApp válido.')
+      return
+    }
+
+    const direccionBase = coordenadas
+      ? direccionDetectada.trim()
+      : direccionManual.trim()
+    const refLimpia = referenciaEntrega.trim()
+    const direccionCompleta =
+      tipoEntrega === 'delivery'
+        ? [direccionBase, refLimpia].filter(Boolean).join(' · ')
+        : 'Retiro por el local'
+
+    if (tipoEntrega === 'delivery' && !direccionCompleta) {
+      setErrorEnvio('Detectá tu ubicación o escribí tu dirección para el envío.')
+      return
+    }
+
+    setErrorEnvio(null)
+    setEnviando(true)
+
+    // Recordar datos para el próximo pedido
+    setCache('chefsy_nombre', nombreLimpio)
+    setCache('chefsy_telefono', telefonoLimpio)
+    if (tipoEntrega === 'delivery' && direccionBase) {
+      setCache('chefsy_direccion', direccionBase)
+    }
+
+    const itemsSnapshot = [...bandeja]
+    const subtotalSnapshot = resumenPrecios.subtotal
+    const sinPrecioSnapshot = resumenPrecios.sinPrecio
+    const envioSnapshot = costoEnvio
+
+    onRegistrarEventoEnvio(itemsSnapshot)
+
+    let pedidoIdRegistrado: string | null = null
+    let registradoEnPanel = false
+    let aviso: string | undefined
+
+    const puedeRegistrarEnPanel =
+      localAbierto && (tipoEntrega === 'retiro' || Boolean(coordenadas))
+
+    if (puedeRegistrarEnPanel) {
+      const nuevoId = generarId()
+      const obsPartes = ['[Carta digital]']
+      if (notaPedido.trim()) obsPartes.push(notaPedido.trim())
+
+      const payloadPedido = {
+        id: nuevoId,
+        cliente: nombreLimpio,
+        telefono: telefonoLimpio,
+        tipoEntrega,
+        direccion: direccionCompleta,
+        coordenadas: tipoEntrega === 'delivery' && coordenadas ? coordenadas : undefined,
+        distanciaKm: tipoEntrega === 'delivery' && distanciaKm > 0 ? distanciaKm : undefined,
+        costoEnvio: envioSnapshot,
+        productos: itemsSnapshot.map((item, idx) => ({
+          id: `${item.productoId || item.zonaId}-${Date.now()}-${idx}`,
+          nombre: item.nombre,
+          cantidad: item.cantidad,
+          precio: typeof item.precio === 'number' && item.precio > 0 ? item.precio : 0,
+          ...(item.productoId ? { idCatalogo: item.productoId } : {}),
+        })),
+        total: subtotalSnapshot + envioSnapshot,
+        estado: 'nuevo',
+        metodoPago: 'sin_especificar',
+        observaciones: obsPartes.join(' '),
+        hora: new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }),
+        fecha: obtenerFechaNegocio(new Date()),
+        created_at: new Date().toISOString(),
+        archivado: false,
+      }
+
+      try {
+        const res = await fetch('/api/tienda/pedido', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payloadPedido),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (res.ok && data?.ok) {
+          pedidoIdRegistrado = String(data.id || nuevoId)
+          registradoEnPanel = true
+        } else if (data?.error) {
+          aviso = String(data.error)
+        }
+      } catch {
+        aviso = 'No pudimos registrarlo automático, pero podés enviarlo directo por WhatsApp.'
+      }
+    } else if (!localAbierto) {
+      aviso = 'El local está cerrado ahora: te dejamos el mensaje listo para WhatsApp.'
+    } else if (tipoEntrega === 'delivery' && !coordenadas) {
+      aviso = 'Sin GPS el costo de envío se confirma por WhatsApp.'
+    }
+
+    const whatsappUrl = construirUrlWhatsApp({
+      pedidoId: pedidoIdRegistrado,
+      nombreCliente: nombreLimpio,
+      telefonoCliente: telefonoLimpio,
+      entrega: tipoEntrega,
+      direccionTexto: direccionCompleta,
+      coords: tipoEntrega === 'delivery' ? coordenadas : null,
+      envioMonto: envioSnapshot,
+      itemsSnapshot,
+      subtotalSnapshot,
+      sinPrecioSnapshot,
+    })
+
+    setEnviando(false)
+    setResultadoFinal({
+      pedidoId: pedidoIdRegistrado,
+      registradoEnPanel,
+      aviso,
+      whatsappUrl,
+    })
+    setPaso('listo')
+    onVaciar()
+
+    // Intentar abrir WhatsApp de inmediato (y el botón grande queda visible como respaldo)
+    try {
+      const popup = window.open(whatsappUrl, '_blank', 'noopener,noreferrer')
+      if (!popup) {
+        window.location.href = whatsappUrl
+      }
+    } catch {
+      // El usuario tiene el botón "Abrir WhatsApp" en pantalla
+    }
+  }
+
+  if (!abierto) return null
+
+  return (
+    <div
+      id="bandeja-pedido-carta"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-3 sm:items-center sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="bandeja-pedido-titulo"
+      onClick={onCerrar}
+    >
+      <div
+        className="w-full max-w-md rounded-3xl border border-stone-200 bg-white p-5 shadow-2xl max-h-[90dvh] overflow-y-auto"
+        onClick={(evento) => evento.stopPropagation()}
+      >
+        {/* ── PASO 1: RESUMEN DE PLATOS ── */}
+        {paso === 'resumen' && (
+          <>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[10px] font-black uppercase tracking-widest text-[#2A6348]">
+                  Tu pedido desde la carta
+                </p>
+                <h2 id="bandeja-pedido-titulo" className="mt-0.5 text-lg font-black text-stone-900">
+                  {totalItems === 1 ? '1 plato elegido' : `${totalItems} platos elegidos`}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={onCerrar}
+                aria-label="Cerrar pedido"
+                className="rounded-full p-2 text-stone-400 hover:bg-stone-100 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {bandeja.length === 0 ? (
+              <p className="mt-4 text-sm text-stone-500">
+                Tocá cualquier plato en la carta para agregarlo a tu pedido.
+              </p>
+            ) : (
+              <>
+                <ul className="mt-4 max-h-60 space-y-2 overflow-y-auto pr-1">
+                  {bandeja.map((item) => (
+                    <li
+                      key={item.clave}
+                      className="flex items-center justify-between gap-2.5 rounded-2xl bg-stone-50 px-3 py-2.5 border border-stone-200/70"
+                    >
+                      {item.imagenUrl && (
+                        <img
+                          src={item.imagenUrl}
+                          alt={item.nombre}
+                          className="h-11 w-11 shrink-0 rounded-xl object-cover border border-stone-200 bg-white"
+                        />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-bold text-stone-800 truncate">
+                          {item.nombre}
+                        </p>
+                        {typeof item.precio === 'number' && item.precio > 0 && (
+                          <p className="mt-0.5 text-[11px] font-semibold tabular-nums text-[#2A6348]">
+                            {formatearPrecio(item.precio * item.cantidad)}
+                            {item.cantidad > 1 && (
+                              <span className="ml-1 font-normal text-stone-400">
+                                ({formatearPrecio(item.precio)} c/u)
+                              </span>
+                            )}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onActualizarCantidad(item.clave, -1)}
+                          aria-label={`Quitar uno de ${item.nombre}`}
+                          className="flex h-7 w-7 items-center justify-center rounded-full bg-white border border-stone-200 text-stone-600 hover:bg-stone-100 cursor-pointer"
+                        >
+                          <Minus size={13} />
+                        </button>
+                        <span className="w-6 text-center text-xs font-black tabular-nums text-stone-900">
+                          {item.cantidad}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onActualizarCantidad(item.clave, 1)}
+                          aria-label={`Sumar uno de ${item.nombre}`}
+                          className="flex h-7 w-7 items-center justify-center rounded-full bg-[#2A6348] text-white hover:bg-[#22503a] cursor-pointer"
+                        >
+                          <Plus size={13} />
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+
+                {resumenPrecios.subtotal > 0 && (
+                  <div className="mt-3 flex items-center justify-between rounded-2xl bg-[#2A6348]/[0.07] px-3.5 py-2.5 border border-[#2A6348]/15">
+                    <div>
+                      <p className="text-xs font-bold text-stone-700">
+                        {resumenPrecios.sinPrecio > 0 ? 'Subtotal parcial' : 'Subtotal estimado'}
+                      </p>
+                      {resumenPrecios.sinPrecio > 0 && (
+                        <p className="text-[10px] text-stone-500">
+                          Algunos platos elegidos no tienen precio vinculado
+                        </p>
+                      )}
+                    </div>
+                    <span className="text-base font-black tabular-nums text-[#2A6348]">
+                      {formatearPrecio(resumenPrecios.subtotal)}
+                    </span>
+                  </div>
+                )}
+
+                <div className="mt-3">
+                  <input
+                    type="text"
+                    value={notaPedido}
+                    onChange={(e) => onCambiarNota(e.target.value)}
+                    maxLength={140}
+                    placeholder="Aclaración opcional (ej: sin aceitunas, bien cocida)"
+                    className="w-full rounded-2xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-xs font-medium text-stone-800 placeholder:text-stone-400 outline-none focus:border-[#2A6348] focus:bg-white"
+                  />
+                </div>
+
+                <div className="mt-4 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onVaciar()
+                      onCerrar()
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-2xl bg-stone-100 px-3.5 py-3 text-xs font-bold text-stone-600 hover:bg-stone-200 cursor-pointer"
+                    aria-label="Vaciar pedido"
+                  >
+                    <Trash2 size={14} />
+                    <span>Vaciar</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaso('datos')}
+                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-[#2A6348] px-4 py-3 text-sm font-bold text-white hover:bg-[#22503a] shadow-sm cursor-pointer"
+                  >
+                    <span>Continuar</span>
+                  </button>
+                </div>
+              </>
+            )}
+          </>
+        )}
+
+        {/* ── PASO 2: DATOS SIMPLES (NOMBRE, TELÉFONO, RETIRO / ENVÍO) ── */}
+        {paso === 'datos' && (
+          <form onSubmit={(e) => void confirmarYEnviar(e)} className="space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setErrorEnvio(null)
+                  setPaso('resumen')
+                }}
+                className="inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-bold text-stone-500 hover:bg-stone-100 hover:text-stone-800 cursor-pointer"
+              >
+                <ArrowLeft size={14} />
+                <span>Volver</span>
+              </button>
+              <h2 id="bandeja-pedido-titulo" className="text-base font-black text-stone-900">
+                Tus datos
+              </h2>
+              <button
+                type="button"
+                onClick={onCerrar}
+                aria-label="Cerrar"
+                className="rounded-full p-2 text-stone-400 hover:bg-stone-100 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              <div>
+                <label htmlFor="carta-cliente-nombre" className="block text-[11px] font-bold text-stone-600 mb-1">
+                  Tu nombre
+                </label>
+                <input
+                  id="carta-cliente-nombre"
+                  type="text"
+                  required
+                  autoComplete="name"
+                  maxLength={80}
+                  value={nombre}
+                  onChange={(e) => setNombre(e.target.value)}
+                  placeholder="Ej: Lautaro"
+                  className="w-full rounded-2xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-sm font-semibold text-stone-900 outline-none focus:border-[#2A6348] focus:bg-white"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="carta-cliente-tel" className="block text-[11px] font-bold text-stone-600 mb-1">
+                  Tu WhatsApp
+                </label>
+                <input
+                  id="carta-cliente-tel"
+                  type="tel"
+                  required
+                  autoComplete="tel"
+                  inputMode="tel"
+                  maxLength={30}
+                  value={telefono}
+                  onChange={(e) => setTelefono(e.target.value)}
+                  placeholder="Ej: 3834 123456"
+                  className="w-full rounded-2xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-sm font-semibold text-stone-900 outline-none focus:border-[#2A6348] focus:bg-white"
+                />
+              </div>
+            </div>
+
+            {/* Selector Retiro / Envío */}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setTipoEntrega('retiro')
+                  setErrorEnvio(null)
+                }}
+                className={`flex items-center justify-center gap-2 rounded-2xl border px-3 py-3 text-xs font-extrabold transition-colors cursor-pointer ${
+                  tipoEntrega === 'retiro'
+                    ? 'border-[#2A6348] bg-[#2A6348] text-white shadow-sm'
+                    : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
+                }`}
+              >
+                <Store size={15} />
+                <span>Retiro en local</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTipoEntrega('delivery')
+                  setErrorEnvio(null)
+                }}
+                className={`flex items-center justify-center gap-2 rounded-2xl border px-3 py-3 text-xs font-extrabold transition-colors cursor-pointer ${
+                  tipoEntrega === 'delivery'
+                    ? 'border-[#2A6348] bg-[#2A6348] text-white shadow-sm'
+                    : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
+                }`}
+              >
+                <Truck size={15} />
+                <span>Envío a domicilio</span>
+              </button>
+            </div>
+
+            {/* Paso extra solo para Envío: detectar ubicación simple */}
+            {tipoEntrega === 'delivery' && (
+              <div className="space-y-2.5 rounded-2xl border border-stone-200 bg-stone-50/80 p-3.5">
+                {coordenadas ? (
+                  <div className="space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2 min-w-0">
+                        <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-[#2A6348]">
+                          <Check size={13} />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-stone-900 leading-snug">
+                            {direccionDetectada}
+                          </p>
+                          <p className="text-[11px] font-semibold text-[#2A6348] mt-0.5">
+                            Envío: {formatearPrecio(costoEnvio)}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCoordenadas(null)
+                          setDistanciaKm(0)
+                          setDireccionDetectada('')
+                        }}
+                        className="shrink-0 text-[11px] font-bold text-stone-500 hover:text-stone-800 cursor-pointer"
+                      >
+                        Cambiar
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={referenciaEntrega}
+                      onChange={(e) => setReferenciaEntrega(e.target.value)}
+                      maxLength={100}
+                      placeholder="Casa, piso o referencia (opcional)"
+                      className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs text-stone-800 placeholder:text-stone-400 outline-none focus:border-[#2A6348]"
+                    />
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <button
+                      type="button"
+                      onClick={() => void detectarMiUbicacion()}
+                      disabled={detectandoUbicacion}
+                      className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-stone-900 hover:bg-stone-800 px-3.5 py-2.5 text-xs font-extrabold text-white transition-colors cursor-pointer disabled:opacity-60"
+                    >
+                      {detectandoUbicacion ? (
+                        <Loader2 size={14} className="animate-spin" />
+                      ) : (
+                        <MapPin size={14} />
+                      )}
+                      <span>
+                        {detectandoUbicacion ? 'Detectando ubicación...' : 'Detectar mi ubicación'}
+                      </span>
+                    </button>
+
+                    {errorUbicacion && (
+                      <p className="text-[11px] font-semibold text-amber-700 leading-snug">
+                        {errorUbicacion}
+                      </p>
+                    )}
+
+                    <input
+                      type="text"
+                      value={direccionManual}
+                      onChange={(e) => setDireccionManual(e.target.value)}
+                      maxLength={160}
+                      placeholder="O escribí tu calle y número"
+                      className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs text-stone-800 placeholder:text-stone-400 outline-none focus:border-[#2A6348]"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Total final si hay precios */}
+            {(resumenPrecios.subtotal > 0 || costoEnvio > 0) && (
+              <div className="flex items-center justify-between rounded-2xl bg-[#2A6348]/[0.07] px-3.5 py-2.5 border border-[#2A6348]/15 text-xs">
+                <span className="font-bold text-stone-700">
+                  {costoEnvio > 0 ? 'Total con envío' : 'Subtotal'}
+                </span>
+                <span className="text-base font-black tabular-nums text-[#2A6348]">
+                  {formatearPrecio(resumenPrecios.subtotal + costoEnvio)}
+                </span>
+              </div>
+            )}
+
+            {errorEnvio && (
+              <p className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700">
+                {errorEnvio}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={enviando}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-[#2A6348] hover:bg-[#22503a] px-4 py-3.5 text-sm font-extrabold text-white shadow-sm transition-colors cursor-pointer disabled:opacity-60"
+            >
+              {enviando ? (
+                <Loader2 size={16} className="animate-spin" />
+              ) : (
+                <MessageCircle size={16} />
+              )}
+              <span>{enviando ? 'Registrando pedido...' : 'Confirmar y abrir WhatsApp'}</span>
+            </button>
+          </form>
+        )}
+
+        {/* ── PASO 3: CONFIRMACIÓN + RESPALDO WHATSAPP ── */}
+        {paso === 'listo' && resultadoFinal && (
+          <div className="space-y-4 text-center py-2">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-[#2A6348]">
+              <Check size={24} strokeWidth={2.6} />
+            </div>
+
+            <div className="space-y-1">
+              <h2 id="bandeja-pedido-titulo" className="text-lg font-black text-stone-900">
+                {resultadoFinal.registradoEnPanel && resultadoFinal.pedidoId
+                  ? `Pedido #${resultadoFinal.pedidoId} registrado`
+                  : 'Listo para enviar por WhatsApp'}
+              </h2>
+              <p className="text-xs leading-relaxed text-stone-500">
+                {resultadoFinal.registradoEnPanel
+                  ? 'Ya entró a nuestro sistema de cocina. Tocá abajo si no se abrió WhatsApp automáticamente.'
+                  : resultadoFinal.aviso || 'Tocá abajo para mandar el mensaje por WhatsApp.'}
+              </p>
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <a
+                href={resultadoFinal.whatsappUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-[#2A6348] hover:bg-[#22503a] px-4 py-3.5 text-sm font-extrabold text-white shadow-sm"
+              >
+                <MessageCircle size={16} />
+                <span>Abrir WhatsApp</span>
+              </a>
+              <button
+                type="button"
+                onClick={onCerrar}
+                className="w-full rounded-2xl bg-stone-100 hover:bg-stone-200 px-4 py-2.5 text-xs font-bold text-stone-600 cursor-pointer"
+              >
+                Volver a la carta
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
