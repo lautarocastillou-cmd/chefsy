@@ -1,10 +1,14 @@
 'use client'
 
 import React, { useMemo, useRef, useState } from 'react'
-import { Check, Link2, ScanSearch, Trash2, X } from 'lucide-react'
+import { Check, CheckCheck, Link2, Loader2, ScanSearch, Sparkles, Trash2, X } from 'lucide-react'
 import type { HojaCarta, ProductoVinculadoCarta, ZonaPedidoCarta } from '@/lib/carta-digital'
 
-interface SugerenciaOCR extends ZonaPedidoCarta { confianza: number }
+interface SugerenciaOCR extends ZonaPedidoCarta {
+  confianza: number
+  precioDetectado?: number
+  origen?: 'ia' | 'ocr'
+}
 
 interface Props {
   hoja: HojaCarta
@@ -37,6 +41,7 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
   const [zonaEditandoId, setZonaEditandoId] = useState<string | null>(null)
   const [sugerenciasOCR, setSugerenciasOCR] = useState<SugerenciaOCR[]>([])
   const [ocrEnCurso, setOcrEnCurso] = useState(false)
+  const [iaEnCurso, setIaEnCurso] = useState(false)
   const [ocrError, setOcrError] = useState<string | null>(null)
 
   const productosPorId = useMemo(() => {
@@ -205,6 +210,34 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
     }
   }
 
+  const ejecutarDeteccionIA = async () => {
+    setIaEnCurso(true)
+    setOcrError(null)
+    setSugerenciasOCR([])
+    try {
+      const urlOrigen = hoja.imagenFallbackUrl || hoja.imagenUrl
+      const res = await fetch('/api/admin/carta/detectar-ia', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imagenUrl: urlOrigen }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(data?.error || 'No se pudo analizar la carta con IA.')
+      }
+      const lista = Array.isArray(data?.sugerencias) ? (data.sugerencias as SugerenciaOCR[]) : []
+      if (lista.length === 0) {
+        setOcrError('La IA no encontró platos pedibles en esta hoja. Podés probar OCR o dibujarlos manualmente.')
+      }
+      setSugerenciasOCR(lista)
+    } catch (error: any) {
+      console.error('[Carta IA] Error:', error)
+      setOcrError(error?.message || 'No se pudo analizar con IA. Probá de nuevo o usá OCR local.')
+    } finally {
+      setIaEnCurso(false)
+    }
+  }
+
   const cambiarProductoZona = (zona: ZonaPedidoCarta, productoId: string) => {
     const prod = productoId ? productosPorId.get(productoId) : undefined
     onCambiar(
@@ -221,33 +254,81 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
     )
   }
 
-  const agregarSugerenciaOCR = (sugerencia: SugerenciaOCR) => {
-    const { confianza: _confianza, ...zona } = sugerencia
+  const convertirSugerenciaAZona = (sugerencia: SugerenciaOCR): ZonaPedidoCarta => {
+    const { confianza: _confianza, precioDetectado: _precio, origen: _origen, ...zona } = sugerencia
+    if (zona.productoId && productosPorId.has(zona.productoId)) {
+      return zona
+    }
     const coincidente = buscarProductoCoincidente(zona.nombre)
-    onCambiar([
-      ...zonas,
-      coincidente ? { ...zona, productoId: coincidente.id } : zona,
-    ])
+    return coincidente ? { ...zona, productoId: coincidente.id } : zona
+  }
+
+  const agregarSugerenciaOCR = (sugerencia: SugerenciaOCR) => {
+    onCambiar([...zonas, convertirSugerenciaAZona(sugerencia)])
     setSugerenciasOCR((actuales) => actuales.filter((actual) => actual.id !== sugerencia.id))
   }
+
+  const agregarTodasSugerencias = () => {
+    if (sugerenciasOCR.length === 0) return
+    const nuevas = sugerenciasOCR.map(convertirSugerenciaAZona)
+    onCambiar([...zonas, ...nuevas].slice(0, 40))
+    setSugerenciasOCR([])
+  }
+
+  const esModoIA = sugerenciasOCR.some((s) => s.origen === 'ia')
 
   return (
     <div className="mt-3 space-y-3 rounded-2xl border border-sky-200 bg-sky-50/70 p-3 dark:border-sky-900/60 dark:bg-sky-950/20">
       <div>
         <p className="text-xs font-black text-sky-900 dark:text-sky-200">Zonas para pedir</p>
-        <p className="mt-0.5 text-[11px] leading-relaxed text-sky-700 dark:text-sky-300">Dibujá un rectángulo sobre cada producto y poné su nombre. Opcionalmente vinculalo a un producto de Chefsy para mostrar foto real, precio y subtotal en vivo.</p>
+        <p className="mt-0.5 text-[11px] leading-relaxed text-sky-700 dark:text-sky-300">Dibujá un rectángulo sobre cada producto o usá <strong>Detectar con IA</strong> para ubicar todos los platos y vincularlos automáticamente a tu catálogo.</p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" onClick={() => void ejecutarOCR()} disabled={ocrEnCurso} className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3 py-2 text-xs font-extrabold text-white disabled:opacity-50">
-          <ScanSearch size={14} /> {ocrEnCurso ? "Analizando hoja..." : "Probar OCR"}
+        <button
+          type="button"
+          onClick={() => void ejecutarDeteccionIA()}
+          disabled={iaEnCurso || ocrEnCurso}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 px-3 py-2 text-xs font-extrabold text-white shadow-sm disabled:opacity-50 cursor-pointer"
+        >
+          {iaEnCurso ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
+          {iaEnCurso ? 'Analizando con IA...' : 'Detectar con IA'}
         </button>
-        {sugerenciasOCR.length > 0 && <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">{sugerenciasOCR.length} sugerencias encontradas</span>}
+        <button
+          type="button"
+          onClick={() => void ejecutarOCR()}
+          disabled={ocrEnCurso || iaEnCurso}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 px-3 py-2 text-xs font-extrabold text-white disabled:opacity-50 cursor-pointer"
+        >
+          {ocrEnCurso ? <Loader2 size={14} className="animate-spin" /> : <ScanSearch size={14} />}
+          {ocrEnCurso ? 'Analizando hoja...' : 'Probar OCR'}
+        </button>
+        {sugerenciasOCR.length > 0 && (
+          <span className={`text-[11px] font-semibold ${esModoIA ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}>
+            {sugerenciasOCR.length} {esModoIA ? 'platos detectados por IA' : 'sugerencias encontradas'}
+          </span>
+        )}
         {ocrError && <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">{ocrError}</span>}
       </div>
       <div ref={superficieRef} className="relative mx-auto w-full max-w-sm touch-none select-none overflow-hidden rounded-xl border border-sky-300 bg-white shadow-sm" onPointerDown={iniciar} onPointerMove={mover} onPointerUp={terminar} onPointerCancel={() => { setDibujando(null); setPuntoActual(null); setPreview(null) }} onDragStart={(evento) => evento.preventDefault()}>
         <img src={hoja.imagenUrl} alt="Hoja para marcar zonas" className="block h-auto w-full pointer-events-none" draggable={false} onDragStart={(evento) => evento.preventDefault()} />
         {zonas.map((zona) => <button key={zona.id} type="button" onClick={(evento) => { evento.stopPropagation(); setZonaEditandoId(zona.id) }} className="absolute border-2 border-sky-500 bg-sky-400/20 text-left" style={{ left: zona.x + "%", top: zona.y + "%", width: zona.ancho + "%", height: zona.alto + "%" }} aria-label={`Editar zona ${zona.nombre}`}><span className="absolute -top-5 left-0 whitespace-nowrap rounded bg-sky-600 px-1.5 py-0.5 text-[10px] font-bold text-white">{zona.nombre}</span></button>)}
-        {sugerenciasOCR.map((sugerencia) => <div key={sugerencia.id} className="pointer-events-none absolute border-2 border-dashed border-amber-500 bg-amber-400/15" style={{ left: sugerencia.x + "%", top: sugerencia.y + "%", width: sugerencia.ancho + "%", height: sugerencia.alto + "%" }}><span className="absolute -top-5 left-0 max-w-[180px] truncate whitespace-nowrap rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-white">OCR {sugerencia.confianza}%: {sugerencia.nombre}</span></div>)}
+        {sugerenciasOCR.map((sugerencia) => (
+          <div
+            key={sugerencia.id}
+            className={`pointer-events-none absolute border-2 border-dashed ${
+              sugerencia.origen === 'ia'
+                ? 'border-emerald-400 bg-emerald-400/20'
+                : 'border-amber-500 bg-amber-400/15'
+            }`}
+            style={{ left: sugerencia.x + "%", top: sugerencia.y + "%", width: sugerencia.ancho + "%", height: sugerencia.alto + "%" }}
+          >
+            <span className={`absolute -top-5 left-0 max-w-[180px] truncate whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-bold text-white ${
+              sugerencia.origen === 'ia' ? 'bg-emerald-600' : 'bg-amber-500'
+            }`}>
+              {sugerencia.origen === 'ia' ? `IA: ${sugerencia.nombre}` : `OCR ${sugerencia.confianza}%: ${sugerencia.nombre}`}
+            </span>
+          </div>
+        ))}
         {dibujando && puntoActual && <div className="pointer-events-none absolute border-2 border-dashed border-emerald-500 bg-emerald-400/20" style={{ left: Math.min(dibujando.x, puntoActual.x) + "%", top: Math.min(dibujando.y, puntoActual.y) + "%", width: Math.abs(puntoActual.x - dibujando.x) + "%", height: Math.abs(puntoActual.y - dibujando.y) + "%" }} />}
         {preview && <div className="pointer-events-none absolute border-2 border-emerald-500 bg-emerald-400/25" style={{ left: preview.x + "%", top: preview.y + "%", width: preview.ancho + "%", height: preview.alto + "%" }} />}
       </div>
@@ -292,17 +373,69 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
         </div>
       )}
       {sugerenciasOCR.length > 0 && (
-        <div className="space-y-1.5 rounded-xl border border-amber-200 bg-amber-50 p-2 dark:border-amber-900/60 dark:bg-amber-950/20">
-          <p className="text-[11px] font-black text-amber-800 dark:text-amber-200">Sugerencias del OCR</p>
+        <div className={`space-y-2 rounded-xl border p-2.5 ${
+          esModoIA
+            ? 'border-emerald-200 bg-emerald-50/80 dark:border-emerald-900/60 dark:bg-emerald-950/20'
+            : 'border-amber-200 bg-amber-50 dark:border-amber-900/60 dark:bg-amber-950/20'
+        }`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className={`text-[11px] font-black ${
+              esModoIA ? 'text-emerald-900 dark:text-emerald-200' : 'text-amber-800 dark:text-amber-200'
+            }`}>
+              {esModoIA ? 'Platos detectados por IA' : 'Sugerencias del OCR'}
+            </p>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={agregarTodasSugerencias}
+                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1 text-[10px] font-extrabold text-white cursor-pointer"
+              >
+                <CheckCheck size={12} /> Agregar todas ({sugerenciasOCR.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSugerenciasOCR([])}
+                className="rounded-lg bg-white/80 hover:bg-white px-2 py-1 text-[10px] font-bold text-slate-600 dark:bg-slate-900 dark:text-slate-300 cursor-pointer"
+              >
+                Descartar
+              </button>
+            </div>
+          </div>
           {sugerenciasOCR.map((sugerencia) => {
-            const match = buscarProductoCoincidente(sugerencia.nombre)
+            const prodVinculado = sugerencia.productoId
+              ? productosPorId.get(sugerencia.productoId)
+              : buscarProductoCoincidente(sugerencia.nombre)
             return (
               <div key={sugerencia.id} className="flex items-center gap-2 rounded-lg bg-white px-2 py-1.5 dark:bg-slate-950">
+                {prodVinculado?.imagenUrl && (
+                  <img src={prodVinculado.imagenUrl} alt={prodVinculado.nombre} className="h-6 w-6 shrink-0 rounded object-cover border border-slate-200 dark:border-slate-800" />
+                )}
                 <span className="min-w-0 flex-1 truncate text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  {sugerencia.nombre} <span className="text-[10px] text-amber-600">({sugerencia.confianza}%)</span>
-                  {match && <span className="ml-1.5 inline-flex items-center gap-0.5 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">→ {formatearPrecioARS(match.precio)}</span>}
+                  {sugerencia.nombre}
+                  {sugerencia.origen !== 'ia' && (
+                    <span className="ml-1 text-[10px] text-amber-600">({sugerencia.confianza}%)</span>
+                  )}
+                  {prodVinculado ? (
+                    <span className="ml-1.5 inline-flex items-center gap-0.5 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">
+                      <Link2 size={10} /> {prodVinculado.nombre} · {formatearPrecioARS(prodVinculado.precio)}
+                    </span>
+                  ) : (
+                    sugerencia.precioDetectado && (
+                      <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                        {formatearPrecioARS(sugerencia.precioDetectado)}
+                      </span>
+                    )
+                  )}
                 </span>
-                <button type="button" onClick={() => agregarSugerenciaOCR(sugerencia)} className="rounded-lg bg-amber-500 px-2 py-1 text-[10px] font-bold text-white">Agregar zona</button>
+                <button
+                  type="button"
+                  onClick={() => agregarSugerenciaOCR(sugerencia)}
+                  className={`shrink-0 rounded-lg px-2 py-1 text-[10px] font-bold text-white cursor-pointer ${
+                    sugerencia.origen === 'ia' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-amber-500 hover:bg-amber-600'
+                  }`}
+                >
+                  Agregar
+                </button>
               </div>
             )
           })}
