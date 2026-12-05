@@ -5,6 +5,7 @@
 // ─────────────────────────────────────────────────────
 
 export type TipoHojaCarta = 'imagen' | 'titulo'
+export type OrigenZonasCarta = 'ia' | 'ocr' | 'manual'
 
 export type FuenteTituloCarta =
   | 'bebas'
@@ -76,6 +77,8 @@ export interface HojaCarta {
   orden: number
   creadaEn: string
   zonasPedido?: ZonaPedidoCarta[]
+  zonasOrigen?: OrigenZonasCarta
+  zonasEscaneadasImagenUrl?: string
 }
 
 export interface ConfiguracionCarta {
@@ -284,6 +287,16 @@ export function normalizarHojaCarta(entrada: any, indice: number, ahoraIso: stri
 
   if (!esUrlImagenCartaValida(entrada.imagenUrl)) return null
 
+  const zonasPedido = normalizarZonasPedido(entrada.zonasPedido)
+  const origenValido: OrigenZonasCarta | undefined =
+    entrada.zonasOrigen === 'ia' || entrada.zonasOrigen === 'ocr' || entrada.zonasOrigen === 'manual'
+      ? entrada.zonasOrigen
+      : undefined
+  const zonasEscaneadasImagenUrl =
+    esUrlImagenCartaValida(entrada.zonasEscaneadasImagenUrl)
+      ? entrada.zonasEscaneadasImagenUrl.trim()
+      : undefined
+
   return {
     id,
     tipo: 'imagen',
@@ -297,7 +310,11 @@ export function normalizarHojaCarta(entrada: any, indice: number, ahoraIso: stri
     activa: entrada.activa !== false,
     orden: indice,
     creadaEn,
-    zonasPedido: normalizarZonasPedido(entrada.zonasPedido),
+    zonasPedido,
+    ...(zonasPedido.length > 0 && origenValido ? { zonasOrigen: origenValido } : {}),
+    ...(zonasPedido.length > 0 && zonasEscaneadasImagenUrl
+      ? { zonasEscaneadasImagenUrl }
+      : {}),
   }
 }
 
@@ -518,6 +535,64 @@ export function detectarConexionLentaCarta(
     return { ahorroDatos: true, motivo: '2g' }
   }
   return { ahorroDatos: false, motivo: null }
+}
+
+/** Infiere el origen del escaneo (IA, OCR o manual) a partir de las zonas guardadas. */
+export function inferirOrigenZonas(
+  zonas: ZonaPedidoCarta[],
+  origenExplicito?: OrigenZonasCarta
+): OrigenZonasCarta | undefined {
+  if (zonas.length === 0) return undefined
+  if (origenExplicito) return origenExplicito
+  if (zonas.some((z) => z.id.startsWith('ia-'))) return 'ia'
+  if (zonas.some((z) => z.id.startsWith('ocr-'))) return 'ocr'
+  return 'manual'
+}
+
+export interface EstadoEscaneoHojaCarta {
+  estado: 'sin_escanear' | 'desactualizada' | 'ia' | 'ocr' | 'manual'
+  totalZonas: number
+  vinculadas: number
+  necesitaEscaneo: boolean
+}
+
+/** Calcula el estado de escaneo de una hoja de imagen para el panel admin. */
+export function obtenerEstadoEscaneoHoja(hoja: HojaCarta): EstadoEscaneoHojaCarta {
+  const zonas = hoja.zonasPedido || []
+  const totalZonas = zonas.length
+  const vinculadas = zonas.filter(
+    (z) => Boolean(z.productoId) || Boolean(z.opciones?.some((op) => Boolean(op.productoId)))
+  ).length
+
+  if (totalZonas === 0) {
+    return {
+      estado: 'sin_escanear',
+      totalZonas: 0,
+      vinculadas: 0,
+      necesitaEscaneo: hoja.tipo !== 'titulo' && hoja.activa,
+    }
+  }
+
+  const imagenDesactualizada =
+    Boolean(hoja.zonasEscaneadasImagenUrl) &&
+    hoja.zonasEscaneadasImagenUrl !== hoja.imagenUrl
+
+  if (imagenDesactualizada) {
+    return {
+      estado: 'desactualizada',
+      totalZonas,
+      vinculadas,
+      necesitaEscaneo: hoja.tipo !== 'titulo' && hoja.activa,
+    }
+  }
+
+  const origen = inferirOrigenZonas(zonas, hoja.zonasOrigen) || 'manual'
+  return {
+    estado: origen,
+    totalZonas,
+    vinculadas,
+    necesitaEscaneo: false,
+  }
 }
 
 /** Formatea una fecha ISO de última actualización en español argentino breve (ej. "24 nov"). */

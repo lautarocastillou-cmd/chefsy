@@ -1,8 +1,15 @@
 'use client'
 
 import React, { useMemo, useRef, useState } from 'react'
-import { Check, CheckCheck, GitBranch, Link2, Loader2, Plus, ScanSearch, Sparkles, Trash2, X } from 'lucide-react'
-import type { HojaCarta, OpcionZonaCarta, ProductoVinculadoCarta, ZonaPedidoCarta } from '@/lib/carta-digital'
+import { Check, CheckCheck, GitBranch, Link2, Loader2, Plus, ScanSearch, Trash2, X } from 'lucide-react'
+import {
+  inferirOrigenZonas,
+  type HojaCarta,
+  type OpcionZonaCarta,
+  type OrigenZonasCarta,
+  type ProductoVinculadoCarta,
+  type ZonaPedidoCarta,
+} from '@/lib/carta-digital'
 
 const PRESETS_VARIANTES: Array<{
   id: string
@@ -45,7 +52,7 @@ interface Props {
   zonas: ZonaPedidoCarta[]
   productos?: ProductoVinculadoCarta[]
   onCambiar: (zonas: ZonaPedidoCarta[]) => void
-  onGuardar: (zonasFinales: ZonaPedidoCarta[]) => void
+  onGuardar: (zonasFinales: ZonaPedidoCarta[], origen?: OrigenZonasCarta) => void
   guardando: boolean
 }
 
@@ -403,6 +410,7 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
 
   const manejarGuardar = () => {
     let zonasFinales = [...zonas]
+    let origenExplicito: OrigenZonasCarta | undefined = hoja.zonasOrigen
     if (preview && preview.nombre.trim()) {
       zonasFinales.push({ ...preview, nombre: preview.nombre.trim() })
       setPreview(null)
@@ -411,9 +419,11 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
       const nuevasIA = sugerenciasOCR.map(convertirSugerenciaAZona)
       zonasFinales = [...zonasFinales, ...nuevasIA].slice(0, 40)
       setSugerenciasOCR([])
+      origenExplicito = 'ia'
     }
+    const origenFinal = inferirOrigenZonas(zonasFinales, origenExplicito)
     onCambiar(zonasFinales)
-    onGuardar(zonasFinales)
+    onGuardar(zonasFinales, origenFinal)
   }
 
   const totalAlGuardar =
@@ -434,7 +444,7 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
           disabled={iaEnCurso || ocrEnCurso}
           className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 px-3 py-2 text-xs font-extrabold text-white shadow-sm disabled:opacity-50 cursor-pointer"
         >
-          {iaEnCurso ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
+          {iaEnCurso ? <Loader2 size={14} className="animate-spin" /> : <ScanSearch size={14} />}
           {iaEnCurso ? 'Analizando con IA...' : 'Detectar con IA'}
         </button>
         <button

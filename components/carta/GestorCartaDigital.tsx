@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   Check,
@@ -19,6 +20,7 @@ import {
   QrCode,
   RefreshCw,
   Save,
+  ScanSearch,
   SlidersHorizontal,
   Trash2,
   Type,
@@ -35,7 +37,9 @@ import {
   crearEstiloTituloDefault,
   crearHojaTituloDefault,
   formatearFechaActualizacionCarta,
+  inferirOrigenZonas,
   MAX_HOJAS_CARTA,
+  obtenerEstadoEscaneoHoja,
   obtenerHojasVisibles,
   obtenerPrimeraImagenVisible,
   obtenerSiguienteImagen,
@@ -43,6 +47,7 @@ import {
   type ConfiguracionCarta,
   type EstiloTituloCarta,
   type HojaCarta,
+  type OrigenZonasCarta,
   type ProductoVinculadoCarta,
   type ZonaPedidoCarta,
 } from '@/lib/carta-digital'
@@ -64,6 +69,16 @@ export default function GestorCartaDigital() {
   const [tituloEditandoId, setTituloEditandoId] = useState<string | null>(null)
   const [zonasEditandoId, setZonasEditandoId] = useState<string | null>(null)
   const [productosDisponibles, setProductosDisponibles] = useState<ProductoVinculadoCarta[]>([])
+  const [escaneandoLoteInfo, setEscaneandoLoteInfo] = useState<string | null>(null)
+  const [hojaEscaneandoId, setHojaEscaneandoId] = useState<string | null>(null)
+
+  const hojasPendientesEscaneo = useMemo(
+    () =>
+      config.hojas.filter(
+        (h) => h.tipo !== 'titulo' && obtenerEstadoEscaneoHoja(h).necesitaEscaneo
+      ),
+    [config.hojas]
+  )
 
   const inputMultipleRef = useRef<HTMLInputElement | null>(null)
   const inputPdfRef = useRef<HTMLInputElement | null>(null)
@@ -410,21 +425,120 @@ export default function GestorCartaDigital() {
     setHayCambiosPendientes(true)
   }
 
-  const guardarZonasPedido = async (hojaId: string, zonasExplicitas?: ZonaPedidoCarta[]) => {
-    const siguienteConfig: ConfiguracionCarta = zonasExplicitas
-      ? {
-          ...config,
-          hojas: config.hojas.map((h) =>
-            h.id === hojaId ? { ...h, zonasPedido: zonasExplicitas } : h
-          ),
+  const guardarZonasPedido = async (
+    hojaId: string,
+    zonasExplicitas?: ZonaPedidoCarta[],
+    origenExplicito?: OrigenZonasCarta
+  ) => {
+    const siguienteConfig: ConfiguracionCarta = {
+      ...config,
+      hojas: config.hojas.map((h) => {
+        if (h.id !== hojaId) return h
+        const zonasFinales = zonasExplicitas ?? h.zonasPedido ?? []
+        const origenFinal = inferirOrigenZonas(zonasFinales, origenExplicito ?? h.zonasOrigen)
+        const { zonasOrigen: _o, zonasEscaneadasImagenUrl: _u, ...resto } = h
+        if (zonasFinales.length === 0) {
+          return { ...resto, zonasPedido: [] }
         }
-      : config
-    if (zonasExplicitas) {
-      setConfig(siguienteConfig)
+        return {
+          ...resto,
+          zonasPedido: zonasFinales,
+          ...(origenFinal ? { zonasOrigen: origenFinal } : {}),
+          zonasEscaneadasImagenUrl: h.imagenUrl,
+        }
+      }),
     }
+    setConfig(siguienteConfig)
     const ok = await persistirCarta(siguienteConfig, 'Zonas de pedido guardadas.')
     if (ok) {
       setZonasEditandoId((actual) => (actual === hojaId ? null : actual))
+    }
+  }
+
+  const escanearFaltantesConIA = async () => {
+    if (escaneandoLoteInfo || guardando || hojasPendientesEscaneo.length === 0) return
+
+    const pendientes = [...hojasPendientesEscaneo]
+    let configActual = config
+    let hojasProcesadas = 0
+    let totalPlatos = 0
+    let fallidas = 0
+
+    setZonasEditandoId(null)
+
+    try {
+      for (let i = 0; i < pendientes.length; i++) {
+        const hoja = pendientes[i]
+        const numeroEnLista = configActual.hojas.findIndex((h) => h.id === hoja.id) + 1
+        setHojaEscaneandoId(hoja.id)
+        setEscaneandoLoteInfo(
+          `Escaneando hoja #${numeroEnLista || i + 1} con IA (${i + 1}/${pendientes.length})...`
+        )
+
+        try {
+          const urlOrigen = hoja.imagenFallbackUrl || hoja.imagenUrl
+          const res = await fetch('/api/admin/carta/detectar-ia', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ imagenUrl: urlOrigen }),
+          })
+          const data = await res.json().catch(() => ({}))
+          if (!res.ok) {
+            throw new Error(data?.error || 'Error analizando con IA')
+          }
+
+          const sugerencias = Array.isArray(data?.sugerencias) ? data.sugerencias : []
+          const zonasLimpias: ZonaPedidoCarta[] = sugerencias
+            .slice(0, 40)
+            .map((s: any) => {
+              const { confianza: _c, precioDetectado: _p, origen: _o, ...zona } = s
+              return zona as ZonaPedidoCarta
+            })
+
+          if (zonasLimpias.length > 0) {
+            const siguiente: ConfiguracionCarta = {
+              ...configActual,
+              hojas: configActual.hojas.map((h) =>
+                h.id === hoja.id
+                  ? {
+                      ...h,
+                      zonasPedido: zonasLimpias,
+                      zonasOrigen: 'ia' as const,
+                      zonasEscaneadasImagenUrl: h.imagenUrl,
+                    }
+                  : h
+              ),
+            }
+            configActual = siguiente
+            setConfig(siguiente)
+            await persistirCarta(siguiente)
+            hojasProcesadas++
+            totalPlatos += zonasLimpias.length
+          }
+        } catch (err) {
+          fallidas++
+          console.error('[Carta IA lote] Error en hoja', hoja.id, err)
+        }
+      }
+    } finally {
+      setHojaEscaneandoId(null)
+      setEscaneandoLoteInfo(null)
+    }
+
+    if (hojasProcesadas > 0) {
+      notificarExito(
+        `IA aplicada en ${hojasProcesadas} ${hojasProcesadas === 1 ? 'hoja' : 'hojas'} (${totalPlatos} platos detectados).`
+      )
+    } else if (fallidas === 0) {
+      notificarError('La IA no detectó platos en las hojas pendientes.')
+    }
+
+    if (fallidas > 0) {
+      notificarError(
+        fallidas === 1
+          ? '1 hoja no se pudo escanear con IA. Podés reintentarla.'
+          : `${fallidas} hojas no se pudieron escanear con IA.`
+      )
     }
   }
 
@@ -774,25 +888,50 @@ export default function GestorCartaDigital() {
             </div>
           ) : (
             <div className="space-y-2.5">
-              <div className="flex items-center justify-between px-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                   Hojas de la carta (en orden de lectura)
                 </p>
-                {guardando && (
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-chefsy">
-                    <Loader2 size={12} className="animate-spin" />
-                    Guardando...
-                  </span>
-                )}
+                <div className="flex items-center gap-2">
+                  {escaneandoLoteInfo ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 px-3 py-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                      <Loader2 size={12} className="animate-spin" />
+                      {escaneandoLoteInfo}
+                    </span>
+                  ) : (
+                    config.zonasPedidoHabilitadas !== false &&
+                    hojasPendientesEscaneo.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void escanearFaltantesConIA()}
+                        disabled={guardando}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 px-3 py-1.5 text-[11px] font-extrabold text-white shadow-sm transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <ScanSearch size={12} />
+                        <span>
+                          Escanear faltantes con IA ({hojasPendientesEscaneo.length})
+                        </span>
+                      </button>
+                    )
+                  )}
+                  {guardando && !escaneandoLoteInfo && (
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-chefsy">
+                      <Loader2 size={12} className="animate-spin" />
+                      Guardando...
+                    </span>
+                  )}
+                </div>
               </div>
 
               {config.hojas.map((hoja, idx) => {
                 const esPrimero = idx === 0
                 const esUltimo = idx === config.hojas.length - 1
                 const estaReemplazando = reemplazandoId === hoja.id
+                const estaEscaneandoEsta = hojaEscaneandoId === hoja.id
                 const esTitulo = hoja.tipo === 'titulo'
                 const editandoEsteTitulo = esTitulo && tituloEditandoId === hoja.id
                 const siguienteImagen = esTitulo ? obtenerSiguienteImagen(config.hojas, idx) : undefined
+                const estadoEscaneo = !esTitulo ? obtenerEstadoEscaneoHoja(hoja) : null
 
                 return (
                   <div
@@ -896,7 +1035,7 @@ export default function GestorCartaDigital() {
                               loading="lazy"
                               className="w-full h-full object-cover"
                             />
-                            {estaReemplazando && (
+                            {(estaReemplazando || estaEscaneandoEsta) && (
                               <div className="absolute inset-0 bg-black/60 flex items-center justify-center">
                                 <Loader2 size={16} className="animate-spin text-white" />
                               </div>
@@ -939,6 +1078,83 @@ export default function GestorCartaDigital() {
                                   <span className="text-slate-500 dark:text-slate-400 font-medium">
                                     Portada en WhatsApp
                                   </span>
+                                </>
+                              )}
+                              {estadoEscaneo && (
+                                <>
+                                  {estadoEscaneo.estado === 'ia' && (
+                                    <button
+                                      type="button"
+                                      disabled={config.zonasPedidoHabilitadas === false}
+                                      onClick={() =>
+                                        setZonasEditandoId((prev) => (prev === hoja.id ? null : hoja.id))
+                                      }
+                                      className="inline-flex items-center gap-1 rounded-full bg-emerald-100 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300 cursor-pointer disabled:cursor-default"
+                                    >
+                                      <Check size={10} />
+                                      <span>
+                                        IA aplicada · {estadoEscaneo.totalZonas}{' '}
+                                        {estadoEscaneo.totalZonas === 1 ? 'zona' : 'zonas'}
+                                      </span>
+                                    </button>
+                                  )}
+                                  {estadoEscaneo.estado === 'ocr' && (
+                                    <button
+                                      type="button"
+                                      disabled={config.zonasPedidoHabilitadas === false}
+                                      onClick={() =>
+                                        setZonasEditandoId((prev) => (prev === hoja.id ? null : hoja.id))
+                                      }
+                                      className="inline-flex items-center gap-1 rounded-full bg-amber-100 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 px-2 py-0.5 text-[10px] font-extrabold text-amber-800 dark:text-amber-300 cursor-pointer disabled:cursor-default"
+                                    >
+                                      <ScanSearch size={10} />
+                                      <span>
+                                        OCR aplicado · {estadoEscaneo.totalZonas}{' '}
+                                        {estadoEscaneo.totalZonas === 1 ? 'zona' : 'zonas'}
+                                      </span>
+                                    </button>
+                                  )}
+                                  {estadoEscaneo.estado === 'manual' && (
+                                    <button
+                                      type="button"
+                                      disabled={config.zonasPedidoHabilitadas === false}
+                                      onClick={() =>
+                                        setZonasEditandoId((prev) => (prev === hoja.id ? null : hoja.id))
+                                      }
+                                      className="inline-flex items-center gap-1 rounded-full bg-sky-100 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800 px-2 py-0.5 text-[10px] font-extrabold text-sky-700 dark:text-sky-300 cursor-pointer disabled:cursor-default"
+                                    >
+                                      <MapPin size={10} />
+                                      <span>
+                                        Manual · {estadoEscaneo.totalZonas}{' '}
+                                        {estadoEscaneo.totalZonas === 1 ? 'zona' : 'zonas'}
+                                      </span>
+                                    </button>
+                                  )}
+                                  {estadoEscaneo.estado === 'desactualizada' && (
+                                    <button
+                                      type="button"
+                                      disabled={config.zonasPedidoHabilitadas === false}
+                                      onClick={() =>
+                                        setZonasEditandoId((prev) => (prev === hoja.id ? null : hoja.id))
+                                      }
+                                      className="inline-flex items-center gap-1 rounded-full bg-rose-100 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 px-2 py-0.5 text-[10px] font-extrabold text-rose-700 dark:text-rose-300 cursor-pointer disabled:cursor-default"
+                                    >
+                                      <AlertTriangle size={10} />
+                                      <span>Imagen cambiada · re-escanear</span>
+                                    </button>
+                                  )}
+                                  {estadoEscaneo.estado === 'sin_escanear' &&
+                                    config.zonasPedidoHabilitadas !== false && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setZonasEditandoId((prev) => (prev === hoja.id ? null : hoja.id))
+                                        }
+                                        className="inline-flex items-center gap-1 rounded-full bg-slate-100 hover:bg-emerald-50 dark:bg-slate-800 dark:hover:bg-emerald-950/40 border border-slate-200 dark:border-slate-700 px-2 py-0.5 text-[10px] font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
+                                      >
+                                        <span>Falta escanear</span>
+                                      </button>
+                                    )}
                                 </>
                               )}
                             </div>
@@ -1063,7 +1279,9 @@ export default function GestorCartaDigital() {
                         zonas={hoja.zonasPedido || []}
                         productos={productosDisponibles}
                         onCambiar={(zonas) => actualizarZonasPedido(hoja.id, zonas)}
-                        onGuardar={(zonasFinales) => void guardarZonasPedido(hoja.id, zonasFinales)}
+                        onGuardar={(zonasFinales, origen) =>
+                          void guardarZonasPedido(hoja.id, zonasFinales, origen)
+                        }
                         guardando={guardando}
                       />
                     )}

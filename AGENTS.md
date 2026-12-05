@@ -7,3 +7,8 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+## Reglas de UI y estilo de Chefsy
+
+- **Prohibido usar el emoji `✨` ni el ícono `<Sparkles />` de Lucide** (ni otros emojis decorativos genéricos tipo IA como estrellitas/destellos) en botones, etiquetas, chips, encabezados o textos de la interfaz.
+- Usar texto limpio o íconos sobrios y funcionales (por ejemplo `Check`, `ScanSearch`, `MapPin`, `FileText`, `Upload`).
