@@ -70,10 +70,91 @@ function formatearPrecioARS(valor: number): string {
   return '$' + Math.round(valor).toLocaleString('es-AR')
 }
 
+type ColeccionCaja = 'zona' | 'sugerencia' | 'preview'
+type ModoArrastreCaja = 'mover' | 'nw' | 'ne' | 'sw' | 'se'
+
+interface ArrastreCaja {
+  coleccion: ColeccionCaja
+  id: string
+  modo: ModoArrastreCaja
+  inicioPuntero: { x: number; y: number }
+  cajaInicial: { x: number; y: number; ancho: number; alto: number }
+  seMovio: boolean
+}
+
+const ESQUINAS_REDIMENSION: Array<{
+  modo: Exclude<ModoArrastreCaja, 'mover'>
+  posClase: string
+  cursorClase: string
+  label: string
+}> = [
+  { modo: 'nw', posClase: '-top-1.5 -left-1.5', cursorClase: 'cursor-nwse-resize', label: 'Redimensionar esquina superior izquierda' },
+  { modo: 'ne', posClase: '-top-1.5 -right-1.5', cursorClase: 'cursor-nesw-resize', label: 'Redimensionar esquina superior derecha' },
+  { modo: 'sw', posClase: '-bottom-1.5 -left-1.5', cursorClase: 'cursor-nesw-resize', label: 'Redimensionar esquina inferior izquierda' },
+  { modo: 'se', posClase: '-bottom-1.5 -right-1.5', cursorClase: 'cursor-nwse-resize', label: 'Redimensionar esquina inferior derecha' },
+]
+
+function redondear2(n: number): number {
+  return Math.round(n * 100) / 100
+}
+
+function calcularRectanguloArrastrado(
+  arrastre: ArrastreCaja,
+  actual: { x: number; y: number }
+): { x: number; y: number; ancho: number; alto: number } {
+  const MIN_ANCHO = 2
+  const MIN_ALTO = 1.5
+  const { cajaInicial: c, inicioPuntero, modo } = arrastre
+  const dx = actual.x - inicioPuntero.x
+  const dy = actual.y - inicioPuntero.y
+
+  if (modo === 'mover') {
+    const x = Math.max(0, Math.min(100 - c.ancho, c.x + dx))
+    const y = Math.max(0, Math.min(100 - c.alto, c.y + dy))
+    return {
+      x: redondear2(x),
+      y: redondear2(y),
+      ancho: redondear2(c.ancho),
+      alto: redondear2(c.alto),
+    }
+  }
+
+  let x = c.x
+  let y = c.y
+  let ancho = c.ancho
+  let alto = c.alto
+  const derecha = c.x + c.ancho
+  const abajo = c.y + c.alto
+
+  if (modo === 'se' || modo === 'ne') {
+    ancho = Math.max(MIN_ANCHO, Math.min(100 - c.x, c.ancho + dx))
+  }
+  if (modo === 'sw' || modo === 'nw') {
+    x = Math.max(0, Math.min(derecha - MIN_ANCHO, c.x + dx))
+    ancho = derecha - x
+  }
+  if (modo === 'se' || modo === 'sw') {
+    alto = Math.max(MIN_ALTO, Math.min(100 - c.y, c.alto + dy))
+  }
+  if (modo === 'ne' || modo === 'nw') {
+    y = Math.max(0, Math.min(abajo - MIN_ALTO, c.y + dy))
+    alto = abajo - y
+  }
+
+  return {
+    x: redondear2(x),
+    y: redondear2(y),
+    ancho: redondear2(ancho),
+    alto: redondear2(alto),
+  }
+}
+
 export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], onCambiar, onGuardar, guardando }: Props) {
   const superficieRef = useRef<HTMLDivElement | null>(null)
   const [dibujando, setDibujando] = useState<{ x: number; y: number } | null>(null)
   const [puntoActual, setPuntoActual] = useState<{ x: number; y: number } | null>(null)
+  const [arrastreCaja, setArrastreCaja] = useState<ArrastreCaja | null>(null)
+  const [cajaActivaId, setCajaActivaId] = useState<string | null>(null)
   const [preview, setPreview] = useState<ZonaPedidoCarta | null>(null)
   const [zonaEditandoId, setZonaEditandoId] = useState<string | null>(null)
   const [variantesAbiertaId, setVariantesAbiertaId] = useState<string | null>(null)
@@ -109,6 +190,47 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
     }
   }
 
+  const actualizarRectanguloCaja = (
+    coleccion: ColeccionCaja,
+    id: string,
+    rect: { x: number; y: number; ancho: number; alto: number }
+  ) => {
+    if (coleccion === 'zona') {
+      onCambiar(zonas.map((item) => (item.id === id ? { ...item, ...rect } : item)))
+    } else if (coleccion === 'sugerencia') {
+      setSugerenciasOCR((actuales) =>
+        actuales.map((item) => (item.id === id ? { ...item, ...rect } : item))
+      )
+    } else if (coleccion === 'preview') {
+      setPreview((actual) => (actual ? { ...actual, ...rect } : null))
+    }
+  }
+
+  const iniciarArrastreCaja = (
+    evento: React.PointerEvent,
+    coleccion: ColeccionCaja,
+    caja: { id: string; x: number; y: number; ancho: number; alto: number },
+    modo: ModoArrastreCaja
+  ) => {
+    if (evento.pointerType === 'mouse' && evento.button !== 0) return
+    const inicio = punto(evento)
+    if (!inicio) return
+    evento.preventDefault()
+    evento.stopPropagation()
+    superficieRef.current?.setPointerCapture?.(evento.pointerId)
+    setCajaActivaId(caja.id)
+    setDibujando(null)
+    setPuntoActual(null)
+    setArrastreCaja({
+      coleccion,
+      id: caja.id,
+      modo,
+      inicioPuntero: inicio,
+      cajaInicial: { x: caja.x, y: caja.y, ancho: caja.ancho, alto: caja.alto },
+      seMovio: false,
+    })
+  }
+
   const iniciar = (evento: React.PointerEvent) => {
     if (evento.pointerType === 'mouse' && evento.button !== 0) return
     const inicio = punto(evento)
@@ -116,12 +238,32 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
     evento.preventDefault()
     evento.stopPropagation()
     evento.currentTarget.setPointerCapture?.(evento.pointerId)
+    setCajaActivaId(null)
     setDibujando(inicio)
     setPuntoActual(inicio)
     setPreview(null)
   }
 
   const mover = (evento: React.PointerEvent) => {
+    if (arrastreCaja) {
+      evento.preventDefault()
+      evento.stopPropagation()
+      const actual = punto(evento)
+      if (!actual) return
+      const distancia = Math.hypot(
+        actual.x - arrastreCaja.inicioPuntero.x,
+        actual.y - arrastreCaja.inicioPuntero.y
+      )
+      const seMovio = arrastreCaja.seMovio || distancia > 0.4
+      if (seMovio) {
+        const nuevoRect = calcularRectanguloArrastrado(arrastreCaja, actual)
+        actualizarRectanguloCaja(arrastreCaja.coleccion, arrastreCaja.id, nuevoRect)
+        if (!arrastreCaja.seMovio) {
+          setArrastreCaja((prev) => (prev ? { ...prev, seMovio: true } : null))
+        }
+      }
+      return
+    }
     if (!dibujando) return
     evento.preventDefault()
     evento.stopPropagation()
@@ -130,6 +272,15 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
   }
 
   const terminar = (evento: React.PointerEvent) => {
+    if (arrastreCaja) {
+      evento.preventDefault()
+      evento.stopPropagation()
+      if (!arrastreCaja.seMovio && arrastreCaja.coleccion === 'zona') {
+        setZonaEditandoId(arrastreCaja.id)
+      }
+      setArrastreCaja(null)
+      return
+    }
     if (!dibujando) return
     const fin = punto(evento)
     evento.preventDefault()
@@ -142,7 +293,16 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
     const ancho = Math.abs(fin.x - dibujando.x)
     const alto = Math.abs(fin.y - dibujando.y)
     if (ancho < 2 || alto < 2) return
-    setPreview({ id: `zona-${Date.now()}`, nombre: "Nuevo producto", x, y, ancho, alto })
+    const nuevoPreview: ZonaPedidoCarta = {
+      id: `zona-${Date.now()}`,
+      nombre: 'Nuevo producto',
+      x: redondear2(x),
+      y: redondear2(y),
+      ancho: redondear2(ancho),
+      alto: redondear2(alto),
+    }
+    setPreview(nuevoPreview)
+    setCajaActivaId(nuevoPreview.id)
   }
 
   const confirmarPreview = () => {
@@ -435,7 +595,7 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
     <div className="mt-3 space-y-3 rounded-2xl border border-sky-200 bg-sky-50/70 p-3 dark:border-sky-900/60 dark:bg-sky-950/20">
       <div>
         <p className="text-xs font-black text-sky-900 dark:text-sky-200">Zonas para pedir</p>
-        <p className="mt-0.5 text-[11px] leading-relaxed text-sky-700 dark:text-sky-300">Dibujá un rectángulo sobre cada producto o usá <strong>Detectar con IA</strong> para ubicar todos los platos y vincularlos automáticamente a tu catálogo.</p>
+        <p className="mt-0.5 text-[11px] leading-relaxed text-sky-700 dark:text-sky-300">Dibujá un rectángulo sobre cada producto o usá <strong>Detectar con IA</strong>. Podés <strong>arrastrar cualquier caja para moverla</strong> o tirar de sus esquinas para corregir el tamaño.</p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <button
@@ -463,28 +623,150 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
         )}
         {ocrError && <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">{ocrError}</span>}
       </div>
-      <div ref={superficieRef} className="relative mx-auto w-full max-w-sm touch-none select-none overflow-hidden rounded-xl border border-sky-300 bg-white shadow-sm" onPointerDown={iniciar} onPointerMove={mover} onPointerUp={terminar} onPointerCancel={() => { setDibujando(null); setPuntoActual(null); setPreview(null) }} onDragStart={(evento) => evento.preventDefault()}>
+      <div
+        ref={superficieRef}
+        className="relative mx-auto w-full max-w-sm touch-none select-none overflow-hidden rounded-xl border border-sky-300 bg-white shadow-sm"
+        onPointerDown={iniciar}
+        onPointerMove={mover}
+        onPointerUp={terminar}
+        onPointerCancel={() => {
+          setDibujando(null)
+          setPuntoActual(null)
+          setArrastreCaja(null)
+        }}
+        onDragStart={(evento) => evento.preventDefault()}
+      >
         <img src={hoja.imagenUrl} alt="Hoja para marcar zonas" className="block h-auto w-full pointer-events-none" draggable={false} onDragStart={(evento) => evento.preventDefault()} />
-        {zonas.map((zona) => <button key={zona.id} type="button" onClick={(evento) => { evento.stopPropagation(); setZonaEditandoId(zona.id) }} className="absolute border-2 border-sky-500 bg-sky-400/20 text-left" style={{ left: zona.x + "%", top: zona.y + "%", width: zona.ancho + "%", height: zona.alto + "%" }} aria-label={`Editar zona ${zona.nombre}`}><span className="absolute -top-5 left-0 whitespace-nowrap rounded bg-sky-600 px-1.5 py-0.5 text-[10px] font-bold text-white">{zona.nombre}</span></button>)}
-        {sugerenciasOCR.map((sugerencia) => (
+
+        {/* Zonas guardadas / agregadas (movibles y redimensionables) */}
+        {zonas.map((zona) => {
+          const activa = cajaActivaId === zona.id || arrastreCaja?.id === zona.id
+          const arrastrandoEsta = arrastreCaja?.id === zona.id
+          return (
+            <div
+              key={zona.id}
+              role="button"
+              tabIndex={0}
+              onPointerDown={(evento) => iniciarArrastreCaja(evento, 'zona', zona, 'mover')}
+              onClick={(evento) => evento.stopPropagation()}
+              onKeyDown={(evento) => {
+                if (evento.key === 'Enter' || evento.key === ' ') {
+                  evento.preventDefault()
+                  setZonaEditandoId(zona.id)
+                }
+              }}
+              className={`group absolute border-2 bg-sky-400/20 text-left transition-shadow ${
+                arrastrandoEsta
+                  ? 'z-30 cursor-grabbing border-sky-600 ring-2 ring-sky-400/70'
+                  : activa
+                    ? 'z-20 cursor-grab border-sky-600 ring-2 ring-sky-300/60'
+                    : 'z-10 cursor-grab border-sky-500 hover:border-sky-600'
+              }`}
+              style={{ left: zona.x + '%', top: zona.y + '%', width: zona.ancho + '%', height: zona.alto + '%' }}
+              aria-label={`Mover o editar zona ${zona.nombre}`}
+            >
+              <span className="pointer-events-none absolute -top-5 left-0 max-w-[180px] truncate whitespace-nowrap rounded bg-sky-600 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
+                {zona.nombre}
+              </span>
+              {ESQUINAS_REDIMENSION.map((esq) => (
+                <span
+                  key={esq.modo}
+                  role="button"
+                  aria-label={esq.label}
+                  onPointerDown={(evento) => iniciarArrastreCaja(evento, 'zona', zona, esq.modo)}
+                  className={`absolute ${esq.posClase} ${esq.cursorClase} h-3 w-3 rounded-full border-2 border-white bg-sky-600 shadow-sm transition-opacity ${
+                    activa ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                  }`}
+                />
+              ))}
+            </div>
+          )
+        })}
+
+        {/* Sugerencias pendientes de IA / OCR (movibles y redimensionables antes de guardar) */}
+        {sugerenciasOCR.map((sugerencia) => {
+          const esIA = sugerencia.origen === 'ia'
+          const activa = cajaActivaId === sugerencia.id || arrastreCaja?.id === sugerencia.id
+          const arrastrandoEsta = arrastreCaja?.id === sugerencia.id
+          return (
+            <div
+              key={sugerencia.id}
+              role="button"
+              tabIndex={0}
+              onPointerDown={(evento) => iniciarArrastreCaja(evento, 'sugerencia', sugerencia, 'mover')}
+              onClick={(evento) => evento.stopPropagation()}
+              className={`group absolute border-2 border-dashed transition-shadow ${
+                esIA
+                  ? 'border-emerald-500 bg-emerald-400/20'
+                  : 'border-amber-500 bg-amber-400/15'
+              } ${
+                arrastrandoEsta
+                  ? 'z-30 cursor-grabbing ring-2 ring-emerald-400/80'
+                  : activa
+                    ? 'z-20 cursor-grab ring-2 ring-white/80'
+                    : 'z-10 cursor-grab'
+              }`}
+              style={{ left: sugerencia.x + '%', top: sugerencia.y + '%', width: sugerencia.ancho + '%', height: sugerencia.alto + '%' }}
+              aria-label={`Mover sugerencia ${sugerencia.nombre}`}
+            >
+              <span
+                className={`pointer-events-none absolute -top-5 left-0 max-w-[180px] truncate whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-bold text-white shadow-xs ${
+                  esIA ? 'bg-emerald-600' : 'bg-amber-500'
+                }`}
+              >
+                {esIA ? `IA: ${sugerencia.nombre}` : `OCR ${sugerencia.confianza}%: ${sugerencia.nombre}`}
+              </span>
+              {ESQUINAS_REDIMENSION.map((esq) => (
+                <span
+                  key={esq.modo}
+                  role="button"
+                  aria-label={esq.label}
+                  onPointerDown={(evento) => iniciarArrastreCaja(evento, 'sugerencia', sugerencia, esq.modo)}
+                  className={`absolute ${esq.posClase} ${esq.cursorClase} h-3 w-3 rounded-full border-2 border-white shadow-sm transition-opacity ${
+                    esIA ? 'bg-emerald-600' : 'bg-amber-500'
+                  } ${activa ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
+                />
+              ))}
+            </div>
+          )
+        })}
+
+        {dibujando && puntoActual && (
           <div
-            key={sugerencia.id}
-            className={`pointer-events-none absolute border-2 border-dashed ${
-              sugerencia.origen === 'ia'
-                ? 'border-emerald-400 bg-emerald-400/20'
-                : 'border-amber-500 bg-amber-400/15'
+            className="pointer-events-none absolute z-30 border-2 border-dashed border-emerald-500 bg-emerald-400/20"
+            style={{
+              left: Math.min(dibujando.x, puntoActual.x) + '%',
+              top: Math.min(dibujando.y, puntoActual.y) + '%',
+              width: Math.abs(puntoActual.x - dibujando.x) + '%',
+              height: Math.abs(puntoActual.y - dibujando.y) + '%',
+            }}
+          />
+        )}
+
+        {/* Preview manual recién dibujado (también movible y redimensionable) */}
+        {preview && (
+          <div
+            role="button"
+            tabIndex={0}
+            onPointerDown={(evento) => iniciarArrastreCaja(evento, 'preview', preview, 'mover')}
+            onClick={(evento) => evento.stopPropagation()}
+            className={`group absolute z-20 border-2 border-emerald-500 bg-emerald-400/25 ${
+              arrastreCaja?.coleccion === 'preview' ? 'cursor-grabbing z-30 ring-2 ring-emerald-400' : 'cursor-grab'
             }`}
-            style={{ left: sugerencia.x + "%", top: sugerencia.y + "%", width: sugerencia.ancho + "%", height: sugerencia.alto + "%" }}
+            style={{ left: preview.x + '%', top: preview.y + '%', width: preview.ancho + '%', height: preview.alto + '%' }}
+            aria-label="Mover nueva zona"
           >
-            <span className={`absolute -top-5 left-0 max-w-[180px] truncate whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-bold text-white ${
-              sugerencia.origen === 'ia' ? 'bg-emerald-600' : 'bg-amber-500'
-            }`}>
-              {sugerencia.origen === 'ia' ? `IA: ${sugerencia.nombre}` : `OCR ${sugerencia.confianza}%: ${sugerencia.nombre}`}
-            </span>
+            {ESQUINAS_REDIMENSION.map((esq) => (
+              <span
+                key={esq.modo}
+                role="button"
+                aria-label={esq.label}
+                onPointerDown={(evento) => iniciarArrastreCaja(evento, 'preview', preview, esq.modo)}
+                className={`absolute ${esq.posClase} ${esq.cursorClase} h-3 w-3 rounded-full border-2 border-white bg-emerald-600 shadow-sm`}
+              />
+            ))}
           </div>
-        ))}
-        {dibujando && puntoActual && <div className="pointer-events-none absolute border-2 border-dashed border-emerald-500 bg-emerald-400/20" style={{ left: Math.min(dibujando.x, puntoActual.x) + "%", top: Math.min(dibujando.y, puntoActual.y) + "%", width: Math.abs(puntoActual.x - dibujando.x) + "%", height: Math.abs(puntoActual.y - dibujando.y) + "%" }} />}
-        {preview && <div className="pointer-events-none absolute border-2 border-emerald-500 bg-emerald-400/25" style={{ left: preview.x + "%", top: preview.y + "%", width: preview.ancho + "%", height: preview.alto + "%" }} />}
+        )}
       </div>
       {preview && (
         <div className="space-y-2 rounded-xl border border-emerald-200 bg-white p-2.5 dark:border-emerald-900/50 dark:bg-slate-950">
