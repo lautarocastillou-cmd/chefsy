@@ -73,6 +73,10 @@ export default function ModalPedidoCarta({
   onRegistrarEventoEnvio,
 }: Props) {
   const [paso, setPaso] = useState<'resumen' | 'datos' | 'listo'>('resumen')
+  const [turnoAbiertoVivo, setTurnoAbiertoVivo] = useState<boolean>(localAbierto)
+  const [mensajeTurnoCerrado, setMensajeTurnoCerrado] = useState<string>(
+    'El local se encuentra cerrado en este momento. Horarios: Lunes a Sábados de 20:30 a 01:00 hs.'
+  )
   const [nombre, setNombre] = useState('')
   const [telefono, setTelefono] = useState('')
   const [tipoEntrega, setTipoEntrega] = useState<'retiro' | 'delivery'>('retiro')
@@ -91,6 +95,26 @@ export default function ModalPedidoCarta({
     aviso?: string
     whatsappUrl: string
   } | null>(null)
+
+  // Verificar estado del turno en tiempo real cada vez que se abre el modal
+  useEffect(() => {
+    if (!abierto) return
+    let cancelado = false
+    setTurnoAbiertoVivo(localAbierto)
+    void fetch(`/api/tienda/turno?t=${Date.now()}`, { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelado || !data) return
+        setTurnoAbiertoVivo(Boolean(data.activo))
+        if (typeof data.mensaje === 'string' && data.mensaje.trim()) {
+          setMensajeTurnoCerrado(data.mensaje.trim())
+        }
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelado = true
+    }
+  }, [abierto, localAbierto])
 
   // Precargar datos guardados de compras anteriores (mismo caché que /tienda)
   useEffect(() => {
@@ -228,12 +252,23 @@ export default function ModalPedidoCarta({
 
     const nombreLimpio = nombre.trim()
     const telefonoLimpio = telefono.trim()
+    if (!turnoAbiertoVivo) {
+      setErrorEnvio(mensajeTurnoCerrado)
+      return
+    }
     if (nombreLimpio.length < 2) {
       setErrorEnvio('Ingresá tu nombre.')
       return
     }
     if (telefonoLimpio.replace(/\D/g, '').length < 6) {
       setErrorEnvio('Ingresá un número de WhatsApp válido.')
+      return
+    }
+
+    if (tipoEntrega === 'delivery' && !coordenadas) {
+      setErrorEnvio(
+        'Para envíos a domicilio tocá "Detectar mi ubicación" para calcular el envío y registrar tu pedido.'
+      )
       return
     }
 
@@ -245,11 +280,6 @@ export default function ModalPedidoCarta({
       tipoEntrega === 'delivery'
         ? [direccionBase, refLimpia].filter(Boolean).join(' · ')
         : 'Retiro por el local'
-
-    if (tipoEntrega === 'delivery' && !direccionCompleta) {
-      setErrorEnvio('Detectá tu ubicación o escribí tu dirección para el envío.')
-      return
-    }
 
     setErrorEnvio(null)
     setEnviando(true)
@@ -266,99 +296,94 @@ export default function ModalPedidoCarta({
     const sinPrecioSnapshot = resumenPrecios.sinPrecio
     const envioSnapshot = costoEnvio
 
-    onRegistrarEventoEnvio(itemsSnapshot)
+    const nuevoId = generarId()
+    const obsPartes = ['[Carta digital]']
+    if (notaPedido.trim()) obsPartes.push(notaPedido.trim())
 
-    let pedidoIdRegistrado: string | null = null
-    let registradoEnPanel = false
-    let aviso: string | undefined
-
-    const puedeRegistrarEnPanel =
-      localAbierto && (tipoEntrega === 'retiro' || Boolean(coordenadas))
-
-    if (puedeRegistrarEnPanel) {
-      const nuevoId = generarId()
-      const obsPartes = ['[Carta digital]']
-      if (notaPedido.trim()) obsPartes.push(notaPedido.trim())
-
-      const payloadPedido = {
-        id: nuevoId,
-        cliente: nombreLimpio,
-        telefono: telefonoLimpio,
-        tipoEntrega,
-        direccion: direccionCompleta,
-        coordenadas: tipoEntrega === 'delivery' && coordenadas ? coordenadas : undefined,
-        distanciaKm: tipoEntrega === 'delivery' && distanciaKm > 0 ? distanciaKm : undefined,
-        costoEnvio: envioSnapshot,
-        productos: itemsSnapshot.map((item, idx) => ({
-          id: `${item.productoId || item.zonaId}-${Date.now()}-${idx}`,
-          nombre: item.nombre,
-          cantidad: item.cantidad,
-          precio: typeof item.precio === 'number' && item.precio > 0 ? item.precio : 0,
-          ...(item.productoId ? { idCatalogo: item.productoId } : {}),
-        })),
-        total: subtotalSnapshot + envioSnapshot,
-        estado: 'nuevo',
-        metodoPago: 'sin_especificar',
-        observaciones: obsPartes.join(' '),
-        hora: new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }),
-        fecha: obtenerFechaNegocio(new Date()),
-        created_at: new Date().toISOString(),
-        archivado: false,
-      }
-
-      try {
-        const res = await fetch('/api/tienda/pedido', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payloadPedido),
-        })
-        const data = await res.json().catch(() => ({}))
-        if (res.ok && data?.ok) {
-          pedidoIdRegistrado = String(data.id || nuevoId)
-          registradoEnPanel = true
-        } else if (data?.error) {
-          aviso = String(data.error)
-        }
-      } catch {
-        aviso = 'No pudimos registrarlo automático, pero podés enviarlo directo por WhatsApp.'
-      }
-    } else if (!localAbierto) {
-      aviso = 'El local está cerrado ahora: te dejamos el mensaje listo para WhatsApp.'
-    } else if (tipoEntrega === 'delivery' && !coordenadas) {
-      aviso = 'Sin GPS el costo de envío se confirma por WhatsApp.'
+    const payloadPedido = {
+      id: nuevoId,
+      cliente: nombreLimpio,
+      telefono: telefonoLimpio,
+      tipoEntrega,
+      direccion: direccionCompleta,
+      coordenadas: tipoEntrega === 'delivery' && coordenadas ? coordenadas : undefined,
+      distanciaKm: tipoEntrega === 'delivery' && distanciaKm > 0 ? distanciaKm : undefined,
+      costoEnvio: envioSnapshot,
+      productos: itemsSnapshot.map((item, idx) => ({
+        id: `${item.productoId || item.zonaId}-${Date.now()}-${idx}`,
+        nombre: item.nombre,
+        cantidad: item.cantidad,
+        precio: typeof item.precio === 'number' && item.precio > 0 ? item.precio : 0,
+        ...(item.productoId ? { idCatalogo: item.productoId } : {}),
+      })),
+      total: subtotalSnapshot + envioSnapshot,
+      estado: 'nuevo',
+      metodoPago: 'sin_especificar',
+      observaciones: obsPartes.join(' '),
+      hora: new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }),
+      fecha: obtenerFechaNegocio(new Date()),
+      created_at: new Date().toISOString(),
+      archivado: false,
     }
 
-    const whatsappUrl = construirUrlWhatsApp({
-      pedidoId: pedidoIdRegistrado,
-      nombreCliente: nombreLimpio,
-      telefonoCliente: telefonoLimpio,
-      entrega: tipoEntrega,
-      direccionTexto: direccionCompleta,
-      coords: tipoEntrega === 'delivery' ? coordenadas : null,
-      envioMonto: envioSnapshot,
-      itemsSnapshot,
-      subtotalSnapshot,
-      sinPrecioSnapshot,
-    })
-
-    setEnviando(false)
-    setResultadoFinal({
-      pedidoId: pedidoIdRegistrado,
-      registradoEnPanel,
-      aviso,
-      whatsappUrl,
-    })
-    setPaso('listo')
-    onVaciar()
-
-    // Intentar abrir WhatsApp de inmediato (y el botón grande queda visible como respaldo)
     try {
-      const popup = window.open(whatsappUrl, '_blank', 'noopener,noreferrer')
-      if (!popup) {
-        window.location.href = whatsappUrl
+      const res = await fetch('/api/tienda/pedido', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payloadPedido),
+      })
+      const data = await res.json().catch(() => ({}))
+
+      if (!res.ok || !data?.ok) {
+        const msg =
+          typeof data?.error === 'string' && data.error.trim()
+            ? data.error.trim()
+            : 'No pudimos registrar el pedido. Revisá tus datos e intentá de nuevo.'
+        if (msg.toLowerCase().includes('cerrado') || msg.toLowerCase().includes('domingo')) {
+          setTurnoAbiertoVivo(false)
+          setMensajeTurnoCerrado(msg)
+        }
+        setErrorEnvio(msg)
+        setEnviando(false)
+        return
+      }
+
+      const pedidoIdRegistrado = String(data.id || nuevoId)
+      onRegistrarEventoEnvio(itemsSnapshot)
+
+      const whatsappUrl = construirUrlWhatsApp({
+        pedidoId: pedidoIdRegistrado,
+        nombreCliente: nombreLimpio,
+        telefonoCliente: telefonoLimpio,
+        entrega: tipoEntrega,
+        direccionTexto: direccionCompleta,
+        coords: tipoEntrega === 'delivery' ? coordenadas : null,
+        envioMonto: envioSnapshot,
+        itemsSnapshot,
+        subtotalSnapshot,
+        sinPrecioSnapshot,
+      })
+
+      setEnviando(false)
+      setResultadoFinal({
+        pedidoId: pedidoIdRegistrado,
+        registradoEnPanel: true,
+        whatsappUrl,
+      })
+      setPaso('listo')
+      onVaciar()
+
+      try {
+        const popup = window.open(whatsappUrl, '_blank', 'noopener,noreferrer')
+        if (!popup) {
+          window.location.href = whatsappUrl
+        }
+      } catch {
+        // El usuario tiene el botón "Abrir WhatsApp" en pantalla
       }
     } catch {
-      // El usuario tiene el botón "Abrir WhatsApp" en pantalla
+      setEnviando(false)
+      setErrorEnvio('Sin conexión para registrar el pedido. Revisá tu internet e intentá de nuevo.')
     }
   }
 
@@ -487,6 +512,15 @@ export default function ModalPedidoCarta({
                   />
                 </div>
 
+                {!turnoAbiertoVivo && (
+                  <div className="mt-3 rounded-2xl border border-amber-300 bg-amber-50 px-3.5 py-3 text-xs text-amber-900">
+                    <p className="font-extrabold">Local cerrado en este momento</p>
+                    <p className="mt-0.5 leading-relaxed text-amber-800">
+                      {mensajeTurnoCerrado}
+                    </p>
+                  </div>
+                )}
+
                 <div className="mt-4 flex items-center gap-2">
                   <button
                     type="button"
@@ -502,10 +536,11 @@ export default function ModalPedidoCarta({
                   </button>
                   <button
                     type="button"
+                    disabled={!turnoAbiertoVivo}
                     onClick={() => setPaso('datos')}
-                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-[#2A6348] px-4 py-3 text-sm font-bold text-white hover:bg-[#22503a] shadow-sm cursor-pointer"
+                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-[#2A6348] px-4 py-3 text-sm font-bold text-white hover:bg-[#22503a] shadow-sm cursor-pointer disabled:bg-stone-300 disabled:text-stone-500 disabled:cursor-not-allowed"
                   >
-                    <span>Continuar</span>
+                    <span>{turnoAbiertoVivo ? 'Continuar' : 'Local cerrado'}</span>
                   </button>
                 </div>
               </>
@@ -707,17 +742,30 @@ export default function ModalPedidoCarta({
               </p>
             )}
 
+            {!turnoAbiertoVivo && (
+              <div className="rounded-2xl border border-amber-300 bg-amber-50 px-3.5 py-3 text-xs text-amber-900">
+                <p className="font-extrabold">Local cerrado en este momento</p>
+                <p className="mt-0.5 leading-relaxed text-amber-800">{mensajeTurnoCerrado}</p>
+              </div>
+            )}
+
             <button
               type="submit"
-              disabled={enviando}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-[#2A6348] hover:bg-[#22503a] px-4 py-3.5 text-sm font-extrabold text-white shadow-sm transition-colors cursor-pointer disabled:opacity-60"
+              disabled={enviando || !turnoAbiertoVivo}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-[#2A6348] hover:bg-[#22503a] px-4 py-3.5 text-sm font-extrabold text-white shadow-sm transition-colors cursor-pointer disabled:bg-stone-300 disabled:text-stone-500 disabled:cursor-not-allowed"
             >
               {enviando ? (
                 <Loader2 size={16} className="animate-spin" />
               ) : (
                 <MessageCircle size={16} />
               )}
-              <span>{enviando ? 'Registrando pedido...' : 'Confirmar y abrir WhatsApp'}</span>
+              <span>
+                {!turnoAbiertoVivo
+                  ? 'Local cerrado'
+                  : enviando
+                    ? 'Registrando pedido...'
+                    : 'Confirmar y abrir WhatsApp'}
+              </span>
             </button>
           </form>
         )}

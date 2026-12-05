@@ -26,6 +26,13 @@ const PRESETS_VARIANTES: Array<{
     armarNombre: (etiqueta, base) => `${etiqueta} ${base}`.trim(),
   },
   {
+    id: 'promo-2x-lomo-mila',
+    titulo: 'Promo 2× Lomo / Mila',
+    pregunta: '¿Cómo los combinás?',
+    etiquetas: ['2 Lomos', '2 Milanesas', '1 Lomo + 1 Mila'],
+    armarNombre: (etiqueta, base) => `${base} (${etiqueta})`.trim(),
+  },
+  {
     id: 'sandwich-plato',
     titulo: 'Sándwich / Al plato',
     pregunta: '¿Cómo lo preferís?',
