@@ -27,14 +27,20 @@ export default function ImagenHojaCarta({
   numeroHoja,
 }: PropsImagenHojaCarta) {
   const [intento, setIntento] = useState(0)
+  const [usarFallbackJpg, setUsarFallbackJpg] = useState(false)
   const [reintentandoAuto, setReintentandoAuto] = useState(false)
   const [falloDefinitivo, setFalloDefinitivo] = useState(false)
   const timerRef = useRef<number | null>(null)
+  const imgRef = useRef<HTMLImageElement | null>(null)
 
   const tieneDimensiones = Boolean(hoja.ancho && hoja.alto)
 
-  // Limpiar timer pendiente al desmontar o cambiar de hoja
+  // Reiniciar estado si cambia la URL de la hoja
   useEffect(() => {
+    setIntento(0)
+    setUsarFallbackJpg(false)
+    setReintentandoAuto(false)
+    setFalloDefinitivo(false)
     return () => {
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current)
@@ -54,6 +60,33 @@ export default function ImagenHojaCarta({
     return () => window.removeEventListener('online', alVolverOnline)
   }, [falloDefinitivo])
 
+  // Auto-recuperación si el navegador descartó la imagen o quedó en blanco (naturalWidth === 0)
+  // al volver desde otra app (ej. WhatsApp) o tras un error silencioso de caché.
+  useEffect(() => {
+    const verificarImagen = () => {
+      const img = imgRef.current
+      if (!img || falloDefinitivo || reintentandoAuto) return
+      if (img.complete && img.naturalWidth === 0 && intento < MAX_REINTENTOS_AUTO) {
+        if (hoja.imagenFallbackUrl && !usarFallbackJpg) {
+          setUsarFallbackJpg(true)
+        }
+        setIntento((prev) => prev + 1)
+      }
+    }
+
+    const timerCheck = window.setTimeout(verificarImagen, 1500)
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        verificarImagen()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.clearTimeout(timerCheck)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [falloDefinitivo, reintentandoAuto, intento, hoja.imagenFallbackUrl, usarFallbackJpg])
+
   const manejarErrorImagen = () => {
     if (intento < MAX_REINTENTOS_AUTO) {
       const demora = DEMORAS_REINTENTO_MS[intento] ?? 2000
@@ -63,6 +96,10 @@ export default function ImagenHojaCarta({
       }
       timerRef.current = window.setTimeout(() => {
         setReintentandoAuto(false)
+        // En el reintento, si existe fallback JPG y falló WebP, alternar al JPG
+        if (hoja.imagenFallbackUrl && !usarFallbackJpg) {
+          setUsarFallbackJpg(true)
+        }
         setIntento((prev) => prev + 1)
       }, demora)
     } else {
@@ -128,13 +165,17 @@ export default function ImagenHojaCarta({
     )
   }
 
+  const cargarEager = esLcp || numeroHoja <= 3
+  const claveImagen = `${hoja.id}-${intento}-${usarFallbackJpg ? 'jpg' : 'webp'}`
+
   const imgProps = {
+    ref: imgRef,
     alt,
     width: hoja.ancho,
     height: hoja.alto,
     fetchPriority: esLcp ? ('high' as const) : undefined,
-    loading: esLcp ? undefined : ('lazy' as const),
-    decoding: esLcp ? ('sync' as const) : ('async' as const),
+    loading: cargarEager ? ('eager' as const) : ('lazy' as const),
+    decoding: esLcp ? ('sync' as const) : ('auto' as const),
     draggable: false,
     onLoad: manejarCargaExitosa,
     onError: manejarErrorImagen,
@@ -144,13 +185,17 @@ export default function ImagenHojaCarta({
 
   return (
     <div className="relative w-full">
-      {srcFallback ? (
-        <picture className="block w-full">
+      {srcFallback && !usarFallbackJpg ? (
+        <picture key={claveImagen} className="block w-full">
           <source srcSet={srcWebp} type="image/webp" />
-          <img key={`${hoja.id}-${intento}`} src={srcFallback} {...imgProps} />
+          <img src={srcFallback} {...imgProps} />
         </picture>
       ) : (
-        <img key={`${hoja.id}-${intento}`} src={srcWebp} {...imgProps} />
+        <img
+          key={claveImagen}
+          src={usarFallbackJpg && srcFallback ? srcFallback : srcWebp}
+          {...imgProps}
+        />
       )}
 
       {reintentandoAuto && (

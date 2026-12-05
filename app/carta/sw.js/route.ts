@@ -10,9 +10,15 @@ import { NextResponse } from 'next/server'
 export const dynamic = 'force-static'
 
 const SW_SCRIPT = `/* Chefsy Carta Digital — Service Worker (scope: /carta) */
-const SHELL_CACHE = 'chefsy-carta-shell-v1';
-const IMAGES_CACHE = 'chefsy-carta-images-v1';
+const SHELL_CACHE = 'chefsy-carta-shell-v2';
+const IMAGES_CACHE = 'chefsy-carta-images-v2';
 const VALID_CACHES = new Set([SHELL_CACHE, IMAGES_CACHE]);
+
+function esRespuestaImagenValida(res) {
+  if (!res || !res.ok || res.type === 'opaque') return false;
+  const ct = (res.headers && res.headers.get('content-type')) || '';
+  return ct.toLowerCase().startsWith('image/');
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -41,16 +47,14 @@ self.addEventListener('activate', (event) => {
 async function cachearImagen(cache, url) {
   try {
     const yaExiste = await cache.match(url);
-    if (yaExiste) return;
-    let res = await fetch(url, { mode: 'cors', credentials: 'omit' });
-    if (!res || (!res.ok && res.type !== 'opaque')) {
-      res = await fetch(new Request(url, { mode: 'no-cors' }));
-    }
-    if (res && (res.ok || res.type === 'opaque')) {
+    if (yaExiste && esRespuestaImagenValida(yaExiste)) return;
+    if (yaExiste) await cache.delete(url);
+    const res = await fetch(url, { mode: 'cors', credentials: 'omit' });
+    if (esRespuestaImagenValida(res)) {
       await cache.put(url, res.clone());
     }
   } catch {
-    // Si falla una imagen por red inestable, se intentará luego
+    // Si falla una imagen por red inestable, no cachear nunca respuestas rotas u opacas
   }
 }
 
@@ -176,16 +180,30 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       (async () => {
         const cache = await caches.open(IMAGES_CACHE);
-        const cached = await cache.match(request);
-        if (cached) return cached;
+        const cached = (await cache.match(request)) || (await cache.match(request.url));
+        if (cached && esRespuestaImagenValida(cached)) {
+          return cached;
+        }
+        if (cached) {
+          await cache.delete(request).catch(() => undefined);
+          await cache.delete(request.url).catch(() => undefined);
+        }
         try {
-          const networkRes = await fetch(request);
-          if (networkRes && (networkRes.ok || networkRes.type === 'opaque')) {
-            cache.put(request, networkRes.clone());
+          // Intentar primero CORS limpio para poder validar status 200 y content-type image/*
+          const corsRes = await fetch(request.url, { mode: 'cors', credentials: 'omit' });
+          if (esRespuestaImagenValida(corsRes)) {
+            cache.put(request.url, corsRes.clone()).catch(() => undefined);
+            return corsRes;
           }
-          return networkRes;
+          // Si devolvió error HTTP real, no cachear y devolver la respuesta
+          return corsRes;
         } catch {
-          return cached || Response.error();
+          try {
+            // Respaldo para hosts sin CORS: mostrar sin cachear respuestas opacas
+            return await fetch(request);
+          } catch {
+            return Response.error();
+          }
         }
       })()
     );
