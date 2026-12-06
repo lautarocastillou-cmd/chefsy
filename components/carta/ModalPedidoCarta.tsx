@@ -297,8 +297,7 @@ export default function ModalPedidoCarta({
     const envioSnapshot = costoEnvio
 
     const nuevoId = generarId()
-    const obsPartes = ['[Carta digital]']
-    if (notaPedido.trim()) obsPartes.push(notaPedido.trim())
+    const observaciones = notaPedido.trim()
 
     const payloadPedido = {
       id: nuevoId,
@@ -319,7 +318,7 @@ export default function ModalPedidoCarta({
       total: subtotalSnapshot + envioSnapshot,
       estado: 'nuevo',
       metodoPago: 'sin_especificar',
-      observaciones: obsPartes.join(' '),
+      observaciones,
       hora: new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }),
       fecha: obtenerFechaNegocio(new Date()),
       created_at: new Date().toISOString(),
