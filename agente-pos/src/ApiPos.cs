@@ -312,6 +312,17 @@ namespace AgentePOS
                 // ESC @ inicializa
                 memoria.Write(new byte[] { 27, 64 }, 0, 2);
 
+                // Margen superior en milimetros (203 dpi = 8 dots/mm).
+                var margenDots = Math.Max(0, Math.Min(30, documento.MargenSuperior)) * 8;
+                while (margenDots > 0)
+                {
+                    var paso = Math.Min(255, margenDots);
+                    memoria.WriteByte(27);
+                    memoria.WriteByte(74); // ESC J n: avanzar n dots
+                    memoria.WriteByte((byte)paso);
+                    margenDots -= paso;
+                }
+
                 // ESC M n fuente A/B
                 memoria.WriteByte(27);
                 memoria.WriteByte(77);

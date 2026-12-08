@@ -20,6 +20,8 @@ export interface TipografiaDocumento {
   interlineado: number
   /** Líneas en blanco entre ítems del pedido. */
   espacioItems: number
+  /** Espacio en blanco antes del encabezado, en milímetros. */
+  margenSuperior: number
 }
 
 export interface TipografiaImpresion {
@@ -33,6 +35,7 @@ export const LIMITES_TIPOGRAFIA = {
   interletrado: { min: 0, max: 8 },
   interlineado: { min: 0, max: 60 },
   espacioItems: { min: 0, max: 3 },
+  margenSuperior: { min: 0, max: 30 },
 } as const
 
 /** Alto y ancho de carácter de cada fuente en dots (sin multiplicar). */
@@ -44,10 +47,13 @@ export const METRICAS_FUENTE: Record<FuenteTermica, { ancho: number; alto: numbe
 /** Ancho imprimible en dots para cada rollo. */
 export const DOTS_IMPRIMIBLES = { 80: 576, 58: 384 } as const
 
+/** Dots por milímetro en una impresora térmica de 203 dpi. */
+export const DOTS_POR_MM = 8
+
 /** Valores por defecto alineados con la calibración natural 1x1 de Chefsy. */
 export const TIPOGRAFIA_POR_DEFECTO: TipografiaImpresion = {
-  comanda: { fuente: 'A', ancho: 1, alto: 1, interletrado: 1, interlineado: 8, espacioItems: 1 },
-  ticket: { fuente: 'A', ancho: 1, alto: 1, interletrado: 1, interlineado: 8, espacioItems: 0 },
+  comanda: { fuente: 'A', ancho: 1, alto: 1, interletrado: 1, interlineado: 8, espacioItems: 1, margenSuperior: 10 },
+  ticket: { fuente: 'A', ancho: 1, alto: 1, interletrado: 1, interlineado: 8, espacioItems: 0, margenSuperior: 0 },
 }
 
 function limitar(valor: unknown, min: number, max: number, porDefecto: number): number {
@@ -86,6 +92,12 @@ export function normalizarDocumento(
       LIMITES_TIPOGRAFIA.espacioItems.max,
       porDefecto.espacioItems
     ),
+    margenSuperior: limitar(
+      datos.margenSuperior,
+      LIMITES_TIPOGRAFIA.margenSuperior.min,
+      LIMITES_TIPOGRAFIA.margenSuperior.max,
+      porDefecto.margenSuperior
+    ),
   }
 }
 
@@ -122,10 +134,11 @@ export function tipografiasIguales(a: TipografiaImpresion, b: TipografiaImpresio
 
 /** Etiqueta corta para mostrar en la UI. */
 export function describirDocumento(documento: TipografiaDocumento, anchoMm: 58 | 80): string {
+  const margen = documento.margenSuperior > 0 ? ` · margen ${documento.margenSuperior} mm` : ''
   return `Fuente ${documento.fuente} · ${documento.ancho}x${documento.alto} · ${anchoColumnas(
     anchoMm,
     documento
-  )} columnas · interletrado ${documento.interletrado} dot${documento.interletrado === 1 ? '' : 's'}`
+  )} columnas · interletrado ${documento.interletrado} dot${documento.interletrado === 1 ? '' : 's'}${margen}`
 }
 
 /** Estilos aproximados para la vista previa HTML (no son los dots reales). */

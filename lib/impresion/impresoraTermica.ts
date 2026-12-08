@@ -887,6 +887,12 @@ class GestorImpresoraTermica {
       sin_especificar: 'Sin especificar',
     }
 
+    // El margen superior se respeta incluso en el fallback del navegador,
+    // aunque ese modo tenga su propio formato de letra.
+    const margenSuperior = opciones.tipografia?.margenSuperior ?? 0
+    const espacioSuperiorHtml =
+      margenSuperior > 0 ? `<div style="height:${margenSuperior}mm"></div>` : ''
+
     const htmlTicket = `<!DOCTYPE html><html><head><meta charset="utf-8">
 <style>
   *{margin:0;padding:0;box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
@@ -906,6 +912,7 @@ class GestorImpresoraTermica {
   .nota{font-size:10px;background:#f5f5f5;padding:3px 5px;border-radius:3px;margin-top:3px}
   @media print{@page{margin:0!important;size:auto}html,body{margin:0!important;padding:0 2px!important}}
 </style></head><body>
+${espacioSuperiorHtml}
 <h1>CHEFSY</h1>
 <div class="sub">Ticket de Pedido</div>
 <div class="sub">Pedido #${p.id.slice(0,6).toUpperCase()} &nbsp;·&nbsp; ${p.hora}</div>
@@ -943,6 +950,7 @@ ${p.observaciones ? `<div class="sep"></div><div class="nota bold">NOTAS: ${p.ob
   .tipo{font-size:16px;font-weight:bold;text-align:center;text-transform:uppercase;letter-spacing:1px;border:2px solid #000;padding:3px;margin-top:4px}
   @media print{@page{margin:0!important;size:auto}html,body{margin:0!important;padding:0 2px!important}}
 </style></head><body>
+${espacioSuperiorHtml}
 <h1>COCINA</h1>
 <div class="sub">${p.hora}</div>
 <div class="sub"><b>${p.cliente}</b></div>

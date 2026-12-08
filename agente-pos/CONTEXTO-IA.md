@@ -9,7 +9,7 @@
 
 Documento de traspaso: explica qué es el proyecto, qué reglas NO romper, en
 qué estado está y por dónde continuar. Última actualización: v2.1.0
-(2026-11-18).
+(2026-12-07, margen superior de comandas).
 
 ## 1. Qué es
 
@@ -68,6 +68,11 @@ etc.).
 - Auto-actualización **diseñada pero desactivada**: `/update` + manifiesto
   `version.json` (con SHA-256) existen; `origen_actualizacion` viene vacío en
   la versión universal. No priorizar: hay features core primero.
+- **Margen superior de comandas (2026-12-07, sin commit)**: `Tipografia.cs`
+  acepta y conserva `margenSuperior` (0–30 mm) por documento. La página de
+  prueba lo aplica antes del encabezado con `ESC J` (8 dots/mm). Chefsy lo
+  configura desde su panel de tipografía y lo sincroniza; el panel del agente
+  lo preserva al guardar aunque todavía no tenga un campo propio.
 
 ## 3. Estructura (dónde está cada cosa)
 

@@ -186,8 +186,8 @@ a mano: el agente recorta valores fuera de rango y rechaza JSON inválido con 40
 
 ```json
 {
-  "comanda": { "fuente": "A", "ancho": 1, "alto": 1, "interletrado": 1, "interlineado": 8, "espacioItems": 1 },
-  "ticket":  { "fuente": "A", "ancho": 1, "alto": 1, "interletrado": 1, "interlineado": 8, "espacioItems": 0 }
+  "comanda": { "fuente": "A", "ancho": 1, "alto": 1, "interletrado": 1, "interlineado": 8, "espacioItems": 1, "margenSuperior": 10 },
+  "ticket":  { "fuente": "A", "ancho": 1, "alto": 1, "interletrado": 1, "interlineado": 8, "espacioItems": 0, "margenSuperior": 0 }
 }
 ```
 
@@ -197,6 +197,7 @@ a mano: el agente recorta valores fuera de rango y rechaza JSON inválido con 40
 - `interlineado`: dots extra entre líneas (0 a 60). El total impreso es
   alto de la fuente + este valor (por defecto 24 + 8 = 32 dots).
 - `espacioItems`: líneas en blanco entre productos (0 a 3).
+- `margenSuperior`: espacio en blanco antes del encabezado, en milímetros (0 a 30).
 
 Para ver el diagnóstico completo que usa el solucionador de Chefsy:
 

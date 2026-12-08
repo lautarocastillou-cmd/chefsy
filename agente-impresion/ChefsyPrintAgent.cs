@@ -1202,6 +1202,7 @@ namespace ChefsyPrintAgent
             public int Interletrado = 1;
             public int Interlineado = 8;
             public int EspacioItems = 0;
+            public int MargenSuperior = 0;
         }
 
         private static DocumentoTipografia DocumentoPorDefecto(bool comanda)
@@ -1213,6 +1214,7 @@ namespace ChefsyPrintAgent
             documento.Interletrado = 1;
             documento.Interlineado = 8;
             documento.EspacioItems = comanda ? 1 : 0;
+            documento.MargenSuperior = comanda ? 10 : 0;
             return documento;
         }
 
@@ -1279,6 +1281,7 @@ namespace ChefsyPrintAgent
             documento.Interletrado = Limitar(LeerEntero(datos, "interletrado", documento.Interletrado), 0, 8);
             documento.Interlineado = Limitar(LeerEntero(datos, "interlineado", documento.Interlineado), 0, 60);
             documento.EspacioItems = Limitar(LeerEntero(datos, "espacioItems", documento.EspacioItems), 0, 3);
+            documento.MargenSuperior = Limitar(LeerEntero(datos, "margenSuperior", documento.MargenSuperior), 0, 30);
             return documento;
         }
 
@@ -1322,6 +1325,7 @@ namespace ChefsyPrintAgent
             datos["interletrado"] = documento.Interletrado;
             datos["interlineado"] = documento.Interlineado;
             datos["espacioItems"] = documento.EspacioItems;
+            datos["margenSuperior"] = documento.MargenSuperior;
             return datos;
         }
 

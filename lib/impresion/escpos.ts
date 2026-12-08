@@ -10,6 +10,7 @@ import { Pedido } from '@/tipos'
 import { formatearPrecio } from '@/lib/utils'
 import {
   anchoColumnas as calcularAnchoColumnas,
+  DOTS_POR_MM,
   dotsInterlineado,
   normalizarDocumento,
   TIPOGRAFIA_POR_DEFECTO,
@@ -233,6 +234,17 @@ export class EscPosBuilder {
     return this
   }
 
+  /** Avanza el papel una cantidad exacta de dots sin imprimir contenido. */
+  alimentarDots(dots: number): this {
+    let restante = Math.max(0, Math.round(dots))
+    while (restante > 0) {
+      const paso = Math.min(255, restante)
+      this.buffer.push(0x1b, 0x4a, paso) // ESC J n (imprimir y avanzar n dots)
+      restante -= paso
+    }
+    return this
+  }
+
   cortar(parcial: boolean = false): this {
     this.alimentar(2)
     this.buffer.push(...(parcial ? COMANDOS.CUT_PAPER_PARTIAL : COMANDOS.CUT_PAPER))
@@ -268,6 +280,10 @@ export function generarEscPosTicketCliente(pedido: Pedido, opciones: OpcionesImp
   const builder = new EscPosBuilder(anchoMm, tipografia)
   const espaciadoTitulo = Math.min(8, tipografia.interletrado + 1)
   const f = formatearPrecio
+
+  if (tipografia.margenSuperior > 0) {
+    builder.alimentarDots(tipografia.margenSuperior * DOTS_POR_MM)
+  }
 
   const metodoPagoLabel: Record<string, string> = {
     efectivo: 'Efectivo',
@@ -395,6 +411,10 @@ export function generarEscPosComandaCocina(pedido: Pedido, opciones: OpcionesImp
   const builder = new EscPosBuilder(anchoMm, tipografia)
   const espaciadoTitulo = Math.min(8, tipografia.interletrado + 1)
 
+  if (tipografia.margenSuperior > 0) {
+    builder.alimentarDots(tipografia.margenSuperior * DOTS_POR_MM)
+  }
+
   // 1. Encabezado de Cocina
   builder
     .alinear('centro')
@@ -491,6 +511,10 @@ export function generarEscPosTicketPrueba(opciones: OpcionesImpresion = {}): Uin
   const tipografia = normalizarDocumento(opciones.tipografia, TIPOGRAFIA_POR_DEFECTO.ticket)
   const builder = new EscPosBuilder(anchoMm, tipografia)
   const espaciadoTitulo = Math.min(8, tipografia.interletrado + 1)
+
+  if (tipografia.margenSuperior > 0) {
+    builder.alimentarDots(tipografia.margenSuperior * DOTS_POR_MM)
+  }
 
   builder
     .alinear('centro')

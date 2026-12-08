@@ -140,7 +140,7 @@ export default function ConfiguracionTipografia({ onAbrirSolucionador }: Props) 
               Tipografía de comandas y tickets
             </h2>
             <p className="text-[11px] text-slate-400 leading-relaxed mt-0.5">
-              Fuente, tamaño, interletrado e interlineado para la comandera de cocina y el ticket del cliente.
+              Fuente, tamaño, interletrado, interlineado y margen superior para la comandera de cocina y el ticket del cliente.
             </p>
           </div>
         </div>
@@ -238,6 +238,20 @@ export default function ConfiguracionTipografia({ onAbrirSolucionador }: Props) 
           </div>
 
           <ControlRango
+            etiqueta="Margen superior"
+            valor={actual.margenSuperior}
+            sufijo=" mm"
+            min={LIMITES_TIPOGRAFIA.margenSuperior.min}
+            max={LIMITES_TIPOGRAFIA.margenSuperior.max}
+            onChange={(valor) => cambiar({ margenSuperior: valor })}
+            ayuda={
+              documento === 'comanda'
+                ? 'Espacio en blanco antes del encabezado. Subilo si el soporte de las comandas tapa el texto.'
+                : 'Espacio en blanco antes del encabezado del ticket.'
+            }
+          />
+
+          <ControlRango
             etiqueta="Espacio entre ítems"
             valor={actual.espacioItems}
             sufijo={actual.espacioItems === 1 ? ' línea' : ' líneas'}
@@ -299,8 +313,8 @@ export default function ConfiguracionTipografia({ onAbrirSolucionador }: Props) 
           </p>
 
           <p className="text-[10px] text-slate-400 dark:text-slate-500 leading-relaxed">
-            Aplica a la impresión térmica ESC/POS (agente local o impresora directa). El modo navegador
-            usa su propio formato.
+            Aplica a la impresión térmica ESC/POS (agente local o impresora directa) y también al modo
+            navegador. El resto del formato del modo navegador es propio.
           </p>
 
           {onAbrirSolucionador && (
@@ -324,7 +338,12 @@ export default function ConfiguracionTipografia({ onAbrirSolucionador }: Props) 
             className="rounded-lg bg-white text-black shadow-[0_10px_30px_rgba(0,0,0,0.15)] border border-slate-300 px-3 py-3 overflow-hidden"
             style={{ width: preview.width }}
           >
-            <div style={{ ...preview }}>
+            <div
+              style={{
+                ...preview,
+                paddingTop: Math.round((actual.margenSuperior / config.anchoMm) * preview.width),
+              }}
+            >
               {documento === 'comanda' ? (
                 <VistaComanda columnas={columnas} />
               ) : (
