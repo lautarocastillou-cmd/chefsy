@@ -13,6 +13,7 @@ import {
 } from '@/lib/ubicacion'
 import { Navigation, Compass, Home, Bike, CheckCircle2, Layers, BellRing, Plus, Minus } from 'lucide-react'
 import 'leaflet/dist/leaflet.css'
+import { detectarDispositivoModesto } from '@/hooks/useAnimacionesSuaves'
 
 interface Props {
   pedido: Pedido
@@ -158,7 +159,8 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
   }
   const [modoCamara, setModoCamara] = useState<ModoCamara>('todo')
   const modoCamaraRef = useRef<ModoCamara>('todo')
-  const elementosCadeteRef = useRef<{ rotables: HTMLElement[]; flip: HTMLElement | null } | null>(null)
+  const elementosCadeteRef = useRef<{ rotables: HTMLElement[]; flip: HTMLElement | null; root: HTMLElement | null } | null>(null)
+  const ultimoRumboAplicadoRef = useRef(-999)
   const encuadreRef = useRef<string | null>(null)
 
   // Datos de entrega conjunta / paradas múltiples
@@ -369,12 +371,14 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
         tap: false,
       }).setView([UBICACION_LOCAL.latitud, UBICACION_LOCAL.longitud], 14)
 
+      const esModestoMapa = detectarDispositivoModesto()
       // Capa HD (Google Maps con máxima compatibilidad y carga inmediata sin API key)
       L.tileLayer(MAPA_TILES_URL, {
         attribution: MAPA_ATTRIBUTION,
         subdomains: MAPA_SUBDOMAINS,
         maxZoom: 20,
-        keepBuffer: 2,
+        keepBuffer: esModestoMapa ? 1 : 2,
+        fadeAnimation: !esModestoMapa,
         updateWhenIdle: true,
         updateWhenZooming: false,
       }).addTo(mapa)
@@ -569,6 +573,7 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
         markersRef.current.cadete.remove()
         markersRef.current.cadete = null
         elementosCadeteRef.current = null
+        ultimoRumboAplicadoRef.current = -999
       }
       if (animFrameRef.current) {
         cancelAnimationFrame(animFrameRef.current)
@@ -581,6 +586,9 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
     }
 
     const L = require('leaflet')
+    const esModestoAnim = detectarDispositivoModesto()
+    const umbralPolilineaMs = esModestoAnim ? 600 : 300
+    const umbralFallbackMs = esModestoAnim ? 600 : 350
     const rawLat = Number(pedido.cadete_coordenadas?.latitud)
     const rawLng = Number(pedido.cadete_coordenadas?.longitud)
     if (!Number.isFinite(rawLat) || !Number.isFinite(rawLng)) return
@@ -635,14 +643,21 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
     const aplicarRotacionAlElemento = (rumboGrados: number) => {
       const markerInst = markersRef.current.cadete
       if (!markerInst) return
+      let cacheRecienCreado = false
       if (!elementosCadeteRef.current) {
         const iconElement = markerInst.getElement()
         if (!iconElement) return
         elementosCadeteRef.current = {
           rotables: Array.from(iconElement.querySelectorAll('.cadete-rotatable')) as HTMLElement[],
           flip: iconElement.querySelector('.cadete-moto-flip') as HTMLElement | null,
+          root: iconElement,
         }
+        if (esModestoAnim) iconElement.classList.add('cadete-sin-blur')
+        cacheRecienCreado = true
       }
+      // Cuantización de rumbo: en tramos rectos no escribir el DOM cada frame
+      if (!cacheRecienCreado && Math.abs(rumboGrados - ultimoRumboAplicadoRef.current) < 1) return
+      ultimoRumboAplicadoRef.current = rumboGrados
       const { rotables, flip } = elementosCadeteRef.current
 
       // 1. Rotar faro delantero y flecha en 360° siguiendo la calle
@@ -712,7 +727,9 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
         elementosCadeteRef.current = {
           rotables: Array.from(elementoCadete.querySelectorAll('.cadete-rotatable')) as HTMLElement[],
           flip: elementoCadete.querySelector('.cadete-moto-flip') as HTMLElement | null,
+          root: elementoCadete,
         }
+        if (esModestoAnim) elementoCadete.classList.add('cadete-sin-blur')
       }
       return
     }
@@ -788,6 +805,8 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
 
       // Actualizar rotación del faro y la moto en CSS
       aplicarRotacionAlElemento(rumboActual)
+      // Pulso radar solo mientras la moto se mueve (si no, repaint constante)
+      elementosCadeteRef.current?.root?.classList.toggle('cadete-en-movimiento', progresoCrudo < 1)
 
       // 3. Acortar y desvanecer la polilínea de la ruta de forma desacoplada y eficiente
       const itinerario = (pedidoRef.current as any)?.itinerario_paradas || []
@@ -811,7 +830,7 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
           // Esto recorta el 95% de mutaciones DOM/SVG por segundo evitando caídas de FPS.
           const debeActualizarRuta =
             idx !== ultimoIndiceRutaDibujadoRef.current ||
-            timestamp - ultimoRenderPolilineaRef.current > 300
+            timestamp - ultimoRenderPolilineaRef.current > umbralPolilineaMs
 
           if (debeActualizarRuta) {
             ultimoRenderPolilineaRef.current = timestamp
@@ -834,7 +853,7 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
           }
         } else {
           // Fallback directo si la geometría OSRM aún no cargó
-          const debeActualizarFallback = timestamp - ultimoRenderPolilineaRef.current > 350
+          const debeActualizarFallback = timestamp - ultimoRenderPolilineaRef.current > umbralFallbackMs
           if (debeActualizarFallback) {
             ultimoRenderPolilineaRef.current = timestamp
             const rutaDirecta: [number, number][] = [
@@ -1047,6 +1066,9 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
           z-index: 1;
           transition: transform 0.08s linear;
         }
+        .cadete-sin-blur .cadete-headlight-cone {
+          filter: none;
+        }
         .cadete-moto-badge {
           position: relative;
           z-index: 2;
@@ -1064,9 +1086,12 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
           inset: 4px;
           border-radius: 50%;
           border: 2px solid rgba(225, 29, 72, 0.6);
-          animation: cadete-pulse 1.8s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+          opacity: 0;
           pointer-events: none;
           z-index: 0;
+        }
+        .cadete-en-movimiento .cadete-radar-pulse {
+          animation: cadete-pulse 1.8s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
         }
         @keyframes cadete-pulse {
           0% { transform: scale(0.7); opacity: 0.9; }
