@@ -38,6 +38,11 @@ export interface ZonaPedidoCarta {
   ancho: number
   alto: number
   productoId?: string
+  // Precio leído de la lámina al escanear con IA (referencia para comparar
+  // contra el precio de /productos; no es el precio que se cobra si hay vínculo).
+  precioDetectado?: number
+  // Confianza 0-100 del último escaneo IA que originó la zona, si aplica.
+  confianza?: number
   preguntaOpciones?: string
   opciones?: OpcionZonaCarta[]
 }
@@ -357,6 +362,15 @@ function normalizarZonasPedido(entrada: unknown): ZonaPedidoCarta[] {
     const alto = Math.min(altoRaw, 100 - y)
     if (ancho < 1 || alto < 1) return []
     const productoIdRaw = typeof (zona as any).productoId === 'string' ? (zona as any).productoId.trim().slice(0, 80) : ''
+    const precioDetectadoRaw = Number((zona as any).precioDetectado)
+    const precioDetectado =
+      Number.isFinite(precioDetectadoRaw) && precioDetectadoRaw > 0
+        ? Math.round(Math.min(precioDetectadoRaw, 10000000))
+        : undefined
+    const confianzaRaw = Number((zona as any).confianza)
+    const confianza = Number.isFinite(confianzaRaw)
+      ? Math.min(100, Math.max(0, Math.round(confianzaRaw)))
+      : undefined
     const opciones = normalizarOpcionesZona((zona as any).opciones)
     const preguntaOpciones = opciones
       ? limpiarTextoPlano((zona as any).preguntaOpciones, 60, '')
@@ -369,6 +383,8 @@ function normalizarZonasPedido(entrada: unknown): ZonaPedidoCarta[] {
       ancho,
       alto,
       ...(productoIdRaw ? { productoId: productoIdRaw } : {}),
+      ...(precioDetectado ? { precioDetectado } : {}),
+      ...(confianza !== undefined ? { confianza } : {}),
       ...(preguntaOpciones ? { preguntaOpciones } : {}),
       ...(opciones ? { opciones } : {}),
     }]

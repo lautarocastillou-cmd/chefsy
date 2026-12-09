@@ -610,7 +610,7 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
   }
 
   const convertirSugerenciaAZona = (sugerencia: SugerenciaOCR): ZonaPedidoCarta => {
-    const { confianza: _confianza, precioDetectado: _precio, origen: _origen, ...zona } = sugerencia
+    const { origen: _origen, ...zona } = sugerencia
     if (zona.opciones && zona.opciones.length > 0) {
       return {
         ...zona,

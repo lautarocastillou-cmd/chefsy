@@ -180,6 +180,7 @@ export async function POST(request: Request) {
       precio: p.precio,
     }))
     const idsCatalogoValidos = new Set(productos.map((p) => p.id))
+    const precioPorId = new Map(productos.map((p) => [p.id, p.precio]))
 
     const prompt = [
       'Analizá esta hoja de una carta gastronómica y detectá ÚNICAMENTE los productos o platos individuales que un cliente puede pedir.',
@@ -290,6 +291,20 @@ export async function POST(request: Request) {
           ? limpiarTextoPlano(item.preguntaOpciones, 60, '¿Cómo lo preferís?')
           : undefined
 
+      const precioCatalogoMatcheado = productoId ? precioPorId.get(productoId) : undefined
+      const confianza =
+        productoId && precioNum
+          ? precioCatalogoMatcheado === precioNum
+            ? 95
+            : precioCatalogoMatcheado
+              ? 70
+              : 85
+          : productoId
+            ? 85
+            : precioNum
+              ? 55
+              : 45
+
       return [{
         id: `ia-${ahora}-${idx}`,
         nombre,
@@ -301,7 +316,7 @@ export async function POST(request: Request) {
         ...(preguntaOpciones ? { preguntaOpciones } : {}),
         ...(opciones.length > 0 ? { opciones } : {}),
         ...(precioNum ? { precioDetectado: precioNum } : {}),
-        confianza: 98,
+        confianza,
         origen: 'ia' as const,
       }]
     })

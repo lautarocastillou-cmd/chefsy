@@ -52,8 +52,16 @@ import {
   type ProductoVinculadoCarta,
   type ZonaPedidoCarta,
 } from '@/lib/carta-digital'
+import {
+  analizarVinculacionesCarta,
+  type InformeVinculacionCarta,
+} from '@/lib/carta-vinculacion'
 
 const URL_PUBLICA_DISPLAY = 'https://chefsy.xyz/carta'
+
+function formatearPrecioPanelCarta(valor: number): string {
+  return '$' + Math.round(valor).toLocaleString('es-AR')
+}
 
 export default function GestorCartaDigital() {
   const [config, setConfig] = useState<ConfiguracionCarta>(crearConfiguracionCartaDefault)
@@ -70,6 +78,11 @@ export default function GestorCartaDigital() {
   const [tituloEditandoId, setTituloEditandoId] = useState<string | null>(null)
   const [zonasEditandoId, setZonasEditandoId] = useState<string | null>(null)
   const [productosDisponibles, setProductosDisponibles] = useState<ProductoVinculadoCarta[]>([])
+  const [vinculosInforme, setVinculosInforme] = useState<InformeVinculacionCarta | null>(null)
+  const [vinculosSeleccion, setVinculosSeleccion] = useState<Record<string, boolean>>({})
+  const [vinculosAmbiguas, setVinculosAmbiguas] = useState<Record<string, string>>({})
+  const [aplicandoVinculos, setAplicandoVinculos] = useState(false)
+  const [actualizandoPrecioId, setActualizandoPrecioId] = useState<string | null>(null)
   const [escaneandoLoteInfo, setEscaneandoLoteInfo] = useState<string | null>(null)
   const [hojaEscaneandoId, setHojaEscaneandoId] = useState<string | null>(null)
 
@@ -210,6 +223,116 @@ export default function GestorCartaDigital() {
     },
     []
   )
+
+  const analizarVinculos = useCallback(
+    (
+      configParaAnalizar: ConfiguracionCarta = config,
+      productosParaAnalizar: ProductoVinculadoCarta[] = productosDisponibles
+    ) => {
+      const informe = analizarVinculacionesCarta(configParaAnalizar, productosParaAnalizar)
+      const seleccion: Record<string, boolean> = {}
+      const ambiguas: Record<string, string> = {}
+      for (const resultado of informe.resultados) {
+        if (resultado.estado === 'vinculada-nueva') seleccion[resultado.clave] = true
+        if (resultado.estado === 'ambigua' && resultado.candidatos[0]) {
+          ambiguas[resultado.clave] = resultado.candidatos[0].productoId
+        }
+      }
+      setVinculosInforme(informe)
+      setVinculosSeleccion(seleccion)
+      setVinculosAmbiguas(ambiguas)
+      return informe
+    },
+    [config, productosDisponibles]
+  )
+
+  const aplicarVinculosElegidos = async () => {
+    if (!vinculosInforme || aplicandoVinculos) return
+    const elegidos = new Map<string, string>()
+    for (const resultado of vinculosInforme.resultados) {
+      if (resultado.estado === 'vinculada-nueva' && resultado.productoId && vinculosSeleccion[resultado.clave]) {
+        elegidos.set(resultado.clave, resultado.productoId)
+      }
+      if (resultado.estado === 'ambigua' && vinculosAmbiguas[resultado.clave]) {
+        elegidos.set(resultado.clave, vinculosAmbiguas[resultado.clave])
+      }
+    }
+    if (elegidos.size === 0) {
+      notificarError('No hay vinculaciones para aplicar.')
+      return
+    }
+    setAplicandoVinculos(true)
+    try {
+      const siguiente: ConfiguracionCarta = {
+        ...config,
+        hojas: config.hojas.map((hoja) =>
+          hoja.tipo === 'titulo'
+            ? hoja
+            : {
+                ...hoja,
+                zonasPedido: (hoja.zonasPedido || []).map((zona) => {
+                  if (zona.opciones && zona.opciones.length > 0) {
+                    return {
+                      ...zona,
+                      opciones: zona.opciones.map((opcion) => {
+                        const productoId = elegidos.get(`${hoja.id}:${zona.id}:${opcion.id}`)
+                        return productoId ? { ...opcion, productoId } : opcion
+                      }),
+                    }
+                  }
+                  const productoId = elegidos.get(`${hoja.id}:${zona.id}`)
+                  return productoId ? { ...zona, productoId } : zona
+                }),
+              }
+        ),
+      }
+      const ok = await persistirCarta(
+        siguiente,
+        `Se vincularon ${elegidos.size} ${elegidos.size === 1 ? 'plato' : 'platos'} con productos de la tienda.`
+      )
+      if (ok) analizarVinculos(siguiente)
+    } finally {
+      setAplicandoVinculos(false)
+    }
+  }
+
+  const actualizarPrecioDesdeLamina = async (productoId: string, precioLamina: number) => {
+    if (actualizandoPrecioId) return
+    setActualizandoPrecioId(productoId)
+    try {
+      const res = await fetch('/api/admin/carta/actualizar-precio', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ productoId, precio: precioLamina }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data?.error || 'No se pudo actualizar el precio.')
+      const nuevosProductos = productosDisponibles.map((p) =>
+        p.id === productoId ? { ...p, precio: precioLamina } : p
+      )
+      setProductosDisponibles(nuevosProductos)
+      notificarExito(
+        `Precio de ${data?.nombre || 'producto'} actualizado a ${formatearPrecioPanelCarta(precioLamina)}.`
+      )
+      analizarVinculos(config, nuevosProductos)
+    } catch (err: any) {
+      notificarError(err?.message || 'No se pudo actualizar el precio.')
+    } finally {
+      setActualizandoPrecioId(null)
+    }
+  }
+
+  const filasVinculosNuevas =
+    vinculosInforme?.resultados.filter((r) => r.estado === 'vinculada-nueva') || []
+  const filasVinculosAmbiguas =
+    vinculosInforme?.resultados.filter((r) => r.estado === 'ambigua') || []
+  const filasVinculosSinMatch =
+    vinculosInforme?.resultados.filter((r) => r.estado === 'sin-match') || []
+  const filasDiferenciasPrecio =
+    vinculosInforme?.resultados.filter((r) => r.precioCoincide === false) || []
+  const cantidadVinculosAAplicar =
+    filasVinculosNuevas.filter((r) => vinculosSeleccion[r.clave]).length +
+    filasVinculosAmbiguas.filter((r) => vinculosAmbiguas[r.clave]).length
 
   const subirArchivoCarta = async (
     archivo: File,
@@ -518,7 +641,7 @@ export default function GestorCartaDigital() {
           const zonasLimpias: ZonaPedidoCarta[] = sugerencias
             .slice(0, 40)
             .map((s: any) => {
-              const { confianza: _c, precioDetectado: _p, origen: _o, ...zona } = s
+              const { origen: _o, ...zona } = s
               return zona as ZonaPedidoCarta
             })
 
@@ -1576,6 +1699,177 @@ export default function GestorCartaDigital() {
                 )}
               </div>
             </div>
+
+          {/* Sincronización carta <-> productos */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                  Sincronizar con Productos
+                </p>
+                <p className="mt-0.5 text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">
+                  Compara cada plato marcado con el catálogo de /productos y propone vínculos y precios.
+                  Nada se aplica sin tu confirmación.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => analizarVinculos()}
+                disabled={guardando || productosDisponibles.length === 0}
+                className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-slate-900 hover:bg-slate-700 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 text-[11px] font-extrabold px-3 py-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw size={12} />
+                Analizar
+              </button>
+            </div>
+
+            {productosDisponibles.length === 0 ? (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Todavía no hay productos cargados para comparar.
+              </p>
+            ) : !vinculosInforme ? (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Tocá Analizar para ver qué platos ya tienen precio de catálogo y cuáles faltan vincular.
+              </p>
+            ) : (
+              <>
+                <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
+                  <span className="rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200 px-2 py-1">
+                    {vinculosInforme.resumen.yaVinculadas} ya vinculadas
+                  </span>
+                  <span className="rounded-full bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200 px-2 py-1">
+                    {vinculosInforme.resumen.nuevas} nuevas detectadas
+                  </span>
+                  <span className="rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200 px-2 py-1">
+                    {vinculosInforme.resumen.ambiguas} ambiguas
+                  </span>
+                  <span className="rounded-full bg-stone-200 text-stone-700 dark:bg-stone-800 dark:text-stone-300 px-2 py-1">
+                    {vinculosInforme.resumen.sinMatch} sin match
+                  </span>
+                  {vinculosInforme.resumen.diferenciasPrecio > 0 && (
+                    <span className="rounded-full bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-200 px-2 py-1">
+                      {vinculosInforme.resumen.diferenciasPrecio} precios distintos en lámina
+                    </span>
+                  )}
+                </div>
+
+                {filasVinculosNuevas.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                      Vincular ahora
+                    </p>
+                    {filasVinculosNuevas.map((r) => (
+                      <label key={r.clave} className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(vinculosSeleccion[r.clave])}
+                          onChange={(e) =>
+                            setVinculosSeleccion((prev) => ({ ...prev, [r.clave]: e.target.checked }))
+                          }
+                          className="w-3.5 h-3.5 accent-chefsy shrink-0"
+                        />
+                        <span className="min-w-0 truncate">
+                          <strong>{r.etiquetaOpcion ? `${r.nombreZona} (${r.etiquetaOpcion})` : r.nombreZona}</strong>
+                          {' → '}
+                          {r.nombreProducto}
+                          {r.precioCatalogo ? ` · ${formatearPrecioPanelCarta(r.precioCatalogo)}` : ''}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+
+                {filasVinculosAmbiguas.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                      Ambigüas: elegí el producto
+                    </p>
+                    {filasVinculosAmbiguas.map((r) => (
+                      <div key={r.clave} className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+                        <span className="min-w-0 shrink truncate font-semibold">
+                          {r.etiquetaOpcion ? `${r.nombreZona} (${r.etiquetaOpcion})` : r.nombreZona}
+                        </span>
+                        <select
+                          value={vinculosAmbiguas[r.clave] || ''}
+                          onChange={(e) =>
+                            setVinculosAmbiguas((prev) => ({ ...prev, [r.clave]: e.target.value }))
+                          }
+                          className="min-w-0 flex-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1.5 text-[11px] font-semibold outline-none cursor-pointer"
+                        >
+                          <option value="">Sin vincular</option>
+                          {r.candidatos.map((c) => (
+                            <option key={c.productoId} value={c.productoId}>
+                              {c.nombre} · {formatearPrecioPanelCarta(c.precio)} · {c.score}%
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {filasDiferenciasPrecio.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+                      <AlertTriangle size={11} className="text-rose-500" />
+                      La lámina dice otro precio
+                    </p>
+                    {filasDiferenciasPrecio.map((r) => (
+                      <div key={r.clave} className="flex items-center justify-between gap-2 text-xs text-slate-700 dark:text-slate-300">
+                        <span className="min-w-0 truncate">
+                          <strong>{r.nombreZona}</strong> → {r.nombreProducto}
+                          <span className="text-slate-400">
+                            {' '}
+                            · Lámina {r.precioDetectado ? formatearPrecioPanelCarta(r.precioDetectado) : '—'} · Catálogo{' '}
+                            {r.precioCatalogo ? formatearPrecioPanelCarta(r.precioCatalogo) : '—'}
+                          </span>
+                        </span>
+                        {r.productoId && r.precioDetectado ? (
+                          <button
+                            type="button"
+                            disabled={actualizandoPrecioId !== null}
+                            onClick={() => void actualizarPrecioDesdeLamina(r.productoId as string, r.precioDetectado as number)}
+                            className="shrink-0 inline-flex items-center gap-1 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-extrabold px-2.5 py-1 transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            {actualizandoPrecioId === r.productoId ? <Loader2 size={11} className="animate-spin" /> : null}
+                            Usar {formatearPrecioPanelCarta(r.precioDetectado)}
+                          </button>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {filasVinculosSinMatch.length > 0 && (
+                  <div className="space-y-1">
+                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                      Sin producto en catálogo
+                    </p>
+                    <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                      {filasVinculosSinMatch.map((r) => r.nombreZona).join(' · ')}
+                    </p>
+                    <p className="text-[10px] text-slate-400 dark:text-slate-500">
+                      Crealos en /productos o vinculalos a mano desde el editor de zonas de cada hoja.
+                    </p>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => void aplicarVinculosElegidos()}
+                  disabled={aplicandoVinculos || cantidadVinculosAAplicar === 0}
+                  className="w-full inline-flex items-center justify-center gap-1.5 bg-chefsy hover:bg-chefsy-700 text-white text-xs font-extrabold py-2.5 px-4 rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {aplicandoVinculos ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+                  <span>
+                    {aplicandoVinculos
+                      ? 'Aplicando...'
+                      : `Aplicar ${cantidadVinculosAAplicar} ${cantidadVinculosAAplicar === 1 ? 'vinculación' : 'vinculaciones'}`}
+                  </span>
+                </button>
+              </>
+            )}
+          </div>
 
             <button
               type="button"
