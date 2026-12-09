@@ -521,6 +521,10 @@ dialog.chefsy-modal-dialog::backdrop {
   animation: cartaZonaPulso 1.45s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+.carta-zona-guia {
+  animation: cartaZonaPulso 1.6s ease-in-out infinite;
+}
+
 .carta-zona-buscada {
   animation: cartaZonaBuscada 0.8s ease-in-out 3;
 }
@@ -540,6 +544,7 @@ dialog.chefsy-modal-dialog::backdrop {
 
 @media (prefers-reduced-motion: reduce) {
   .carta-zona-pulso,
+  .carta-zona-guia,
   .carta-zona-buscada,
   .carta-vuelo-pill,
   .carta-bandeja-pop,

@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
-import { MessageCircle, Store, FileText, ArrowUp, WifiOff, X, Plus, Minus, ShoppingBag, Search, Check, MousePointerClick, Undo2, Highlighter, ZoomOut } from 'lucide-react'
+import { MessageCircle, Store, FileText, ArrowUp, WifiOff, X, Plus, ShoppingBag, Search, Check, Undo2, Highlighter, ZoomOut } from 'lucide-react'
 import BannerTituloCarta from '@/components/carta/BannerTituloCarta'
 import ImagenHojaCarta from '@/components/carta/ImagenHojaCarta'
 import ModalPedidoCarta from '@/components/carta/ModalPedidoCarta'
@@ -852,52 +852,6 @@ export default function VisorCartaPublica({
     )
   }
 
-  // Stepper in situ: + suma directo (o abre el selector si hay variantes)
-  const sumarZonaStepper = (
-    evento: React.MouseEvent<HTMLButtonElement>,
-    hojaId: string,
-    zona: NonNullable<HojaCarta['zonasPedido']>[number]
-  ) => {
-    if (zona.opciones && zona.opciones.length > 0) {
-      tocarZonaPedido(evento, hojaId, zona)
-      return
-    }
-    const clave = `${hojaId}:${zona.id}`
-    enviarEventoAnaliticaCarta({
-      tipo: 'clic_zona',
-      hojaId,
-      zonaId: zona.id,
-      nombreZona: zona.nombre,
-    })
-    try {
-      if (typeof window.navigator?.vibrate === 'function') window.navigator.vibrate(10)
-    } catch {
-      // Ignorar
-    }
-    setBandeja((prev) =>
-      prev.map((item) =>
-        item.clave === clave ? { ...item, cantidad: item.cantidad + 1 } : item
-      )
-    )
-  }
-
-  // Stepper in situ: - resta la última variante agregada de esa zona
-  const restarZonaStepper = (claveZona: string) => {
-    const item = [...bandeja]
-      .reverse()
-      .find((it) => it.clave === claveZona || it.clave.startsWith(`${claveZona}:`))
-    if (!item) return
-    enviarEventoAnaliticaCarta({
-      tipo: 'deshacer_agregado',
-      hojaId: item.hojaId,
-      zonaId: item.zonaId,
-      nombreZona: item.nombreZona,
-      variante: item.variante,
-      productoId: item.productoId,
-    })
-    actualizarCantidadBandeja(item.clave, -1)
-  }
-
   return (
     <div className="min-h-dvh bg-[#efede8] text-stone-900 select-none touch-manipulation [-webkit-touch-callout:none] flex flex-col">
       {/* ÔöÇÔöÇ Cabecera sticky sobria estilo visor de documento ÔöÇÔöÇ */}
@@ -1158,6 +1112,12 @@ export default function VisorCartaPublica({
                       ? zona.opciones!.every((op) => Boolean(op.productoId && productosVinculados[op.productoId]?.sinStock))
                       : Boolean(prod?.sinStock)
                     const resaltadaPorBusqueda = zonaResaltadaClave === claveZona
+                    const esZonaGuia =
+                      guiaVisible &&
+                      marcarPlatos &&
+                      cantidad === 0 &&
+                      primeraZonaGuia?.hojaId === hoja.id &&
+                      primeraZonaGuia.zona.id === zona.id
 
                     let etiquetaPrecioVivo: string | null = null
                     if (mostrarPreciosEnVivo && !sinStock) {
@@ -1192,7 +1152,7 @@ export default function VisorCartaPublica({
                                 : marcarPlatos
                                   ? 'border-[1.5px] border-dashed border-emerald-600/50 bg-emerald-400/10 cursor-pointer active:scale-[0.97]'
                                   : 'border-transparent bg-transparent hover:border-emerald-300/75 hover:bg-emerald-400/12 focus-visible:border-emerald-400 focus-visible:bg-emerald-400/15 cursor-pointer active:scale-[0.97]'
-                        } ${estaPulsando && cantidad === 0 && !sinStock && !resaltadaPorBusqueda ? 'carta-zona-pulso' : ''}`}
+                        } ${estaPulsando && cantidad === 0 && !sinStock && !resaltadaPorBusqueda ? 'carta-zona-pulso' : ''} ${esZonaGuia && !sinStock && !resaltadaPorBusqueda ? 'carta-zona-guia' : ''}`}
                         style={{
                           left: zona.x + '%',
                           top: zona.y + '%',
@@ -1208,113 +1168,28 @@ export default function VisorCartaPublica({
                               : `Agregar ${zona.nombre} al pedido`
                         }
                       >
-                        {sinStock && (
+                        {sinStock ? (
                           <span className="pointer-events-none absolute -top-2.5 right-0 rounded-full bg-stone-900/90 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-stone-200 shadow-sm ring-1 ring-white/30">
                             Sin stock
                           </span>
+                        ) : (
+                          cantidad > 0 && (
+                            <span className="pointer-events-none absolute -top-2 -right-2 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#2A6348] px-1.5 text-[10px] font-black text-white shadow-md ring-2 ring-white">
+                              ×{cantidad}
+                            </span>
+                          )
                         )}
-                        {etiquetaPrecioVivo ? (
+                        {etiquetaPrecioVivo && (
                           <span
                             aria-hidden="true"
                             className="pointer-events-none absolute -bottom-2 right-0.5 rounded-md bg-stone-900/95 px-1.5 py-0.5 text-[9px] font-extrabold tabular-nums text-white shadow-sm ring-1 ring-white/25"
                           >
-                            {cantidad === 0 ? `+ ${etiquetaPrecioVivo}` : etiquetaPrecioVivo}
+                            {etiquetaPrecioVivo}
                           </span>
-                        ) : (
-                          !sinStock &&
-                          cantidad === 0 &&
-                          marcarPlatos && (
-                            <span
-                              aria-hidden="true"
-                              className="pointer-events-none absolute -bottom-2.5 right-1 flex h-[26px] w-[26px] items-center justify-center rounded-full border border-emerald-700/25 bg-white text-[#2A6348] shadow-md ring-2 ring-white"
-                            >
-                              <Plus size={15} strokeWidth={2.6} />
-                            </span>
-                          )
                         )}
                       </button>
                     )
                   })}
-                  {zonasHabilitadas &&
-                    hoja.zonasPedido?.map((zona) => {
-                      const claveZonaStepper = `${hoja.id}:${zona.id}`
-                      const cantidadStepper = cantidadesPorClave.get(claveZonaStepper) || 0
-                      if (cantidadStepper === 0) return null
-                      const tieneOpcionesStepper = (zona.opciones?.length ?? 0) > 0
-                      const prodStepper = zona.productoId
-                        ? productosVinculados[zona.productoId]
-                        : undefined
-                      const sinStockStepper = tieneOpcionesStepper
-                        ? zona.opciones!.every((op) =>
-                            Boolean(op.productoId && productosVinculados[op.productoId]?.sinStock)
-                          )
-                        : Boolean(prodStepper?.sinStock)
-                      if (sinStockStepper) return null
-                      const tieneVariantesStepper = tieneOpcionesStepper
-                      return (
-                        <div
-                          key={`stepper-${hoja.id}-${zona.id}`}
-                          className="absolute z-20"
-                          style={{
-                            left: `calc(${zona.x + zona.ancho}% - 6px)`,
-                            top: `max(16px, ${zona.y}%)`,
-                            transform: 'translate(-100%, -50%)',
-                          }}
-                        >
-                          <div className="flex items-center gap-0.5 rounded-full bg-[#2A6348] p-0.5 text-white shadow-lg ring-2 ring-white">
-                            <button
-                              type="button"
-                              aria-label={`Quitar uno de ${zona.nombre} (tenés ${cantidadStepper})`}
-                              onClick={() => restarZonaStepper(claveZonaStepper)}
-                              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-white/20 active:bg-white/30"
-                            >
-                              <Minus size={13} strokeWidth={2.6} />
-                            </button>
-                            <span
-                              aria-hidden="true"
-                              className="min-w-5 text-center text-[11px] font-black tabular-nums"
-                            >
-                              {cantidadStepper}
-                            </span>
-                            <button
-                              type="button"
-                              aria-label={
-                                tieneVariantesStepper
-                                  ? `Elegir variante de ${zona.nombre}`
-                                  : `Agregar otro ${zona.nombre} (tenés ${cantidadStepper})`
-                              }
-                              onClick={(evento) => sumarZonaStepper(evento, hoja.id, zona)}
-                              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-white/20 active:bg-white/30"
-                            >
-                              <Plus size={13} strokeWidth={2.6} />
-                            </button>
-                          </div>
-                        </div>
-                      )
-                    })}
-                  {guiaVisible &&
-                    marcarPlatos &&
-                    totalItemsBandeja === 0 &&
-                    primeraZonaGuia &&
-                    primeraZonaGuia.hojaId === hoja.id && (
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute z-20"
-                        style={{
-                          left: `clamp(110px, ${primeraZonaGuia.zona.x + primeraZonaGuia.zona.ancho / 2}%, calc(100% - 110px))`,
-                          top: `calc(${primeraZonaGuia.zona.y + primeraZonaGuia.zona.alto}% + 10px)`,
-                          transform: 'translateX(-50%)',
-                        }}
-                      >
-                        <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-stone-900 px-3 py-1.5 text-[11px] font-bold text-white shadow-xl ring-1 ring-white/25">
-                          <MousePointerClick
-                            size={13}
-                            className="shrink-0 text-emerald-300 motion-safe:animate-bounce"
-                          />
-                          Tocá un plato como este para agregarlo
-                        </span>
-                      </div>
-                    )}
                   <ImagenHojaCarta
                     hoja={hoja}
                     esLcp={esLcp}
@@ -1596,7 +1471,7 @@ export default function VisorCartaPublica({
               <Plus size={14} strokeWidth={2.6} />
             </span>
             <span className="truncate">
-              {marcarPlatos ? 'Tocá los + para armar tu pedido' : 'Marcá los platos para pedir'}
+              {marcarPlatos ? 'Tocá un plato marcado para pedir' : 'Marcá los platos para pedir'}
             </span>
           </button>
           <a
