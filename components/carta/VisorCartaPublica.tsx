@@ -145,6 +145,8 @@ export default function VisorCartaPublica({
   const chipsContainerRef = useRef<HTMLDivElement | null>(null)
   const bandejaRef = useRef<HTMLElement | null>(null)
   const hojasAnimadasRef = useRef<Set<string>>(new Set())
+  const ultimoPulsoManualRef = useRef(0)
+  const timerPulsoManualRef = useRef<number | null>(null)
   const vistaRegistradaRef = useRef(false)
   const timerResaltadoRef = useRef<number | null>(null)
   const vueloIdRef = useRef(0)
@@ -525,6 +527,36 @@ export default function VisorCartaPublica({
     } catch {
       // Ignorar
     }
+  }
+
+  // Pulso-guía al tocar el cartel: realza todas las zonas para intuir que son
+  // tocables. Con cooldown de 4 s para que los toques seguidos no relancen
+  // animaciones en cadena ni lagee la pantalla.
+  const dispararPulsoGuiado = () => {
+    const ahora = Date.now()
+    if (ahora - ultimoPulsoManualRef.current < 4000) return
+    ultimoPulsoManualRef.current = ahora
+    const ids = hojas
+      .filter((hoja) => hoja.tipo !== 'titulo' && (hoja.zonasPedido?.length ?? 0) > 0)
+      .map((hoja) => hoja.id)
+    if (ids.length === 0) return
+    if (timerPulsoManualRef.current !== null) window.clearTimeout(timerPulsoManualRef.current)
+    setHojasPulsando((prev) => {
+      const copia = { ...prev }
+      ids.forEach((id) => {
+        copia[id] = true
+      })
+      return copia
+    })
+    timerPulsoManualRef.current = window.setTimeout(() => {
+      setHojasPulsando((prev) => {
+        const copia = { ...prev }
+        ids.forEach((id) => {
+          delete copia[id]
+        })
+        return copia
+      })
+    }, 1900)
   }
 
   // ── Guía anclada de descubribilidad: persiste hasta el primer pedido ──
@@ -1465,25 +1497,31 @@ export default function VisorCartaPublica({
           ref={(el) => {
             bandejaRef.current = el
           }}
-          className="fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-30 flex items-center gap-2 sm:right-6 sm:bottom-6"
+          className="pointer-events-none fixed inset-x-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-30 flex items-stretch justify-center gap-2 sm:inset-x-6 sm:bottom-6"
         >
           <button
             type="button"
             onClick={() => {
               if (!marcarPlatos) alternarMarcarPlatos()
+              dispararPulsoGuiado()
               if (primeraZonaGuia) {
                 irAHoja(primeraZonaGuia.hojaIdx)
               } else {
                 window.scrollTo({ top: 0, behavior: 'smooth' })
               }
             }}
-            className="inline-flex h-12 max-w-[calc(100vw-7.5rem)] cursor-pointer items-center gap-2 rounded-full border border-stone-200 bg-white/95 px-3.5 text-sm font-bold text-stone-800 shadow-[0_6px_20px_rgba(20,52,37,0.18)] backdrop-blur-xs transition-colors hover:bg-white"
+            className="pointer-events-auto flex min-w-0 max-w-md flex-1 cursor-pointer items-center gap-2.5 rounded-2xl border border-stone-200 bg-white/95 px-4 py-3 text-left shadow-[0_8px_24px_rgba(24,24,20,0.16)] backdrop-blur-xs transition-colors hover:bg-white sm:flex-none sm:px-5"
           >
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#2A6348] text-white">
-              <Plus size={14} strokeWidth={2.6} />
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#2A6348] text-white">
+              <Plus size={16} strokeWidth={2.6} />
             </span>
-            <span className="truncate">
-              {marcarPlatos ? 'Tocá un plato marcado para pedir' : 'Marcá los platos para pedir'}
+            <span className="min-w-0">
+              <span className="block text-[13px] font-bold leading-tight text-stone-900">
+                {marcarPlatos ? 'Tocá un plato marcado para pedir' : 'Marcá los platos para pedir'}
+              </span>
+              <span className="mt-0.5 block text-[11px] font-medium leading-snug text-stone-500">
+                Los platos con borde punteado se suman con un toque
+              </span>
             </span>
           </button>
           <a
@@ -1492,7 +1530,7 @@ export default function VisorCartaPublica({
             rel="noopener noreferrer"
             aria-label="Pedir por WhatsApp"
             onClick={() => enviarEventoAnaliticaCarta({ tipo: 'clic_whatsapp_directo' })}
-            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#2A6348] text-white shadow-[0_6px_20px_rgba(20,52,37,0.3)] transition-colors hover:bg-[#22503a]"
+            className="pointer-events-auto flex h-12 w-12 shrink-0 items-center justify-center self-center rounded-full bg-[#2A6348] text-white shadow-[0_6px_20px_rgba(20,52,37,0.3)] transition-colors hover:bg-[#22503a]"
           >
             <MessageCircle size={20} strokeWidth={2.2} />
           </a>
