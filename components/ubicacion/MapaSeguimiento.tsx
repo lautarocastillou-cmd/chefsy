@@ -16,6 +16,9 @@ import 'leaflet/dist/leaflet.css'
 
 interface Props {
   pedido: Pedido
+  /** 'publico': página de seguimiento del cliente. 'admin': modal interno,
+   *  sin banners dirigidos al cliente ni offsets de header público. */
+  variant?: 'publico' | 'admin'
 }
 
 type ModoCamara = 'cadete' | 'todo' | 'cliente' | 'manual'
@@ -110,7 +113,8 @@ function distanciaMinAPolilinea(
   return minDist
 }
 
-export default function MapaSeguimiento({ pedido }: Props) {
+export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
+  const esAdmin = variant === 'admin'
   const mapRef = useRef<HTMLDivElement>(null)
   const leafletMapRef = useRef<any>(null)
   const markersRef = useRef<{ local?: any; cliente?: any; cadete?: any; paradas?: any[] }>({ paradas: [] })
@@ -1055,7 +1059,8 @@ export default function MapaSeguimiento({ pedido }: Props) {
       <div ref={mapRef} className="w-full h-full" style={{ width: '100%', height: '100%', touchAction: 'none', contain: 'layout paint', willChange: 'transform' }} />
 
       {/* HUD Superior con Estado Claro (debajo del header flotante) */}
-      {pedido.estado === 'entregado' ? (
+      {!esAdmin ? (
+        pedido.estado === 'entregado' ? (
         <div className="absolute top-[11.5rem] sm:top-44 left-0 right-0 z-[350] flex justify-center pointer-events-none px-3">
           <div className="bg-[#032e22] text-white px-4 py-1.5 rounded-full shadow-2xl flex items-center gap-2.5 animate-in fade-in slide-in-from-top-2 border border-emerald-400/40 pointer-events-auto">
             <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
@@ -1106,10 +1111,11 @@ export default function MapaSeguimiento({ pedido }: Props) {
             </span>
           </div>
         </div>
+        ) : null
       ) : null}
 
       {/* HUD de Botones de Cámara Inteligente y Zoom */}
-      <div className="absolute top-[11.5rem] sm:top-44 right-3.5 z-[350] flex flex-col gap-1.5 bg-white/95 dark:bg-slate-900/95 p-1 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800">
+      <div className={`absolute ${esAdmin ? 'top-3' : 'top-[11.5rem] sm:top-44'} right-3.5 z-[350] flex flex-col gap-1.5 bg-white/95 dark:bg-slate-900/95 p-1 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800`}>
         {/* Acercar Zoom (+) */}
         <button
           type="button"

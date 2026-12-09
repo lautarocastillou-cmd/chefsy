@@ -130,7 +130,7 @@ export default function ModalVistaMapa({ pedido, onClose }: Props) {
 
         {/* Contenedor Principal (Mapa) */}
         <div className="relative flex-1 w-full overflow-hidden bg-slate-950 flex flex-col">
-          <MapaSeguimiento pedido={pedido} />
+          <MapaSeguimiento pedido={pedido} variant="admin" />
         </div>
 
         {/* Footer del Modal */}
