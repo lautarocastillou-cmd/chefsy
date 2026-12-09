@@ -13,8 +13,9 @@ import {
   resolverCatalogoProductosParaCarta,
 } from '@/lib/carta-digital-servidor'
 
-// Crea un producto borrador desde la carta (plato sin match en el catálogo).
-// Nace inactivo: se revisa/activa en /productos y ya queda vinculado a la zona.
+// Crea un producto desde la carta (plato sin match en el catálogo).
+// Nace activo y vinculado a la zona, con el precio de la lámina si vino;
+// si hace falta, se pausa o ajusta en /productos.
 // La categoría se infiere del título de la sección de la hoja.
 export const dynamic = 'force-dynamic'
 
@@ -88,7 +89,7 @@ export async function POST(request: Request) {
     nombre,
     precio,
     precio_puntos: null,
-    activo: false,
+    activo: true,
     es_combo: false,
     stock: null,
     modificadores_ids: [] as string[],
@@ -100,7 +101,7 @@ export async function POST(request: Request) {
     .select('id, nombre, precio')
     .single()
   if (errInsert || !creado) {
-    return NextResponse.json({ error: 'No se pudo crear el producto borrador.' }, { status: 500 })
+    return NextResponse.json({ error: 'No se pudo crear el producto nuevo.' }, { status: 500 })
   }
 
   // Respaldo legacy: se agrega al blob solo si ya existe y todavía no está.
@@ -120,7 +121,7 @@ export async function POST(request: Request) {
                 categoriaId: categoriaElegida.id,
                 nombre,
                 precio,
-                activo: false,
+                activo: true,
                 stock: null,
                 esCombo: false,
                 modificadoresIds: [] as string[],
@@ -146,8 +147,8 @@ export async function POST(request: Request) {
       id: creado.id,
       nombre: creado.nombre,
       precio: Number(creado.precio) || 0,
-      activo: false,
-      sinStock: true,
+      activo: true,
+      sinStock: false,
     },
     categoriaId: categoriaElegida.id,
     categoriaNombre: categoriaElegida.nombre,

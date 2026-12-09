@@ -69,11 +69,35 @@ export function normalizarTextoComparacion(texto: string): string {
     .trim()
 }
 
+const CANON_TOKEN: Record<string, string> = {
+  milanesa: 'mila',
+  milanesas: 'mila',
+  milas: 'mila',
+  paty: 'burger',
+  patys: 'burger',
+  burgers: 'burger',
+  hamburguesa: 'burger',
+  hamburguesas: 'burger',
+  muzza: 'muzzarella',
+  muzarella: 'muzzarella',
+  completa: 'completo',
+  completas: 'completo',
+  completos: 'completo',
+}
+
+function canonToken(tok: string): string {
+  const canon = CANON_TOKEN[tok]
+  if (canon) return canon
+  if (tok.length > 4 && tok.endsWith('s')) return tok.slice(0, -1)
+  return tok
+}
+
 function tokensSignificativos(normalizado: string): Set<string> {
   return new Set(
     normalizado
       .split(' ')
       .filter((tok) => tok.length >= 2 && !STOPWORDS.has(tok))
+      .map(canonToken)
   )
 }
 
@@ -100,6 +124,12 @@ export function puntuarCandidato(
 
   if (np.includes(nz) || nz.includes(np)) score += 23
   if (inter === Math.min(tz.size, tp.size)) score += 12
+  // Mismos tokens significativos tras canonicalizar sinónimos (Patys = Paty,
+  // Milanesa = Mila): es el mismo plato aunque el texto difiera.
+  if (inter === tz.size && inter === tp.size) score = Math.max(score, 85)
+  // El producto está contenido casi completo en el texto de la zona/variante
+  // ("Mila Común" dentro de "Lomo o Milanesa Común Milanesa").
+  if (inter === tp.size && tp.size >= 2 && tz.size <= tp.size + 2) score = Math.max(score, 80)
 
   if (precioDetectado && precioDetectado > 0 && producto.precio > 0) {
     const diffRatio =
@@ -113,22 +143,50 @@ export function puntuarCandidato(
   return Math.max(0, Math.min(100, Math.round(score)))
 }
 
+function similitudCadenas(a: string, b: string): number {
+  if (a === b) return 1
+  if (!a || !b) return 0
+  const prev = Array.from({ length: b.length + 1 }, (_, i) => i)
+  const curr = new Array<number>(b.length + 1).fill(0)
+  for (let i = 1; i <= a.length; i++) {
+    curr[0] = i
+    for (let j = 1; j <= b.length; j++) {
+      const costo = a[i - 1] === b[j - 1] ? 0 : 1
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + costo)
+    }
+    for (let j = 0; j <= b.length; j++) prev[j] = curr[j]
+  }
+  return 1 - prev[b.length] / Math.max(a.length, b.length)
+}
+
 export function buscarCandidatosVinculacion(
   nombreZona: string,
   precioDetectado: number | undefined,
   productos: ProductoVinculadoCarta[],
   limite = 3
 ): CandidatoVinculacion[] {
+  const nombreZonaNorm = normalizarTextoComparacion(nombreZona)
   return productos
+    // Un producto inactivo nunca se propone: vincularlo dejaría la zona en
+    // SIN STOCK (incluye los borradores creados desde la propia carta).
+    .filter((p) => p.activo !== false)
     .map((p) => ({
       productoId: p.id,
       nombre: p.nombre,
       precio: p.precio,
       score: puntuarCandidato(nombreZona, precioDetectado, p),
+      similitud: similitudCadenas(nombreZonaNorm, normalizarTextoComparacion(p.nombre)),
     }))
     .filter((c) => c.score > 0)
-    .sort((a, b) => b.score - a.score || a.nombre.localeCompare(b.nombre) || a.productoId.localeCompare(b.productoId))
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        b.similitud - a.similitud ||
+        a.nombre.localeCompare(b.nombre) ||
+        a.productoId.localeCompare(b.productoId)
+    )
     .slice(0, limite)
+    .map(({ similitud: _similitud, ...candidato }) => candidato)
 }
 
 interface ContextoEvaluacion {
@@ -150,6 +208,8 @@ function evaluarVinculacion(
   productosPorId: Map<string, ProductoVinculadoCarta>,
   productos: ProductoVinculadoCarta[]
 ): ResultadoVinculacionZona {
+  const prodActual = ctx.productoIdActual ? productosPorId.get(ctx.productoIdActual) : undefined
+  const vinculoRoto = Boolean(ctx.productoIdActual && !prodActual)
   const base = {
     clave: ctx.clave,
     hojaId: ctx.hojaId,
@@ -160,6 +220,7 @@ function evaluarVinculacion(
     ...(ctx.opcionId ? { opcionId: ctx.opcionId } : {}),
     ...(ctx.etiquetaOpcion ? { etiquetaOpcion: ctx.etiquetaOpcion } : {}),
     ...(ctx.precioDetectado ? { precioDetectado: ctx.precioDetectado } : {}),
+    ...(vinculoRoto ? { productoInexistente: true } : {}),
   }
 
   const compararPrecio = (precioCatalogo: number | undefined) => {
@@ -167,27 +228,19 @@ function evaluarVinculacion(
     return precioCatalogo === ctx.precioDetectado
   }
 
-  if (ctx.productoIdActual) {
-    const prod = productosPorId.get(ctx.productoIdActual)
-    if (prod) {
-      return {
-        ...base,
-        estado: 'ya-vinculada',
-        productoId: prod.id,
-        nombreProducto: prod.nombre,
-        precioCatalogo: prod.precio,
-        precioCoincide: compararPrecio(prod.precio),
-        candidatos: [],
-      }
-    }
+  if (prodActual) {
     return {
       ...base,
-      estado: 'sin-match',
-      precioCoincide: null,
-      productoInexistente: true,
-      candidatos: buscarCandidatosVinculacion(ctx.textoBuscado, ctx.precioDetectado, productos),
+      estado: 'ya-vinculada',
+      productoId: prodActual.id,
+      nombreProducto: prodActual.nombre,
+      precioCatalogo: prodActual.precio,
+      precioCoincide: compararPrecio(prodActual.precio),
+      candidatos: [],
     }
   }
+  // Sin vínculo, o vínculo a un producto que ya no existe: se clasifica igual
+  // contra el catálogo (si hay match seguro, se propone re-vincular).
 
   const candidatos = buscarCandidatosVinculacion(ctx.textoBuscado, ctx.precioDetectado, productos)
   const mejor = candidatos[0]
@@ -222,9 +275,32 @@ export function analizarVinculacionesCarta(
     if (hoja.tipo === 'titulo' || hoja.activa === false) continue
     numeroImagen++
     const tituloHoja = hoja.titulo.trim() || `Hoja ${numeroImagen}`
+    const tituloReal =
+      hoja.titulo.trim() && !/^hoja\s*\d+$/i.test(hoja.titulo.trim()) ? hoja.titulo.trim() : ''
     for (const zona of hoja.zonasPedido || []) {
+      // Renglones genéricos de la lámina ("Común", "Especial") sin contexto no
+      // empatan con nada: se les antepone el título real de la sección.
+      const textoZonaBase =
+        tituloReal && tokensSignificativos(normalizarTextoComparacion(zona.nombre)).size < 2
+          ? `${tituloReal} ${zona.nombre}`
+          : zona.nombre
       if (zona.opciones && zona.opciones.length > 0) {
         for (const opcion of zona.opciones) {
+          // El nombrePedido de la IA suele repetir ambas variantes ("Lomo o
+          // Milanesa Común Milanesa"): se sacan las etiquetas hermanas para
+          // que compare solo contra su variante ("Milanesa Común Milanesa").
+          let textoOpcion = opcion.nombrePedido || `${textoZonaBase} ${opcion.etiqueta}`.trim()
+          for (const hermana of zona.opciones) {
+            if (hermana.id === opcion.id) continue
+            const tokensHermana = new Set(
+              normalizarTextoComparacion(hermana.etiqueta).split(' ').filter(Boolean)
+            )
+            if (tokensHermana.size === 0) continue
+            textoOpcion = textoOpcion
+              .split(/\s+/)
+              .filter((palabra) => !tokensHermana.has(normalizarTextoComparacion(palabra)))
+              .join(' ')
+          }
           resultados.push(
             evaluarVinculacion(
               {
@@ -236,7 +312,7 @@ export function analizarVinculacionesCarta(
                 tipo: 'opcion',
                 opcionId: opcion.id,
                 etiquetaOpcion: opcion.etiqueta,
-                textoBuscado: opcion.nombrePedido || `${zona.nombre} ${opcion.etiqueta}`.trim(),
+                textoBuscado: textoOpcion,
                 productoIdActual: opcion.productoId,
               },
               productosPorId,
@@ -254,7 +330,7 @@ export function analizarVinculacionesCarta(
               zonaId: zona.id,
               nombreZona: zona.nombre,
               tipo: 'zona',
-              textoBuscado: zona.nombre,
+              textoBuscado: textoZonaBase,
               productoIdActual: zona.productoId,
               precioDetectado: zona.precioDetectado,
             },

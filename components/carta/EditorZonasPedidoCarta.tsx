@@ -10,6 +10,7 @@ import {
   type ProductoVinculadoCarta,
   type ZonaPedidoCarta,
 } from '@/lib/carta-digital'
+import { buscarCandidatosVinculacion } from '@/lib/carta-vinculacion'
 
 const PRESETS_VARIANTES: Array<{
   id: string
@@ -330,15 +331,10 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
   }, [productos])
 
   const buscarProductoCoincidente = (texto: string): ProductoVinculadoCarta | undefined => {
-    const limpio = normalizarComparacion(texto)
-    if (limpio.length < 3) return undefined
-    return (
-      productos.find((p) => normalizarComparacion(p.nombre) === limpio) ||
-      productos.find((p) => {
-        const norm = normalizarComparacion(p.nombre)
-        return norm.length >= 4 && (norm.includes(limpio) || limpio.includes(norm))
-      })
-    )
+    if (normalizarComparacion(texto).length < 3) return undefined
+    const mejor = buscarCandidatosVinculacion(texto, undefined, productos, 1)[0]
+    if (!mejor || mejor.score < 50) return undefined
+    return productosPorId.get(mejor.productoId)
   }
 
   const punto = (evento: React.PointerEvent) => {

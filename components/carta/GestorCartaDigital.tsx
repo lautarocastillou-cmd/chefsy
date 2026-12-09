@@ -407,7 +407,7 @@ export default function GestorCartaDigital() {
         siguiente,
         data?.yaExiste
           ? 'Ese producto ya existía: quedó vinculado a la zona.'
-          : 'Producto borrador creado y vinculado. Activalo en /productos.'
+          : 'Producto creado y vinculado a la zona. Si hace falta, lo ajustás en /productos.'
       )
       if (ok) analizarVinculos(siguiente, nuevosProductos)
     } catch (err: any) {
@@ -1994,7 +1994,7 @@ export default function GestorCartaDigital() {
                       ))}
                     </div>
                     <p className="text-[10px] text-slate-400 dark:text-slate-500">
-                      El producto nace borrador (inactivo, con el precio de la lámina): activalo en /productos y la zona ya toma el precio de catálogo.
+                      El producto nace activo con el precio de la lámina (o $0 si no se detectó): si hace falta, lo pausás o le ajustás el precio en /productos.
                     </p>
                   </div>
                 )}

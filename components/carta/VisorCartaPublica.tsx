@@ -1384,13 +1384,6 @@ export default function VisorCartaPublica({
                         : 'border-stone-200 bg-stone-50 hover:border-[#2A6348] hover:bg-[#2A6348]/[0.06] active:scale-[0.98] cursor-pointer'
                     }`}
                   >
-                    {opProd?.imagenUrl && (
-                      <img
-                        src={opProd.imagenUrl}
-                        alt={opcion.etiqueta}
-                        className="h-12 w-12 shrink-0 rounded-xl object-cover border border-stone-200 bg-white"
-                      />
-                    )}
                     <div className="min-w-0 flex-1">
                       <p className="text-base font-black text-stone-900">
                         {opcion.etiqueta}
