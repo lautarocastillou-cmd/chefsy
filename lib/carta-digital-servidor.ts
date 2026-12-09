@@ -177,49 +177,63 @@ function mapearProductoFuente(p: any): ProductoCatalogo | null {
 }
 
 export async function resolverCatalogoProductosParaCarta(): Promise<Map<string, ProductoCatalogo>> {
-  const mapa = new Map<string, ProductoCatalogo>()
+  const datos = new Map<string, ProductoCatalogo>()
   for (const p of productosRespaldo) {
     const mapeado = mapearProductoFuente(p)
-    if (mapeado) mapa.set(mapeado.id, mapeado)
+    if (mapeado) datos.set(mapeado.id, mapeado)
   }
 
   let supabase: ReturnType<typeof obtenerSupabaseAdmin>
   try {
     supabase = obtenerSupabaseAdmin()
   } catch {
-    return mapa
+    return datos
   }
 
+  const blob = new Map<string, ProductoCatalogo>()
   try {
-    const { data: blob, error } = await supabase
+    const { data: blobData, error } = await supabase
       .from('catalogo')
       .select('productos')
       .eq('id', 'principal')
       .maybeSingle()
-    if (!error && Array.isArray((blob as any)?.productos)) {
-      for (const p of (blob as any).productos) {
+    if (!error && Array.isArray((blobData as any)?.productos)) {
+      for (const p of (blobData as any).productos) {
         const mapeado = mapearProductoFuente(p)
-        if (mapeado) mapa.set(mapeado.id, mapeado)
+        if (mapeado) blob.set(mapeado.id, mapeado)
       }
     }
   } catch (err) {
-    console.warn('[Carta Digital] No se pudo leer el blob legacy de catálogo:', err)
+    console.warn('[Carta Digital] No se pudieron leer productos del blob legacy:', err)
   }
 
+  const tabla = new Map<string, ProductoCatalogo>()
   try {
-    const { data: tabla, error } = await supabase
+    const { data: tablaData, error } = await supabase
       .from('productos')
       .select('id, categoria_id, nombre, precio, precio_puntos, activo, stock, es_combo, modificadores_ids')
-    if (!error && Array.isArray(tabla)) {
-      for (const p of tabla as any[]) {
+    if (!error && Array.isArray(tablaData)) {
+      for (const p of tablaData as any[]) {
         const mapeado = mapearProductoFuente(p)
-        if (mapeado) mapa.set(mapeado.id, mapeado)
+        if (mapeado) tabla.set(mapeado.id, mapeado)
       }
     }
   } catch (err) {
     console.warn('[Carta Digital] No se pudieron leer productos de la tabla:', err)
   }
 
+  // Blindaje: gana la fuente completa (tabla si tiene al menos tantos
+  // productos como el blob; si no, el blob; si no, el respaldo estático),
+  // igual que el loader que usan la tienda y /productos. Las demás fuentes
+  // solo aportan productos que la principal no tiene — una fila vieja en la
+  // tabla ya no puede pisar un precio nuevo del blob, ni al revés.
+  const primario = tabla.size > 0 && tabla.size >= blob.size ? tabla : blob.size > 0 ? blob : datos
+  const capasBajas = primario === tabla ? [datos, blob] : primario === blob ? [datos, tabla] : []
+  const mapa = new Map<string, ProductoCatalogo>()
+  for (const capa of capasBajas) {
+    for (const [id, p] of capa) mapa.set(id, p)
+  }
+  for (const [id, p] of primario) mapa.set(id, p)
   return mapa
 }
 
@@ -231,51 +245,59 @@ export async function obtenerProductoCatalogoCompletoParaCarta(
 }
 
 export async function obtenerCategoriasCompletasParaCarta(): Promise<CategoriaCatalogo[]> {
-  const mapa = new Map<string, CategoriaCatalogo>()
-  for (const c of categoriasRespaldo) mapa.set(c.id, c)
+  const datos = new Map<string, CategoriaCatalogo>()
+  for (const c of categoriasRespaldo) datos.set(c.id, c)
 
   let supabase: ReturnType<typeof obtenerSupabaseAdmin>
   try {
     supabase = obtenerSupabaseAdmin()
   } catch {
-    return [...mapa.values()].sort(
+    return [...datos.values()].sort(
       (a, b) => (a.orden ?? 0) - (b.orden ?? 0) || a.nombre.localeCompare(b.nombre)
     )
   }
+
+  const blob = new Map<string, CategoriaCatalogo>()
   try {
-    const { data: blob, error } = await supabase
+    const { data: blobData, error } = await supabase
       .from('catalogo')
       .select('categorias')
       .eq('id', 'principal')
       .maybeSingle()
-    if (!error && Array.isArray((blob as any)?.categorias)) {
-      for (const c of (blob as any).categorias) {
-        if (c?.id) mapa.set(String(c.id), c as CategoriaCatalogo)
+    if (!error && Array.isArray((blobData as any)?.categorias)) {
+      for (const c of (blobData as any).categorias) {
+        if (c?.id) blob.set(String(c.id), c as CategoriaCatalogo)
       }
     }
   } catch (err) {
     console.warn('[Carta Digital] No se pudieron leer categorías del blob legacy:', err)
   }
 
+  const tabla = new Map<string, CategoriaCatalogo>()
   try {
-    const { data: tabla, error } = await supabase
+    const { data: tablaData, error } = await supabase
       .from('categorias')
       .select('id, nombre, orden, activa')
       .order('orden', { ascending: true })
-    if (!error && Array.isArray(tabla)) {
-      for (const c of tabla as any[]) {
-        if (c?.id) mapa.set(String(c.id), c as CategoriaCatalogo)
+    if (!error && Array.isArray(tablaData)) {
+      for (const c of tablaData as any[]) {
+        if (c?.id) tabla.set(String(c.id), c as CategoriaCatalogo)
       }
     }
   } catch (err) {
     console.warn('[Carta Digital] No se pudieron leer categorías de la tabla:', err)
   }
 
+  const primario = tabla.size > 0 && tabla.size >= blob.size ? tabla : blob.size > 0 ? blob : datos
+  const mapa = new Map<string, CategoriaCatalogo>()
+  for (const capa of primario === tabla ? [datos, blob] : primario === blob ? [datos, tabla] : []) {
+    for (const [id, c] of capa) mapa.set(id, c)
+  }
+  for (const [id, c] of primario) mapa.set(id, c)
   return [...mapa.values()].sort(
     (a, b) => (a.orden ?? 0) - (b.orden ?? 0) || a.nombre.localeCompare(b.nombre)
   )
 }
-
 /**
  * Carga productos de Chefsy (precio, stock y foto pública) usando el catálogo
  * real fusionado (ver resolverCatalogoProductosParaCarta), para vincular
