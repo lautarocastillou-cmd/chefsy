@@ -467,9 +467,13 @@ dialog.chefsy-modal-dialog::backdrop {
 
 /* ─── Descubribilidad mágica de zonas interactivas (/carta) ──────────────── */
 @keyframes cartaZonaPulso {
+  /* 0% y 100% replican el estilo en reposo del cuadro (borde punteado
+     emerald-600/50, fondo emerald-400/10): la animación arranca y termina
+     donde el elemento ya está, así nunca desaparece ni pega un salto
+     al quitarse la clase. El pulso es solo el realce del medio. */
   0% {
-    background-color: rgba(52, 211, 153, 0);
-    border-color: rgba(255, 255, 255, 0);
+    background-color: rgba(52, 211, 153, 0.1);
+    border-color: rgba(5, 150, 105, 0.5);
     box-shadow: 0 0 0 0 rgba(52, 211, 153, 0);
     transform: scale(1);
   }
@@ -486,8 +490,8 @@ dialog.chefsy-modal-dialog::backdrop {
     transform: scale(1);
   }
   100% {
-    background-color: rgba(52, 211, 153, 0);
-    border-color: rgba(16, 185, 129, 0);
+    background-color: rgba(52, 211, 153, 0.1);
+    border-color: rgba(5, 150, 105, 0.5);
     box-shadow: 0 0 0 0 rgba(52, 211, 153, 0);
     transform: scale(1);
   }
