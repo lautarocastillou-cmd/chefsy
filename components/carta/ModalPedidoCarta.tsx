@@ -270,7 +270,6 @@ export default function ModalPedidoCarta({
 
     const itemsSnapshot = [...bandeja]
     const subtotalSnapshot = resumenPrecios.subtotal
-    const sinPrecioSnapshot = resumenPrecios.sinPrecio
     const envioSnapshot = costoEnvio
 
     const nuevoId = generarId()
@@ -340,7 +339,6 @@ export default function ModalPedidoCarta({
           items: itemsSnapshot,
           costoEnvio: envioSnapshot,
           total: subtotalSnapshot + envioSnapshot,
-          unidadesSinPrecio: sinPrecioSnapshot,
           ubicacionUrl:
             tipoEntrega === 'delivery' && coordenadas ? crearEnlaceGoogleMaps(coordenadas) : undefined,
         })

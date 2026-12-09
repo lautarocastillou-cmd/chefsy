@@ -3,10 +3,9 @@ import { formatearPrecio } from './utils'
 // Constructor único del mensaje de WhatsApp al confirmar un pedido.
 // Lo usan la tienda (mobile/desktop) y la carta digital, para que el texto
 // que recibe cocina sea idéntico venga de donde venga el pedido.
-// El formato replica el histórico de la tienda, con dos salvedades para
-// ítems sin precio vinculado (solo pueden venir de la carta): se omite el
-// monto de ese ítem y, si hay unidades sin precio, el subtotal se rotula
-// parcial y no se muestra un total calculado sobre precios incompletos.
+// El formato replica el histórico de la tienda. Única salvedad para ítems
+// sin precio vinculado (solo pueden venir de la carta): se omite el monto
+// de ese ítem en el detalle, pero Subtotal y Total se muestran siempre.
 
 export interface ItemMensajePedidoWhatsApp {
   nombre: string
@@ -27,7 +26,6 @@ export interface ParamsMensajePedidoWhatsApp {
   items: ItemMensajePedidoWhatsApp[]
   costoEnvio?: number
   total?: number
-  unidadesSinPrecio?: number
   ubicacionUrl?: string | null
 }
 
@@ -72,12 +70,8 @@ export function construirMensajePedidoWhatsApp(params: ParamsMensajePedidoWhatsA
         : `• Costo de envío - ${formatearPrecio(costoEnvio)}\n`
   }
 
-  if ((params.unidadesSinPrecio || 0) > 0) {
-    mensaje += `\nSubtotal parcial: ${formatearPrecio(subtotal)}\n`
-  } else {
-    mensaje += `\nSubtotal: ${formatearPrecio(subtotal)}\n`
-    mensaje += `Total: ${formatearPrecio(total)}\n`
-  }
+  mensaje += `\nSubtotal: ${formatearPrecio(subtotal)}\n`
+  mensaje += `Total: ${formatearPrecio(total)}\n`
 
   mensaje += `\n--------------------------------\n\n`
   mensaje += `• Datos de pago\n`
