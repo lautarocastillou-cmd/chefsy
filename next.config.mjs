@@ -56,6 +56,15 @@ const nextConfig = {
   async redirects() {
     return [
       {
+        // La raíz chefsy.xyz lleva a la carta digital. La tienda sigue viva en
+        // /tienda (y el editor del panel la previsualiza importando el
+        // componente desde app/page.tsx, sin pasar por esta ruta).
+        // Temporal (307) a propósito: reversible sin caché permanente.
+        source: '/',
+        destination: '/carta',
+        permanent: false,
+      },
+      {
         source: '/whatsapp',
         destination: 'https://wa.me/5493834225445',
         permanent: false,
