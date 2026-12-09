@@ -277,3 +277,77 @@ export function analizarVinculacionesCarta(
 
   return { resultados, resumen }
 }
+export interface InferenciaCategoria {
+  categoriaId: string
+  motivo: 'producto-similar' | 'texto' | 'defecto'
+  score: number
+}
+
+const SINONIMOS_CATEGORIA: Array<{ claves: string[]; palabras: string[] }> = [
+  { claves: ['burger', 'burgers', 'paty', 'patys', 'hamburguesa', 'hamburguesas'], palabras: ['burger', 'burgers', 'paty', 'patys', 'hamburguesa', 'hamburguesas', 'smash', 'cheese'] },
+  { claves: ['pizza', 'pizzas'], palabras: ['pizza', 'pizzas', 'muzza', 'muzzarella', 'napolitana', 'fugazzeta'] },
+  { claves: ['lomo', 'lomos', 'sandwich', 'sandwiches'], palabras: ['lomo', 'lomito', 'sandwich'] },
+  { claves: ['mila', 'milas', 'milanesa', 'milanesas'], palabras: ['milanesa', 'milanesas', 'mila', 'milas'] },
+  { claves: ['bebida', 'bebidas', 'gaseosa', 'gaseosas'], palabras: ['bebida', 'bebidas', 'gaseosa', 'coca', 'fanta', 'sprite', 'jugo', 'agua', 'cerveza'] },
+  { claves: ['empanada', 'empanadas'], palabras: ['empanada', 'empanadas'] },
+  { claves: ['ensalada', 'ensaladas'], palabras: ['ensalada', 'ensaladas'] },
+  { claves: ['papas', 'papa'], palabras: ['papas', 'papa', 'fritas'] },
+]
+
+/**
+ * Infierde la categoría para un producto nuevo de la carta:
+ * 1) la del producto existente más parecido (el plato ya vive ahí),
+ * 2) palabras del plato/sección contra nombre de categoría (+ sinónimos),
+ * 3) la primera categoría activa como último recurso.
+ */
+export function inferirCategoriaParaProductoCarta(params: {
+  nombre: string
+  tituloSeccion?: string
+  precio?: number
+  productos: Array<{ id: string; nombre: string; precio: number; categoriaId: string }>
+  categorias: Array<{ id: string; nombre: string }>
+}): InferenciaCategoria {
+  const { nombre, tituloSeccion, precio, productos, categorias } = params
+  if (categorias.length === 0) {
+    return { categoriaId: '', motivo: 'defecto', score: 0 }
+  }
+  const idsCategorias = new Set(categorias.map((c) => c.id))
+
+  let mejorProducto: { score: number; categoriaId: string } | null = null
+  for (const p of productos) {
+    if (!p.categoriaId || !idsCategorias.has(p.categoriaId)) continue
+    const score = puntuarCandidato(nombre, precio && precio > 0 ? precio : undefined, p as any)
+    if (!mejorProducto || score > mejorProducto.score) {
+      mejorProducto = { score, categoriaId: p.categoriaId }
+    }
+  }
+  if (mejorProducto && mejorProducto.score >= 55) {
+    return { categoriaId: mejorProducto.categoriaId, motivo: 'producto-similar', score: mejorProducto.score }
+  }
+
+  const texto = `${tituloSeccion || ''} ${nombre}`
+  const tokensTexto = tokensSignificativos(normalizarTextoComparacion(texto))
+  let mejorTexto: { score: number; categoriaId: string } | null = null
+  for (const cat of categorias) {
+    const nombreCat = normalizarTextoComparacion(cat.nombre)
+    const tokensCat = tokensSignificativos(nombreCat)
+    let score = 0
+    tokensTexto.forEach((tok) => {
+      if (tokensCat.has(tok)) score += 3
+    })
+    if (nombreCat && texto && normalizarTextoComparacion(texto).includes(nombreCat)) score += 4
+    for (const grupo of SINONIMOS_CATEGORIA) {
+      const platoTieneClave = grupo.palabras.some((palabra) => tokensTexto.has(palabra))
+      const categoriaEsClave = grupo.claves.some((clave) => tokensCat.has(clave))
+      if (platoTieneClave && categoriaEsClave) score += 5
+    }
+    if (!mejorTexto || score > mejorTexto.score) {
+      mejorTexto = { score, categoriaId: cat.id }
+    }
+  }
+  if (mejorTexto && mejorTexto.score > 0) {
+    return { categoriaId: mejorTexto.categoriaId, motivo: 'texto', score: mejorTexto.score }
+  }
+
+  return { categoriaId: categorias[0].id, motivo: 'defecto', score: 0 }
+}

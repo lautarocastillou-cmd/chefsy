@@ -4,7 +4,10 @@ import { obtenerSesion } from '@/lib/auth-server'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { generarIdProducto } from '@/lib/utils'
 import { limpiarTextoPlano } from '@/lib/carta-digital'
-import { normalizarTextoComparacion } from '@/lib/carta-vinculacion'
+import {
+  inferirCategoriaParaProductoCarta,
+  normalizarTextoComparacion,
+} from '@/lib/carta-vinculacion'
 import {
   obtenerCategoriasCompletasParaCarta,
   resolverCatalogoProductosParaCarta,
@@ -69,23 +72,15 @@ export async function POST(request: Request) {
     )
   }
 
-  const tituloNorm = normalizarTextoComparacion(tituloSeccion)
-  const tokensTitulo = new Set(tituloNorm.split(' ').filter((t) => t.length >= 3))
-  let categoriaElegida: any = categorias[0]
-  let mejorOverlap = -1
-  for (const cat of categorias as any[]) {
-    const nombreCat = normalizarTextoComparacion(String(cat.nombre || ''))
-    const tokensCat = new Set(nombreCat.split(' ').filter((t) => t.length >= 3))
-    let overlap = tituloNorm && nombreCat && (tituloNorm.includes(nombreCat) || nombreCat.includes(tituloNorm)) ? 3 : 0
-    tokensTitulo.forEach((tok) => {
-      if (tokensCat.has(tok)) overlap++
-    })
-    if (overlap > mejorOverlap) {
-      mejorOverlap = overlap
-      categoriaElegida = cat
-    }
-  }
-
+  const inferencia = inferirCategoriaParaProductoCarta({
+    nombre,
+    tituloSeccion,
+    precio: precio || undefined,
+    productos: [...catalogoResuelto.values()],
+    categorias: categorias.map((c: any) => ({ id: c.id, nombre: c.nombre })),
+  })
+  const categoriaElegida: any =
+    categorias.find((c: any) => c.id === inferencia.categoriaId) || categorias[0]
   const id = generarIdProducto()
   const fila = {
     id,
@@ -156,5 +151,6 @@ export async function POST(request: Request) {
     },
     categoriaId: categoriaElegida.id,
     categoriaNombre: categoriaElegida.nombre,
+    categoriaMotivo: inferencia.motivo,
   })
 }

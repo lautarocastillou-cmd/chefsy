@@ -83,6 +83,7 @@ export default function GestorCartaDigital() {
   const [vinculosSeleccion, setVinculosSeleccion] = useState<Record<string, boolean>>({})
   const [vinculosAmbiguas, setVinculosAmbiguas] = useState<Record<string, string>>({})
   const [aplicandoVinculos, setAplicandoVinculos] = useState(false)
+  const [analizandoVinculos, setAnalizandoVinculos] = useState(false)
   const [actualizandoPrecioId, setActualizandoPrecioId] = useState<string | null>(null)
   const [creandoProductoClave, setCreandoProductoClave] = useState<string | null>(null)
   const [revisionesIAPendientes, setRevisionesIAPendientes] = useState<Record<string, any[]>>({})
@@ -228,11 +229,33 @@ export default function GestorCartaDigital() {
   )
 
   const analizarVinculos = useCallback(
-    (
+    async (
       configParaAnalizar: ConfiguracionCarta = config,
-      productosParaAnalizar: ProductoVinculadoCarta[] = productosDisponibles
+      productosParaAnalizar?: ProductoVinculadoCarta[]
     ) => {
-      const informe = analizarVinculacionesCarta(configParaAnalizar, productosParaAnalizar)
+      let lista = productosParaAnalizar
+      if (!lista) {
+        // Refrescar el catálogo desde el servidor: si el admin creó o editó
+        // productos en /productos en otra pestaña, la lista local quedó vieja.
+        setAnalizandoVinculos(true)
+        try {
+          const res = await fetch('/api/admin/carta', { cache: 'no-store' })
+          if (res.ok) {
+            const data = await res.json().catch(() => ({}))
+            if (Array.isArray(data?.productosDisponibles)) {
+              lista = data.productosDisponibles as ProductoVinculadoCarta[]
+              setProductosDisponibles(lista)
+            }
+          }
+        } catch {
+          // Sin red: se analiza con la lista que ya estaba cargada.
+        } finally {
+          setAnalizandoVinculos(false)
+        }
+      }
+      if (!lista) lista = productosDisponibles
+
+      const informe = analizarVinculacionesCarta(configParaAnalizar, lista)
       const seleccion: Record<string, boolean> = {}
       const ambiguas: Record<string, string> = {}
       for (const resultado of informe.resultados) {
@@ -248,7 +271,6 @@ export default function GestorCartaDigital() {
     },
     [config, productosDisponibles]
   )
-
   const aplicarVinculosElegidos = async () => {
     if (!vinculosInforme || aplicandoVinculos) return
     const elegidos = new Map<string, string>()
@@ -1806,12 +1828,16 @@ export default function GestorCartaDigital() {
               </div>
               <button
                 type="button"
-                onClick={() => analizarVinculos()}
-                disabled={guardando || productosDisponibles.length === 0}
+                onClick={() => void analizarVinculos()}
+                disabled={guardando || analizandoVinculos}
                 className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-slate-900 hover:bg-slate-700 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 text-[11px] font-extrabold px-3 py-1.5 transition-colors cursor-pointer disabled:opacity-50"
               >
-                <RefreshCw size={12} />
-                Analizar
+                {analizandoVinculos ? (
+                  <Loader2 size={12} className="animate-spin" />
+                ) : (
+                  <RefreshCw size={12} />
+                )}
+                {analizandoVinculos ? 'Analizando...' : 'Analizar'}
               </button>
             </div>
 
