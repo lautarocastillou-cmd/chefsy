@@ -20,7 +20,7 @@ export default function CartelPromoDelDia() {
   const { estado: estadoPromoFlash } = usePromoFlash()
 
   const configPromo = configuracion?.promo_popup || PROMO_POPUP_DEFAULT
-  const promoBebidaActiva = configPromo.activo !== false
+  const promoBebidaActiva = Boolean(configuracion) && configPromo.activo !== false
   const promoCheeseActiva = Boolean(estadoPromoFlash?.disponible)
   const hayAlgunaPromo = promoBebidaActiva || promoCheeseActiva
 

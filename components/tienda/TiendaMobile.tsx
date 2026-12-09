@@ -63,7 +63,7 @@ export default function TiendaMobile() {
   const [selectorAbierto, setSelectorAbierto] = useState(false)
   
   const { configuracion } = usarConfiguracionTienda()
-  const promoActiva = (configuracion?.promo_popup || PROMO_POPUP_DEFAULT).activo !== false
+  const promoActiva = Boolean(configuracion) && ((configuracion?.promo_popup || PROMO_POPUP_DEFAULT).activo !== false)
   const { estado: estadoPromoFlash } = usePromoFlash()
   const promoCheeseActiva = Boolean(estadoPromoFlash?.disponible)
   

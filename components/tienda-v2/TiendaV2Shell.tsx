@@ -449,7 +449,7 @@ export default function TiendaV2Shell() {
   })()
 
   const estaCerrado = turnoActivo === false || esDomingoCerrado
-  const promoDelDiaActiva = configuracion?.promo_popup?.activo !== false
+  const promoDelDiaActiva = configuracion != null && configuracion.promo_popup?.activo !== false
 
   if (pedidoCompletado) {
     return (

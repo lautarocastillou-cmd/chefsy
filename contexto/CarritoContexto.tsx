@@ -82,7 +82,7 @@ const ContextoCarrito = createContext<ValorContextoCarrito | undefined>(undefine
 
 export function ProveedorCarrito({ children }: { children: ReactNode }) {
   const { configuracion } = usarConfiguracionTienda()
-  const promoActiva = configuracion?.promo_popup?.activo !== false
+  const promoActiva = configuracion != null && configuracion.promo_popup?.activo !== false
 
   const [turnoActivo, setTurnoActivo] = useState<boolean | null>(null)
   const [esDomingoCerrado, setEsDomingoCerrado] = useState(false)
@@ -160,7 +160,34 @@ export function ProveedorCarrito({ children }: { children: ReactNode }) {
       }
     }
   }, [carrito, authListo, usuario?.id])
-  
+
+  // Promo de bebida desactivada: sacar los regalos del carrito guardado/selección
+  // (los modificadores promo tienen precioExtra 0, el precio unitario no cambia).
+  useEffect(() => {
+    if (!configuracion || promoActiva) return
+    setModsSeleccionados((prev) =>
+      prev.some((m) => m.id.startsWith('promo-regalo-'))
+        ? prev.filter((m) => !m.id.startsWith('promo-regalo-'))
+        : prev
+    )
+    setCarrito((prev) => {
+      if (!prev.some((item) => item.modificadoresSeleccionados.some((m) => m.id.startsWith('promo-regalo-')))) {
+        return prev
+      }
+      return prev.map((item) => {
+        const mods = item.modificadoresSeleccionados.filter((m) => !m.id.startsWith('promo-regalo-'))
+        const modsIdsStr = mods.map((m) => m.id).sort().join('-')
+        return {
+          ...item,
+          modificadoresSeleccionados: mods,
+          idCart: modsIdsStr
+            ? `${item.producto.id}-${modsIdsStr}${item.pago_con_puntos ? '-pts' : ''}`
+            : `${item.producto.id}${item.pago_con_puntos ? '-pts' : ''}`,
+        }
+      })
+    })
+  }, [configuracion, promoActiva])
+
   const [productoAPersonalizar, setProductoAPersonalizar] = useState<ProductoCatalogo | null>(null)
   const [modsSeleccionados, setModsSeleccionados] = useState<ModificadorCatalogo[]>([])
   const [cantidadModal, setCantidadModal] = useState(1)
@@ -257,8 +284,11 @@ export function ProveedorCarrito({ children }: { children: ReactNode }) {
 
   const agregarAlCarritoDesdeModal = useCallback((conPuntos: boolean = false) => {
     if (!productoAPersonalizar) return
-    let modsFinales = [...modsSeleccionados]
-    if (esProductoPromo(productoAPersonalizar.id, productoAPersonalizar.nombre, promoActiva, productoAPersonalizar.esCombo, productoAPersonalizar.categoriaId)) {
+    const aplicaPromoBebida = esProductoPromo(productoAPersonalizar.id, productoAPersonalizar.nombre, promoActiva, productoAPersonalizar.esCombo, productoAPersonalizar.categoriaId)
+    let modsFinales = aplicaPromoBebida
+      ? [...modsSeleccionados]
+      : modsSeleccionados.filter(m => !m.id.startsWith('promo-regalo-'))
+    if (aplicaPromoBebida) {
       const tienePromoBebida = modsFinales.some(m => m.id.startsWith('promo-regalo-'))
       if (!tienePromoBebida) {
         modsFinales = [MOD_PROMO_FANTA, ...modsFinales]
@@ -486,8 +516,11 @@ export function ProveedorCarrito({ children }: { children: ReactNode }) {
       productos: carrito.map(item => {
         let nombreFormateado = item.producto.nombre
         const anexos = []
-        if (item.modificadoresSeleccionados.length > 0) {
-          anexos.push(item.modificadoresSeleccionados.map(m => m.nombre).join(', '))
+        const modsCompra = promoActiva
+          ? item.modificadoresSeleccionados
+          : item.modificadoresSeleccionados.filter(m => !m.id.startsWith('promo-regalo-'))
+        if (modsCompra.length > 0) {
+          anexos.push(modsCompra.map(m => m.nombre).join(', '))
         }
         if (item.notaPersonalizacion) {
           anexos.push(`"${item.notaPersonalizacion}"`)

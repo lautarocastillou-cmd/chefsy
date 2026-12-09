@@ -19,6 +19,31 @@ import {
 } from '@/lib/promo-flash-servidor'
 
 const MAX_PEDIDOS_POR_SESION = 3 // máximo 3 pedidos activos por teléfono
+
+// Bebida de regalo de la promo del día: llega como anexo en el nombre del ítem
+// ("Producto (+ Bebida de regalo: Fanta 375cc)"). Si la promo está desactivada
+// en la configuración, se retira del pedido antes de validar precios.
+const NOMBRES_BEBIDA_REGALO = [
+  'Bebida de regalo: Fanta 375cc',
+  'Bebida de regalo: Sprite 375cc',
+  'Bebida de regalo: Coca-Cola 375cc',
+]
+
+function limpiarBebidaRegaloDeNombre(nombre: string): string {
+  let limpio = nombre
+  for (const token of NOMBRES_BEBIDA_REGALO) {
+    if (limpio.includes(token)) limpio = limpio.split(token).join('')
+  }
+  return limpio
+    .replace(/\(\+\s*\|\s*/g, '(+ ')
+    .replace(/\s*\|\s*\)/g, ')')
+    .replace(/\(\+\s*,/g, '(+ ')
+    .replace(/,\s*\)/g, ')')
+    .replace(/,\s*,/g, ',')
+    .replace(/\(\+\s*\)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
 const RATE_LIMIT_CHECKOUT_MAX = 15 // máximo 15 intentos por cada 10 minutos
 const RATE_LIMIT_CHECKOUT_SEG = 10 * 60
 
@@ -165,6 +190,24 @@ export async function POST(request: Request) {
     }
 
     const mapProductosDb = new Map((productosDb || []).map((p) => [p.id, p]))
+
+    // ── 6A. BLINDAJE PROMO BEBIDA GRATIS: si está desactivada, retirar el regalo ──
+    try {
+      const { data: cfgTienda } = await supabaseAdmin
+        .from('configuracion_tienda')
+        .select('promo_popup')
+        .eq('id', 1)
+        .maybeSingle()
+      if (cfgTienda?.promo_popup?.activo === false) {
+        body.productos = body.productos.map((item: any) =>
+          typeof item?.nombre === 'string'
+            ? { ...item, nombre: limpiarBebidaRegaloDeNombre(item.nombre) }
+            : item
+        )
+      }
+    } catch {
+      // Si no se puede leer la config, no se bloquea el pedido (default histórico: promo activa)
+    }
 
     // ── 6B. BLINDAJE PROMO FLASH (Burger Cheese $5.000 — límite y vigencia) ──
     const tienePosibleItemPromo = contarUnidadesPromoFlashEnItems(body.productos) > 0
