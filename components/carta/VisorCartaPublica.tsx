@@ -1777,7 +1777,7 @@ export default function VisorCartaPublica({
                 {marcarPlatos ? 'Tocá un plato marcado para pedir' : 'Marcá los platos para pedir'}
               </span>
               <span className="mt-0.5 block text-[11px] font-medium leading-snug text-stone-500">
-                Los platos con borde punteado se suman con un toque
+                Los platos con borde resaltado se suman con un toque
               </span>
             </span>
           </button>
