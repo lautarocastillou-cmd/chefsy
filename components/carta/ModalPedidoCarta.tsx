@@ -59,6 +59,35 @@ function formatearPrecio(valor: number): string {
   return '$' + Math.round(valor).toLocaleString('es-AR')
 }
 
+// Encabezado del resumen según lo que hay en la bandeja: nombra los platos
+// elegidos y varía la etiqueta según la cantidad, en vez de un texto fijo.
+function encabezadoBandejaCarta(
+  bandeja: ItemBandejaCartaPublica[],
+  totalItems: number
+): { etiqueta: string; titulo: string } {
+  if (totalItems === 0 || bandeja.length === 0) {
+    return { etiqueta: 'Tu bandeja', titulo: 'Todavía no elegiste nada' }
+  }
+  const nombres = bandeja.map((item) => item.nombre.trim()).filter(Boolean)
+  const distintos = nombres.length
+  const primero = nombres[0] || 'Tu plato'
+  let titulo: string
+  if (distintos === 1) {
+    titulo = totalItems === 1 ? primero : `${totalItems} × ${primero}`
+  } else if (distintos === 2) {
+    titulo = `${nombres[0]} + ${nombres[1]}`
+  } else {
+    titulo = `${nombres[0]}, ${nombres[1]} y ${distintos - 2} más`
+  }
+  let etiqueta: string
+  if (totalItems === 1) etiqueta = 'Ya tenés tu plato'
+  else if (totalItems === 2) etiqueta = distintos === 1 ? 'Sale de nuevo' : 'Para compartir'
+  else if (totalItems <= 4) etiqueta = 'Va tomando forma'
+  else if (totalItems <= 7) etiqueta = 'Pedido para varios'
+  else etiqueta = 'Banquete en camino'
+  return { etiqueta, titulo }
+}
+
 export default function ModalPedidoCarta({
   abierto,
   onCerrar,
@@ -154,6 +183,11 @@ export default function ModalPedidoCarta({
     }
     return { subtotal, sinPrecio }
   }, [bandeja])
+
+  const encabezadoBandeja = useMemo(
+    () => encabezadoBandejaCarta(bandeja, totalItems),
+    [bandeja, totalItems]
+  )
 
   const costoEnvio = useMemo(() => {
     if (tipoEntrega !== 'delivery' || !coordenadas || distanciaKm <= 0) return 0
@@ -407,10 +441,14 @@ export default function ModalPedidoCarta({
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="text-[10px] font-black uppercase tracking-widest text-[#2A6348]">
-                  Tu pedido desde la carta
+                  {encabezadoBandeja.etiqueta}
                 </p>
-                <h2 id="bandeja-pedido-titulo" className="mt-0.5 text-lg font-black text-stone-900">
-                  {totalItems === 1 ? '1 plato elegido' : `${totalItems} platos elegidos`}
+                <h2
+                  id="bandeja-pedido-titulo"
+                  title={encabezadoBandeja.titulo}
+                  className="mt-0.5 text-lg font-black leading-tight text-stone-900 line-clamp-2"
+                >
+                  {encabezadoBandeja.titulo}
                 </h2>
               </div>
               <button
@@ -425,7 +463,7 @@ export default function ModalPedidoCarta({
 
             {bandeja.length === 0 ? (
               <p className="mt-4 text-sm text-stone-500">
-                Tocá cualquier plato en la carta para agregarlo a tu pedido.
+                Tocá cualquier plato de la carta y lo sumás acá al instante.
               </p>
             ) : (
               <>
@@ -490,7 +528,7 @@ export default function ModalPedidoCarta({
                       </p>
                       {resumenPrecios.sinPrecio > 0 && (
                         <p className="text-[10px] text-stone-500">
-                          Algunos platos elegidos no tienen precio vinculado
+                          El total de algunos platos lo confirmamos al tomar tu pedido
                         </p>
                       )}
                     </div>
