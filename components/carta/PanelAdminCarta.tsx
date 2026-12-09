@@ -1,13 +1,14 @@
 'use client'
 
 import React, { useRef, useState } from 'react'
-import { Check, Loader2, Trash2, X } from 'lucide-react'
+import { Check, ChevronDown, Loader2, Search, Trash2, X } from 'lucide-react'
 import type { ProductoVinculadoCarta, ZonaPedidoCarta } from '@/lib/carta-digital'
 
 interface Props {
   zona: ZonaPedidoCarta
   tituloHoja: string
   productos: ProductoVinculadoCarta[]
+  categorias?: Array<{ id: string; nombre: string }>
   onCerrar: () => void
   onGuardar: (zona: ZonaPedidoCarta) => Promise<boolean>
   onEliminar: () => Promise<boolean>
@@ -26,6 +27,7 @@ export default function PanelAdminCarta({
   zona,
   tituloHoja,
   productos,
+  categorias = [],
   onCerrar,
   onGuardar,
   onEliminar,
@@ -43,6 +45,8 @@ export default function PanelAdminCarta({
   const [guardando, setGuardando] = useState(false)
   const [confirmandoEliminar, setConfirmandoEliminar] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [buscadorAbierto, setBuscadorAbierto] = useState(false)
+  const [textoBusqueda, setTextoBusqueda] = useState('')
 
   // Ventana flotante arrastrable: no tapa la lámina, se mueve desde el encabezado.
   const ventanaRef = useRef<HTMLDivElement | null>(null)
@@ -78,6 +82,29 @@ export default function PanelAdminCarta({
     Number.isFinite(precioLaminaNum) &&
     precioLaminaNum > 0 &&
     precioLaminaNum !== productoElegido.precio
+
+  const normalizarBusqueda = (texto: string) =>
+    texto.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  const productosFiltrados = textoBusqueda.trim()
+    ? productos.filter((p) =>
+        normalizarBusqueda(p.nombre).includes(normalizarBusqueda(textoBusqueda.trim()))
+      )
+    : productos
+  const gruposBuscador = (() => {
+    const orden = new Map(categorias.map((c, i) => [c.id, i]))
+    const grupos = new Map<string, { id: string; nombre: string; items: ProductoVinculadoCarta[] }>()
+    for (const p of productosFiltrados) {
+      const cat = categorias.find((c) => c.id === p.categoriaId)
+      const clave = cat?.id || 'sin-categoria'
+      if (!grupos.has(clave)) {
+        grupos.set(clave, { id: clave, nombre: cat?.nombre || 'Sin categoría', items: [] })
+      }
+      grupos.get(clave)!.items.push(p)
+    }
+    return [...grupos.values()].sort(
+      (a, b) => (orden.get(a.id) ?? 999) - (orden.get(b.id) ?? 999) || a.nombre.localeCompare(b.nombre)
+    )
+  })()
 
   const guardar = async () => {
     if (guardando) return
@@ -121,6 +148,7 @@ export default function PanelAdminCarta({
   }
 
   return (
+    <>
       <div
         ref={ventanaRef}
         role="dialog"
@@ -169,21 +197,19 @@ export default function PanelAdminCarta({
         ) : (
           <>
             <div>
-              <label htmlFor="carta-admin-producto" className={claseLabel}>Producto</label>
-              <select
-                id="carta-admin-producto"
-                value={productoId}
-                onChange={(e) => setProductoId(e.target.value)}
-                className={`${claseInput} cursor-pointer`}
+              <span className={claseLabel}>Producto</span>
+              <button
+                type="button"
+                onClick={() => setBuscadorAbierto(true)}
+                className={`${claseInput} flex cursor-pointer items-center justify-between gap-2 text-left`}
               >
-                <option value="">Sin vincular</option>
-                {productos.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.nombre} · {formatearPrecio(p.precio)}
-                    {p.activo === false ? ' · inactivo' : ''}
-                  </option>
-                ))}
-              </select>
+                <span className="min-w-0 truncate">
+                  {productoElegido
+                    ? `${productoElegido.nombre} · ${formatearPrecio(productoElegido.precio)}`
+                    : 'Sin vincular'}
+                </span>
+                <ChevronDown size={15} className="shrink-0 text-stone-400" />
+              </button>
             </div>
 
             <div>
@@ -242,7 +268,7 @@ export default function PanelAdminCarta({
                   value={valor}
                   onChange={(e) => setter(e.target.value)}
                   aria-label={etiqueta}
-                  className={`${claseInput} px-2 text-center text-xs`}
+                  className="w-full rounded-lg border border-stone-200 bg-stone-50 px-1 py-1.5 text-center text-xs font-bold text-stone-900 outline-none focus:border-[#2A6348] focus:bg-white"
                 />
               </label>
             ))}
@@ -280,5 +306,86 @@ export default function PanelAdminCarta({
           </button>
         </div>
       </div>
-  )
+      {buscadorAbierto && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/45 p-3"
+          onClick={() => setBuscadorAbierto(false)}
+        >
+          <div
+            className="flex max-h-[82dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-2 border-b border-stone-200 p-3">
+              <Search size={16} className="shrink-0 text-stone-400" />
+              <input
+                autoFocus
+                type="text"
+                value={textoBusqueda}
+                onChange={(e) => setTextoBusqueda(e.target.value)}
+                placeholder="Buscar producto..."
+                aria-label="Buscar producto"
+                className="min-w-0 flex-1 text-sm font-semibold outline-none placeholder:text-stone-400"
+              />
+              <button
+                type="button"
+                onClick={() => setBuscadorAbierto(false)}
+                aria-label="Cerrar buscador"
+                className="shrink-0 rounded-full p-1.5 text-stone-400 hover:bg-stone-100 cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="overflow-y-auto">
+              <button
+                type="button"
+                onClick={() => {
+                  setProductoId('')
+                  setBuscadorAbierto(false)
+                }}
+                className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-stone-50 cursor-pointer ${!productoId ? 'bg-emerald-50 font-bold' : ''}`}
+              >
+                <span>Sin vincular</span>
+                {!productoId && <Check size={15} className="text-[#2A6348]" />}
+              </button>
+              {gruposBuscador.map((grupo) => (
+                <div key={grupo.id}>
+                  <p className="bg-stone-50 px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-wider text-stone-400">
+                    {grupo.nombre}
+                  </p>
+                  {grupo.items.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        setProductoId(p.id)
+                        setBuscadorAbierto(false)
+                      }}
+                      className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-emerald-50 cursor-pointer ${p.id === productoId ? 'bg-emerald-50 font-bold' : ''}`}
+                    >
+                      <span className="min-w-0 truncate">
+                        {p.nombre}
+                        {p.activo === false && (
+                          <span className="ml-1 text-[10px] font-bold text-rose-500">inactivo</span>
+                        )}
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1.5">
+                        <span className="text-xs font-bold tabular-nums text-stone-500">
+                          {formatearPrecio(p.precio)}
+                        </span>
+                        {p.id === productoId && <Check size={15} className="text-[#2A6348]" />}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ))}
+              {productosFiltrados.length === 0 && (
+                <p className="px-3 py-6 text-center text-xs font-semibold text-stone-400">
+                  Sin resultados
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </>  )
 }

@@ -50,6 +50,7 @@ export interface ZonaPedidoCarta {
 export interface ProductoVinculadoCarta {
   id: string
   nombre: string
+  categoriaId?: string
   precio: number
   imagenUrl?: string
   descripcion?: string

@@ -7,6 +7,7 @@ import {
 } from '@/lib/carta-digital'
 import { obtenerSesion } from '@/lib/auth-server'
 import {
+  obtenerCategoriasCompletasParaCarta,
   obtenerConfiguracionCartaServidor,
   obtenerEstadoHorarioCartaServidor,
   obtenerProductosParaCartaServidor,
@@ -85,6 +86,7 @@ export default async function PaginaCartaDigital() {
   const esAdmin = sesion?.rol === 'admin'
   const listaProductos = await obtenerProductosParaCartaServidor(idsVinculados)
   const productosAdmin = esAdmin ? await obtenerProductosParaCartaServidor() : undefined
+  const categoriasAdmin = esAdmin ? await obtenerCategoriasCompletasParaCarta() : undefined
   const productosVinculados: Record<string, ProductoVinculadoCarta> = {}
   for (const prod of listaProductos) {
     productosVinculados[prod.id] = prod
@@ -98,6 +100,7 @@ export default async function PaginaCartaDigital() {
       productosVinculados={productosVinculados}
       esAdmin={esAdmin}
       productosAdmin={productosAdmin}
+      categoriasAdmin={categoriasAdmin}
     />
   )
 }

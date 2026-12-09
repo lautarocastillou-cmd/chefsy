@@ -353,6 +353,7 @@ export async function obtenerProductosParaCartaServidor(
       return {
         id: p.id,
         nombre: p.nombre,
+        categoriaId: p.categoriaId || undefined,
         precio: p.precio,
         imagenUrl: meta?.imagenUrl || (imgRespaldo || undefined),
         descripcion: meta?.descripcion || descRespaldo,

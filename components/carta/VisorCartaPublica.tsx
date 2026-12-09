@@ -32,6 +32,7 @@ interface PropsVisorCartaPublica {
   productosVinculados?: Record<string, ProductoVinculadoCarta>
   esAdmin?: boolean
   productosAdmin?: ProductoVinculadoCarta[]
+  categoriasAdmin?: Array<{ id: string; nombre: string }>
 }
 
 interface ItemBandejaCarta {
@@ -122,6 +123,7 @@ export default function VisorCartaPublica({
   productosVinculados: productosVinculadosIniciales = {},
   esAdmin = false,
   productosAdmin: productosAdminIniciales,
+  categoriasAdmin,
 }: PropsVisorCartaPublica) {
   const [hojas, setHojas] = useState<HojaCarta[]>(hojasIniciales)
   const [productosVinculados, setProductosVinculados] = useState(productosVinculadosIniciales)
@@ -641,6 +643,101 @@ export default function VisorCartaPublica({
     setZonaAdminActiva({ hojaId: hoja.id, zonaId: nuevaZona.id })
   }
 
+  // Arrastre y redimensión directos sobre la lámina (solo admin).
+  const arrastreZonaRef = useRef<{
+    hojaId: string
+    zonaId: string
+    modo: 'mover' | 'redimensionar'
+    startX: number
+    startY: number
+    rectW: number
+    rectH: number
+    origX: number
+    origY: number
+    origAncho: number
+    origAlto: number
+    lastX: number
+    lastY: number
+    lastAncho: number
+    lastAlto: number
+  } | null>(null)
+
+  const iniciarArrastreZona = (
+    e: React.PointerEvent,
+    hojaId: string,
+    zona: ZonaPedidoCarta,
+    modo: 'mover' | 'redimensionar' = 'mover'
+  ) => {
+    if (!esAdmin) return
+    const articulo = (e.currentTarget as HTMLElement).closest('article')
+    const rect = articulo?.getBoundingClientRect()
+    if (!rect) return
+    if (modo === 'mover') setZonaAdminActiva({ hojaId, zonaId: zona.id })
+    arrastreZonaRef.current = {
+      hojaId,
+      zonaId: zona.id,
+      modo,
+      startX: e.clientX,
+      startY: e.clientY,
+      rectW: rect.width,
+      rectH: rect.height,
+      origX: zona.x,
+      origY: zona.y,
+      origAncho: zona.ancho,
+      origAlto: zona.alto,
+      lastX: zona.x,
+      lastY: zona.y,
+      lastAncho: zona.ancho,
+      lastAlto: zona.alto,
+    }
+    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+  }
+
+  const moverArrastreZona = (e: React.PointerEvent) => {
+    const arr = arrastreZonaRef.current
+    if (!arr) return
+    const dx = ((e.clientX - arr.startX) / arr.rectW) * 100
+    const dy = ((e.clientY - arr.startY) / arr.rectH) * 100
+    if (arr.modo === 'mover') {
+      arr.lastX = Math.min(100 - arr.origAncho, Math.max(0, arr.origX + dx))
+      arr.lastY = Math.min(100 - arr.origAlto, Math.max(0, arr.origY + dy))
+    } else {
+      arr.lastAncho = Math.min(100 - arr.origX, Math.max(5, arr.origAncho + dx))
+      arr.lastAlto = Math.min(100 - arr.origY, Math.max(2, arr.origAlto + dy))
+    }
+    const { lastX, lastY, lastAncho, lastAlto } = arr
+    setHojas((prev) =>
+      prev.map((h) =>
+        h.id !== arr.hojaId
+          ? h
+          : {
+              ...h,
+              zonasPedido: (h.zonasPedido || []).map((z) =>
+                z.id !== arr.zonaId ? z : { ...z, x: lastX, y: lastY, ancho: lastAncho, alto: lastAlto }
+              ),
+            }
+      )
+    )
+  }
+
+  const terminarArrastreZona = () => {
+    const arr = arrastreZonaRef.current
+    if (!arr) return
+    arrastreZonaRef.current = null
+    const { lastX, lastY, lastAncho, lastAlto } = arr
+    const nuevas = hojas.map((h) =>
+      h.id !== arr.hojaId
+        ? h
+        : {
+            ...h,
+            zonasPedido: (h.zonasPedido || []).map((z) =>
+              z.id !== arr.zonaId ? z : { ...z, x: lastX, y: lastY, ancho: lastAncho, alto: lastAlto }
+            ),
+          }
+    )
+    void persistirHojasAdmin(nuevas)
+  }
+
   // Preferencia de marcas persistente (por defecto: activadas en la primera visita)
   useEffect(() => {
     try {
@@ -902,6 +999,11 @@ export default function VisorCartaPublica({
     zona: NonNullable<HojaCarta['zonasPedido']>[number]
   ) => {
     evento.preventDefault()
+
+    if (esAdmin) {
+      setZonaAdminActiva({ hojaId, zonaId: zona.id })
+      return
+    }
 
     const origenRect = evento.currentTarget.getBoundingClientRect()
     const startX = origenRect.left + origenRect.width / 2
@@ -1315,6 +1417,10 @@ export default function VisorCartaPublica({
                         type="button"
                         disabled={sinStock}
                         onClick={(evento) => tocarZonaPedido(evento, hoja.id, zona)}
+                        onPointerDown={(e) => iniciarArrastreZona(e, hoja.id, zona)}
+                        onPointerMove={moverArrastreZona}
+                        onPointerUp={terminarArrastreZona}
+                        onPointerCancel={terminarArrastreZona}
                         className={`absolute z-10 rounded-md border transition-all duration-150 ${
                           sinStock
                             ? 'border-stone-400/50 bg-stone-900/35 cursor-not-allowed'
@@ -1325,7 +1431,7 @@ export default function VisorCartaPublica({
                                 : marcarPlatos
                                   ? 'border-[1.5px] border-dashed border-emerald-600/50 bg-emerald-400/10 cursor-pointer active:scale-[0.97]'
                                   : 'border-transparent bg-transparent hover:border-emerald-300/75 hover:bg-emerald-400/12 focus-visible:border-emerald-400 focus-visible:bg-emerald-400/15 cursor-pointer active:scale-[0.97]'
-                        } ${estaPulsando && cantidad === 0 && !sinStock && !resaltadaPorBusqueda ? 'carta-zona-pulso' : ''} ${esZonaGuia && !sinStock && !resaltadaPorBusqueda ? 'carta-zona-guia' : ''}`}
+                        } ${estaPulsando && cantidad === 0 && !sinStock && !resaltadaPorBusqueda ? 'carta-zona-pulso' : ''} ${esZonaGuia && !sinStock && !resaltadaPorBusqueda ? 'carta-zona-guia' : ''} ${esAdmin && zonaAdminActiva?.zonaId === zona.id && zonaAdminActiva.hojaId === hoja.id ? ' ring-2 ring-[#2A6348]' : ''}`}
                         style={{
                           left: zona.x + '%',
                           top: zona.y + '%',
@@ -1359,6 +1465,16 @@ export default function VisorCartaPublica({
                           >
                             {etiquetaPrecioVivo}
                           </span>
+                        )}
+                        {esAdmin && zonaAdminActiva?.zonaId === zona.id && zonaAdminActiva.hojaId === hoja.id && (
+                          <span
+                            aria-hidden="true"
+                            onPointerDown={(e) => {
+                              e.stopPropagation()
+                              iniciarArrastreZona(e, hoja.id, zona, 'redimensionar')
+                            }}
+                            className="absolute -bottom-2 -right-2 z-20 h-4 w-4 touch-none cursor-nwse-resize rounded-full bg-[#2A6348] ring-2 ring-white"
+                          />
                         )}
                       </button>
                     )
@@ -1598,6 +1714,7 @@ export default function VisorCartaPublica({
           zona={zonaAdminSeleccionada.zona}
           tituloHoja={zonaAdminSeleccionada.hoja.titulo}
           productos={productosAdmin}
+          categorias={categoriasAdmin}
           onCerrar={() => setZonaAdminActiva(null)}
           onGuardar={guardarZonaAdmin}
           onEliminar={eliminarZonaAdmin}
