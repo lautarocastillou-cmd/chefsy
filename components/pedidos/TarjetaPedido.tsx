@@ -38,11 +38,14 @@ import BadgeEstado from './BadgeEstado'
 import InfoEntregaPedido from './InfoEntregaPedido'
 import TimerPedido from './TimerPedido'
 import ModalAccionesPedidoMobile from './ModalAccionesPedidoMobile'
-import ModalVistaMapa from './ModalVistaMapa'
 import SelectorCadetePedido from './SelectorCadetePedido'
 import ModalConfiguracionImpresora from '@/components/impresion/ModalConfiguracionImpresora'
 
 const ModalBreadcrumbTrail = dynamic(() => import('@/components/cadeteria/ModalBreadcrumbTrail'), {
+  ssr: false
+})
+// Leaflet (~140 KB) solo cuando se abre el mapa, fuera del bundle inicial de /pedidos
+const ModalVistaMapa = dynamic(() => import('./ModalVistaMapa'), {
   ssr: false
 })
 const FormularioPedidoLazy = dynamic(() => import('./FormularioPedido'), {

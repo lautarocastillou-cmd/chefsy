@@ -1,10 +1,11 @@
 import { useState } from 'react'
+import dynamic from 'next/dynamic'
 import { Pedido } from '@/tipos'
 import { crearEnlaceGoogleMaps } from '@/lib/ubicacion'
 import { esPedidoDelivery, obtenerResumenEntrega } from '@/lib/entrega'
 import BadgeTipoEntrega from './BadgeTipoEntrega'
 import { cn } from '@/lib/utils'
-import ModalVistaMapa from './ModalVistaMapa'
+const ModalVistaMapa = dynamic(() => import('./ModalVistaMapa'), { ssr: false })
 import { MapPin, Search, Store } from 'lucide-react'
 
 interface PropsInfoEntregaPedido {

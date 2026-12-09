@@ -146,8 +146,20 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
   
   const [mapaListo, setMapaListo] = useState(false)
   const [distanciaRestanteKm, setDistanciaRestanteKm] = useState<number | null>(null)
+  // Solo actualiza el estado si cambia el umbral de "en la puerta" (<90 m)
+  // o la distancia varió >= 50 m: evita re-renders en cada ping GPS.
+  const actualizarDistanciaRestante = (nuevo: number | null) => {
+    setDistanciaRestanteKm((prev) => {
+      if (prev === null || nuevo === null) return nuevo
+      const cambiaUmbral = (prev < 0.09) !== (nuevo < 0.09)
+      if (!cambiaUmbral && Math.abs(prev - nuevo) < 0.05) return prev
+      return nuevo
+    })
+  }
   const [modoCamara, setModoCamara] = useState<ModoCamara>('todo')
   const modoCamaraRef = useRef<ModoCamara>('todo')
+  const elementosCadeteRef = useRef<{ rotables: HTMLElement[]; flip: HTMLElement | null } | null>(null)
+  const encuadreRef = useRef<string | null>(null)
 
   // Datos de entrega conjunta / paradas múltiples
   const paradasPrevias = Number((pedido as any).paradas_previas ?? 0)
@@ -182,16 +194,16 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
   // ── 1. Calcular distancia en tiempo real (sin ETA de minutos para no generar ansiedad) ──
   useEffect(() => {
     if (['entregado', 'cancelado'].includes(pedido.estado)) {
-      setDistanciaRestanteKm(null)
+      actualizarDistanciaRestante(null)
       return
     }
 
     if (pedido.cadete_coordenadas && pedido.coordenadas && ['listo', 'en_camino'].includes(pedido.estado)) {
       const distDirecta = calcularDistanciaKm(pedido.cadete_coordenadas, pedido.coordenadas)
       const distRuta = distDirecta * 1.3 // Factor de aproximación de calles
-      setDistanciaRestanteKm(distRuta)
+      actualizarDistanciaRestante(distRuta)
     } else {
-      setDistanciaRestanteKm(null)
+      actualizarDistanciaRestante(null)
     }
   }, [
     pedido.cadete_coordenadas?.latitud, 
@@ -237,7 +249,7 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
         indiceRutaRef.current = idx
 
         if (typeof ruta.distanciaKm === 'number') {
-          setDistanciaRestanteKm(ruta.distanciaKm)
+          actualizarDistanciaRestante(ruta.distanciaKm)
         }
 
         // Actualizar polilíneas inmediatamente con la ruta recalculada
@@ -264,7 +276,7 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
       try {
         if (['entregado', 'cancelado'].includes(pedido.estado)) {
           rutaGeometriaRef.current = []
-          setDistanciaRestanteKm(null)
+          actualizarDistanciaRestante(null)
           if (leafletMapRef.current) {
             polylineRef.current.recorrida?.setLatLngs([])
             polylineRef.current.glow?.setLatLngs([])
@@ -302,7 +314,7 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
         indiceRutaRef.current = idx
 
         if (typeof ruta.distanciaKm === 'number' && esProximaEntrega) {
-          setDistanciaRestanteKm(ruta.distanciaKm)
+          actualizarDistanciaRestante(ruta.distanciaKm)
         }
 
         if (mapaListo && leafletMapRef.current) {
@@ -556,6 +568,7 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
       if (markersRef.current.cadete) {
         markersRef.current.cadete.remove()
         markersRef.current.cadete = null
+        elementosCadeteRef.current = null
       }
       if (animFrameRef.current) {
         cancelAnimationFrame(animFrameRef.current)
@@ -617,16 +630,23 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
     }
 
 
-    // Helper para actualizar la rotación en el DOM sin recrear elementos
+    // Helper para actualizar la rotación en el DOM sin recrear elementos.
+    // Los nodos se cachean una sola vez (antes: querySelectorAll a 60 fps).
     const aplicarRotacionAlElemento = (rumboGrados: number) => {
       const markerInst = markersRef.current.cadete
       if (!markerInst) return
-      const iconElement = markerInst.getElement()
-      if (!iconElement) return
+      if (!elementosCadeteRef.current) {
+        const iconElement = markerInst.getElement()
+        if (!iconElement) return
+        elementosCadeteRef.current = {
+          rotables: Array.from(iconElement.querySelectorAll('.cadete-rotatable')) as HTMLElement[],
+          flip: iconElement.querySelector('.cadete-moto-flip') as HTMLElement | null,
+        }
+      }
+      const { rotables, flip } = elementosCadeteRef.current
 
       // 1. Rotar faro delantero y flecha en 360° siguiendo la calle
-      const rotatables = iconElement.querySelectorAll('.cadete-rotatable')
-      rotatables.forEach((el: any) => {
+      rotables.forEach((el) => {
         if (el.classList.contains('cadete-direction-arrow')) {
           el.style.transform = `rotate(${rumboGrados}deg) translateY(-25px)`
         } else {
@@ -635,10 +655,9 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
       })
 
       // 2. Espejar la moto horizontalmente si va al Oeste (NUNCA patas para arriba)
-      const motoIcon = iconElement.querySelector('.cadete-moto-flip') as HTMLElement
-      if (motoIcon) {
+      if (flip) {
         const esOeste = rumboGrados > 180 && rumboGrados < 360
-        motoIcon.style.transform = esOeste ? 'scaleX(-1)' : 'scaleX(1)'
+        flip.style.transform = esOeste ? 'scaleX(-1)' : 'scaleX(1)'
       }
     }
 
@@ -688,6 +707,13 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
         icon: cadeteIcon,
         zIndexOffset: 300,
       }).addTo(leafletMapRef.current).bindPopup(`Repartidor: ${pedido.cadete_nombre || 'En camino'}`)
+      const elementoCadete = markersRef.current.cadete.getElement()
+      if (elementoCadete) {
+        elementosCadeteRef.current = {
+          rotables: Array.from(elementoCadete.querySelectorAll('.cadete-rotatable')) as HTMLElement[],
+          flip: elementoCadete.querySelector('.cadete-moto-flip') as HTMLElement | null,
+        }
+      }
       return
     }
 
@@ -945,7 +971,16 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
     if (rutaGeometriaRef.current.length > 0) {
       bounds.extend(rutaGeometriaRef.current)
     }
-    leafletMapRef.current.fitBounds(bounds, { padding: [45, 45], maxZoom: 16, animate: true })
+    // Anti-refit: en cada ping GPS este efecto corría fitBounds animado.
+    // Solo re-encuadra si cambió el destino/estado o algo quedó fuera de vista.
+    const claveEncuadre = `${pedido.coordenadas?.latitud},${pedido.coordenadas?.longitud},${pedido.estado}`
+    const mapa = leafletMapRef.current
+    if (encuadreRef.current === claveEncuadre) {
+      const actuales = mapa.getBounds()
+      if (actuales.contains(bounds.getNorthWest()) && actuales.contains(bounds.getSouthEast())) return
+    }
+    encuadreRef.current = claveEncuadre
+    mapa.fitBounds(bounds, { padding: [45, 45], maxZoom: 16, animate: true })
   }, [mapaListo, pedido.coordenadas?.latitud, pedido.coordenadas?.longitud, pedido.cadete_coordenadas?.latitud, pedido.estado])
 
   // ── Acciones de Cámara HUD ──────────────────────────────────────────────────
