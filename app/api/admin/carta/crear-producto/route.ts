@@ -5,6 +5,10 @@ import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { generarIdProducto } from '@/lib/utils'
 import { limpiarTextoPlano } from '@/lib/carta-digital'
 import { normalizarTextoComparacion } from '@/lib/carta-vinculacion'
+import {
+  obtenerCategoriasCompletasParaCarta,
+  resolverCatalogoProductosParaCarta,
+} from '@/lib/carta-digital-servidor'
 
 // Crea un producto borrador desde la carta (plato sin match en el catálogo).
 // Nace inactivo: se revisa/activa en /productos y ya queda vinculado a la zona.
@@ -35,15 +39,10 @@ export async function POST(request: Request) {
 
   const supabase = obtenerSupabaseAdmin()
 
-  const { data: productosExistentes, error: errProd } = await supabase
-    .from('productos')
-    .select('id, nombre, precio')
-  if (errProd) {
-    return NextResponse.json({ error: 'No se pudo leer el catálogo actual.' }, { status: 500 })
-  }
+  const catalogoResuelto = await resolverCatalogoProductosParaCarta()
   const nombreNorm = normalizarTextoComparacion(nombre)
-  const yaExiste = (productosExistentes || []).find(
-    (p: any) => normalizarTextoComparacion(String(p.nombre || '')) === nombreNorm
+  const yaExiste = [...catalogoResuelto.values()].find(
+    (p) => normalizarTextoComparacion(p.nombre) === nombreNorm
   )
   if (yaExiste) {
     return NextResponse.json(
@@ -62,11 +61,8 @@ export async function POST(request: Request) {
     )
   }
 
-  const { data: categorias, error: errCat } = await supabase
-    .from('categorias')
-    .select('id, nombre, orden, activa')
-    .order('orden', { ascending: true })
-  if (errCat || !categorias || categorias.length === 0) {
+  const categorias = await obtenerCategoriasCompletasParaCarta()
+  if (categorias.length === 0) {
     return NextResponse.json(
       { error: 'No hay categorías cargadas para asignar el producto nuevo.' },
       { status: 409 }

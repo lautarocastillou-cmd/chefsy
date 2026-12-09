@@ -8,6 +8,12 @@
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { obtenerEstadoHorarioLocal } from '@/lib/tiempo'
 import {
+  categoriasCatalogo as categoriasRespaldo,
+  metadataRespaldo,
+  productosCatalogo as productosRespaldo,
+} from '@/datos/productos'
+import type { CategoriaCatalogo, ProductoCatalogo } from '@/tipos/catalogo'
+import {
   crearConfiguracionCartaDefault,
   normalizarConfiguracionCarta,
   obtenerUrlsEliminadasStorage,
@@ -143,8 +149,137 @@ export async function obtenerEstadoHorarioCartaServidor(): Promise<EstadoHorario
 }
 
 /**
- * Carga productos de Chefsy (precio, stock y foto pública en tienda_metadata)
- * para vincular zonas de la carta o mostrar precios/fotos en vivo en /carta.
+ * Resolución del catálogo real para la carta fusionando las tres fuentes
+ * que usa el resto de Chefsy, de menor a mayor prioridad:
+ *   1. datos/productos.ts (respaldo estático)
+ *   2. blob legacy `catalogo` (id=principal)
+ *   3. tablas normalizadas `productos`/`categorias`
+ * En producción el catálogo vive en el blob (las tablas pueden estar vacías
+ * o no ser legibles con la clave disponible), por eso leer solo la tabla
+ * devolvía cero productos. La tabla, cuando tiene filas, manda por id.
+ */
+function mapearProductoFuente(p: any): ProductoCatalogo | null {
+  if (!p || typeof p !== 'object' || !p.id) return null
+  const mods = Array.isArray(p.modificadoresIds ?? p.modificadores_ids)
+    ? (p.modificadoresIds ?? p.modificadores_ids)
+    : []
+  return {
+    id: String(p.id),
+    categoriaId: String(p.categoriaId ?? p.categoria_id ?? ''),
+    nombre: String(p.nombre || '').trim(),
+    precio: Number(p.precio) || 0,
+    precio_puntos: p.precio_puntos ?? undefined,
+    activo: p.activo !== false,
+    stock: typeof p.stock === 'number' ? p.stock : null,
+    esCombo: Boolean(p.esCombo ?? p.es_combo),
+    modificadoresIds: mods,
+  }
+}
+
+export async function resolverCatalogoProductosParaCarta(): Promise<Map<string, ProductoCatalogo>> {
+  const mapa = new Map<string, ProductoCatalogo>()
+  for (const p of productosRespaldo) {
+    const mapeado = mapearProductoFuente(p)
+    if (mapeado) mapa.set(mapeado.id, mapeado)
+  }
+
+  let supabase: ReturnType<typeof obtenerSupabaseAdmin>
+  try {
+    supabase = obtenerSupabaseAdmin()
+  } catch {
+    return mapa
+  }
+
+  try {
+    const { data: blob, error } = await supabase
+      .from('catalogo')
+      .select('productos')
+      .eq('id', 'principal')
+      .maybeSingle()
+    if (!error && Array.isArray((blob as any)?.productos)) {
+      for (const p of (blob as any).productos) {
+        const mapeado = mapearProductoFuente(p)
+        if (mapeado) mapa.set(mapeado.id, mapeado)
+      }
+    }
+  } catch (err) {
+    console.warn('[Carta Digital] No se pudo leer el blob legacy de catálogo:', err)
+  }
+
+  try {
+    const { data: tabla, error } = await supabase
+      .from('productos')
+      .select('id, categoria_id, nombre, precio, precio_puntos, activo, stock, es_combo, modificadores_ids')
+    if (!error && Array.isArray(tabla)) {
+      for (const p of tabla as any[]) {
+        const mapeado = mapearProductoFuente(p)
+        if (mapeado) mapa.set(mapeado.id, mapeado)
+      }
+    }
+  } catch (err) {
+    console.warn('[Carta Digital] No se pudieron leer productos de la tabla:', err)
+  }
+
+  return mapa
+}
+
+export async function obtenerProductoCatalogoCompletoParaCarta(
+  productoId: string
+): Promise<ProductoCatalogo | undefined> {
+  const mapa = await resolverCatalogoProductosParaCarta()
+  return mapa.get(productoId)
+}
+
+export async function obtenerCategoriasCompletasParaCarta(): Promise<CategoriaCatalogo[]> {
+  const mapa = new Map<string, CategoriaCatalogo>()
+  for (const c of categoriasRespaldo) mapa.set(c.id, c)
+
+  let supabase: ReturnType<typeof obtenerSupabaseAdmin>
+  try {
+    supabase = obtenerSupabaseAdmin()
+  } catch {
+    return [...mapa.values()].sort(
+      (a, b) => (a.orden ?? 0) - (b.orden ?? 0) || a.nombre.localeCompare(b.nombre)
+    )
+  }
+  try {
+    const { data: blob, error } = await supabase
+      .from('catalogo')
+      .select('categorias')
+      .eq('id', 'principal')
+      .maybeSingle()
+    if (!error && Array.isArray((blob as any)?.categorias)) {
+      for (const c of (blob as any).categorias) {
+        if (c?.id) mapa.set(String(c.id), c as CategoriaCatalogo)
+      }
+    }
+  } catch (err) {
+    console.warn('[Carta Digital] No se pudieron leer categorías del blob legacy:', err)
+  }
+
+  try {
+    const { data: tabla, error } = await supabase
+      .from('categorias')
+      .select('id, nombre, orden, activa')
+      .order('orden', { ascending: true })
+    if (!error && Array.isArray(tabla)) {
+      for (const c of tabla as any[]) {
+        if (c?.id) mapa.set(String(c.id), c as CategoriaCatalogo)
+      }
+    }
+  } catch (err) {
+    console.warn('[Carta Digital] No se pudieron leer categorías de la tabla:', err)
+  }
+
+  return [...mapa.values()].sort(
+    (a, b) => (a.orden ?? 0) - (b.orden ?? 0) || a.nombre.localeCompare(b.nombre)
+  )
+}
+
+/**
+ * Carga productos de Chefsy (precio, stock y foto pública) usando el catálogo
+ * real fusionado (ver resolverCatalogoProductosParaCarta), para vincular
+ * zonas de la carta o mostrar precios/fotos en vivo en /carta.
  */
 export async function obtenerProductosParaCartaServidor(
   soloIds?: string[]
@@ -154,22 +289,17 @@ export async function obtenerProductosParaCartaServidor(
       return []
     }
 
-    const supabase = obtenerSupabaseAdmin()
-    let queryProd = supabase
-      .from('productos')
-      .select('id, nombre, precio, activo, stock')
-      .order('nombre', { ascending: true })
-
+    const mapa = await resolverCatalogoProductosParaCarta()
+    let lista = [...mapa.values()]
     if (Array.isArray(soloIds) && soloIds.length > 0) {
-      queryProd = queryProd.in('id', soloIds)
+      const buscados = new Set(soloIds)
+      lista = lista.filter((p) => buscados.has(p.id))
     }
+    lista.sort((a, b) => a.nombre.localeCompare(b.nombre))
+    if (lista.length === 0) return []
 
-    const { data: productos, error: errProd } = await queryProd
-    if (errProd || !productos || productos.length === 0) {
-      return []
-    }
-
-    const ids = productos.map((p: any) => String(p.id))
+    const supabase = obtenerSupabaseAdmin()
+    const ids = lista.map((p) => p.id)
     const { data: metas } = await supabase
       .from('tienda_metadata')
       .select('producto_id, descripcion_publica, imagen_url')
@@ -188,17 +318,22 @@ export async function obtenerProductosParaCartaServidor(
       })
     }
 
-    return productos.map((p: any) => {
-      const id = String(p.id)
-      const meta = metaPorId.get(id)
+    return lista.map((p) => {
+      const meta = metaPorId.get(p.id)
+      const respaldo = metadataRespaldo[p.id]
+      const imgRespaldo = respaldo?.imagen_url ? respaldo.imagen_url.split('|')[0].trim() : ''
+      const descRespaldo =
+        respaldo?.descripcion_publica && respaldo.descripcion_publica.trim()
+          ? respaldo.descripcion_publica.trim().slice(0, 180)
+          : undefined
       const activo = p.activo !== false
       const stockNum = typeof p.stock === 'number' ? p.stock : null
       return {
-        id,
-        nombre: String(p.nombre || '').trim(),
-        precio: Number(p.precio) || 0,
-        imagenUrl: meta?.imagenUrl,
-        descripcion: meta?.descripcion,
+        id: p.id,
+        nombre: p.nombre,
+        precio: p.precio,
+        imagenUrl: meta?.imagenUrl || (imgRespaldo || undefined),
+        descripcion: meta?.descripcion || descRespaldo,
         activo,
         sinStock: !activo || (stockNum !== null && stockNum <= 0),
       }
