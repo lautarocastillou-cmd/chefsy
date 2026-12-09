@@ -16,6 +16,7 @@ import {
   GripVertical,
   Loader2,
   MapPin,
+  Plus,
   Printer,
   QrCode,
   RefreshCw,
@@ -83,6 +84,8 @@ export default function GestorCartaDigital() {
   const [vinculosAmbiguas, setVinculosAmbiguas] = useState<Record<string, string>>({})
   const [aplicandoVinculos, setAplicandoVinculos] = useState(false)
   const [actualizandoPrecioId, setActualizandoPrecioId] = useState<string | null>(null)
+  const [creandoProductoClave, setCreandoProductoClave] = useState<string | null>(null)
+  const [revisionesIAPendientes, setRevisionesIAPendientes] = useState<Record<string, any[]>>({})
   const [escaneandoLoteInfo, setEscaneandoLoteInfo] = useState<string | null>(null)
   const [hojaEscaneandoId, setHojaEscaneandoId] = useState<string | null>(null)
 
@@ -319,6 +322,76 @@ export default function GestorCartaDigital() {
       notificarError(err?.message || 'No se pudo actualizar el precio.')
     } finally {
       setActualizandoPrecioId(null)
+    }
+  }
+
+  const crearProductoDesdeSinMatch = async (
+    resultado: InformeVinculacionCarta['resultados'][number]
+  ) => {
+    if (creandoProductoClave) return
+    const nombreProducto =
+      resultado.tipo === 'opcion'
+        ? `${resultado.nombreZona} ${resultado.etiquetaOpcion || ''}`.trim()
+        : resultado.nombreZona
+    setCreandoProductoClave(resultado.clave)
+    try {
+      const res = await fetch('/api/admin/carta/crear-producto', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nombre: nombreProducto,
+          precio: resultado.precioDetectado || 0,
+          tituloSeccion: resultado.tituloHoja,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      const productoCreado = data?.producto as ProductoVinculadoCarta | undefined
+      if (!res.ok && !productoCreado?.id) {
+        throw new Error(data?.error || 'No se pudo crear el producto.')
+      }
+      if (!productoCreado?.id) {
+        throw new Error('No se pudo crear el producto.')
+      }
+      const nuevosProductos = productosDisponibles.some((p) => p.id === productoCreado.id)
+        ? productosDisponibles
+        : [...productosDisponibles, productoCreado]
+      setProductosDisponibles(nuevosProductos)
+
+      const siguiente: ConfiguracionCarta = {
+        ...config,
+        hojas: config.hojas.map((hoja) =>
+          hoja.id !== resultado.hojaId || hoja.tipo === 'titulo'
+            ? hoja
+            : {
+                ...hoja,
+                zonasPedido: (hoja.zonasPedido || []).map((zona) => {
+                  if (zona.id !== resultado.zonaId) return zona
+                  if (resultado.tipo === 'opcion' && zona.opciones) {
+                    return {
+                      ...zona,
+                      opciones: zona.opciones.map((opcion) =>
+                        opcion.id === resultado.opcionId
+                          ? { ...opcion, productoId: productoCreado.id }
+                          : opcion
+                      ),
+                    }
+                  }
+                  return { ...zona, productoId: productoCreado.id }
+                }),
+              }
+        ),
+      }
+      const ok = await persistirCarta(
+        siguiente,
+        data?.yaExiste
+          ? 'Ese producto ya existía: quedó vinculado a la zona.'
+          : 'Producto borrador creado y vinculado. Activalo en /productos.'
+      )
+      if (ok) analizarVinculos(siguiente, nuevosProductos)
+    } catch (err: any) {
+      notificarError(err?.message || 'No se pudo crear el producto.')
+    } finally {
+      setCreandoProductoClave(null)
     }
   }
 
@@ -602,6 +675,12 @@ export default function GestorCartaDigital() {
     const ok = await persistirCarta(siguienteConfig, 'Zonas de pedido guardadas.')
     if (ok) {
       setZonasEditandoId((actual) => (actual === hojaId ? null : actual))
+      setRevisionesIAPendientes((prev) => {
+        if (!(hojaId in prev)) return prev
+        const copia = { ...prev }
+        delete copia[hojaId]
+        return copia
+      })
     }
   }
 
@@ -609,17 +688,17 @@ export default function GestorCartaDigital() {
     if (escaneandoLoteInfo || guardando || hojasPendientesEscaneo.length === 0) return
 
     const pendientes = [...hojasPendientesEscaneo]
-    let configActual = config
     let hojasProcesadas = 0
     let totalPlatos = 0
     let fallidas = 0
+    const nuevasRevisiones: Record<string, any[]> = {}
 
     setZonasEditandoId(null)
 
     try {
       for (let i = 0; i < pendientes.length; i++) {
         const hoja = pendientes[i]
-        const numeroEnLista = configActual.hojas.findIndex((h) => h.id === hoja.id) + 1
+        const numeroEnLista = config.hojas.findIndex((h) => h.id === hoja.id) + 1
         setHojaEscaneandoId(hoja.id)
         setEscaneandoLoteInfo(
           `Escaneando hoja #${numeroEnLista || i + 1} con IA (${i + 1}/${pendientes.length})...`
@@ -638,32 +717,12 @@ export default function GestorCartaDigital() {
           }
 
           const sugerencias = Array.isArray(data?.sugerencias) ? data.sugerencias : []
-          const zonasLimpias: ZonaPedidoCarta[] = sugerencias
-            .slice(0, 40)
-            .map((s: any) => {
-              const { origen: _o, ...zona } = s
-              return zona as ZonaPedidoCarta
-            })
-
-          if (zonasLimpias.length > 0) {
-            const siguiente: ConfiguracionCarta = {
-              ...configActual,
-              hojas: configActual.hojas.map((h) =>
-                h.id === hoja.id
-                  ? {
-                      ...h,
-                      zonasPedido: zonasLimpias,
-                      zonasOrigen: 'ia' as const,
-                      zonasEscaneadasImagenUrl: h.imagenUrl,
-                    }
-                  : h
-              ),
-            }
-            configActual = siguiente
-            setConfig(siguiente)
-            await persistirCarta(siguiente)
+          if (sugerencias.length > 0) {
+            // Sin persistir: quedan como revisión hasta que el admin las
+            // aplique hoja por hoja desde el editor de zonas.
+            nuevasRevisiones[hoja.id] = sugerencias
             hojasProcesadas++
-            totalPlatos += zonasLimpias.length
+            totalPlatos += sugerencias.length
           }
         } catch (err) {
           fallidas++
@@ -675,9 +734,10 @@ export default function GestorCartaDigital() {
       setEscaneandoLoteInfo(null)
     }
 
-    if (hojasProcesadas > 0) {
+    if (Object.keys(nuevasRevisiones).length > 0) {
+      setRevisionesIAPendientes((prev) => ({ ...prev, ...nuevasRevisiones }))
       notificarExito(
-        `IA aplicada en ${hojasProcesadas} ${hojasProcesadas === 1 ? 'hoja' : 'hojas'} (${totalPlatos} platos detectados).`
+        `IA detectó ${totalPlatos} platos en ${hojasProcesadas} ${hojasProcesadas === 1 ? 'hoja' : 'hojas'}. Revisá cada hoja en el editor antes de guardar.`
       )
     } else if (fallidas === 0) {
       notificarError('La IA no detectó platos en las hojas pendientes.')
@@ -691,7 +751,6 @@ export default function GestorCartaDigital() {
       )
     }
   }
-
   const agregarSeparadorTitulo = async () => {
     if (config.hojas.length >= MAX_HOJAS_CARTA) {
       notificarError(`Alcanzaste el límite de ${MAX_HOJAS_CARTA} elementos en la carta.`)
@@ -1072,6 +1131,38 @@ export default function GestorCartaDigital() {
                   )}
                 </div>
               </div>
+
+              {config.zonasPedidoHabilitadas !== false && Object.keys(revisionesIAPendientes).length > 0 && (
+                <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 px-3 py-2.5 space-y-1.5">
+                  <p className="text-[11px] font-bold text-emerald-900 dark:text-emerald-100">
+                    Escaneo IA listo para revisar — todavía no se guardó nada
+                  </p>
+                  {Object.entries(revisionesIAPendientes).flatMap(([hojaId, sugerencias]) => {
+                    const hoja = config.hojas.find((h) => h.id === hojaId)
+                    if (!hoja) return []
+                    const numeroImagen =
+                      config.hojas
+                        .filter((h) => h.tipo !== 'titulo')
+                        .findIndex((h) => h.id === hojaId) + 1
+                    return [
+                      <div key={hojaId} className="flex items-center justify-between gap-2 text-[11px] font-semibold text-emerald-800 dark:text-emerald-200">
+                        <span className="min-w-0 truncate">
+                          Hoja {numeroImagen}
+                          {hoja.titulo.trim() ? ` · ${hoja.titulo.trim()}` : ''}: {sugerencias.length} platos detectados
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setZonasEditandoId(hojaId)}
+                          className="shrink-0 inline-flex items-center gap-1 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-extrabold px-2.5 py-1 transition-colors cursor-pointer"
+                        >
+                          <Eye size={11} />
+                          Revisar en editor
+                        </button>
+                      </div>,
+                    ]
+                  })}
+                </div>
+              )}
 
               {config.zonasPedidoHabilitadas !== false && auditoriaCobertura.hojasVisibles > 0 && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
@@ -1500,6 +1591,7 @@ export default function GestorCartaDigital() {
                           void guardarZonasPedido(hoja.id, zonasFinales, origen)
                         }
                         guardando={guardando}
+                        sugerenciasIniciales={revisionesIAPendientes[hoja.id]}
                       />
                     )}
                   </div>
@@ -1845,11 +1937,38 @@ export default function GestorCartaDigital() {
                     <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
                       Sin producto en catálogo
                     </p>
-                    <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-                      {filasVinculosSinMatch.map((r) => r.nombreZona).join(' · ')}
-                    </p>
+                    <div className="space-y-1">
+                      {filasVinculosSinMatch.map((r) => (
+                        <div key={r.clave} className="flex items-center justify-between gap-2 text-xs text-slate-700 dark:text-slate-300">
+                          <span className="min-w-0 truncate">
+                            <strong>
+                              {r.etiquetaOpcion ? `${r.nombreZona} (${r.etiquetaOpcion})` : r.nombreZona}
+                            </strong>
+                            {r.precioDetectado ? (
+                              <span className="text-slate-400"> · lámina {formatearPrecioPanelCarta(r.precioDetectado)}</span>
+                            ) : null}
+                            {r.productoInexistente ? (
+                              <span className="text-rose-500"> · vinculado a un producto que ya no existe</span>
+                            ) : null}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={creandoProductoClave !== null}
+                            onClick={() => void crearProductoDesdeSinMatch(r)}
+                            className="shrink-0 inline-flex items-center gap-1 rounded-full bg-slate-900 hover:bg-slate-700 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 text-[10px] font-extrabold px-2.5 py-1 transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            {creandoProductoClave === r.clave ? (
+                              <Loader2 size={11} className="animate-spin" />
+                            ) : (
+                              <Plus size={11} />
+                            )}
+                            Crear producto
+                          </button>
+                        </div>
+                      ))}
+                    </div>
                     <p className="text-[10px] text-slate-400 dark:text-slate-500">
-                      Crealos en /productos o vinculalos a mano desde el editor de zonas de cada hoja.
+                      El producto nace borrador (inactivo, con el precio de la lámina): activalo en /productos y la zona ya toma el precio de catálogo.
                     </p>
                   </div>
                 )}

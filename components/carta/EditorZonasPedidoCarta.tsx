@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useMemo, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { AlignStartVertical, AlertTriangle, Check, CheckCheck, GitBranch, Link2, Loader2, Plus, ScanSearch, Trash2, X } from 'lucide-react'
 import {
   inferirOrigenZonas,
@@ -61,6 +61,9 @@ interface Props {
   onCambiar: (zonas: ZonaPedidoCarta[]) => void
   onGuardar: (zonasFinales: ZonaPedidoCarta[], origen?: OrigenZonasCarta) => void
   guardando: boolean
+  // Sugerencias precargadas por el escaneo en lote del gestor: quedan en
+  // revisión y no se persisten hasta que el admin las aplica desde acá.
+  sugerenciasIniciales?: SugerenciaOCR[]
 }
 
 function normalizarComparacion(texto: string): string {
@@ -296,7 +299,7 @@ function calcularRectanguloArrastrado(
   }
 }
 
-export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], onCambiar, onGuardar, guardando }: Props) {
+export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], onCambiar, onGuardar, guardando, sugerenciasIniciales }: Props) {
   const superficieRef = useRef<HTMLDivElement | null>(null)
   const [dibujando, setDibujando] = useState<{ x: number; y: number } | null>(null)
   const [puntoActual, setPuntoActual] = useState<{ x: number; y: number } | null>(null)
@@ -307,6 +310,15 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
   const [variantesAbiertaId, setVariantesAbiertaId] = useState<string | null>(null)
   const [sugerenciasOCR, setSugerenciasOCR] = useState<SugerenciaOCR[]>([])
   const [huboDeteccionSesion, setHuboDeteccionSesion] = useState(false)
+
+  useEffect(() => {
+    if (sugerenciasIniciales && sugerenciasIniciales.length > 0) {
+      setSugerenciasOCR(alinearCajasPorColumnas(sugerenciasIniciales))
+      setHuboDeteccionSesion(true)
+    }
+    // Solo al abrir el editor para esta hoja
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hoja.id])
   const [ocrEnCurso, setOcrEnCurso] = useState(false)
   const [iaEnCurso, setIaEnCurso] = useState(false)
   const [ocrError, setOcrError] = useState<string | null>(null)
