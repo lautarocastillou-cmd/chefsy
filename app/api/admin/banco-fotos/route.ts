@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server'
+import fs from 'node:fs'
+import path from 'node:path'
 import { obtenerSesion } from '@/lib/auth-server'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { responderError } from '@/lib/api-error'
@@ -27,7 +29,7 @@ export async function GET() {
       return NextResponse.json({ fotos: [] })
     }
 
-    const fotos = (files || [])
+    const fotosStorage = (files || [])
       .filter(f => f.name && !f.name.startsWith('.'))
       .map(f => {
         const { data } = supabaseAdmin.storage.from('images').getPublicUrl(f.name)
@@ -38,6 +40,30 @@ export async function GET() {
           tamano: f.metadata?.size,
         }
       })
+
+    // Incluir videos optimizados en public/videos para que aparezcan en el Banco Multimedia
+    let videosLocales: Array<{ nombre: string; url: string; createdAt: string; tamano: number }> = []
+    try {
+      const dirVideos = path.join(process.cwd(), 'public', 'videos')
+      if (fs.existsSync(dirVideos)) {
+        videosLocales = fs
+          .readdirSync(dirVideos)
+          .filter((n) => /\.(mp4|webm|mov)$/i.test(n))
+          .map((n) => {
+            const st = fs.statSync(path.join(dirVideos, n))
+            return {
+              nombre: n,
+              url: `/videos/${n}`,
+              createdAt: st.mtime.toISOString(),
+              tamano: st.size,
+            }
+          })
+      }
+    } catch {
+      // No bloquear si el entorno serverless no expone el directorio local
+    }
+
+    const fotos = [...videosLocales, ...fotosStorage]
 
     return NextResponse.json({ fotos })
   } catch (err: any) {
