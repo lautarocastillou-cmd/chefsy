@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import { Check, Loader2, Trash2, X } from 'lucide-react'
 import type { ProductoVinculadoCarta, ZonaPedidoCarta } from '@/lib/carta-digital'
 
@@ -43,6 +43,33 @@ export default function PanelAdminCarta({
   const [guardando, setGuardando] = useState(false)
   const [confirmandoEliminar, setConfirmandoEliminar] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  // Ventana flotante arrastrable: no tapa la lámina, se mueve desde el encabezado.
+  const ventanaRef = useRef<HTMLDivElement | null>(null)
+  const arrastreRef = useRef<{ dx: number; dy: number } | null>(null)
+  const [posicion, setPosicion] = useState<{ x: number; y: number } | null>(null)
+
+  const iniciarArrastre = (e: React.PointerEvent) => {
+    if ((e.target as HTMLElement).closest('button')) return
+    const rect = ventanaRef.current?.getBoundingClientRect()
+    if (!rect) return
+    arrastreRef.current = { dx: e.clientX - rect.left, dy: e.clientY - rect.top }
+    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+  }
+
+  const moverArrastre = (e: React.PointerEvent) => {
+    const arr = arrastreRef.current
+    if (!arr) return
+    const ancho = ventanaRef.current?.offsetWidth || 360
+    setPosicion({
+      x: Math.min(Math.max(8, e.clientX - arr.dx), Math.max(8, window.innerWidth - ancho - 8)),
+      y: Math.min(Math.max(8, e.clientY - arr.dy), Math.max(8, window.innerHeight - 64)),
+    })
+  }
+
+  const terminarArrastre = () => {
+    arrastreRef.current = null
+  }
 
   const productoElegido = productos.find((p) => p.id === productoId)
   const precioLaminaNum = Math.round(Number(precioLamina))
@@ -94,19 +121,21 @@ export default function PanelAdminCarta({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/45 p-3"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Zona de la carta"
-      onClick={onCerrar}
-    >
       <div
-        className="w-full max-w-sm rounded-2xl border border-stone-200 bg-white p-4 shadow-2xl max-h-[92dvh] overflow-y-auto space-y-3"
-        onClick={(e) => e.stopPropagation()}
+        ref={ventanaRef}
+        role="dialog"
+        aria-label="Zona de la carta"
+        className="fixed z-[70] w-[calc(100vw-1.5rem)] max-w-sm rounded-2xl border border-stone-200 bg-white/97 backdrop-blur-xs p-4 shadow-2xl max-h-[92dvh] overflow-y-auto space-y-3"
+        style={posicion ? { left: posicion.x, top: posicion.y } : { right: 16, bottom: 96 }}
         onContextMenu={(e) => e.preventDefault()}
       >
-        <div className="flex items-center justify-between gap-2">
+        <div
+          className="flex items-center justify-between gap-2 cursor-move touch-none select-none"
+          onPointerDown={iniciarArrastre}
+          onPointerMove={moverArrastre}
+          onPointerUp={terminarArrastre}
+          onPointerCancel={terminarArrastre}
+        >
           <p className="min-w-0 truncate text-[11px] font-extrabold uppercase tracking-wider text-[#2A6348]">
             {tituloHoja.trim() || 'Zona'}
             <span className="ml-1 font-semibold normal-case tracking-normal text-stone-400">· admin</span>
@@ -251,6 +280,5 @@ export default function PanelAdminCarta({
           </button>
         </div>
       </div>
-    </div>
   )
 }

@@ -1470,15 +1470,15 @@ export default function VisorCartaPublica({
       {selectorVariante && (
         <div
           id="selector-variante-carta"
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-3 sm:items-center sm:p-4"
+          className="pointer-events-none fixed inset-x-3 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-50 flex justify-center sm:inset-x-auto sm:right-4 sm:bottom-6 sm:w-[380px]"
           role="dialog"
-          aria-modal="true"
+          aria-modal="false"
           aria-labelledby="selector-variante-titulo"
-          onClick={() => setSelectorVariante(null)}
         >
           <div
-            className="w-full max-w-md rounded-3xl border border-stone-200 bg-white p-5 shadow-2xl"
+            className="pointer-events-auto w-full max-w-md rounded-3xl border border-stone-200 bg-white/97 backdrop-blur-xs p-5 shadow-2xl"
             onClick={(evento) => evento.stopPropagation()}
+            onContextMenu={(evento) => evento.preventDefault()}
           >
             <div className="flex items-start justify-between gap-3">
               <div>
