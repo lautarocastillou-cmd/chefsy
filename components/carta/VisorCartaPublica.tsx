@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { MessageCircle, Store, FileText, ArrowUp, WifiOff, X, Plus, ShoppingBag, Search, Check, Undo2, Highlighter, ZoomOut } from 'lucide-react'
+import { useAnimacionesSuaves } from '@/hooks/useAnimacionesSuaves'
 import BannerTituloCarta from '@/components/carta/BannerTituloCarta'
 import ImagenHojaCarta from '@/components/carta/ImagenHojaCarta'
 import ModalPedidoCarta from '@/components/carta/ModalPedidoCarta'
@@ -131,7 +132,9 @@ export default function VisorCartaPublica({
     nombreZona: string
     variante?: string
     productoId?: string
+    secuencia: number
   } | null>(null)
+  const animacionesSuaves = useAnimacionesSuaves()
   const [vuelosActivos, setVuelosActivos] = useState<VueloBandeja[]>([])
   const [bandejaPop, setBandejaPop] = useState(false)
   const [marcarPlatos, setMarcarPlatos] = useState(true)
@@ -146,6 +149,7 @@ export default function VisorCartaPublica({
   const timerResaltadoRef = useRef<number | null>(null)
   const vueloIdRef = useRef(0)
   const timerToastRef = useRef<number | null>(null)
+  const toastSecuenciaRef = useRef(0)
   const primerAgregadoRegistradoRef = useRef(false)
   const guiaRegistradaRef = useRef(false)
   const busquedaRegistradaRef = useRef(false)
@@ -682,6 +686,7 @@ export default function VisorCartaPublica({
       nombreZona,
       variante,
       productoId: prod?.id,
+      secuencia: ++toastSecuenciaRef.current,
     })
     if (timerToastRef.current !== null) window.clearTimeout(timerToastRef.current)
     timerToastRef.current = window.setTimeout(() => setToastQuitar(null), 5000)
@@ -1234,10 +1239,11 @@ export default function VisorCartaPublica({
       {/* ── Toast con deshacer tras agregar un plato ── */}
       {toastQuitar && !bandejaAbierta && (
         <div
+          key={toastQuitar.secuencia}
           role="status"
-          className="carta-chip-entrada fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] left-1/2 z-40 flex max-w-[calc(100vw-2rem)] items-center gap-2 rounded-full bg-stone-900 py-1.5 pl-3 pr-1.5 text-white shadow-xl ring-1 ring-white/20 sm:bottom-[5.75rem]"
+          className={`${animacionesSuaves ? 'carta-toast-entrada' : ''} fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] left-1/2 z-40 flex max-w-[calc(100vw-2rem)] items-center gap-2 overflow-hidden rounded-full bg-stone-900 py-1.5 pl-3 pr-1.5 text-white shadow-xl ring-1 ring-white/20 sm:bottom-[5.75rem]`}
         >
-          <Check size={14} className="shrink-0 text-emerald-300" />
+          <Check size={14} className={animacionesSuaves ? 'carta-toast-check shrink-0 text-emerald-300' : 'shrink-0 text-emerald-300'} />
           <span className="truncate text-xs font-semibold">
             <span className="text-stone-300">Agregado:</span> {toastQuitar.nombre}
           </span>
@@ -1261,6 +1267,12 @@ export default function VisorCartaPublica({
             <Undo2 size={12} />
             Deshacer
           </button>
+          {animacionesSuaves && (
+            <span
+              aria-hidden="true"
+              className="carta-toast-progreso pointer-events-none absolute bottom-0 left-0 h-[3px] w-full bg-emerald-400/70"
+            />
+          )}
         </div>
       )}
 

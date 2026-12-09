@@ -18,6 +18,7 @@
 import { AlertCircle, AlertTriangle, Check, ChefHat, Info, Loader2 } from 'lucide-react'
 import { resolveValue, type Toast } from 'react-hot-toast'
 import { cn } from '@/lib/utils'
+import { useAnimacionesSuaves } from '@/hooks/useAnimacionesSuaves'
 import { CLASE_AVISO, CLASE_INFO } from '@/lib/notificaciones'
 
 type Tono = 'neutral' | 'exito' | 'aviso' | 'error'
@@ -63,6 +64,7 @@ function Icono({ toast }: { toast: Toast }) {
 
 export default function ChefsyToast({ toast }: { toast: Toast }) {
   const tono = tonoDe(toast)
+  const animacionesSuaves = useAnimacionesSuaves()
 
   return (
     <div
@@ -70,13 +72,15 @@ export default function ChefsyToast({ toast }: { toast: Toast }) {
       data-visible={toast.visible ? 'true' : 'false'}
       className={cn(
         'chefsy-toast flex max-w-[min(92vw,26rem)] items-center gap-2.5 rounded-[14px] border border-white/[0.08] bg-[#141416] py-2 pl-2 pr-3.5 shadow-[0_18px_40px_-18px_rgba(0,0,0,0.95),0_2px_8px_rgba(0,0,0,0.35)]',
+        !animacionesSuaves && 'chefsy-toast-sin-animacion',
         !toast.visible && 'pointer-events-none'
       )}
     >
       <span
         className={cn(
           'flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[10px] border',
-          CHIP[tono]
+          CHIP[tono],
+          animacionesSuaves && 'chefsy-toast-icono'
         )}
       >
         <Icono toast={toast} />
