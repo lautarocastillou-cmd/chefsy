@@ -9,6 +9,7 @@ import { ModificadorCatalogo, MetaProducto } from '@/tipos/catalogo'
 import { Pedido } from '@/tipos'
 import { ShoppingCart, Instagram } from 'lucide-react'
 import { formatearPrecio } from '@/lib/utils'
+import { construirEnlaceWhatsAppPedido, construirMensajePedidoWhatsApp } from '@/lib/whatsapp-pedido'
 import { OBTENER_DETALLES_COMPLEMENTARIOS, resolverImagen, scrollHaciaCategoria } from '@/lib/tienda-helpers'
 import { metadataRespaldo } from '@/datos/productos'
 import { buscarProductos } from '@/lib/busqueda-productos'
@@ -190,46 +191,19 @@ export default function TiendaDesktop() {
     if (!telLimpio || telLimpio === '5493834554453' || telLimpio === '3834554453') {
       telLimpio = '5493834225445'
     }
-    
-    let mensaje = configuracion?.whatsapp_mensaje 
-      ? `${configuracion.whatsapp_mensaje}\n\n` 
-      : `¡Hola Chefsy! Hice un pedido :)\n\n`
-    
-    mensaje += `Nombre: ${pedido.cliente}\n`
-    mensaje += `Teléfono: ${pedido.telefono}\n`
-    mensaje += `Entrega: ${pedido.tipoEntrega === 'delivery' ? (pedido.direccion || 'Delivery') : 'Retiro por local'}\n`
-    mensaje += `Método de pago: ${pedido.metodoPago?.toUpperCase() || 'NO ESPECIFICADO'}\n`
-    if (pedido.observaciones) {
-      mensaje += `Notas: ${pedido.observaciones}\n`
-    }
-    
-    mensaje += `\n--------------------------------\n\n`
-    mensaje += `Detalle del pedido: \n`
-    
-    pedido.productos.forEach(p => {
-      mensaje += `• ${p.cantidad}x ${p.nombre} - ${formatearPrecio(p.precio * p.cantidad)}\n`
+    const mensaje = construirMensajePedidoWhatsApp({
+      mensajeBase: configuracion?.whatsapp_mensaje,
+      cliente: pedido.cliente,
+      telefono: pedido.telefono,
+      tipoEntrega: pedido.tipoEntrega,
+      direccion: pedido.direccion,
+      metodoPago: pedido.metodoPago,
+      observaciones: pedido.observaciones,
+      items: pedido.productos,
+      costoEnvio: pedido.costoEnvio || 0,
+      total: pedido.total,
     })
-
-    if (pedido.tipoEntrega === 'delivery') {
-      const costo = pedido.costoEnvio || 0
-      if (costo === 0) {
-        mensaje += `• Costo de envío - envío gratis!\n`
-      } else {
-        mensaje += `• Costo de envío - ${formatearPrecio(costo)}\n`
-      }
-    }
-    
-    const subtotal = pedido.total - (pedido.costoEnvio || 0)
-    mensaje += `\nSubtotal: ${formatearPrecio(subtotal)}\n`
-    mensaje += `Total: ${formatearPrecio(pedido.total)}\n`
-    
-    mensaje += `\n--------------------------------\n\n`
-    mensaje += `• Datos de pago\n`
-    mensaje += `• Alias: chefsy\n`
-    mensaje += `• Titular: Hector Alejandro Obregón\n`
-    mensaje += `• Banco: Mercado Pago`
-
-    return `https://wa.me/${telLimpio}?text=${encodeURIComponent(mensaje)}`
+    return construirEnlaceWhatsAppPedido(telLimpio, mensaje)
   }, [configuracion])
 
   const handleToggleSelector = useCallback(() => setSelectorAbierto(prev => !prev), [])

@@ -16,6 +16,10 @@ import {
 } from 'lucide-react'
 import { getCache, setCache } from '@/lib/localCache'
 import { generarId } from '@/lib/utils'
+import {
+  construirEnlaceWhatsAppPedido,
+  construirMensajePedidoWhatsApp,
+} from '@/lib/whatsapp-pedido'
 import { obtenerFechaNegocio } from '@/lib/tiempo'
 import {
   UBICACION_LOCAL,
@@ -109,6 +113,7 @@ export default function ModalPedidoCarta({
   const [nombre, setNombre] = useState('')
   const [telefono, setTelefono] = useState('')
   const [tipoEntrega, setTipoEntrega] = useState<'retiro' | 'delivery'>('retiro')
+  const [metodoPago, setMetodoPago] = useState<'efectivo' | 'tarjeta' | 'transferencia'>('efectivo')
   const [coordenadas, setCoordenadas] = useState<Coordenadas | null>(null)
   const [distanciaKm, setDistanciaKm] = useState<number>(0)
   const [direccionDetectada, setDireccionDetectada] = useState('')
@@ -148,6 +153,10 @@ export default function ModalPedidoCarta({
   // Precargar datos guardados de compras anteriores (mismo caché que /tienda)
   useEffect(() => {
     if (!abierto) return
+    const pagoGuardado = getCache<string>('chefsy_metodopago')
+    if (pagoGuardado === 'tarjeta' || pagoGuardado === 'transferencia' || pagoGuardado === 'efectivo') {
+      setMetodoPago(pagoGuardado)
+    }
     const nombreGuardado = getCache<string>('chefsy_nombre')
     const telGuardado = getCache<string>('chefsy_telefono')
     const dirGuardada = getCache<string>('chefsy_direccion')
@@ -213,73 +222,6 @@ export default function ModalPedidoCarta({
     }
   }
 
-  const construirUrlWhatsApp = (params: {
-    pedidoId: string | null
-    nombreCliente: string
-    telefonoCliente: string
-    entrega: 'retiro' | 'delivery'
-    direccionTexto: string
-    coords: Coordenadas | null
-    envioMonto: number
-    itemsSnapshot: ItemBandejaCartaPublica[]
-    subtotalSnapshot: number
-    sinPrecioSnapshot: number
-  }) => {
-    const telDestino = whatsappTelefono.replace(/\D/g, '')
-    const partes: string[] = []
-
-    if (params.pedidoId) {
-      partes.push(`¡Hola Chefsy! Hice mi pedido desde la carta (*#${params.pedidoId}*):`)
-    } else {
-      partes.push(whatsappMensajeBase.trim() || '¡Hola Chefsy! Quiero hacer un pedido desde la carta:')
-    }
-
-    const lineasProductos = params.itemsSnapshot
-      .map((item) => {
-        const sub =
-          typeof item.precio === 'number' && item.precio > 0
-            ? ` (${formatearPrecio(item.precio * item.cantidad)})`
-            : ''
-        return `• ${item.cantidad}x ${item.nombre}${sub}`
-      })
-      .join('\n')
-    partes.push(lineasProductos)
-
-    const datosCliente = [
-      `Cliente: ${params.nombreCliente}`,
-      `Tel: ${params.telefonoCliente}`,
-      params.entrega === 'retiro'
-        ? 'Entrega: Retiro en local'
-        : `Entrega: Envío a domicilio${params.direccionTexto ? ` — ${params.direccionTexto}` : ''}`,
-    ]
-    if (params.entrega === 'delivery' && params.coords) {
-      datosCliente.push(`Ubicación: ${crearEnlaceGoogleMaps(params.coords)}`)
-    }
-    partes.push(datosCliente.join('\n'))
-
-    if (params.subtotalSnapshot > 0 || params.envioMonto > 0) {
-      const lineasTotal: string[] = []
-      if (params.subtotalSnapshot > 0) {
-        const etiqueta = params.sinPrecioSnapshot > 0 ? 'Subtotal parcial' : 'Subtotal'
-        lineasTotal.push(`${etiqueta}: ${formatearPrecio(params.subtotalSnapshot)}`)
-      }
-      if (params.envioMonto > 0) {
-        lineasTotal.push(`Envío estimado: ${formatearPrecio(params.envioMonto)}`)
-      }
-      if (params.subtotalSnapshot > 0 && params.envioMonto > 0 && params.sinPrecioSnapshot === 0) {
-        lineasTotal.push(`Total estimado: ${formatearPrecio(params.subtotalSnapshot + params.envioMonto)}`)
-      }
-      if (lineasTotal.length > 0) partes.push(lineasTotal.join('\n'))
-    }
-
-    const notaLimpia = notaPedido.trim()
-    if (notaLimpia) {
-      partes.push(`Nota: ${notaLimpia}`)
-    }
-
-    return `https://wa.me/${telDestino}?text=${encodeURIComponent(partes.join('\n\n'))}`
-  }
-
   const confirmarYEnviar = async (evento: React.FormEvent) => {
     evento.preventDefault()
     if (enviando || bandeja.length === 0) return
@@ -320,6 +262,7 @@ export default function ModalPedidoCarta({
 
     // Recordar datos para el próximo pedido
     setCache('chefsy_nombre', nombreLimpio)
+    setCache('chefsy_metodopago', metodoPago)
     setCache('chefsy_telefono', telefonoLimpio)
     if (tipoEntrega === 'delivery' && direccionBase) {
       setCache('chefsy_direccion', direccionBase)
@@ -351,7 +294,7 @@ export default function ModalPedidoCarta({
       })),
       total: subtotalSnapshot + envioSnapshot,
       estado: 'nuevo',
-      metodoPago: 'sin_especificar',
+      metodoPago,
       observaciones,
       hora: new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }),
       fecha: obtenerFechaNegocio(new Date()),
@@ -384,18 +327,24 @@ export default function ModalPedidoCarta({
       const pedidoIdRegistrado = String(data.id || nuevoId)
       onRegistrarEventoEnvio(itemsSnapshot)
 
-      const whatsappUrl = construirUrlWhatsApp({
-        pedidoId: pedidoIdRegistrado,
-        nombreCliente: nombreLimpio,
-        telefonoCliente: telefonoLimpio,
-        entrega: tipoEntrega,
-        direccionTexto: direccionCompleta,
-        coords: tipoEntrega === 'delivery' ? coordenadas : null,
-        envioMonto: envioSnapshot,
-        itemsSnapshot,
-        subtotalSnapshot,
-        sinPrecioSnapshot,
-      })
+      const whatsappUrl = construirEnlaceWhatsAppPedido(
+        whatsappTelefono,
+        construirMensajePedidoWhatsApp({
+          mensajeBase: whatsappMensajeBase.trim() || undefined,
+          cliente: nombreLimpio,
+          telefono: telefonoLimpio,
+          tipoEntrega,
+          direccion: direccionCompleta,
+          metodoPago,
+          observaciones: observaciones || undefined,
+          items: itemsSnapshot,
+          costoEnvio: envioSnapshot,
+          total: subtotalSnapshot + envioSnapshot,
+          unidadesSinPrecio: sinPrecioSnapshot,
+          ubicacionUrl:
+            tipoEntrega === 'delivery' && coordenadas ? crearEnlaceGoogleMaps(coordenadas) : undefined,
+        })
+      )
 
       setEnviando(false)
       setResultadoFinal({
@@ -760,6 +709,29 @@ export default function ModalPedidoCarta({
                 )}
               </div>
             )}
+
+            {/* Método de pago (mismo criterio que en la tienda) */}
+            <div>
+              <label htmlFor="carta-metodo-pago" className="block text-[11px] font-bold text-stone-600 mb-1">
+                Método de pago
+              </label>
+              <select
+                id="carta-metodo-pago"
+                value={metodoPago}
+                onChange={(e) => {
+                  const valor = e.target.value
+                  if (valor === 'efectivo' || valor === 'tarjeta' || valor === 'transferencia') {
+                    setMetodoPago(valor)
+                    setErrorEnvio(null)
+                  }
+                }}
+                className="w-full rounded-2xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-sm font-semibold text-stone-900 outline-none focus:border-[#2A6348] focus:bg-white cursor-pointer"
+              >
+                <option value="efectivo">Efectivo al recibir</option>
+                <option value="tarjeta">Tarjeta (Débito/Crédito)</option>
+                <option value="transferencia">Transferencia Bancaria</option>
+              </select>
+            </div>
 
             {/* Total final si hay precios */}
             {(resumenPrecios.subtotal > 0 || costoEnvio > 0) && (
