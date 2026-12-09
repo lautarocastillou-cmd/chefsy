@@ -43,6 +43,12 @@ function estiloCalorZona(clics: number, maxClics: number): {
   }
 }
 
+function formatearSegundos(segundos: number | null | undefined): string {
+  if (segundos === null || segundos === undefined || !Number.isFinite(segundos)) return '—'
+  if (segundos < 60) return `${Math.round(segundos)} s`
+  return `${Math.floor(segundos / 60)} min ${Math.round(segundos % 60)} s`
+}
+
 export default function PanelAnaliticasCarta({ hojas }: Props) {
   const [abierto, setAbierto] = useState(false)
   const [dias, setDias] = useState<1 | 7 | 30>(7)
@@ -209,6 +215,63 @@ export default function PanelAnaliticasCarta({ hojas }: Props) {
                   <p className="text-[10px] text-slate-400">
                     {horaPico ? `Pico: ${String(horaPico.hora).padStart(2, '0')} hs` : 'Sin pico aún'}
                   </p>
+                </div>
+              </div>
+
+              {/* Embudo de interacción: guía, primer agregado, bandeja y atajos */}
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950 p-3">
+                  <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Primer agregado</p>
+                  <p className="mt-1 text-lg font-black tabular-nums text-slate-900 dark:text-white">
+                    {datos.resumen.primerosAgregados ?? 0} <span className="text-[11px] font-bold text-slate-400">sesiones</span>
+                  </p>
+                  <p className="text-[10px] text-slate-400">
+                    {datos.resumen.tasaPrimerAgregadoPct ?? 0}% · mediana{' '}
+                    {formatearSegundos(datos.resumen.tiempoMedianoPrimerAgregadoSeg)} · prom.{' '}
+                    {formatearSegundos(datos.resumen.tiempoPromedioPrimerAgregadoSeg)}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950 p-3">
+                  <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Bandeja abierta</p>
+                  <p className="mt-1 text-lg font-black tabular-nums text-slate-900 dark:text-white">
+                    {datos.resumen.aperturasBandeja ?? 0}
+                  </p>
+                  <p className="text-[10px] text-slate-400">{datos.resumen.tasaAperturaBandejaPct ?? 0}% de las sesiones</p>
+                </div>
+
+                <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950 p-3">
+                  <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Guía vista</p>
+                  <p className="mt-1 text-lg font-black tabular-nums text-slate-900 dark:text-white">
+                    {datos.resumen.guiasVistas ?? 0} <span className="text-[11px] font-bold text-slate-400">sesiones</span>
+                  </p>
+                  <p className="text-[10px] text-slate-400">Sin pedido previo (localStorage)</p>
+                </div>
+
+                <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950 p-3">
+                  <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Deshacer</p>
+                  <p className="mt-1 text-lg font-black tabular-nums text-slate-900 dark:text-white">
+                    {datos.resumen.deshacerAgregados ?? 0}
+                  </p>
+                  <p className="text-[10px] text-slate-400">Veces que quitaron un plato</p>
+                </div>
+
+                <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950 p-3">
+                  <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Búsqueda</p>
+                  <p className="mt-1 text-lg font-black tabular-nums text-slate-900 dark:text-white">
+                    {datos.resumen.busquedasAbiertas ?? 0} <span className="text-[11px] font-bold text-slate-400">aperturas</span>
+                  </p>
+                  <p className="text-[10px] text-slate-400">
+                    {datos.resumen.clicsResultadosBusqueda ?? 0} clics en resultados
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950 p-3">
+                  <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">WhatsApp directo</p>
+                  <p className="mt-1 text-lg font-black tabular-nums text-slate-900 dark:text-white">
+                    {datos.resumen.whatsappDirectos ?? 0}
+                  </p>
+                  <p className="text-[10px] text-slate-400">Sin armar pedido en la carta</p>
                 </div>
               </div>
 

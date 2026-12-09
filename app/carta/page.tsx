@@ -13,13 +13,10 @@ import {
 
 export const dynamic = 'force-dynamic'
 
-// Bloqueo de zoom en móvil para que personas mayores no se pierdan ampliando la pantalla
+// Zoom permitido para leer la hoja; el visor ofrece restablecer la vista si se amplía
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  minimumScale: 1,
-  maximumScale: 1,
-  userScalable: false,
   themeColor: '#ffffff',
 }
 

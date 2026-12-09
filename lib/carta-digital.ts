@@ -556,6 +556,8 @@ export interface EstadoEscaneoHojaCarta {
   estado: 'sin_escanear' | 'desactualizada' | 'ia' | 'ocr' | 'manual'
   totalZonas: number
   vinculadas: number
+  sinVincular: number
+  porcentajeVinculadas: number
   necesitaEscaneo: boolean
 }
 
@@ -566,12 +568,16 @@ export function obtenerEstadoEscaneoHoja(hoja: HojaCarta): EstadoEscaneoHojaCart
   const vinculadas = zonas.filter(
     (z) => Boolean(z.productoId) || Boolean(z.opciones?.some((op) => Boolean(op.productoId)))
   ).length
+  const sinVincular = totalZonas - vinculadas
+  const porcentajeVinculadas = totalZonas > 0 ? Math.round((vinculadas / totalZonas) * 100) : 0
 
   if (totalZonas === 0) {
     return {
       estado: 'sin_escanear',
       totalZonas: 0,
       vinculadas: 0,
+      sinVincular: 0,
+      porcentajeVinculadas: 0,
       necesitaEscaneo: hoja.tipo !== 'titulo' && hoja.activa,
     }
   }
@@ -585,6 +591,8 @@ export function obtenerEstadoEscaneoHoja(hoja: HojaCarta): EstadoEscaneoHojaCart
       estado: 'desactualizada',
       totalZonas,
       vinculadas,
+      sinVincular,
+      porcentajeVinculadas,
       necesitaEscaneo: hoja.tipo !== 'titulo' && hoja.activa,
     }
   }
@@ -594,6 +602,8 @@ export function obtenerEstadoEscaneoHoja(hoja: HojaCarta): EstadoEscaneoHojaCart
     estado: origen,
     totalZonas,
     vinculadas,
+    sinVincular,
+    porcentajeVinculadas,
     necesitaEscaneo: false,
   }
 }

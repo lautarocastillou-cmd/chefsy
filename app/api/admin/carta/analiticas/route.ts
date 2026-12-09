@@ -30,6 +30,17 @@ export interface ResumenAnaliticasCarta {
     clicsVariantes: number
     enviosWhatsapp: number
     tasaConversionPct: number
+    guiasVistas: number
+    primerosAgregados: number
+    tasaPrimerAgregadoPct: number
+    tiempoMedianoPrimerAgregadoSeg: number | null
+    tiempoPromedioPrimerAgregadoSeg: number | null
+    aperturasBandeja: number
+    tasaAperturaBandejaPct: number
+    deshacerAgregados: number
+    busquedasAbiertas: number
+    clicsResultadosBusqueda: number
+    whatsappDirectos: number
   }
   maxClicsZona: number
   porZona: Record<string, MetricaZonaCarta>
@@ -82,8 +93,17 @@ export async function GET(request: Request) {
     let vistas = 0
     let clicsZonas = 0
     let clicsVariantes = 0
+    let aperturasBandeja = 0
+    let deshacerAgregados = 0
+    let busquedasAbiertas = 0
+    let clicsResultadosBusqueda = 0
+    let whatsappDirectos = 0
     const sesionesVistas = new Set<string>()
     const sesionesEnvio = new Set<string>()
+    const sesionesGuia = new Set<string>()
+    const sesionesBandeja = new Set<string>()
+    const primeraVistaPorSesion = new Map<string, number>()
+    const primerAgregadoPorSesion = new Map<string, number>()
     const porZona: Record<string, MetricaZonaCarta> = {}
     const conteoHoras = new Array<number>(24).fill(0)
 
@@ -117,8 +137,36 @@ export async function GET(request: Request) {
         }
       }
 
+      const tsEvento = ev.creado_en ? Date.parse(String(ev.creado_en)) : NaN
+      if (Number.isFinite(tsEvento) && sessionId) {
+        if (tipo === 'vista_carta') {
+          const previo = primeraVistaPorSesion.get(sessionId)
+          if (previo === undefined || tsEvento < previo) {
+            primeraVistaPorSesion.set(sessionId, tsEvento)
+          }
+        } else if (tipo === 'primer_agregado') {
+          const previo = primerAgregadoPorSesion.get(sessionId)
+          if (previo === undefined || tsEvento < previo) {
+            primerAgregadoPorSesion.set(sessionId, tsEvento)
+          }
+        }
+      }
+
       if (tipo === 'vista_carta') {
         vistas += 1
+      } else if (tipo === 'guia_vista') {
+        if (sessionId) sesionesGuia.add(sessionId)
+      } else if (tipo === 'abrir_bandeja') {
+        aperturasBandeja += 1
+        if (sessionId) sesionesBandeja.add(sessionId)
+      } else if (tipo === 'deshacer_agregado') {
+        deshacerAgregados += 1
+      } else if (tipo === 'abrir_busqueda') {
+        busquedasAbiertas += 1
+      } else if (tipo === 'clic_resultado_busqueda') {
+        clicsResultadosBusqueda += 1
+      } else if (tipo === 'clic_whatsapp_directo') {
+        whatsappDirectos += 1
       } else if (tipo === 'clic_zona') {
         clicsZonas += 1
         if (ev.hoja_id && ev.zona_id) {
@@ -149,6 +197,29 @@ export async function GET(request: Request) {
     const tasaConversionPct =
       sesionesUnicas > 0 ? Math.round((enviosWhatsapp / sesionesUnicas) * 1000) / 10 : 0
 
+    // Tiempo hasta el primer agregado: vista mas temprana vs primer agregado por sesion
+    const deltasPrimerAgregado: number[] = []
+    primerAgregadoPorSesion.forEach((tsPrimer, sessionId) => {
+      const tsVista = primeraVistaPorSesion.get(sessionId)
+      if (tsVista !== undefined && tsPrimer >= tsVista) {
+        deltasPrimerAgregado.push((tsPrimer - tsVista) / 1000)
+      }
+    })
+    deltasPrimerAgregado.sort((a, b) => a - b)
+    const tiempoPromedioPrimerAgregadoSeg =
+      deltasPrimerAgregado.length > 0
+        ? Math.round((deltasPrimerAgregado.reduce((acc, v) => acc + v, 0) / deltasPrimerAgregado.length) * 10) / 10
+        : null
+    const tiempoMedianoPrimerAgregadoSeg =
+      deltasPrimerAgregado.length > 0
+        ? deltasPrimerAgregado[Math.floor(deltasPrimerAgregado.length / 2)]
+        : null
+    const primerosAgregados = primerAgregadoPorSesion.size
+    const tasaPrimerAgregadoPct =
+      sesionesUnicas > 0 ? Math.round((primerosAgregados / sesionesUnicas) * 1000) / 10 : 0
+    const tasaAperturaBandejaPct =
+      sesionesUnicas > 0 ? Math.round((sesionesBandeja.size / sesionesUnicas) * 1000) / 10 : 0
+
     const listaZonas = Object.values(porZona)
     const maxClicsZona = listaZonas.reduce((max, z) => Math.max(max, z.clics), 0)
     const topPlatos = [...listaZonas]
@@ -164,6 +235,17 @@ export async function GET(request: Request) {
         clicsVariantes,
         enviosWhatsapp,
         tasaConversionPct,
+        guiasVistas: sesionesGuia.size,
+        primerosAgregados,
+        tasaPrimerAgregadoPct,
+        tiempoMedianoPrimerAgregadoSeg,
+        tiempoPromedioPrimerAgregadoSeg,
+        aperturasBandeja,
+        tasaAperturaBandejaPct,
+        deshacerAgregados,
+        busquedasAbiertas,
+        clicsResultadosBusqueda,
+        whatsappDirectos,
       },
       maxClicsZona,
       porZona,

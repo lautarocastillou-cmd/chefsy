@@ -16,9 +16,27 @@ const TIPOS_VALIDOS = new Set([
   'clic_zona',
   'clic_variante',
   'enviar_whatsapp',
+  'guia_vista',
+  'primer_agregado',
+  'abrir_bandeja',
+  'deshacer_agregado',
+  'abrir_busqueda',
+  'clic_resultado_busqueda',
+  'clic_whatsapp_directo',
 ] as const)
 
-type TipoEventoCarta = 'vista_carta' | 'clic_zona' | 'clic_variante' | 'enviar_whatsapp'
+type TipoEventoCarta =
+  | 'vista_carta'
+  | 'clic_zona'
+  | 'clic_variante'
+  | 'enviar_whatsapp'
+  | 'guia_vista'
+  | 'primer_agregado'
+  | 'abrir_bandeja'
+  | 'deshacer_agregado'
+  | 'abrir_busqueda'
+  | 'clic_resultado_busqueda'
+  | 'clic_whatsapp_directo'
 
 // Anti-flood liviano en memoria por sessionId (máx 60 eventos / minuto)
 const ventanaSesiones = new Map<string, { count: number; resetAt: number }>()

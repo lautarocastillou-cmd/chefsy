@@ -81,6 +81,32 @@ export default function GestorCartaDigital() {
     [config.hojas]
   )
 
+  // Auditoría global de cobertura: zonas, vínculo a productos y hojas sin marcar
+  const auditoriaCobertura = useMemo(() => {
+    const visibles = config.hojas.filter((h) => h.tipo !== 'titulo' && h.activa)
+    let totalZonas = 0
+    let totalVinculadas = 0
+    let hojasSinZonas = 0
+    let hojasDesactualizadas = 0
+    for (const hoja of visibles) {
+      const estado = obtenerEstadoEscaneoHoja(hoja)
+      totalZonas += estado.totalZonas
+      totalVinculadas += estado.vinculadas
+      if (estado.totalZonas === 0) hojasSinZonas += 1
+      if (estado.estado === 'desactualizada') hojasDesactualizadas += 1
+    }
+    const sinVincular = totalZonas - totalVinculadas
+    return {
+      hojasVisibles: visibles.length,
+      totalZonas,
+      totalVinculadas,
+      sinVincular,
+      porcentajeVinculadas: totalZonas > 0 ? Math.round((totalVinculadas / totalZonas) * 100) : 0,
+      hojasSinZonas,
+      hojasDesactualizadas,
+    }
+  }, [config.hojas])
+
   const inputMultipleRef = useRef<HTMLInputElement | null>(null)
   const inputPdfRef = useRef<HTMLInputElement | null>(null)
   const inputReemplazoRef = useRef<HTMLInputElement | null>(null)
@@ -924,6 +950,44 @@ export default function GestorCartaDigital() {
                 </div>
               </div>
 
+              {config.zonasPedidoHabilitadas !== false && auditoriaCobertura.hojasVisibles > 0 && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  <span className="inline-flex items-center gap-1.5 font-extrabold text-slate-800 dark:text-slate-100">
+                    <ScanSearch size={12} />
+                    Cobertura
+                  </span>
+                  <span>
+                    {auditoriaCobertura.totalZonas} zonas en {auditoriaCobertura.hojasVisibles} hojas visibles
+                  </span>
+                  <span>
+                    {auditoriaCobertura.porcentajeVinculadas}% vinculadas a productos (
+                    {auditoriaCobertura.totalVinculadas}/{auditoriaCobertura.totalZonas})
+                  </span>
+                  {auditoriaCobertura.hojasSinZonas > 0 && (
+                    <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400">
+                      <AlertTriangle size={12} />
+                      {auditoriaCobertura.hojasSinZonas}{' '}
+                      {auditoriaCobertura.hojasSinZonas === 1 ? 'hoja sin zonas' : 'hojas sin zonas'}
+                    </span>
+                  )}
+                  {auditoriaCobertura.sinVincular > 0 && (
+                    <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400">
+                      <AlertTriangle size={12} />
+                      {auditoriaCobertura.sinVincular} sin vincular a producto
+                    </span>
+                  )}
+                  {auditoriaCobertura.hojasDesactualizadas > 0 && (
+                    <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400">
+                      <AlertTriangle size={12} />
+                      {auditoriaCobertura.hojasDesactualizadas}{' '}
+                      {auditoriaCobertura.hojasDesactualizadas === 1
+                        ? 'con la imagen cambiada'
+                        : 'con la imagen cambiada'}
+                    </span>
+                  )}
+                </div>
+              )}
+
               {config.hojas.map((hoja, idx) => {
                 const esPrimero = idx === 0
                 const esUltimo = idx === config.hojas.length - 1
@@ -1158,6 +1222,30 @@ export default function GestorCartaDigital() {
                                     )}
                                 </>
                               )}
+                              {!esTitulo &&
+                                estadoEscaneo &&
+                                estadoEscaneo.totalZonas > 0 &&
+                                estadoEscaneo.sinVincular > 0 &&
+                                config.zonasPedidoHabilitadas !== false && (
+                                  <>
+                                    <span>·</span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setZonasEditandoId((prev) =>
+                                          prev === hoja.id ? null : hoja.id
+                                        )
+                                      }
+                                      className="inline-flex items-center gap-1 rounded-full bg-amber-100 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 px-2 py-0.5 text-[10px] font-extrabold text-amber-800 dark:text-amber-300 cursor-pointer"
+                                    >
+                                      <AlertTriangle size={10} />
+                                      <span>
+                                        {estadoEscaneo.sinVincular}{' '}
+                                        {estadoEscaneo.sinVincular === 1 ? 'sin vincular' : 'sin vincular'}
+                                      </span>
+                                    </button>
+                                  </>
+                                )}
                             </div>
                           </div>
                         </>
@@ -1226,11 +1314,16 @@ export default function GestorCartaDigital() {
                               <button
                                 type="button"
                                 onClick={() => setZonasEditandoId((prev) => (prev === hoja.id ? null : hoja.id))}
-                                title="Marcar productos para pedir"
+                                title={`Marcar productos para pedir (${hoja.zonasPedido?.length || 0} marcados)`}
                                 aria-label={`Editar zonas de pedido de hoja ${idx + 1}`}
-                                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${zonasEditandoId === hoja.id ? 'bg-sky-600 text-white' : 'text-slate-500 hover:text-sky-600 hover:bg-slate-100 dark:hover:bg-slate-800'}`}
+                                className={`inline-flex items-center gap-0.5 p-1.5 rounded-lg transition-colors cursor-pointer ${zonasEditandoId === hoja.id ? 'bg-sky-600 text-white' : 'text-slate-500 hover:text-sky-600 hover:bg-slate-100 dark:hover:bg-slate-800'}`}
                               >
                                 <MapPin size={14} />
+                                {(hoja.zonasPedido?.length || 0) > 0 && (
+                                  <span className="text-[9px] font-black tabular-nums leading-none">
+                                    {hoja.zonasPedido?.length}
+                                  </span>
+                                )}
                               </button>
                             )}
                             <button

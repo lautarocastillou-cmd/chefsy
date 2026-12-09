@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useMemo, useRef, useState } from 'react'
-import { AlignStartVertical, Check, CheckCheck, GitBranch, Link2, Loader2, Plus, ScanSearch, Trash2, X } from 'lucide-react'
+import { AlignStartVertical, AlertTriangle, Check, CheckCheck, GitBranch, Link2, Loader2, Plus, ScanSearch, Trash2, X } from 'lucide-react'
 import {
   inferirOrigenZonas,
   type HojaCarta,
@@ -306,6 +306,7 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
   const [zonaEditandoId, setZonaEditandoId] = useState<string | null>(null)
   const [variantesAbiertaId, setVariantesAbiertaId] = useState<string | null>(null)
   const [sugerenciasOCR, setSugerenciasOCR] = useState<SugerenciaOCR[]>([])
+  const [huboDeteccionSesion, setHuboDeteccionSesion] = useState(false)
   const [ocrEnCurso, setOcrEnCurso] = useState(false)
   const [iaEnCurso, setIaEnCurso] = useState(false)
   const [ocrError, setOcrError] = useState<string | null>(null)
@@ -550,6 +551,7 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
       if (nuevasSugerencias.length === 0) {
         setOcrError('No se detectó texto claro en esta hoja. Podés dibujar las zonas manualmente.')
       }
+      if (nuevasSugerencias.length > 0) setHuboDeteccionSesion(true)
       setSugerenciasOCR(nuevasSugerencias)
     } catch (error) {
       console.error('[Carta OCR] Error:', error)
@@ -581,6 +583,7 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
       if (lista.length === 0) {
         setOcrError('La IA no encontró platos pedibles en esta hoja. Podés probar OCR o dibujarlos manualmente.')
       }
+      if (lista.length > 0) setHuboDeteccionSesion(true)
       setSugerenciasOCR(lista)
     } catch (error: any) {
       console.error('[Carta IA] Error:', error)
@@ -754,11 +757,96 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
     (preview && preview.nombre.trim() ? 1 : 0) +
     (esModoIA ? sugerenciasOCR.length : 0)
 
+  // Auditoria de cobertura de la sesion: detectados (IA/OCR) ya cubiertos vs. pendientes
+  const sugerenciasCubiertas = sugerenciasOCR.filter((sugerencia) => {
+    const centroX = sugerencia.x + sugerencia.ancho / 2
+    const centroY = sugerencia.y + sugerencia.alto / 2
+    return zonas.some(
+      (zona) =>
+        centroX >= zona.x &&
+        centroX <= zona.x + zona.ancho &&
+        centroY >= zona.y &&
+        centroY <= zona.y + zona.alto
+    )
+  })
+  const sugerenciasPendientes = sugerenciasOCR.filter(
+    (sugerencia) => !sugerenciasCubiertas.includes(sugerencia)
+  )
+  const hayDeteccionSesion = huboDeteccionSesion || sugerenciasOCR.length > 0
+  const totalDetectadosSesion = zonas.length + sugerenciasPendientes.length
+  const coberturaSesionPct =
+    totalDetectadosSesion > 0 ? Math.round((zonas.length / totalDetectadosSesion) * 100) : 0
+  const zonasSinVincularEditor = zonas.filter(
+    (zona) => !zona.productoId && !zona.opciones?.some((op) => Boolean(op.productoId))
+  )
+
   return (
     <div className="mt-3 space-y-3 rounded-2xl border border-sky-200 bg-sky-50/70 p-3 dark:border-sky-900/60 dark:bg-sky-950/20">
       <div>
         <p className="text-xs font-black text-sky-900 dark:text-sky-200">Zonas para pedir</p>
         <p className="mt-0.5 text-[11px] leading-relaxed text-sky-700 dark:text-sky-300">Dibujá un rectángulo sobre cada producto o usá <strong>Detectar con IA</strong>. Podés <strong>arrastrar cualquier caja para moverla</strong> o tirar de sus esquinas para corregir el tamaño.</p>
+      </div>
+      <div
+        className={`rounded-xl border p-2.5 space-y-1.5 ${
+          sugerenciasPendientes.length > 0
+            ? 'border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30'
+            : 'border-sky-200 bg-white/70 dark:border-sky-900 dark:bg-slate-900/40'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold text-sky-900 dark:text-sky-200">
+          <span>Cobertura de la hoja</span>
+          <span className="tabular-nums">
+            {hayDeteccionSesion
+              ? `${coberturaSesionPct}% (${zonas.length}/${totalDetectadosSesion} detectados)`
+              : `${zonas.length} marcados`}
+          </span>
+        </div>
+        {hayDeteccionSesion ? (
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-sky-100 dark:bg-sky-950">
+            <div
+              className={`h-full rounded-full transition-all ${
+                sugerenciasPendientes.length > 0 ? 'bg-amber-500' : 'bg-emerald-500'
+              }`}
+              style={{ width: `${coberturaSesionPct}%` }}
+            />
+          </div>
+        ) : (
+          <p className="text-[11px] font-semibold text-sky-700 dark:text-sky-300">
+            Sin auditar: corré <strong>Detectar con IA</strong> u <strong>OCR</strong> para ver qué
+            platos detectó y cuáles quedan sin zona.
+          </p>
+        )}
+        {sugerenciasPendientes.length > 0 && (
+          <p className="flex items-start gap-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+            <AlertTriangle size={12} className="mt-0.5 shrink-0" />
+            <span>
+              Quedan <strong>{sugerenciasPendientes.length}</strong> detectados sin marcar:{' '}
+              {sugerenciasPendientes.slice(0, 4).map((s) => s.nombre).join(', ')}
+              {sugerenciasPendientes.length > 4 ? ` y ${sugerenciasPendientes.length - 4} más` : ''}.
+              Agregalos desde las cajas o con «Agregar todas».
+            </span>
+          </p>
+        )}
+        {sugerenciasCubiertas.length > 0 && (
+          <p className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+            <Check size={12} className="shrink-0" />
+            {sugerenciasCubiertas.length}{' '}
+            {sugerenciasCubiertas.length === 1 ? 'detectado ya está cubierto' : 'detectados ya están cubiertos'}{' '}
+            por una zona (solapan).
+          </p>
+        )}
+        {zonasSinVincularEditor.length > 0 && (
+          <p className="flex items-start gap-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+            <AlertTriangle size={12} className="mt-0.5 shrink-0" />
+            <span>
+              <strong>{zonasSinVincularEditor.length}</strong>{' '}
+              {zonasSinVincularEditor.length === 1 ? 'zona sin' : 'zonas sin'} producto vinculado
+              (se pide por nombre, sin precio en vivo):{' '}
+              {zonasSinVincularEditor.slice(0, 3).map((z) => z.nombre).join(', ')}
+              {zonasSinVincularEditor.length > 3 ? ` y ${zonasSinVincularEditor.length - 3} más` : ''}.
+            </span>
+          </p>
+        )}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <button

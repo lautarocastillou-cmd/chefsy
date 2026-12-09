@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
-import { MessageCircle, Store, FileText, ArrowUp, WifiOff, X, Plus, ShoppingBag, Search } from 'lucide-react'
+import { MessageCircle, Store, FileText, ArrowUp, WifiOff, X, Plus, Minus, ShoppingBag, Search, Check, MousePointerClick, Undo2, Highlighter, ZoomOut } from 'lucide-react'
 import BannerTituloCarta from '@/components/carta/BannerTituloCarta'
 import ImagenHojaCarta from '@/components/carta/ImagenHojaCarta'
 import ModalPedidoCarta from '@/components/carta/ModalPedidoCarta'
@@ -39,6 +39,9 @@ interface ItemBandejaCarta {
   imagenUrl?: string
   descripcion?: string
 }
+
+const CLAVE_PRIMER_PEDIDO_CARTA = 'chefsy_carta_primer_pedido'
+const CLAVE_MODO_MARCAR_CARTA = 'chefsy_carta_modo_marcar'
 
 function formatearPrecioCarta(valor: number): string {
   return '$' + Math.round(valor).toLocaleString('es-AR')
@@ -119,10 +122,20 @@ export default function VisorCartaPublica({
   const [selectorVariante, setSelectorVariante] = useState<SelectorVarianteActivo | null>(null)
   const [notaPedido, setNotaPedido] = useState('')
   const [hojasPulsando, setHojasPulsando] = useState<Record<string, boolean>>({})
-  const [mostrarChipDescubrimiento, setMostrarChipDescubrimiento] = useState(false)
+  const [guiaVisible, setGuiaVisible] = useState(false)
+  const [toastQuitar, setToastQuitar] = useState<{
+    clave: string
+    nombre: string
+    hojaId: string
+    zonaId: string
+    nombreZona: string
+    variante?: string
+    productoId?: string
+  } | null>(null)
   const [vuelosActivos, setVuelosActivos] = useState<VueloBandeja[]>([])
   const [bandejaPop, setBandejaPop] = useState(false)
-  const [buscadorAbierto, setBuscadorAbierto] = useState(false)
+  const [marcarPlatos, setMarcarPlatos] = useState(true)
+  const [zoomActivo, setZoomActivo] = useState(false)
   const [textoBusqueda, setTextoBusqueda] = useState('')
   const [zonaResaltadaClave, setZonaResaltadaClave] = useState<string | null>(null)
   const hojasRefs = useRef<Array<HTMLElement | null>>([])
@@ -132,6 +145,10 @@ export default function VisorCartaPublica({
   const vistaRegistradaRef = useRef(false)
   const timerResaltadoRef = useRef<number | null>(null)
   const vueloIdRef = useRef(0)
+  const timerToastRef = useRef<number | null>(null)
+  const primerAgregadoRegistradoRef = useRef(false)
+  const guiaRegistradaRef = useRef(false)
+  const busquedaRegistradaRef = useRef(false)
 
   const zonasHabilitadas = config.zonasPedidoHabilitadas !== false
   const mostrarPreciosEnVivo = zonasHabilitadas && config.mostrarPreciosEnVivo === true
@@ -142,6 +159,26 @@ export default function VisorCartaPublica({
       hojas.some((h) => h.tipo !== 'titulo' && (h.zonasPedido?.length ?? 0) > 0),
     [hojas, zonasHabilitadas]
   )
+
+  // Primera zona disponible (con stock) para anclar la guía de descubribilidad
+  const primeraZonaGuia = (() => {
+    if (!zonasHabilitadas) return null
+    for (let hojaIdx = 0; hojaIdx < hojas.length; hojaIdx++) {
+      const hoja = hojas[hojaIdx]
+      if (hoja.tipo === 'titulo') continue
+      for (const zona of hoja.zonasPedido || []) {
+        const tieneOpciones = (zona.opciones?.length ?? 0) > 0
+        const prod = zona.productoId ? productosVinculados[zona.productoId] : undefined
+        const sinStock = tieneOpciones
+          ? zona.opciones!.every((op) =>
+              Boolean(op.productoId && productosVinculados[op.productoId]?.sinStock)
+            )
+          : Boolean(prod?.sinStock)
+        if (!sinStock) return { hojaIdx, hojaId: hoja.id, zona }
+      }
+    }
+    return null
+  })()
 
   // Índice buscable de todos los platos marcados en las hojas visibles
   const indiceBusquedaPlatos = useMemo(() => {
@@ -399,67 +436,15 @@ export default function VisorCartaPublica({
     }
   }, [urlsImagenesActivas, urlsImagenesRetener])
 
-  // ÔöÇÔöÇ Bloqueo estricto de zoom (pinch iOS/Android, doble toque y Ctrl+rueda) ÔöÇÔöÇ
-  // Evita que personas mayores queden "perdidas" con la pantalla ampliada.
+  // Zoom permitido: detectamos la escala visual para ofrecer restablecer la vista
   useEffect(() => {
-    let ultimoTouchEnd = 0
-
-    const bloquearGestoSafari = (e: Event) => {
-      e.preventDefault()
-    }
-
-    const bloquearMultiTouch = (e: TouchEvent) => {
-      if (e.touches.length > 1) {
-        e.preventDefault()
-      }
-    }
-
-    const bloquearDobleTapZoom = (e: TouchEvent) => {
-      const target = e.target as HTMLElement | null
-      if (target?.closest('a, button, input, textarea, select')) {
-        ultimoTouchEnd = 0
-        return
-      }
-      const ahora = Date.now()
-      if (ahora - ultimoTouchEnd <= 320) {
-        e.preventDefault()
-      }
-      ultimoTouchEnd = ahora
-    }
-
-    const bloquearRuedaZoom = (e: WheelEvent) => {
-      if (e.ctrlKey || e.metaKey) {
-        e.preventDefault()
-      }
-    }
-
-    const bloquearTecladoZoom = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && ['+', '-', '=', '_', '0'].includes(e.key)) {
-        e.preventDefault()
-      }
-    }
-
-    document.addEventListener('gesturestart', bloquearGestoSafari, { passive: false })
-    document.addEventListener('gesturechange', bloquearGestoSafari, { passive: false })
-    document.addEventListener('gestureend', bloquearGestoSafari, { passive: false })
-    document.addEventListener('touchstart', bloquearMultiTouch, { passive: false })
-    document.addEventListener('touchmove', bloquearMultiTouch, { passive: false })
-    document.addEventListener('touchend', bloquearDobleTapZoom, { passive: false })
-    window.addEventListener('wheel', bloquearRuedaZoom, { passive: false })
-    window.addEventListener('keydown', bloquearTecladoZoom)
-
-    return () => {
-      document.removeEventListener('gesturestart', bloquearGestoSafari)
-      document.removeEventListener('gesturechange', bloquearGestoSafari)
-      document.removeEventListener('gestureend', bloquearGestoSafari)
-      document.removeEventListener('touchstart', bloquearMultiTouch)
-      document.removeEventListener('touchmove', bloquearMultiTouch)
-      document.removeEventListener('touchend', bloquearDobleTapZoom)
-      window.removeEventListener('wheel', bloquearRuedaZoom)
-      window.removeEventListener('keydown', bloquearTecladoZoom)
-    }
+    const vv = window.visualViewport
+    if (!vv) return
+    const actualizarZoom = () => setZoomActivo(vv.scale > 1.05)
+    actualizarZoom()
+    vv.addEventListener('resize', actualizarZoom)
+    return () => vv.removeEventListener('resize', actualizarZoom)
   }, [])
-
   // ÔöÇÔöÇ Seguimiento de secci├│n/p├ígina actual al hacer scroll ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ
   useEffect(() => {
     if (hojas.length <= 1) return
@@ -517,15 +502,51 @@ export default function VisorCartaPublica({
     }
   }, [chipActivoIdx, tieneIndiceTitulos])
 
-  // ── Chip temporal de descubribilidad (se oculta solo tras 4.8s o al tocar) ──
+  // Preferencia de marcas persistente (por defecto: activadas en la primera visita)
+  useEffect(() => {
+    try {
+      const guardado = window.localStorage.getItem(CLAVE_MODO_MARCAR_CARTA)
+      if (guardado === '0') setMarcarPlatos(false)
+      else if (guardado === '1') setMarcarPlatos(true)
+    } catch {
+      // Sin almacenamiento: queda el default activado
+    }
+  }, [])
+
+  const alternarMarcarPlatos = () => {
+    const nuevo = !marcarPlatos
+    setMarcarPlatos(nuevo)
+    try {
+      window.localStorage.setItem(CLAVE_MODO_MARCAR_CARTA, nuevo ? '1' : '0')
+    } catch {
+      // Ignorar
+    }
+  }
+
+  // ── Guía anclada de descubribilidad: persiste hasta el primer pedido ──
   useEffect(() => {
     if (!tieneZonasInteractivas) return
-    setMostrarChipDescubrimiento(true)
-    const timer = window.setTimeout(() => {
-      setMostrarChipDescubrimiento(false)
-    }, 4800)
-    return () => window.clearTimeout(timer)
+    let mostrarGuia = false
+    try {
+      mostrarGuia = window.localStorage.getItem(CLAVE_PRIMER_PEDIDO_CARTA) !== '1'
+    } catch {
+      mostrarGuia = true
+    }
+    if (mostrarGuia) {
+      setGuiaVisible(true)
+      if (!guiaRegistradaRef.current) {
+        guiaRegistradaRef.current = true
+        enviarEventoAnaliticaCarta({ tipo: 'guia_vista' })
+      }
+    }
   }, [tieneZonasInteractivas])
+
+  // Limpiar el temporizador del toast de deshacer al salir
+  useEffect(() => {
+    return () => {
+      if (timerToastRef.current !== null) window.clearTimeout(timerToastRef.current)
+    }
+  }, [])
 
   // ── Pulso inicial de 1.5s la primera vez que entra en vista cada hoja con zonas ──
   useEffect(() => {
@@ -570,10 +591,31 @@ export default function VisorCartaPublica({
   const irAHoja = (indice: number) => {
     const el = hojasRefs.current[indice]
     if (!el) return
-    const offset = tieneIndiceTitulos ? 104 : 62
+    const headerEl = document.querySelector('header')
+    const offset = headerEl
+      ? headerEl.getBoundingClientRect().height + 8
+      : tieneIndiceTitulos
+        ? 104
+        : 62
     const top = el.getBoundingClientRect().top + window.scrollY - offset
     window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
     setIndiceActivo(indice)
+  }
+
+  // Best-effort: volver a escala 1 tocando el viewport (no hay API estándar)
+  const restablecerVista = () => {
+    const meta = document.querySelector('meta[name="viewport"]')
+    const original = meta?.getAttribute('content') || 'width=device-width, initial-scale=1'
+    if (meta) {
+      meta.setAttribute(
+        'content',
+        'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no'
+      )
+      window.setTimeout(() => {
+        meta.setAttribute('content', original)
+        setZoomActivo(false)
+      }, 400)
+    }
   }
 
   const agregarItemConVuelo = (
@@ -623,6 +665,40 @@ export default function VisorCartaPublica({
       ]
     })
 
+    // Primer agregado exitoso: la guía no vuelve en visitas siguientes
+    setGuiaVisible(false)
+    try {
+      window.localStorage.setItem(CLAVE_PRIMER_PEDIDO_CARTA, '1')
+    } catch {
+      // Sin almacenamiento: la guía solo se oculta en esta sesión
+    }
+
+    // Red de seguridad tras el primer toque: toast con deshacer
+    setToastQuitar({
+      clave,
+      nombre: nombreMostrar,
+      hojaId,
+      zonaId,
+      nombreZona,
+      variante,
+      productoId: prod?.id,
+    })
+    if (timerToastRef.current !== null) window.clearTimeout(timerToastRef.current)
+    timerToastRef.current = window.setTimeout(() => setToastQuitar(null), 5000)
+
+    // Primer agregado de la sesion: el servidor deriva el tiempo desde la vista
+    if (!primerAgregadoRegistradoRef.current) {
+      primerAgregadoRegistradoRef.current = true
+      enviarEventoAnaliticaCarta({
+        tipo: 'primer_agregado',
+        hojaId,
+        zonaId,
+        nombreZona,
+        variante,
+        productoId: prod?.id,
+      })
+    }
+
     const destinoRect = bandejaRef.current?.getBoundingClientRect()
     const endX = destinoRect ? destinoRect.left + destinoRect.width / 2 : window.innerWidth - 76
     const endY = destinoRect ? destinoRect.top + destinoRect.height / 2 : window.innerHeight - 40
@@ -656,7 +732,6 @@ export default function VisorCartaPublica({
     zona: NonNullable<HojaCarta['zonasPedido']>[number]
   ) => {
     evento.preventDefault()
-    setMostrarChipDescubrimiento(false)
 
     const origenRect = evento.currentTarget.getBoundingClientRect()
     const startX = origenRect.left + origenRect.width / 2
@@ -739,7 +814,16 @@ export default function VisorCartaPublica({
   }
 
   const enfocarResultadoBusqueda = (hojaIdx: number, claveZona: string) => {
-    setBuscadorAbierto(false)
+    const itemBuscado = indiceBusquedaPlatos.find((item) => item.clave === claveZona)
+    if (itemBuscado) {
+      const [hojaIdBand, zonaIdBand] = claveZona.split(':')
+      enviarEventoAnaliticaCarta({
+        tipo: 'clic_resultado_busqueda',
+        hojaId: hojaIdBand,
+        zonaId: zonaIdBand,
+        nombreZona: itemBuscado.nombre,
+      })
+    }
     setTextoBusqueda('')
     irAHoja(hojaIdx)
     setZonaResaltadaClave(claveZona)
@@ -768,8 +852,54 @@ export default function VisorCartaPublica({
     )
   }
 
+  // Stepper in situ: + suma directo (o abre el selector si hay variantes)
+  const sumarZonaStepper = (
+    evento: React.MouseEvent<HTMLButtonElement>,
+    hojaId: string,
+    zona: NonNullable<HojaCarta['zonasPedido']>[number]
+  ) => {
+    if (zona.opciones && zona.opciones.length > 0) {
+      tocarZonaPedido(evento, hojaId, zona)
+      return
+    }
+    const clave = `${hojaId}:${zona.id}`
+    enviarEventoAnaliticaCarta({
+      tipo: 'clic_zona',
+      hojaId,
+      zonaId: zona.id,
+      nombreZona: zona.nombre,
+    })
+    try {
+      if (typeof window.navigator?.vibrate === 'function') window.navigator.vibrate(10)
+    } catch {
+      // Ignorar
+    }
+    setBandeja((prev) =>
+      prev.map((item) =>
+        item.clave === clave ? { ...item, cantidad: item.cantidad + 1 } : item
+      )
+    )
+  }
+
+  // Stepper in situ: - resta la última variante agregada de esa zona
+  const restarZonaStepper = (claveZona: string) => {
+    const item = [...bandeja]
+      .reverse()
+      .find((it) => it.clave === claveZona || it.clave.startsWith(`${claveZona}:`))
+    if (!item) return
+    enviarEventoAnaliticaCarta({
+      tipo: 'deshacer_agregado',
+      hojaId: item.hojaId,
+      zonaId: item.zonaId,
+      nombreZona: item.nombreZona,
+      variante: item.variante,
+      productoId: item.productoId,
+    })
+    actualizarCantidadBandeja(item.clave, -1)
+  }
+
   return (
-    <div className="min-h-dvh bg-[#efede8] text-stone-900 select-none touch-pan-y [-webkit-touch-callout:none] flex flex-col">
+    <div className="min-h-dvh bg-[#efede8] text-stone-900 select-none touch-manipulation [-webkit-touch-callout:none] flex flex-col">
       {/* ÔöÇÔöÇ Cabecera sticky sobria estilo visor de documento ÔöÇÔöÇ */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-xs border-b border-stone-200/90">
         <div className="max-w-3xl mx-auto px-3 sm:px-4 h-14 flex items-center justify-between gap-2">
@@ -829,18 +959,17 @@ export default function VisorCartaPublica({
             {tieneZonasInteractivas && (
               <button
                 type="button"
-                onClick={() => {
-                  setBuscadorAbierto((prev) => !prev)
-                  setTextoBusqueda('')
-                }}
-                aria-label="Buscar plato en la carta"
-                className={`inline-flex items-center justify-center w-8 h-8 rounded-full border transition-colors cursor-pointer ${
-                  buscadorAbierto
-                    ? 'bg-[#2A6348] border-[#2A6348] text-white'
-                    : 'bg-stone-100 hover:bg-stone-200/80 border-stone-200/90 text-stone-700'
+                onClick={alternarMarcarPlatos}
+                aria-pressed={marcarPlatos}
+                aria-label={marcarPlatos ? 'Ocultar marcas de platos pedidos' : 'Marcar platos pedidos'}
+                title={marcarPlatos ? 'Ocultar marcas' : 'Marcar platos'}
+                className={`inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border transition-colors ${
+                  marcarPlatos
+                    ? 'border-[#2A6348] bg-[#2A6348] text-white'
+                    : 'border-stone-200/90 bg-stone-100 text-stone-700 hover:bg-stone-200/80'
                 }`}
               >
-                {buscadorAbierto ? <X size={14} /> : <Search size={14} />}
+                <Highlighter size={14} />
               </button>
             )}
 
@@ -857,15 +986,20 @@ export default function VisorCartaPublica({
         </div>
 
         {/* ── Buscador rápido de platos con resaltado sobre la carta ── */}
-        {buscadorAbierto && tieneZonasInteractivas && (
+        {tieneZonasInteractivas && (
           <div className="max-w-3xl mx-auto px-3 sm:px-4 pb-2.5">
             <div className="relative">
               <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" />
               <input
                 type="text"
-                autoFocus
                 value={textoBusqueda}
                 onChange={(e) => setTextoBusqueda(e.target.value)}
+                onFocus={() => {
+                  if (!busquedaRegistradaRef.current) {
+                    busquedaRegistradaRef.current = true
+                    enviarEventoAnaliticaCarta({ tipo: 'abrir_busqueda' })
+                  }
+                }}
                 placeholder="Buscar plato (ej: roquefort, lomo, especial)..."
                 className="w-full rounded-full border border-stone-300 bg-stone-50 pl-9 pr-9 py-2 text-xs font-semibold text-stone-800 placeholder:text-stone-400 outline-none focus:border-[#2A6348] focus:bg-white"
               />
@@ -1055,7 +1189,9 @@ export default function VisorCartaPublica({
                               ? 'carta-zona-buscada border-2 border-amber-400 bg-amber-300/20 cursor-pointer'
                               : cantidad > 0
                                 ? 'border-emerald-300/90 bg-emerald-400/20 shadow-[0_0_0_2px_rgba(16,185,129,0.28)] cursor-pointer active:scale-[0.97]'
-                                : 'border-transparent bg-transparent hover:border-emerald-300/75 hover:bg-emerald-400/12 focus-visible:border-emerald-400 focus-visible:bg-emerald-400/15 cursor-pointer active:scale-[0.97]'
+                                : marcarPlatos
+                                  ? 'border-[1.5px] border-dashed border-emerald-600/50 bg-emerald-400/10 cursor-pointer active:scale-[0.97]'
+                                  : 'border-transparent bg-transparent hover:border-emerald-300/75 hover:bg-emerald-400/12 focus-visible:border-emerald-400 focus-visible:bg-emerald-400/15 cursor-pointer active:scale-[0.97]'
                         } ${estaPulsando && cantidad === 0 && !sinStock && !resaltadaPorBusqueda ? 'carta-zona-pulso' : ''}`}
                         style={{
                           left: zona.x + '%',
@@ -1072,25 +1208,113 @@ export default function VisorCartaPublica({
                               : `Agregar ${zona.nombre} al pedido`
                         }
                       >
-                        {sinStock ? (
+                        {sinStock && (
                           <span className="pointer-events-none absolute -top-2.5 right-0 rounded-full bg-stone-900/90 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-stone-200 shadow-sm ring-1 ring-white/30">
                             Sin stock
                           </span>
+                        )}
+                        {etiquetaPrecioVivo ? (
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute -bottom-2 right-0.5 rounded-md bg-stone-900/95 px-1.5 py-0.5 text-[9px] font-extrabold tabular-nums text-white shadow-sm ring-1 ring-white/25"
+                          >
+                            {cantidad === 0 ? `+ ${etiquetaPrecioVivo}` : etiquetaPrecioVivo}
+                          </span>
                         ) : (
-                          cantidad > 0 && (
-                            <span className="pointer-events-none absolute -top-2.5 -right-2 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#2A6348] px-1.5 text-[10px] font-black text-white shadow-md ring-2 ring-white">
-                              ×{cantidad}
+                          !sinStock &&
+                          cantidad === 0 &&
+                          marcarPlatos && (
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute -bottom-2.5 right-1 flex h-[26px] w-[26px] items-center justify-center rounded-full border border-emerald-700/25 bg-white text-[#2A6348] shadow-md ring-2 ring-white"
+                            >
+                              <Plus size={15} strokeWidth={2.6} />
                             </span>
                           )
-                        )}
-                        {etiquetaPrecioVivo && (
-                          <span className="pointer-events-none absolute -bottom-2 right-0.5 rounded-md bg-stone-900/95 px-1.5 py-0.5 text-[9px] font-extrabold tabular-nums text-white shadow-sm ring-1 ring-white/25">
-                            {etiquetaPrecioVivo}
-                          </span>
                         )}
                       </button>
                     )
                   })}
+                  {zonasHabilitadas &&
+                    hoja.zonasPedido?.map((zona) => {
+                      const claveZonaStepper = `${hoja.id}:${zona.id}`
+                      const cantidadStepper = cantidadesPorClave.get(claveZonaStepper) || 0
+                      if (cantidadStepper === 0) return null
+                      const tieneOpcionesStepper = (zona.opciones?.length ?? 0) > 0
+                      const prodStepper = zona.productoId
+                        ? productosVinculados[zona.productoId]
+                        : undefined
+                      const sinStockStepper = tieneOpcionesStepper
+                        ? zona.opciones!.every((op) =>
+                            Boolean(op.productoId && productosVinculados[op.productoId]?.sinStock)
+                          )
+                        : Boolean(prodStepper?.sinStock)
+                      if (sinStockStepper) return null
+                      const tieneVariantesStepper = tieneOpcionesStepper
+                      return (
+                        <div
+                          key={`stepper-${hoja.id}-${zona.id}`}
+                          className="absolute z-20"
+                          style={{
+                            left: `calc(${zona.x + zona.ancho}% - 6px)`,
+                            top: `max(16px, ${zona.y}%)`,
+                            transform: 'translate(-100%, -50%)',
+                          }}
+                        >
+                          <div className="flex items-center gap-0.5 rounded-full bg-[#2A6348] p-0.5 text-white shadow-lg ring-2 ring-white">
+                            <button
+                              type="button"
+                              aria-label={`Quitar uno de ${zona.nombre} (tenés ${cantidadStepper})`}
+                              onClick={() => restarZonaStepper(claveZonaStepper)}
+                              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-white/20 active:bg-white/30"
+                            >
+                              <Minus size={13} strokeWidth={2.6} />
+                            </button>
+                            <span
+                              aria-hidden="true"
+                              className="min-w-5 text-center text-[11px] font-black tabular-nums"
+                            >
+                              {cantidadStepper}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={
+                                tieneVariantesStepper
+                                  ? `Elegir variante de ${zona.nombre}`
+                                  : `Agregar otro ${zona.nombre} (tenés ${cantidadStepper})`
+                              }
+                              onClick={(evento) => sumarZonaStepper(evento, hoja.id, zona)}
+                              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-white/20 active:bg-white/30"
+                            >
+                              <Plus size={13} strokeWidth={2.6} />
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  {guiaVisible &&
+                    marcarPlatos &&
+                    totalItemsBandeja === 0 &&
+                    primeraZonaGuia &&
+                    primeraZonaGuia.hojaId === hoja.id && (
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute z-20"
+                        style={{
+                          left: `clamp(110px, ${primeraZonaGuia.zona.x + primeraZonaGuia.zona.ancho / 2}%, calc(100% - 110px))`,
+                          top: `calc(${primeraZonaGuia.zona.y + primeraZonaGuia.zona.alto}% + 10px)`,
+                          transform: 'translateX(-50%)',
+                        }}
+                      >
+                        <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-stone-900 px-3 py-1.5 text-[11px] font-bold text-white shadow-xl ring-1 ring-white/25">
+                          <MousePointerClick
+                            size={13}
+                            className="shrink-0 text-emerald-300 motion-safe:animate-bounce"
+                          />
+                          Tocá un plato como este para agregarlo
+                        </span>
+                      </div>
+                    )}
                   <ImagenHojaCarta
                     hoja={hoja}
                     esLcp={esLcp}
@@ -1120,16 +1344,49 @@ export default function VisorCartaPublica({
         )}
       </main>
 
-      {/* ── Chip flotante temporal de descubribilidad ── */}
-      {mostrarChipDescubrimiento && (
+      {/* ── Restablecer vista cuando la carta esta ampliada con pinch ── */}
+      {zoomActivo && (
         <button
           type="button"
-          onClick={() => setMostrarChipDescubrimiento(false)}
-          className="carta-chip-entrada fixed left-1/2 z-40 inline-flex max-w-[calc(100vw-2rem)] items-center justify-center rounded-full bg-stone-900 px-4 py-2 text-xs font-semibold text-white shadow-xl ring-1 ring-white/20 cursor-pointer"
-          style={{ top: tieneIndiceTitulos ? '6.6rem' : '4.25rem' }}
+          onClick={restablecerVista}
+          className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] left-4 z-40 inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-stone-900 px-3.5 py-2 text-xs font-bold text-white shadow-xl ring-1 ring-white/20 sm:left-6"
         >
-          <span className="truncate">Tocá cualquier plato para armar tu pedido</span>
+          <ZoomOut size={14} />
+          Restablecer vista
         </button>
+      )}
+
+      {/* ── Toast con deshacer tras agregar un plato ── */}
+      {toastQuitar && !bandejaAbierta && (
+        <div
+          role="status"
+          className="carta-chip-entrada fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] left-1/2 z-40 flex max-w-[calc(100vw-2rem)] items-center gap-2 rounded-full bg-stone-900 py-1.5 pl-3 pr-1.5 text-white shadow-xl ring-1 ring-white/20 sm:bottom-[5.75rem]"
+        >
+          <Check size={14} className="shrink-0 text-emerald-300" />
+          <span className="truncate text-xs font-semibold">
+            <span className="text-stone-300">Agregado:</span> {toastQuitar.nombre}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              enviarEventoAnaliticaCarta({
+                tipo: 'deshacer_agregado',
+                hojaId: toastQuitar.hojaId,
+                zonaId: toastQuitar.zonaId,
+                nombreZona: toastQuitar.nombreZona,
+                variante: toastQuitar.variante,
+                productoId: toastQuitar.productoId,
+              })
+              actualizarCantidadBandeja(toastQuitar.clave, -1)
+              setToastQuitar(null)
+              if (timerToastRef.current !== null) window.clearTimeout(timerToastRef.current)
+            }}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 text-xs font-bold transition-colors hover:bg-white/25"
+          >
+            <Undo2 size={12} />
+            Deshacer
+          </button>
+        </div>
       )}
 
       {/* ── Micro-animación de vuelo desde el plato hacia la bandeja ── */}
@@ -1295,7 +1552,13 @@ export default function VisorCartaPublica({
             bandejaRef.current = el
           }}
           type="button"
-          onClick={() => setBandejaAbierta(true)}
+          onClick={() => {
+            enviarEventoAnaliticaCarta({
+              tipo: 'abrir_bandeja',
+              cantidad: totalItemsBandeja,
+            })
+            setBandejaAbierta(true)
+          }}
           className={`fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 sm:bottom-6 sm:right-6 z-30 inline-flex items-center gap-2.5 h-12 pl-4 pr-3 rounded-full bg-[#2A6348] hover:bg-[#22503a] active:bg-[#1b402e] text-white text-sm font-bold shadow-[0_8px_24px_rgba(20,52,37,0.38)] ring-2 ring-white/80 transition-colors cursor-pointer ${
             bandejaPop ? 'carta-bandeja-pop' : ''
           }`}
@@ -1310,6 +1573,43 @@ export default function VisorCartaPublica({
             {totalItemsBandeja}
           </span>
         </button>
+      ) : tieneZonasInteractivas ? (
+        <div
+          ref={(el) => {
+            bandejaRef.current = el
+          }}
+          className="fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-30 flex items-center gap-2 sm:right-6 sm:bottom-6"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              if (!marcarPlatos) alternarMarcarPlatos()
+              if (primeraZonaGuia) {
+                irAHoja(primeraZonaGuia.hojaIdx)
+              } else {
+                window.scrollTo({ top: 0, behavior: 'smooth' })
+              }
+            }}
+            className="inline-flex h-12 max-w-[calc(100vw-7.5rem)] cursor-pointer items-center gap-2 rounded-full border border-stone-200 bg-white/95 px-3.5 text-sm font-bold text-stone-800 shadow-[0_6px_20px_rgba(20,52,37,0.18)] backdrop-blur-xs transition-colors hover:bg-white"
+          >
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#2A6348] text-white">
+              <Plus size={14} strokeWidth={2.6} />
+            </span>
+            <span className="truncate">
+              {marcarPlatos ? 'Tocá los + para armar tu pedido' : 'Marcá los platos para pedir'}
+            </span>
+          </button>
+          <a
+            href={whatsappUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Pedir por WhatsApp"
+            onClick={() => enviarEventoAnaliticaCarta({ tipo: 'clic_whatsapp_directo' })}
+            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#2A6348] text-white shadow-[0_6px_20px_rgba(20,52,37,0.3)] transition-colors hover:bg-[#22503a]"
+          >
+            <MessageCircle size={20} strokeWidth={2.2} />
+          </a>
+        </div>
       ) : (
         <a
           ref={(el) => {
@@ -1318,6 +1618,7 @@ export default function VisorCartaPublica({
           href={whatsappUrl}
           target="_blank"
           rel="noopener noreferrer"
+          onClick={() => enviarEventoAnaliticaCarta({ tipo: 'clic_whatsapp_directo' })}
           className={`fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 sm:bottom-6 sm:right-6 z-30 inline-flex items-center gap-2 h-12 px-5 rounded-full bg-[#2A6348] hover:bg-[#22503a] active:bg-[#1b402e] text-white text-sm font-semibold shadow-[0_6px_20px_rgba(20,52,37,0.3)] transition-colors ${
             bandejaPop ? 'carta-bandeja-pop' : ''
           }`}
