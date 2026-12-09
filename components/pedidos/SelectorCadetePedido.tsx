@@ -27,6 +27,9 @@ export default function SelectorCadetePedido({
   const menuRef = useRef<HTMLDivElement>(null)
 
   const cadeteActual = cadetes.find((c) => c.id === cadeteId)
+  // Solo cadetes activos (GPS en vivo) aparecen para asignar; el ya asignado
+  // igual se sigue mostrando en el botón aunque se haya inactivado.
+  const cadetesActivos = cadetes.filter((c) => c.gps_activo)
   const nombreMostrar = cadeteActual?.nombre || cadeteNombre || null
   const tieneGps = Boolean(cadeteActual?.gps_activo)
 
@@ -200,12 +203,12 @@ export default function SelectorCadetePedido({
 
           {/* Lista de Cadetes */}
           <div className="max-h-52 overflow-y-auto py-0.5 space-y-0.5 scrollbar-thin scrollbar-thumb-slate-200 dark:scrollbar-thumb-slate-800">
-            {cadetes.length === 0 ? (
+            {cadetesActivos.length === 0 ? (
               <div className="px-3 py-2 text-[11px] text-slate-400 italic text-center">
-                No hay cadetes registrados
+                {cadetes.length === 0 ? 'No hay cadetes registrados' : 'No hay cadetes activos ahora'}
               </div>
             ) : (
-              cadetes.map((c) => {
+              cadetesActivos.map((c) => {
                 const esSeleccionado = c.id === cadeteId
                 return (
                   <button
