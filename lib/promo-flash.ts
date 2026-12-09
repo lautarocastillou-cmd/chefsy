@@ -182,11 +182,14 @@ export function esItemPromoFlash(item: any, precioPromoMax?: number): boolean {
 
   // Si se pasó precioPromoMax, verificamos que el ítem se haya vendido al precio promo
   // (así si mañana vuelve a precio regular ej. $8.500 no queda bloqueada por la promo de $5.000).
+  // Un ítem sin precio (ej. zona de carta sin producto vinculado, precio en la lámina)
+  // tampoco es promo: se vende como regular y nunca debe bloquear el pedido.
   if (typeof precioPromoMax === 'number' && Number.isFinite(precioPromoMax) && precioPromoMax > 0) {
     const precioRaw = Number(item.precio ?? item.precioUnitario)
-    if (Number.isFinite(precioRaw) && precioRaw > 0) {
-      return precioRaw <= precioPromoMax + 500
+    if (!Number.isFinite(precioRaw) || precioRaw <= 0) {
+      return false
     }
+    return precioRaw <= precioPromoMax + 500
   }
 
   return true

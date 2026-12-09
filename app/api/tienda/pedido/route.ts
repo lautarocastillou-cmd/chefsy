@@ -213,6 +213,7 @@ export async function POST(request: Request) {
     const tienePosibleItemPromo = contarUnidadesPromoFlashEnItems(body.productos) > 0
     let estadoPromoFlashActual: Awaited<ReturnType<typeof obtenerEstadoPromoFlashServidor>> | null = null
     let cantidadPromoFlashPedido = 0
+    let promoConvertidaARegular = false
 
     if (tienePosibleItemPromo) {
       estadoPromoFlashActual = await obtenerEstadoPromoFlashServidor()
@@ -222,13 +223,11 @@ export async function POST(request: Request) {
       )
     }
 
-    if (cantidadPromoFlashPedido > 0 && estadoPromoFlashActual) {
-      if (!estadoPromoFlashActual.disponible) {
-        const msg = estadoPromoFlashActual.agotada
-          ? '¡Se agotaron todas las Burger Cheese de la promo de hoy! La promoción finalizó automáticamente.'
-          : 'La Promo Burger Cheese ya no está disponible en este momento.'
-        return NextResponse.json({ error: msg, promoAgotada: true }, { status: 409 })
-      }
+    // Los límites de la promo solo aplican a unidades vendidas a precio promo.
+    // Si la promo no está disponible (agotada/vencida/pausada), la Burger Cheese
+    // se sigue pudiendo pedir a precio regular: se reconvierte en el loop de abajo
+    // en vez de rechazar el pedido completo.
+    if (cantidadPromoFlashPedido > 0 && estadoPromoFlashActual && estadoPromoFlashActual.disponible) {
 
       if (cantidadPromoFlashPedido > estadoPromoFlashActual.config.maxPorPedido) {
         return NextResponse.json(
@@ -267,6 +266,21 @@ export async function POST(request: Request) {
       // Ítem de Promo Flash: validar precio exacto en servidor (nunca $0 ni canje por puntos)
       if (estadoPromoFlashActual && esItemPromoFlash(item, estadoPromoFlashActual.config.precioPromo)) {
         const precioItemCliente = Number(item.precio) || 0
+        if (!estadoPromoFlashActual.disponible) {
+          // Promo agotada/vencida/pausada: se vende a precio regular, no se bloquea.
+          const prodDbPromo = mapProductosDb.get(item.idCatalogo || item.id)
+          const precioCatalogo = prodDbPromo ? Number(prodDbPromo.precio) || 0 : 0
+          const precioRegular =
+            precioCatalogo > estadoPromoFlashActual.config.precioPromo
+              ? precioCatalogo
+              : estadoPromoFlashActual.config.precioRegular > estadoPromoFlashActual.config.precioPromo
+                ? estadoPromoFlashActual.config.precioRegular
+                : precioItemCliente
+          item.precio = precioRegular
+          subtotalCalculado += precioRegular * cantidad
+          promoConvertidaARegular = true
+          continue
+        }
         if (Boolean(item.pago_con_puntos || item.nombre?.includes('[PAGADO CON PUNTOS]'))) {
           return NextResponse.json(
             { error: 'La Promo Burger Cheese $5.000 no se puede canjear con puntos.' },
@@ -386,8 +400,10 @@ export async function POST(request: Request) {
     const totalCalculado = subtotalCalculado + costoEnvioCalculado
     const totalCliente = Number(body.total) || 0
 
-    // Tolerancia máxima de $10 por posibles diferencias mínimas de redondeo
-    if (Math.abs(totalCalculado - totalCliente) > 10) {
+    // Tolerancia máxima de $10 por posibles diferencias mínimas de redondeo.
+    // Si una Burger Cheese a precio promo se reconvirtió a regular (promo no
+    // disponible), el total del servidor manda y no se rechaza por diferencia.
+    if (!promoConvertidaARegular && Math.abs(totalCalculado - totalCliente) > 10) {
       console.warn(
         `[API Pedido Security Alert] Discrepancia de total detectada desde IP ${ip}: Cliente envió $${totalCliente}, Backend calculó $${totalCalculado} (Subtotal: $${subtotalCalculado}, Envío: $${costoEnvioCalculado})`
       )
