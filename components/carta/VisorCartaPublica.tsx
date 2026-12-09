@@ -1241,7 +1241,7 @@ export default function VisorCartaPublica({
         <div
           key={toastQuitar.secuencia}
           role="status"
-          className={`${animacionesSuaves ? 'carta-toast-entrada' : ''} fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] left-1/2 z-40 flex max-w-[calc(100vw-2rem)] items-center gap-2 overflow-hidden rounded-full bg-stone-900 py-1.5 pl-3 pr-1.5 text-white shadow-xl ring-1 ring-white/20 sm:bottom-[5.75rem]`}
+          className={`${animacionesSuaves ? 'carta-toast-entrada' : ''} fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-40 flex max-w-[calc(100vw-2rem)] items-center gap-2 overflow-hidden rounded-full bg-stone-900 py-1.5 pl-3 pr-1.5 text-white shadow-xl ring-1 ring-white/20 sm:bottom-[5.75rem]`}
         >
           <Check size={14} className={animacionesSuaves ? 'carta-toast-check shrink-0 text-emerald-300' : 'shrink-0 text-emerald-300'} />
           <span className="truncate text-xs font-semibold">

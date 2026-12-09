@@ -19,7 +19,7 @@ export function detectarDispositivoModesto(): boolean {
     const nav = window.navigator as NavigatorModesto
     if (nav.connection?.saveData) return true
     const nucleos = nav.hardwareConcurrency ?? 0
-    if (nucleos > 0 && nucleos <= 4) return true
+    if (nucleos > 0 && nucleos <= 2) return true
     if (typeof nav.deviceMemory === 'number' && nav.deviceMemory <= 2) return true
   } catch {
     return false
