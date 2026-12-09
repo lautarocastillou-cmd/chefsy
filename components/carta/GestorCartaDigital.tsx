@@ -1975,6 +1975,8 @@ export default function GestorCartaDigital() {
                             ) : null}
                             {r.productoInexistente ? (
                               <span className="text-rose-500"> · vinculado a un producto que ya no existe</span>
+                            ) : r.vinculoInconsistente ? (
+                              <span className="text-amber-600"> · estaba vinculado a otro producto (es un combo)</span>
                             ) : null}
                           </span>
                           <button

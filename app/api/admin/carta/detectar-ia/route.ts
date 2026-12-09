@@ -192,6 +192,7 @@ export async function POST(request: Request) {
       '4. Para cada producto, devolvé su bounding box en `box_2d` como [ymin, xmin, ymax, xmax] en escala 0 a 1000, ajustada a su fila/bloque táctil (nombre + precio, y su descripción si corresponde, sin superponerse con otros productos ni con la otra columna).',
       '5. Si el producto está en una sección combinada (por ejemplo "LOMOS / MILANESAS", "SÁNDWICH / AL PLATO", "SIMPLE / DOBLE" o tiene dos precios en el mismo renglón para dos formatos), devolvé `preguntaOpciones` (ej: "¿Lomo o Milanesa?") y `opciones` con cada variante (`etiqueta`, `nombrePedido` completo y su `productoId` del catálogo). Si el plato es único (como una pizza individual en su propia lista), dejá `preguntaOpciones: null` y `opciones: null`.',
       '6. Si el producto (o cada variante) coincide claramente con uno del catálogo de Chefsy abajo (teniendo en cuenta nombre, variante/tamaño y precio), devolvé su `id` exacto en `productoId`; si no hay match seguro, devolvé null.',
+      '7. Los combos/promociones que nombran varios ítems (ej: "1 Lomo Especial, 1 Mila especial + Coca 600ml") NUNCA coinciden con un producto simple: devolvé su nombre completo tal cual la lámina y `productoId: null`, salvo que exista un producto combo del catálogo con ese nombre exacto.',
       '',
       'Catálogo actual de Chefsy (JSON):',
       JSON.stringify(catalogoCompacto),

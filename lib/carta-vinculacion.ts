@@ -36,6 +36,7 @@ export interface ResultadoVinculacionZona {
   precioDetectado?: number
   precioCoincide: boolean | null
   productoInexistente?: boolean
+  vinculoInconsistente?: boolean
   candidatos: CandidatoVinculacion[]
 }
 
@@ -99,6 +100,16 @@ function tokensSignificativos(normalizado: string): Set<string> {
       .filter((tok) => tok.length >= 2 && !STOPWORDS.has(tok))
       .map(canonToken)
   )
+}
+
+// Texto de combo/promo de la lámina ("1 Lomo Especial, 1 Mila + Coca"): nombra
+// varios ítems, así que solo puede vincularse a un producto combo con ese
+// nombre exacto, nunca a un producto simple por similitud.
+export function esTextoComboCandidato(texto: string): boolean {
+  const limpio = texto.trim()
+  const tieneVariosItems = limpio.includes('+') && limpio.includes(',')
+  const empiezaConCantidad = /^\d+\s+\S+/.test(limpio)
+  return (empiezaConCantidad && (limpio.includes('+') || limpio.includes(','))) || tieneVariosItems
 }
 
 export function puntuarCandidato(
@@ -210,6 +221,12 @@ function evaluarVinculacion(
 ): ResultadoVinculacionZona {
   const prodActual = ctx.productoIdActual ? productosPorId.get(ctx.productoIdActual) : undefined
   const vinculoRoto = Boolean(ctx.productoIdActual && !prodActual)
+  const esCombo = esTextoComboCandidato(ctx.textoBuscado)
+  const comboMalVinculado = Boolean(
+    prodActual &&
+      esCombo &&
+      normalizarTextoComparacion(prodActual.nombre) !== normalizarTextoComparacion(ctx.textoBuscado)
+  )
   const base = {
     clave: ctx.clave,
     hojaId: ctx.hojaId,
@@ -221,6 +238,7 @@ function evaluarVinculacion(
     ...(ctx.etiquetaOpcion ? { etiquetaOpcion: ctx.etiquetaOpcion } : {}),
     ...(ctx.precioDetectado ? { precioDetectado: ctx.precioDetectado } : {}),
     ...(vinculoRoto ? { productoInexistente: true } : {}),
+    ...(comboMalVinculado ? { vinculoInconsistente: true } : {}),
   }
 
   const compararPrecio = (precioCatalogo: number | undefined) => {
@@ -228,7 +246,7 @@ function evaluarVinculacion(
     return precioCatalogo === ctx.precioDetectado
   }
 
-  if (prodActual) {
+  if (prodActual && !comboMalVinculado) {
     return {
       ...base,
       estado: 'ya-vinculada',
@@ -245,6 +263,13 @@ function evaluarVinculacion(
   const candidatos = buscarCandidatosVinculacion(ctx.textoBuscado, ctx.precioDetectado, productos)
   const mejor = candidatos[0]
   const segundo = candidatos[1]
+
+  if (
+    esCombo &&
+    (!mejor || normalizarTextoComparacion(mejor.nombre) !== normalizarTextoComparacion(ctx.textoBuscado))
+  ) {
+    return { ...base, estado: 'sin-match', precioCoincide: null, candidatos }
+  }
 
   if (mejor && mejor.score >= UMBRAL_SEGURO && (!segundo || mejor.score - segundo.score >= MARGEN_AMBIGUEDAD)) {
     return {

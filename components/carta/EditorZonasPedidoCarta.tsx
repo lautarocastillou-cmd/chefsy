@@ -10,7 +10,7 @@ import {
   type ProductoVinculadoCarta,
   type ZonaPedidoCarta,
 } from '@/lib/carta-digital'
-import { buscarCandidatosVinculacion } from '@/lib/carta-vinculacion'
+import { buscarCandidatosVinculacion, esTextoComboCandidato } from '@/lib/carta-vinculacion'
 
 const PRESETS_VARIANTES: Array<{
   id: string
@@ -334,6 +334,12 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
     if (normalizarComparacion(texto).length < 3) return undefined
     const mejor = buscarCandidatosVinculacion(texto, undefined, productos, 1)[0]
     if (!mejor || mejor.score < 50) return undefined
+    if (
+      esTextoComboCandidato(texto) &&
+      normalizarComparacion(mejor.nombre) !== normalizarComparacion(texto)
+    ) {
+      return undefined
+    }
     return productosPorId.get(mejor.productoId)
   }
 
