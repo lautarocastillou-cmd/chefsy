@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useEffect, useMemo, useRef, useState } from 'react'
+import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { MessageCircle, Store, FileText, ArrowUp, WifiOff, X, Plus, ShoppingBag, Search, Check, Undo2, Highlighter, ZoomOut } from 'lucide-react'
 import { useAnimacionesSuaves } from '@/hooks/useAnimacionesSuaves'
@@ -17,14 +18,20 @@ import {
   type InfoConexionRedCarta,
   type OpcionZonaCarta,
   type ProductoVinculadoCarta,
+  type ZonaPedidoCarta,
 } from '@/lib/carta-digital'
 import type { EstadoHorarioCarta } from '@/lib/carta-digital-servidor'
+
+// El panel admin solo se descarga cuando la sesión es admin (click derecho).
+const PanelAdminCarta = dynamic(() => import('@/components/carta/PanelAdminCarta'), { ssr: false })
 
 interface PropsVisorCartaPublica {
   config: ConfiguracionCarta
   hojas: HojaCarta[]
   estadoHorario: EstadoHorarioCarta
   productosVinculados?: Record<string, ProductoVinculadoCarta>
+  esAdmin?: boolean
+  productosAdmin?: ProductoVinculadoCarta[]
 }
 
 interface ItemBandejaCarta {
@@ -110,10 +117,18 @@ interface SelectorVarianteActivo {
 
 export default function VisorCartaPublica({
   config,
-  hojas,
+  hojas: hojasIniciales,
   estadoHorario,
-  productosVinculados = {},
+  productosVinculados: productosVinculadosIniciales = {},
+  esAdmin = false,
+  productosAdmin: productosAdminIniciales,
 }: PropsVisorCartaPublica) {
+  const [hojas, setHojas] = useState<HojaCarta[]>(hojasIniciales)
+  const [productosVinculados, setProductosVinculados] = useState(productosVinculadosIniciales)
+  const [productosAdmin, setProductosAdmin] = useState<ProductoVinculadoCarta[]>(
+    productosAdminIniciales || []
+  )
+  const [zonaAdminActiva, setZonaAdminActiva] = useState<{ hojaId: string; zonaId: string } | null>(null)
   const [indiceActivo, setIndiceActivo] = useState(0)
   const [mostrarSubir, setMostrarSubir] = useState(false)
   const [sinConexion, setSinConexion] = useState(false)
@@ -507,6 +522,124 @@ export default function VisorCartaPublica({
       chipActivo.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
     }
   }, [chipActivoIdx, tieneIndiceTitulos])
+
+  // ── Modo admin (solo sesión admin): click derecho sobre la carta ──
+  const zonaAdminSeleccionada = (() => {
+    if (!zonaAdminActiva) return null
+    const hoja = hojas.find((h) => h.id === zonaAdminActiva.hojaId)
+    const zona = hoja?.zonasPedido?.find((z) => z.id === zonaAdminActiva.zonaId)
+    return hoja && zona ? { hoja, zona } : null
+  })()
+
+  const persistirHojasAdmin = async (nuevasHojas: HojaCarta[]): Promise<boolean> => {
+    try {
+      const res = await fetch('/api/admin/carta', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...config, hojas: nuevasHojas }),
+      })
+      if (!res.ok) return false
+      const data = await res.json().catch(() => ({}))
+      setHojas(Array.isArray(data?.carta?.hojas) ? data.carta.hojas : nuevasHojas)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  const guardarZonaAdmin = async (zonaActualizada: ZonaPedidoCarta): Promise<boolean> => {
+    if (!zonaAdminSeleccionada) return false
+    const previas = hojas
+    const nuevas = hojas.map((h) =>
+      h.id !== zonaAdminSeleccionada.hoja.id
+        ? h
+        : {
+            ...h,
+            zonasPedido: (h.zonasPedido || []).map((z) =>
+              z.id === zonaActualizada.id ? zonaActualizada : z
+            ),
+          }
+    )
+    setHojas(nuevas)
+    if (zonaActualizada.productoId) {
+      const prod = productosAdmin.find((p) => p.id === zonaActualizada.productoId)
+      if (prod) {
+        setProductosVinculados((prev) =>
+          prev[prod.id] ? prev : { ...prev, [prod.id]: prod }
+        )
+      }
+    }
+    const ok = await persistirHojasAdmin(nuevas)
+    if (!ok) setHojas(previas)
+    return ok
+  }
+
+  const eliminarZonaAdmin = async (): Promise<boolean> => {
+    if (!zonaAdminSeleccionada) return false
+    const previas = hojas
+    const nuevas = hojas.map((h) =>
+      h.id !== zonaAdminSeleccionada.hoja.id
+        ? h
+        : {
+            ...h,
+            zonasPedido: (h.zonasPedido || []).filter(
+              (z) => z.id !== zonaAdminSeleccionada.zona.id
+            ),
+          }
+    )
+    setHojas(nuevas)
+    const ok = await persistirHojasAdmin(nuevas)
+    if (ok) setZonaAdminActiva(null)
+    else setHojas(previas)
+    return ok
+  }
+
+  const usarPrecioLaminaAdmin = async (productoId: string, precio: number): Promise<boolean> => {
+    try {
+      const res = await fetch('/api/admin/carta/actualizar-precio', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ productoId, precio }),
+      })
+      if (!res.ok) return false
+      setProductosAdmin((prev) =>
+        prev.map((p) => (p.id === productoId ? { ...p, precio } : p))
+      )
+      setProductosVinculados((prev) =>
+        prev[productoId] ? { ...prev, [productoId]: { ...prev[productoId], precio } } : prev
+      )
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  const manejarClickDerechoCarta = (evento: React.MouseEvent, hoja: HojaCarta) => {
+    if (!esAdmin) return
+    evento.preventDefault()
+    const zonaEl = (evento.target as HTMLElement).closest<HTMLElement>('[data-zona-id]')
+    if (zonaEl?.dataset.zonaId) {
+      setZonaAdminActiva({ hojaId: hoja.id, zonaId: zonaEl.dataset.zonaId })
+      return
+    }
+    const rect = (evento.currentTarget as HTMLElement).getBoundingClientRect()
+    const x = Math.min(92, Math.max(0, ((evento.clientX - rect.left) / rect.width) * 100))
+    const y = Math.min(95, Math.max(0, ((evento.clientY - rect.top) / rect.height) * 100))
+    const nuevaZona: ZonaPedidoCarta = {
+      id: `admin-${Date.now()}`,
+      nombre: 'Nuevo plato',
+      x: Math.round(x * 10) / 10,
+      y: Math.round(y * 10) / 10,
+      ancho: 30,
+      alto: 8,
+    }
+    setHojas((prev) =>
+      prev.map((h) =>
+        h.id === hoja.id ? { ...h, zonasPedido: [...(h.zonasPedido || []), nuevaZona] } : h
+      )
+    )
+    setZonaAdminActiva({ hojaId: hoja.id, zonaId: nuevaZona.id })
+  }
 
   // Preferencia de marcas persistente (por defecto: activadas en la primera visita)
   useEffect(() => {
@@ -1135,6 +1268,7 @@ export default function VisorCartaPublica({
                   key={hoja.id}
                   data-hoja-index={idx}
                   data-hoja-id={hoja.id}
+                  onContextMenu={(e) => manejarClickDerechoCarta(e, hoja)}
                   ref={(el) => {
                     hojasRefs.current[idx] = el
                   }}
@@ -1176,6 +1310,8 @@ export default function VisorCartaPublica({
                     return (
                       <button
                         key={zona.id}
+                        data-zona-id={zona.id}
+                        data-hoja-id={hoja.id}
                         type="button"
                         disabled={sinStock}
                         onClick={(evento) => tocarZonaPedido(evento, hoja.id, zona)}
@@ -1457,6 +1593,17 @@ export default function VisorCartaPublica({
         </button>
       )}
 
+      {esAdmin && zonaAdminSeleccionada && (
+        <PanelAdminCarta
+          zona={zonaAdminSeleccionada.zona}
+          tituloHoja={zonaAdminSeleccionada.hoja.titulo}
+          productos={productosAdmin}
+          onCerrar={() => setZonaAdminActiva(null)}
+          onGuardar={guardarZonaAdmin}
+          onEliminar={eliminarZonaAdmin}
+          onUsarPrecioLamina={usarPrecioLaminaAdmin}
+        />
+      )}
       {/* ── Botón flotante bandeja / WhatsApp ── */}
       {totalItemsBandeja > 0 ? (
         <button
