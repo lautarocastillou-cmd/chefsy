@@ -315,6 +315,12 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
   const [variantesAbiertaId, setVariantesAbiertaId] = useState<string | null>(null)
   const [sugerenciasOCR, setSugerenciasOCR] = useState<SugerenciaOCR[]>([])
   const [huboDeteccionSesion, setHuboDeteccionSesion] = useState(false)
+  // Últimas zonas conocidas: el guardado usa esto y no el estado del render,
+  // para no pisar un arrastre recién hecho (onCambiar puede asentarse después).
+  const zonasRecientesRef = useRef<ZonaPedidoCarta[]>(zonas)
+  useEffect(() => {
+    zonasRecientesRef.current = zonas
+  }, [zonas])
 
   useEffect(() => {
     if (sugerenciasIniciales && sugerenciasIniciales.length > 0) {
@@ -362,7 +368,9 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
     rect: { x: number; y: number; ancho: number; alto: number }
   ) => {
     if (coleccion === 'zona') {
-      onCambiar(zonas.map((item) => (item.id === id ? { ...item, ...rect } : item)))
+      const nuevas = zonasRecientesRef.current.map((item) => (item.id === id ? { ...item, ...rect } : item))
+      zonasRecientesRef.current = nuevas
+      onCambiar(nuevas)
     } else if (coleccion === 'sugerencia') {
       setSugerenciasOCR((actuales) =>
         actuales.map((item) => (item.id === id ? { ...item, ...rect } : item))
@@ -746,7 +754,7 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
   const esModoIA = sugerenciasOCR.some((s) => s.origen === 'ia')
 
   const manejarGuardar = () => {
-    let zonasFinales = [...zonas]
+    let zonasFinales = [...zonasRecientesRef.current]
     let origenExplicito: OrigenZonasCarta | undefined = hoja.zonasOrigen
     if (preview && preview.nombre.trim()) {
       zonasFinales.push({ ...preview, nombre: preview.nombre.trim() })

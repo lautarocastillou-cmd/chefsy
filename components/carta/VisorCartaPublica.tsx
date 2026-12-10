@@ -150,6 +150,13 @@ export default function VisorCartaPublica({
   categoriasAdmin,
 }: PropsVisorCartaPublica) {
   const [hojas, setHojas] = useState<HojaCarta[]>(hojasIniciales)
+  // Últimas hojas conocidas: guardar/eliminar/arrastrar usan esto para no
+  // depender del estado ya asentado por el render anterior.
+  const hojasRecientesRef = useRef<HojaCarta[]>(hojasIniciales)
+  const actualizarHojas = (nuevas: HojaCarta[]) => {
+    hojasRecientesRef.current = nuevas
+    setHojas(nuevas)
+  }
   const [productosVinculados, setProductosVinculados] = useState(productosVinculadosIniciales)
   const [productosAdmin, setProductosAdmin] = useState<ProductoVinculadoCarta[]>(
     productosAdminIniciales || []
@@ -566,7 +573,7 @@ export default function VisorCartaPublica({
       })
       if (!res.ok) return false
       const data = await res.json().catch(() => ({}))
-      setHojas(Array.isArray(data?.carta?.hojas) ? data.carta.hojas : nuevasHojas)
+      if (Array.isArray(data?.carta?.hojas)) actualizarHojas(data.carta.hojas)
       return true
     } catch {
       return false
@@ -575,8 +582,8 @@ export default function VisorCartaPublica({
 
   const guardarZonaAdmin = async (zonaActualizada: ZonaPedidoCarta): Promise<boolean> => {
     if (!zonaAdminSeleccionada) return false
-    const previas = hojas
-    const nuevas = hojas.map((h) =>
+    const previas = hojasRecientesRef.current
+    const nuevas = hojasRecientesRef.current.map((h) =>
       h.id !== zonaAdminSeleccionada.hoja.id
         ? h
         : {
@@ -586,7 +593,7 @@ export default function VisorCartaPublica({
             ),
           }
     )
-    setHojas(nuevas)
+    actualizarHojas(nuevas)
     if (zonaActualizada.productoId) {
       const prod = productosAdmin.find((p) => p.id === zonaActualizada.productoId)
       if (prod) {
@@ -596,14 +603,14 @@ export default function VisorCartaPublica({
       }
     }
     const ok = await persistirHojasAdmin(nuevas)
-    if (!ok) setHojas(previas)
+    if (!ok) actualizarHojas(previas)
     return ok
   }
 
   const eliminarZonaAdmin = async (): Promise<boolean> => {
     if (!zonaAdminSeleccionada) return false
-    const previas = hojas
-    const nuevas = hojas.map((h) =>
+    const previas = hojasRecientesRef.current
+    const nuevas = hojasRecientesRef.current.map((h) =>
       h.id !== zonaAdminSeleccionada.hoja.id
         ? h
         : {
@@ -613,10 +620,10 @@ export default function VisorCartaPublica({
             ),
           }
     )
-    setHojas(nuevas)
+    actualizarHojas(nuevas)
     const ok = await persistirHojasAdmin(nuevas)
     if (ok) setZonaAdminActiva(null)
-    else setHojas(previas)
+    else actualizarHojas(previas)
     return ok
   }
 
@@ -659,8 +666,8 @@ export default function VisorCartaPublica({
       ancho: 30,
       alto: 8,
     }
-    setHojas((prev) =>
-      prev.map((h) =>
+    actualizarHojas(
+      hojasRecientesRef.current.map((h) =>
         h.id === hoja.id ? { ...h, zonasPedido: [...(h.zonasPedido || []), nuevaZona] } : h
       )
     )
@@ -730,8 +737,8 @@ export default function VisorCartaPublica({
       arr.lastAlto = Math.min(100 - arr.origY, Math.max(2, arr.origAlto + dy))
     }
     const { lastX, lastY, lastAncho, lastAlto } = arr
-    setHojas((prev) =>
-      prev.map((h) =>
+    actualizarHojas(
+      hojasRecientesRef.current.map((h) =>
         h.id !== arr.hojaId
           ? h
           : {
@@ -749,7 +756,7 @@ export default function VisorCartaPublica({
     if (!arr) return
     arrastreZonaRef.current = null
     const { lastX, lastY, lastAncho, lastAlto } = arr
-    const nuevas = hojas.map((h) =>
+    const nuevas = hojasRecientesRef.current.map((h) =>
       h.id !== arr.hojaId
         ? h
         : {
