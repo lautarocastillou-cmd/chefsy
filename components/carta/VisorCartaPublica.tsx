@@ -1635,13 +1635,13 @@ export default function VisorCartaPublica({
       {selectorVariante && (
         <div
           id="selector-variante-carta"
-          className="pointer-events-none fixed inset-x-3 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-50 flex justify-center sm:inset-x-auto sm:right-4 sm:bottom-6 sm:w-[380px]"
+          className="pointer-events-none fixed inset-x-3 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-[60] flex justify-center sm:inset-x-auto sm:right-4 sm:bottom-6 sm:w-[380px]"
           role="dialog"
           aria-modal="false"
           aria-labelledby="selector-variante-titulo"
         >
           <div
-            className="pointer-events-auto w-full max-w-md rounded-3xl border border-stone-200 bg-white/97 backdrop-blur-xs p-5 shadow-2xl"
+            className="pointer-events-auto w-full max-w-md rounded-3xl border border-stone-200 bg-white p-5 shadow-2xl ring-1 ring-black/5"
             onClick={(evento) => evento.stopPropagation()}
             onContextMenu={(evento) => evento.preventDefault()}
           >
@@ -1771,7 +1771,7 @@ export default function VisorCartaPublica({
         />
       )}
       {/* ── Botón flotante bandeja / WhatsApp ── */}
-      {totalItemsBandeja > 0 ? (
+      {totalItemsBandeja > 0 && !selectorVariante ? (
         <button
           ref={(el) => {
             bandejaRef.current = el
