@@ -71,9 +71,23 @@ function sonPedidosIguales(a: Pedido[], b: Pedido[]): boolean {
   return true
 }
 
+let etagPedidosActivos: string | null = null
+let pedidosActivosCache: Pedido[] = []
+
 const fetcher = async () => {
-  const data = await obtenerPedidosActivos(100)
-  return (data || []) as Pedido[]
+  const headers: HeadersInit = etagPedidosActivos ? { 'If-None-Match': etagPedidosActivos } : {}
+  const res = await fetch('/api/admin/pedidos?activos=1&limite=100', {
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers,
+  })
+  if (res.status === 304) return pedidosActivosCache
+  if (!res.ok) throw new Error('Error HTTP ' + res.status)
+  const etag = res.headers.get('etag')
+  if (etag) etagPedidosActivos = etag
+  const data = await res.json().catch(() => ({}))
+  pedidosActivosCache = ((data?.pedidos || []) as Pedido[])
+  return pedidosActivosCache
 }
 
 export function usePedidosRealtime({
@@ -98,7 +112,9 @@ export function usePedidosRealtime({
     {
       revalidateOnFocus: true,
       revalidateOnReconnect: true,
-      refreshInterval: 6000,
+      // Red de contención (la señal en vivo llega por broadcast). 6s con
+      // pestañas abiertas consumía la cuota Fluid de Vercel sin necesidad.
+      refreshInterval: (datos) => (typeof document !== 'undefined' && document.hidden ? 0 : datos ? 15000 : 6000),
       dedupingInterval: 1000,
       fallbackData: [],
     }

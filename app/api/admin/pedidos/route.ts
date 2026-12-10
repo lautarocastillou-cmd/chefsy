@@ -14,6 +14,7 @@ import { obtenerFechaNegocio } from '@/lib/tiempo'
 import { contarUnidadesPromoFlashEnItems } from '@/lib/promo-flash'
 import { verificarYAutoDesactivarPromoFlashServidor } from '@/lib/promo-flash-servidor'
 import { desglosarPagoPedido } from '@/lib/pagos-desglose'
+import { coincideIfNoneMatch, crearEtag } from '@/lib/http-etag'
 
 const TIPOS_ENTREGA_VALIDOS = ['delivery', 'retiro', 'mostrador', 'consumo_local']
 const METODOS_PAGO_VALIDOS = ['efectivo', 'tarjeta', 'transferencia', 'mixto', 'sin_especificar', 'puntos']
@@ -224,11 +225,21 @@ export async function GET(request: Request) {
 
     if (error) throw error
 
+    const pedidos = data || []
+    const etag = crearEtag(pedidos)
+    const headersEtag = {
+      ETag: etag,
+      'Cache-Control': 'private, no-cache, max-age=0',
+      'Vary': 'Cookie',
+    }
+    if (coincideIfNoneMatch(request, etag)) {
+      return new NextResponse(null, { status: 304, headers: headersEtag })
+    }
     return NextResponse.json(
-      { pedidos: data || [] },
+      { pedidos },
       {
         headers: {
-          'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0',
+          ...headersEtag,
           'Pragma': 'no-cache',
           'Expires': '0',
         },

@@ -3,8 +3,9 @@ import { NextResponse } from 'next/server'
 import { obtenerSesion } from '@/lib/auth-server'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { invalidarCache } from '@/lib/cache-servidor'
+import { coincideIfNoneMatch, crearEtag } from '@/lib/http-etag'
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const sesion = await obtenerSesion()
     if (!sesion) {
@@ -30,16 +31,22 @@ export async function GET() {
     
     const tipoTurnoCalculado = (data.tipo_turno as string) || 'noche'
 
-    return NextResponse.json({
+    const payloadTurno = {
       activo: data.activo,
       cajaInicial: data.caja_inicial,
       fechaInicio: data.fecha_inicio,
       tipoTurno: tipoTurnoCalculado
-    }, {
-      headers: {
-        'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate'
-      }
-    })
+    }
+    const etagTurno = crearEtag(payloadTurno)
+    const headersTurno = {
+      ETag: etagTurno,
+      'Cache-Control': 'private, no-cache, max-age=0',
+      'Vary': 'Cookie',
+    }
+    if (coincideIfNoneMatch(request, etagTurno)) {
+      return new NextResponse(null, { status: 304, headers: headersTurno })
+    }
+    return NextResponse.json(payloadTurno, { headers: headersTurno })
   } catch (error: any) {
     console.error('[API Turno] Error al leer estado del turno:', error)
     return NextResponse.json({ error: 'Error al leer el turno.' }, { status: 500 })

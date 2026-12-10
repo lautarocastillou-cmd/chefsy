@@ -223,7 +223,7 @@ export default function TorreControlPage() {
       const iniciarPolling = () => {
         if (intervalId) clearInterval(intervalId)
         void fetchTorreData()
-        intervalId = setInterval(() => void fetchTorreData(), modoBajoConsumo ? 5000 : 2500)
+        intervalId = setInterval(() => void fetchTorreData(), modoBajoConsumo ? 15000 : 8000)
     }
 
     const detenerPolling = () => {

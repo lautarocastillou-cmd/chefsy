@@ -3,6 +3,7 @@ import { responderError } from '@/lib/api-error'
 import { obtenerSesion } from '@/lib/auth-server'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import configuracionFallback from '@/config/operacion.json'
+import { coincideIfNoneMatch, crearEtag } from '@/lib/http-etag'
 
 // ─────────────────────────────────────────────────────
 // app/api/admin/configuracion/route.ts
@@ -10,7 +11,7 @@ import configuracionFallback from '@/config/operacion.json'
 // Fallback a config/operacion.json si la tabla no responde.
 // ─────────────────────────────────────────────────────
 
-export async function GET() {
+export async function GET(request: Request) {
   const sesion = await obtenerSesion()
   if (!sesion) {
     return NextResponse.json({ error: 'No autenticado' }, { status: 401 })
@@ -54,14 +55,24 @@ export async function GET() {
       ? Boolean(prioridades.autocompletadoClientesHabilitado)
       : (configuracionFallback as any).autocompletadoClientesHabilitado ?? true
 
-    return NextResponse.json({
+    const payloadConfig = {
       limites: data.limites || configuracionFallback.limites,
       prioridades,
       montoBaseCadete,
       portalCadeteriaHabilitado,
       alertaCriticaFlotante,
       autocompletadoClientesHabilitado,
-    })
+    }
+    const etagConfig = crearEtag(payloadConfig)
+    const headersConfig = {
+      ETag: etagConfig,
+      'Cache-Control': 'private, no-cache, max-age=0',
+      'Vary': 'Cookie',
+    }
+    if (coincideIfNoneMatch(request, etagConfig)) {
+      return new NextResponse(null, { status: 304, headers: headersConfig })
+    }
+    return NextResponse.json(payloadConfig, { headers: headersConfig })
   } catch (error: any) {
     console.error('[API Config] Error al leer la configuración:', error)
     // Fallback al JSON estático en caso de error inesperado
