@@ -18,6 +18,7 @@ const PRESETS_VARIANTES: Array<{
   pregunta: string
   etiquetas: string[]
   armarNombre: (etiqueta: string, base: string) => string
+  recargoPorEtiqueta?: (etiqueta: string) => number
 }> = [
   {
     id: 'lomo-mila',
@@ -41,11 +42,14 @@ const PRESETS_VARIANTES: Array<{
     armarNombre: (etiqueta, base) => `${base} (${etiqueta})`.trim(),
   },
   {
-    id: 'simple-doble',
-    titulo: 'Simple / Doble',
-    pregunta: '¿Simple o Doble?',
-    etiquetas: ['Simple', 'Doble'],
+    id: 'simple-doble-triple',
+    titulo: 'Simple / Doble / Triple',
+    pregunta: '¿Simple, doble o triple?',
+    etiquetas: ['Simple', 'Doble', 'Triple'],
     armarNombre: (etiqueta, base) => `${base} ${etiqueta}`.trim(),
+    // Medallón extra de burger: Doble suma uno, Triple suma dos.
+    recargoPorEtiqueta: (etiqueta) =>
+      etiqueta === 'Doble' ? 3000 : etiqueta === 'Triple' ? 6000 : 0,
   },
 ]
 
@@ -653,11 +657,13 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
     const opciones: OpcionZonaCarta[] = preset.etiquetas.map((etiqueta, idx) => {
       const nombrePedido = preset.armarNombre(etiqueta, zona.nombre)
       const match = buscarProductoCoincidente(nombrePedido)
+      const recargoPrecio = preset.recargoPorEtiqueta?.(etiqueta) || 0
       return {
         id: `op-${ahora}-${idx}`,
         etiqueta,
         nombrePedido,
         ...(match ? { productoId: match.id } : {}),
+        ...(recargoPrecio > 0 ? { recargoPrecio } : {}),
       }
     })
     actualizarZonaPorId(zona.id, (z) => {
@@ -1319,6 +1325,25 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
                                     </select>
                                   </div>
                                 )}
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">+ $</span>
+                                  <input
+                                    type="number"
+                                    inputMode="numeric"
+                                    min={0}
+                                    value={op.recargoPrecio ? String(op.recargoPrecio) : ''}
+                                    onChange={(e) => {
+                                      const valor = Math.round(Number(e.target.value))
+                                      actualizarOpcion(zona.id, op.id, {
+                                        recargoPrecio: Number.isFinite(valor) && valor > 0 ? valor : undefined,
+                                      })
+                                    }}
+                                    placeholder="Recargo (ej: 3000 medallón)"
+                                    aria-label={`Recargo de precio para ${op.etiqueta}`}
+                                    className="w-36 rounded-md border border-slate-200/80 bg-slate-50 px-2 py-1 text-[10px] font-medium text-slate-600 outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300"
+                                  />
+                                  <span className="text-[10px] text-slate-400">sobre el precio base</span>
+                                </div>
                               </div>
                             )
                           })}

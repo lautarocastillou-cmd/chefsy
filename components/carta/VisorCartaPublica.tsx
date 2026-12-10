@@ -47,6 +47,7 @@ interface ItemBandejaCarta {
   precio?: number
   imagenUrl?: string
   descripcion?: string
+  recargoPrecio?: number
 }
 
 const CLAVE_PRIMER_PEDIDO_CARTA = 'chefsy_carta_primer_pedido'
@@ -916,11 +917,12 @@ export default function VisorCartaPublica({
       variante?: string
       nombreMostrar: string
       prod: ProductoVinculadoCarta | undefined
+      recargoPrecio?: number
       startX: number
       startY: number
     }
   ) => {
-    const { clave, hojaId, zonaId, nombreZona, variante, nombreMostrar, prod, startX, startY } = params
+    const { clave, hojaId, zonaId, nombreZona, variante, nombreMostrar, prod, recargoPrecio, startX, startY } = params
     try {
       if (typeof window !== 'undefined' && typeof window.navigator?.vibrate === 'function') {
         window.navigator.vibrate(15)
@@ -947,7 +949,8 @@ export default function VisorCartaPublica({
           productoId: prod?.id,
           nombre: nombreMostrar,
           cantidad: 1,
-          precio: prod && prod.precio > 0 ? prod.precio : undefined,
+          precio: prod && prod.precio > 0 ? prod.precio + (recargoPrecio || 0) : undefined,
+          recargoPrecio: recargoPrecio || undefined,
           imagenUrl: prod?.imagenUrl,
           descripcion: prod?.descripcion,
         },
@@ -1092,11 +1095,20 @@ export default function VisorCartaPublica({
       const esCombo = /^\d+\s+\S+.*[+,]/.test(textoElegido)
       const productoExacto = nombreProducto && nombreProducto.toLowerCase() === textoElegido.toLowerCase()
       if (esCombo && !productoExacto) return textoElegido
-      return construirNombreItemCarta({
+      const nombreConContexto = construirNombreItemCarta({
         nombreZona: textoElegido,
         nombreProducto: prod?.nombre,
         tituloHoja: hojas.find((h) => h.id === hojaId)?.titulo,
       })
+      // Doble/Triple sin producto propio: la comanda dice la burger elegida,
+      // no solo la variante ("Burger Cheese Doble", no "Doble").
+      const etiquetaNorm = opcion.etiqueta.trim().toLowerCase()
+      const esDobleTriple = etiquetaNorm === 'doble' || etiquetaNorm === 'triple'
+      if (esDobleTriple && opcion.recargoPrecio) {
+        const yaDiceVariante = nombreConContexto.toLowerCase().includes(etiquetaNorm)
+        return yaDiceVariante ? nombreConContexto : `${nombreConContexto} ${opcion.etiqueta.trim()}`
+      }
+      return nombreConContexto
     })()
 
     setSelectorVariante(null)
@@ -1116,6 +1128,7 @@ export default function VisorCartaPublica({
       variante: opcion.etiqueta,
       nombreMostrar,
       prod,
+      recargoPrecio: opcion.recargoPrecio,
       startX: origenX,
       startY: origenY,
     })
@@ -1688,7 +1701,7 @@ export default function VisorCartaPublica({
                       </span>
                     ) : opProd && opProd.precio > 0 ? (
                       <span className="shrink-0 rounded-full bg-[#2A6348] px-3 py-1.5 text-xs font-black tabular-nums text-white shadow-sm">
-                        {formatearPrecioCarta(opProd.precio)}
+                        {formatearPrecioCarta(opProd.precio + (opcion.recargoPrecio || 0))}
                       </span>
                     ) : (
                       <span className="shrink-0 flex h-8 w-8 items-center justify-center rounded-full bg-[#2A6348] text-white">

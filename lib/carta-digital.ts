@@ -28,6 +28,8 @@ export interface OpcionZonaCarta {
   etiqueta: string
   nombrePedido?: string
   productoId?: string
+  // Recargo sobre el precio base (ej: medallón extra de burger Doble/Triple).
+  recargoPrecio?: number
 }
 
 export interface ZonaPedidoCarta {
@@ -341,11 +343,15 @@ function normalizarOpcionesZona(entrada: unknown): OpcionZonaCarta[] | undefined
       typeof (op as any).id === 'string' && (op as any).id.trim()
         ? (op as any).id.trim().slice(0, 80)
         : `op-${indice}`
+    const recargoRaw = Math.round(Number((op as any).recargoPrecio))
+    const recargoPrecio =
+      Number.isFinite(recargoRaw) && recargoRaw > 0 ? Math.min(recargoRaw, 10000000) : undefined
     return [{
       id,
       etiqueta,
       ...(nombrePedido ? { nombrePedido } : {}),
       ...(productoId ? { productoId } : {}),
+      ...(recargoPrecio ? { recargoPrecio } : {}),
     }]
   })
   return limpias.length > 0 ? limpias : undefined

@@ -43,6 +43,7 @@ export interface ItemBandejaCartaPublica {
   precio?: number
   imagenUrl?: string
   descripcion?: string
+  recargoPrecio?: number
 }
 
 interface Props {
@@ -290,6 +291,7 @@ export default function ModalPedidoCarta({
         cantidad: item.cantidad,
         precio: typeof item.precio === 'number' && item.precio > 0 ? item.precio : 0,
         ...(item.productoId ? { idCatalogo: item.productoId } : {}),
+        ...(item.recargoPrecio ? { recargoPrecio: item.recargoPrecio } : {}),
       })),
       total: subtotalSnapshot + envioSnapshot,
       estado: 'nuevo',
