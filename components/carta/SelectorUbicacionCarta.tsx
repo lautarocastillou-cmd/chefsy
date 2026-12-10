@@ -28,23 +28,28 @@ function aplicarTemaChefsy(mapa: maplibregl.Map) {
       }
     } catch {}
   }
-  pintar('water', { 'fill-color': '#dff3e8' })
-  pintar('waterway', { 'line-color': '#bfe6d2' })
+  pintar('background', { 'background-color': '#eaf6ee' })
+  pintar('water', { 'fill-color': '#cfe9db' })
+  pintar('waterway', { 'line-color': '#a9d8c0' })
   pintar('waterway-label', { 'text-color': '#2A6348' })
-  pintar('road', { 'line-color': '#f4fbf7', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.6, 14, 3, 17, 7] as any })
-  pintar('road-halo', { 'line-color': '#cfe8da' })
-  pintar('building', { 'fill-color': '#e8f3ec', 'fill-outline-color': '#c3ddcf' })
-  pintar('building-3d', { 'fill-color': '#dcefe4' })
+  pintar('landuse', { 'fill-color': '#e2f2e7' })
+  pintar('landcover', { 'fill-color': '#dff1e5' })
+  pintar('park', { 'fill-color': '#cdeedd' })
+  pintar('road', { 'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.7, 14, 3.5, 17, 8] as any })
+  pintar('road-halo', { 'line-color': '#bfe3cf' })
+  pintar('road-label', { 'text-color': '#14532d' })
+  pintar('building', { 'fill-color': '#eef7f1', 'fill-outline-color': '#bcd9c8' })
+  pintar('building-3d', { 'fill-color': '#dff0e6' })
   pintar('label-city', { 'text-color': '#14532d' })
   pintar('label-town', { 'text-color': '#14532d' })
   pintar('label-state', { 'text-color': '#14532d' })
   pintar('label-state-cap', { 'text-color': '#14532d' })
-  pintar('label-country', { 'text-color': '#2A6348' })
-  pintar('label-road-name', { 'text-color': '#166534' })
-  pintar('label-road-shields', { 'icon-opacity': 0.55 })
+  pintar('label-country', { 'text-color': '#14532d' })
+  pintar('label-road-name', { 'text-color': '#14532d' })
+  pintar('label-road-shields', { 'icon-opacity': 0.45 })
   pintar('poi-transit', { 'icon-color': '#2A6348' })
   pintar('poi', { 'icon-color': '#2A6348' })
-  pintar('aeroway', { 'fill-color': '#e3f0e8', 'line-color': '#c3ddcf' })
+  pintar('aeroway', { 'fill-color': '#d9eee1', 'line-color': '#bcd9c8' })
 }
 
 function crearElementoPin() {
@@ -90,6 +95,31 @@ export default function SelectorUbicacionCarta({ coordenadasIniciales, onCerrar,
       setBuscando(false)
     }
   }
+
+  // Mientras el selector está abierto, la página de atrás no scrollea: el
+  // gesto sobre el mapa no debe arrastrar la carta (bug en teléfono).
+  useEffect(() => {
+    const html = document.documentElement
+    const body = document.body
+    const overflowHtml = html.style.overflow
+    const overflowBody = body.style.overflow
+    const positionBody = body.style.position
+    const topBody = body.style.top
+    const scrollY = window.scrollY
+    html.style.overflow = 'hidden'
+    body.style.overflow = 'hidden'
+    body.style.position = 'fixed'
+    body.style.top = `-${scrollY}px`
+    body.style.width = '100%'
+    return () => {
+      html.style.overflow = overflowHtml
+      body.style.overflow = overflowBody
+      body.style.position = positionBody
+      body.style.top = topBody
+      body.style.width = ''
+      window.scrollTo(0, scrollY)
+    }
+  }, [])
 
   useEffect(() => {
     if (!contenedorRef.current || mapaRef.current) return
@@ -181,8 +211,8 @@ export default function SelectorUbicacionCarta({ coordenadasIniciales, onCerrar,
           </button>
         </div>
 
-        <div className="relative h-72 w-full bg-[#eef7f1]">
-          <div ref={contenedorRef} className="absolute inset-0" />
+        <div className="relative h-72 w-full touch-none overflow-hidden bg-[#eaf6ee]">
+          <div ref={contenedorRef} className="absolute inset-0 touch-none" style={{ touchAction: 'none' }} />
           {errorMapa && (
             <div className="absolute inset-x-3 top-3 rounded-xl bg-white/95 px-3 py-2 text-[11px] font-semibold text-amber-800 shadow">
               {errorMapa}
