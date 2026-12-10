@@ -1081,15 +1081,23 @@ export default function VisorCartaPublica({
   const elegirVarianteZona = (opcion: OpcionZonaCarta) => {
     if (!selectorVariante) return
     const prod = opcion.productoId ? productosVinculados[opcion.productoId] : undefined
-    if (prod?.sinStock) return
-
     const { hojaId, zona, origenX, origenY } = selectorVariante
+    const textoElegido = opcion.nombrePedido?.trim() || `${zona.nombre} (${opcion.etiqueta})`
+    const esComboElegido = /^\d+\s+\S+.*[+,]/.test(textoElegido)
+    const productoExactoElegido = prod?.nombre?.trim().toLowerCase() === textoElegido.toLowerCase()
+    if (prod?.sinStock && !(esComboElegido && !productoExactoElegido)) return
     const clave = `${hojaId}:${zona.id}:${opcion.id}`
-    const nombreMostrar = construirNombreItemCarta({
-      nombreZona: opcion.nombrePedido?.trim() || `${zona.nombre} (${opcion.etiqueta})`,
-      nombreProducto: prod?.nombre,
-      tituloHoja: hojas.find((h) => h.id === hojaId)?.titulo,
-    })
+    const nombreMostrar = (() => {
+      const nombreProducto = prod?.nombre?.trim() || ''
+      const esCombo = /^\d+\s+\S+.*[+,]/.test(textoElegido)
+      const productoExacto = nombreProducto && nombreProducto.toLowerCase() === textoElegido.toLowerCase()
+      if (esCombo && !productoExacto) return textoElegido
+      return construirNombreItemCarta({
+        nombreZona: textoElegido,
+        nombreProducto: prod?.nombre,
+        tituloHoja: hojas.find((h) => h.id === hojaId)?.titulo,
+      })
+    })()
 
     setSelectorVariante(null)
     enviarEventoAnaliticaCarta({

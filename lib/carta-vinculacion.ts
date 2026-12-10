@@ -112,6 +112,24 @@ export function esTextoComboCandidato(texto: string): boolean {
   return (empiezaConCantidad && (limpio.includes('+') || limpio.includes(','))) || tieneVariosItems
 }
 
+export function esNombreGenericoPromo(texto: string): boolean {
+  const t = normalizarTextoComparacion(texto)
+  if (!t) return true
+  if (/^(promocion|promociones|promo|combos?)\b/.test(t)) return true
+  const tokens = t.split(' ').filter(Boolean)
+  if (tokens.length <= 3) return true
+  return /^(lomo|mila|milanesa|promo|promocion|combo)s?\b.*\b(especial|comun|chefsy|american|quesos|napolitana|completo|completa)s?$/.test(t)
+}
+
+export function claveComparacionCombo(texto: string): string {
+  return normalizarTextoComparacion(texto)
+    .split(' ')
+    .filter((tok) => tok.length >= 2 && !STOPWORDS.has(tok))
+    .map(canonToken)
+    .sort()
+    .join(' ')
+}
+
 export function puntuarCandidato(
   nombreZona: string,
   precioDetectado: number | undefined,
@@ -222,10 +240,14 @@ function evaluarVinculacion(
   const prodActual = ctx.productoIdActual ? productosPorId.get(ctx.productoIdActual) : undefined
   const vinculoRoto = Boolean(ctx.productoIdActual && !prodActual)
   const esCombo = esTextoComboCandidato(ctx.textoBuscado)
+  const textoNorm = normalizarTextoComparacion(ctx.textoBuscado)
+  const nombreProdNorm = prodActual ? claveComparacionCombo(prodActual.nombre) : ''
+  const textoClaveCombo = claveComparacionCombo(ctx.textoBuscado)
+  const promoGenerica = esNombreGenericoPromo(ctx.textoBuscado)
   const comboMalVinculado = Boolean(
     prodActual &&
-      esCombo &&
-      normalizarTextoComparacion(prodActual.nombre) !== normalizarTextoComparacion(ctx.textoBuscado)
+      nombreProdNorm !== textoClaveCombo &&
+      (promoGenerica || (esCombo && esTextoComboCandidato(prodActual.nombre)))
   )
   const base = {
     clave: ctx.clave,
@@ -260,13 +282,16 @@ function evaluarVinculacion(
   // Sin vínculo, o vínculo a un producto que ya no existe: se clasifica igual
   // contra el catálogo (si hay match seguro, se propone re-vincular).
 
-  const candidatos = buscarCandidatosVinculacion(ctx.textoBuscado, ctx.precioDetectado, productos)
+  const candidatosCrudos = buscarCandidatosVinculacion(ctx.textoBuscado, ctx.precioDetectado, productos)
+  const candidatos = esCombo
+    ? candidatosCrudos.filter((c) => claveComparacionCombo(c.nombre) === claveComparacionCombo(ctx.textoBuscado))
+    : candidatosCrudos
   const mejor = candidatos[0]
   const segundo = candidatos[1]
 
   if (
     esCombo &&
-    (!mejor || normalizarTextoComparacion(mejor.nombre) !== normalizarTextoComparacion(ctx.textoBuscado))
+    (!mejor || claveComparacionCombo(mejor.nombre) !== claveComparacionCombo(ctx.textoBuscado))
   ) {
     return { ...base, estado: 'sin-match', precioCoincide: null, candidatos }
   }
@@ -315,7 +340,8 @@ export function analizarVinculacionesCarta(
           // Milanesa Común Milanesa"): se sacan las etiquetas hermanas para
           // que compare solo contra su variante ("Milanesa Común Milanesa").
           let textoOpcion = opcion.nombrePedido || `${textoZonaBase} ${opcion.etiqueta}`.trim()
-          for (const hermana of zona.opciones) {
+          const esComboOpcion = esTextoComboCandidato(textoOpcion)
+          for (const hermana of esComboOpcion ? [] : zona.opciones) {
             if (hermana.id === opcion.id) continue
             const tokensHermana = new Set(
               normalizarTextoComparacion(hermana.etiqueta).split(' ').filter(Boolean)
