@@ -52,6 +52,29 @@ interface ItemBandejaCarta {
 const CLAVE_PRIMER_PEDIDO_CARTA = 'chefsy_carta_primer_pedido'
 const CLAVE_MODO_MARCAR_CARTA = 'chefsy_carta_modo_marcar'
 
+// Contexto de la sección para renglones genéricos de la lámina ("Especiales"):
+// la comanda necesita saber de qué sección salió, igual que desde la tienda.
+function construirNombreItemCarta(params: {
+  nombreZona: string
+  nombreProducto?: string
+  tituloHoja?: string
+}): string {
+  const nombreZona = params.nombreZona?.trim() || ''
+  const nombreProducto = params.nombreProducto?.trim() || ''
+  if (nombreProducto && nombreProducto.toLowerCase() !== nombreZona.toLowerCase()) {
+    return nombreProducto
+  }
+  const titulo = params.tituloHoja?.trim() || ''
+  const sinContexto =
+    !nombreZona ||
+    nombreZona.trim().split(/\s+/).filter(Boolean).length < 2 ||
+    /^(hoja|sección|seccion)\b/i.test(nombreZona)
+  if (sinContexto && titulo && !/^hoja\s*\d+$/i.test(titulo)) {
+    return `${titulo} ${nombreZona}`.trim()
+  }
+  return nombreZona || nombreProducto || 'Producto'
+}
+
 function formatearPrecioCarta(valor: number): string {
   return '$' + Math.round(valor).toLocaleString('es-AR')
 }
@@ -1031,7 +1054,11 @@ export default function VisorCartaPublica({
     if (prod?.sinStock) return
 
     const clave = `${hojaId}:${zona.id}`
-    const nombreMostrar = zona.nombre || prod?.nombre || 'Producto'
+    const nombreMostrar = construirNombreItemCarta({
+      nombreZona: zona.nombre,
+      nombreProducto: prod?.nombre,
+      tituloHoja: hojas.find((h) => h.id === hojaId)?.titulo,
+    })
     enviarEventoAnaliticaCarta({
       tipo: 'clic_zona',
       hojaId,
@@ -1058,10 +1085,11 @@ export default function VisorCartaPublica({
 
     const { hojaId, zona, origenX, origenY } = selectorVariante
     const clave = `${hojaId}:${zona.id}:${opcion.id}`
-    const nombreMostrar =
-      opcion.nombrePedido?.trim() ||
-      prod?.nombre ||
-      `${zona.nombre} (${opcion.etiqueta})`
+    const nombreMostrar = construirNombreItemCarta({
+      nombreZona: opcion.nombrePedido?.trim() || `${zona.nombre} (${opcion.etiqueta})`,
+      nombreProducto: prod?.nombre,
+      tituloHoja: hojas.find((h) => h.id === hojaId)?.titulo,
+    })
 
     setSelectorVariante(null)
     enviarEventoAnaliticaCarta({
