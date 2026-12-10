@@ -1255,15 +1255,6 @@ export default function VisorCartaPublica({
               </button>
             )}
 
-            {config.mostrarLinkTienda && (
-              <Link
-                href="/tienda"
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-700 hover:text-stone-950 bg-stone-100 hover:bg-stone-200/80 border border-stone-200/90 px-2.5 sm:px-3 py-1.5 rounded-full transition-colors"
-              >
-                <Store size={13} className="text-[#2A6348]" />
-                <span>Tienda</span>
-              </Link>
-            )}
           </div>
         </div>
 
