@@ -21,6 +21,12 @@ import {
   construirMensajePedidoWhatsApp,
 } from '@/lib/whatsapp-pedido'
 import { obtenerFechaNegocio } from '@/lib/tiempo'
+import dynamic from 'next/dynamic'
+
+const SelectorUbicacionCarta = dynamic(
+  () => import('@/components/carta/SelectorUbicacionCarta'),
+  { ssr: false }
+)
 import {
   UBICACION_LOCAL,
   buscarDireccionPorCoordenadas,
@@ -114,6 +120,7 @@ export default function ModalPedidoCarta({
   const [nombre, setNombre] = useState('')
   const [telefono, setTelefono] = useState('')
   const [tipoEntrega, setTipoEntrega] = useState<'retiro' | 'delivery'>('retiro')
+  const [selectorUbicacionAbierto, setSelectorUbicacionAbierto] = useState(false)
   const [metodoPago, setMetodoPago] = useState<'efectivo' | 'tarjeta' | 'transferencia'>('efectivo')
   const [coordenadas, setCoordenadas] = useState<Coordenadas | null>(null)
   const [distanciaKm, setDistanciaKm] = useState<number>(0)
@@ -645,17 +652,26 @@ export default function ModalPedidoCarta({
                           </p>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCoordenadas(null)
-                          setDistanciaKm(0)
-                          setDireccionDetectada('')
-                        }}
-                        className="shrink-0 text-[11px] font-bold text-stone-500 hover:text-stone-800 cursor-pointer"
-                      >
-                        Cambiar
-                      </button>
+                      <div className="flex shrink-0 flex-col items-end gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setSelectorUbicacionAbierto(true)}
+                          className="text-[11px] font-extrabold text-[#2A6348] hover:text-[#22503a] cursor-pointer"
+                        >
+                          Corregir ubicación
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCoordenadas(null)
+                            setDistanciaKm(0)
+                            setDireccionDetectada('')
+                          }}
+                          className="text-[11px] font-bold text-stone-500 hover:text-stone-800 cursor-pointer"
+                        >
+                          Cambiar
+                        </button>
+                      </div>
                     </div>
                     <input
                       type="text"
@@ -698,6 +714,14 @@ export default function ModalPedidoCarta({
                       placeholder="O escribí tu calle y número"
                       className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs text-stone-800 placeholder:text-stone-400 outline-none focus:border-[#2A6348]"
                     />
+                    <button
+                      type="button"
+                      onClick={() => setSelectorUbicacionAbierto(true)}
+                      className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#2A6348] hover:text-[#22503a] cursor-pointer"
+                    >
+                      <MapPin size={12} />
+                      Elegir en el mapa
+                    </button>
                   </div>
                 )}
               </div>
@@ -813,6 +837,19 @@ export default function ModalPedidoCarta({
           </div>
         )}
       </div>
+      {selectorUbicacionAbierto && (
+        <SelectorUbicacionCarta
+          coordenadasIniciales={coordenadas || UBICACION_LOCAL}
+          onCerrar={() => setSelectorUbicacionAbierto(false)}
+          onConfirmar={(coords, direccionTexto, distancia) => {
+            setCoordenadas(coords)
+            setDireccionDetectada(direccionTexto)
+            setDistanciaKm(distancia)
+            setErrorUbicacion(null)
+            setErrorEnvio(null)
+          }}
+        />
+      )}
     </div>
   )
 }
