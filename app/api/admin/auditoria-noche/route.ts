@@ -94,16 +94,14 @@ export async function GET(request: Request) {
       consumosPendientesRes,
       adelantosPendientesRes,
     ] = await Promise.all([
-      modoParam === 'fecha'
-        ? supabase
-            .from('pedidos')
-            .select(COLUMNAS_PEDIDOS_AUDITORIA)
-            .eq('fecha', fechaObjetivo)
-            .not('es_prueba', 'is', true)
-            .or('turno_tipo.is.null,turno_tipo.neq.prueba')
-            .order('created_at', { ascending: false })
-            .limit(1000)
-        : Promise.resolve({ data: pedidosEnVivo, error: null }),
+      supabase
+        .from('pedidos')
+        .select(COLUMNAS_PEDIDOS_AUDITORIA)
+        .eq('fecha', fechaObjetivo)
+        .not('es_prueba', 'is', true)
+        .or('turno_tipo.is.null,turno_tipo.neq.prueba')
+        .order('created_at', { ascending: false })
+        .limit(1000),
       supabase.from('turnos').select('id, activo, caja_inicial, fecha_inicio, tipo_turno').eq('id', 1).maybeSingle(),
       supabase
         .from('cierres_diarios')
