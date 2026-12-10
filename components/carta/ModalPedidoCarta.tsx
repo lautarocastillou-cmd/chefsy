@@ -759,7 +759,7 @@ export default function ModalPedidoCarta({
               {enviando ? (
                 <Loader2 size={16} className="animate-spin" />
               ) : (
-                <MessageCircle size={16} />
+                <img src="/whatsapp-oficial.svg" alt="" aria-hidden="true" className="h-5 w-5 shrink-0" />
               )}
               <span>
                 {!turnoAbiertoVivo
@@ -799,7 +799,7 @@ export default function ModalPedidoCarta({
                 rel="noopener noreferrer"
                 className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-[#2A6348] hover:bg-[#22503a] px-4 py-3.5 text-sm font-extrabold text-white shadow-sm"
               >
-                <MessageCircle size={16} />
+                <img src="/whatsapp-oficial.svg" alt="" aria-hidden="true" className="h-5 w-5 shrink-0" />
                 <span>Abrir WhatsApp</span>
               </a>
               <button

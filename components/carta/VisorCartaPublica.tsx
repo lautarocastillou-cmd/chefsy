@@ -1375,7 +1375,7 @@ export default function VisorCartaPublica({
                 rel="noopener noreferrer"
                 className="inline-flex items-center justify-center gap-2 bg-[#2A6348] hover:bg-[#22503a] text-white text-sm font-semibold px-5 py-2.5 rounded-full transition-colors"
               >
-                <MessageCircle size={16} />
+                <img src="/whatsapp-oficial.svg" alt="" aria-hidden="true" className="h-5 w-5 shrink-0" />
                 <span>Escribir por WhatsApp</span>
               </a>
               {config.mostrarLinkTienda && (
@@ -1836,7 +1836,7 @@ export default function VisorCartaPublica({
             onClick={() => enviarEventoAnaliticaCarta({ tipo: 'clic_whatsapp_directo' })}
             className="pointer-events-auto flex h-12 w-12 shrink-0 items-center justify-center self-center rounded-full bg-[#2A6348] text-white shadow-[0_6px_20px_rgba(20,52,37,0.3)] transition-colors hover:bg-[#22503a]"
           >
-            <MessageCircle size={20} strokeWidth={2.2} />
+            <img src="/whatsapp-oficial.svg" alt="" aria-hidden="true" className="h-6 w-6 shrink-0" />
           </a>
         </div>
       ) : (
@@ -1852,7 +1852,7 @@ export default function VisorCartaPublica({
             bandejaPop ? 'carta-bandeja-pop' : ''
           }`}
         >
-          <MessageCircle size={18} strokeWidth={2.2} />
+          <img src="/whatsapp-oficial.svg" alt="" aria-hidden="true" className="h-5 w-5 shrink-0" />
           <span>Pedir por WhatsApp</span>
         </a>
       )}
