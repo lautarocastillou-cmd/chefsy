@@ -22,6 +22,8 @@ export interface OpcionesImpresion {
   cortarPapel?: boolean
   abrirCajon?: boolean
   sonarAlarma?: boolean
+  /** Solo ticket cliente: imprime alias/titular/banco al pie (respuesta S). */
+  conDatosPago?: boolean
   /** Tipografía del documento a generar. Si falta, se usa la de por defecto. */
   tipografia?: TipografiaDocumento
 }
@@ -380,6 +382,18 @@ export function generarEscPosTicketCliente(pedido: Pedido, opciones: OpcionesImp
       .alinear('izq')
       .negrita(true)
       .linea(`NOTAS: ${pedido.observaciones.toUpperCase()}`)
+  }
+
+  if (opciones.conDatosPago) {
+    builder
+      .separador('-')
+      .alinear('izq')
+      .negrita(true)
+      .linea('Datos de pago')
+      .negrita(false)
+      .linea('Alias: chefsy')
+      .linea('Titular: Hector Alejandro Obregon')
+      .linea('Banco: Mercado Pago')
   }
 
   // 6. Pie de Página

@@ -846,11 +846,18 @@ class GestorImpresoraTermica {
     pedido: Pedido,
     tipo: 'ticket' | 'cocina'
   ): Promise<{ metodo: 'directo' | 'agente' | 'iframe'; exito: boolean; error?: string }> {
+    // Pregunta rápida S/N solo para el ticket del cliente (una vez por ticket).
+    let conDatosPago = false
+    if (tipo === 'ticket' && typeof window !== 'undefined') {
+      const respuesta = window.prompt('¿Imprimir con datos de pago (alias)? S = sí, N o Enter = no', 'N')
+      conDatosPago = !!respuesta && respuesta.trim().toLowerCase().startsWith('s')
+    }
     const opciones: OpcionesImpresion = {
       anchoMm: this.config.anchoMm,
       cortarPapel: this.config.cortarPapel,
       sonarAlarma: tipo === 'cocina' && this.config.sonarAlarmaComanda,
       tipografia: tipo === 'ticket' ? this.config.tipografia.ticket : this.config.tipografia.comanda,
+      conDatosPago,
     }
 
     const bytes =
@@ -930,6 +937,7 @@ ${p.costoEnvio ? `<div class="row"><span>Subtotal:</span><span>${f(p.total - (p.
 <div class="row big"><span>TOTAL:</span><span>${f(p.total)}</span></div>
 <div class="row"><span>Pago:</span><span>${metodoPagoLabel[p.metodoPago ?? 'sin_especificar'] ?? 'Desconocido'}</span></div>
 ${p.observaciones ? `<div class="sep"></div><div class="nota bold">NOTAS: ${p.observaciones.toUpperCase()}</div>` : ''}
+${conDatosPago ? `<div class="sep"></div><div><b>Datos de pago</b></div><div>Alias: chefsy</div><div>Titular: Hector Alejandro Obregón</div><div>Banco: Mercado Pago</div>` : ''}
 <div class="sep"></div>
 <div class="center" style="margin-top:4px;font-size:10px">¡Gracias por su compra! · Sistema Chefsy</div>
 </body></html>`
