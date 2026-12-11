@@ -1,10 +1,12 @@
 'use client'
 
 import React, { useEffect, useRef, useState } from 'react'
-import * as maplibregl from 'maplibre-gl'
-import 'maplibre-gl/dist/maplibre-gl.css'
-import { Check, Loader2, MapPin, X } from 'lucide-react'
+import L from 'leaflet'
+import 'leaflet/dist/leaflet.css'
+import { Check, MapPin, X } from 'lucide-react'
 import {
+  MAPA_ATTRIBUTION,
+  MAPA_TILES_URL,
   UBICACION_LOCAL,
   buscarDireccionPorCoordenadas,
   calcularDistanciaKm,
@@ -17,68 +19,19 @@ interface Props {
   onConfirmar: (coords: Coordenadas, direccion: string, distanciaKm: number) => void
 }
 
-// Tema Chefsy sobre el estilo liberty de flota-web: se tiñen capas clave de
-// verde sin cambiar la geometría ni los tiles.
-function aplicarTemaChefsy(mapa: maplibregl.Map) {
-  const pintar = (id: string, paint: Record<string, unknown>) => {
-    try {
-      if (!mapa.getLayer(id)) return
-      for (const [propiedad, valor] of Object.entries(paint)) {
-        mapa.setPaintProperty(id, propiedad as any, valor as any)
-      }
-    } catch {}
-  }
-  pintar('background', { 'background-color': '#eaf6ee' })
-  pintar('water', { 'fill-color': '#cfe9db' })
-  pintar('waterway', { 'line-color': '#a9d8c0' })
-  pintar('waterway-label', { 'text-color': '#2A6348' })
-  pintar('landuse', { 'fill-color': '#e2f2e7' })
-  pintar('landcover', { 'fill-color': '#dff1e5' })
-  pintar('park', { 'fill-color': '#cdeedd' })
-  pintar('road', { 'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.7, 14, 3.5, 17, 8] as any })
-  pintar('road-halo', { 'line-color': '#bfe3cf' })
-  pintar('road-label', { 'text-color': '#14532d' })
-  pintar('building', { 'fill-color': '#eef7f1', 'fill-outline-color': '#bcd9c8' })
-  pintar('building-3d', { 'fill-color': '#dff0e6' })
-  pintar('label-city', { 'text-color': '#14532d' })
-  pintar('label-town', { 'text-color': '#14532d' })
-  pintar('label-state', { 'text-color': '#14532d' })
-  pintar('label-state-cap', { 'text-color': '#14532d' })
-  pintar('label-country', { 'text-color': '#14532d' })
-  pintar('label-road-name', { 'text-color': '#14532d' })
-  pintar('label-road-shields', { 'icon-opacity': 0.45 })
-  pintar('poi-transit', { 'icon-color': '#2A6348' })
-  pintar('poi', { 'icon-color': '#2A6348' })
-  pintar('aeroway', { 'fill-color': '#d9eee1', 'line-color': '#bcd9c8' })
-}
-
-function crearElementoPin() {
-  const el = document.createElement('div')
-  el.setAttribute('role', 'button')
-  el.setAttribute('aria-label', 'Ubicación de entrega')
-  el.style.cssText = [
-    'width:42px', 'height:42px', 'display:grid', 'place-items:center',
-    'border:3px solid #ffffff', 'border-radius:50%', 'background:#2A6348',
-    'color:#ffffff', 'box-shadow:0 6px 18px rgba(20,60,40,.35)', 'cursor:grab',
-    'font:800 15px system-ui',
-  ].join(';')
-  el.textContent = '★'
-  // Colita triangular del pin
-  const colita = document.createElement('div')
-  colita.style.cssText = [
-    'position:absolute', 'left:50%', 'bottom:-8px', 'transform:translateX(-50%)',
-    'width:0', 'height:0', 'border-left:6px solid transparent',
-    'border-right:6px solid transparent', 'border-top:9px solid #2A6348',
-  ].join(';')
-  el.style.position = 'relative'
-  el.appendChild(colita)
-  return el
+function crearIconoPinChefsy() {
+  return L.divIcon({
+    className: 'pin-chefsy-carta',
+    html: '<div style="width:42px;height:42px;display:grid;place-items:center;border:3px solid #ffffff;border-radius:50%;background:#2A6348;color:#ffffff;box-shadow:0 6px 18px rgba(20,60,40,.35);font:800 15px system-ui;cursor:grab">★</div><div style="width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-top:9px solid #2A6348;margin:-3px auto 0"></div>',
+    iconSize: [42, 54],
+    iconAnchor: [21, 52],
+  })
 }
 
 export default function SelectorUbicacionCarta({ coordenadasIniciales, onCerrar, onConfirmar }: Props) {
   const contenedorRef = useRef<HTMLDivElement | null>(null)
-  const mapaRef = useRef<maplibregl.Map | null>(null)
-  const marcadorRef = useRef<maplibregl.Marker | null>(null)
+  const mapaRef = useRef<L.Map | null>(null)
+  const marcadorRef = useRef<L.Marker | null>(null)
   const [coords, setCoords] = useState<Coordenadas>(coordenadasIniciales)
   const [direccion, setDireccion] = useState('Buscando dirección…')
   const [buscando, setBuscando] = useState(false)
@@ -96,8 +49,7 @@ export default function SelectorUbicacionCarta({ coordenadasIniciales, onCerrar,
     }
   }
 
-  // Mientras el selector está abierto, la página de atrás no scrollea: el
-  // gesto sobre el mapa no debe arrastrar la carta (bug en teléfono).
+  // Bloquear scroll de fondo mientras el selector está abierto (celu).
   useEffect(() => {
     const html = document.documentElement
     const body = document.body
@@ -123,60 +75,59 @@ export default function SelectorUbicacionCarta({ coordenadasIniciales, onCerrar,
 
   useEffect(() => {
     if (!contenedorRef.current || mapaRef.current) return
-    let mapa: maplibregl.Map | null = null
+    let mapa: L.Map | null = null
     let cancelado = false
 
     try {
-      const lib = maplibregl as typeof maplibregl & { setWorkerUrl?: (url: string) => void }
-      lib.setWorkerUrl?.('/lib/maplibre/maplibre-gl-worker.mjs')
-
-      mapa = new maplibregl.Map({
-        container: contenedorRef.current,
-        style: 'https://tiles.openfreemap.org/styles/liberty',
-        center: [coordenadasIniciales.longitud, coordenadasIniciales.latitud],
+      mapa = L.map(contenedorRef.current, {
+        center: [coordenadasIniciales.latitud, coordenadasIniciales.longitud],
         zoom: 16,
-        attributionControl: false,
-        cooperativeGestures: true,
+        zoomControl: true,
+        attributionControl: true,
       })
+
+      L.tileLayer(MAPA_TILES_URL, {
+        attribution: MAPA_ATTRIBUTION,
+        maxZoom: 19,
+      }).addTo(mapa)
+
+      // Filtro verde Chefsy sobre los tiles (mismo criterio visual que flota-web).
+      const panelTiles = contenedorRef.current.querySelector('.leaflet-tile-pane') as HTMLElement | null
+      if (panelTiles) {
+        panelTiles.style.filter = 'sepia(0.35) saturate(0.85) hue-rotate(55deg) brightness(1.02)'
+      }
 
       mapaRef.current = mapa
 
-      mapa.on('style.load', () => {
-        if (cancelado) return
-        aplicarTemaChefsy(mapa!)
-        mapa!.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left')
-      })
-
-      mapa.on('error', () => {
-        if (!cancelado) setErrorMapa('No se pudo cargar el mapa. Podés seguir con la dirección escrita.')
-      })
-
-      const marcador = new maplibregl.Marker({ element: crearElementoPin(), draggable: true, anchor: 'bottom' })
-        .setLngLat([coordenadasIniciales.longitud, coordenadasIniciales.latitud])
-        .addTo(mapa)
+      const marcador = L.marker(
+        [coordenadasIniciales.latitud, coordenadasIniciales.longitud],
+        { icon: crearIconoPinChefsy(), draggable: true, keyboard: false }
+      ).addTo(mapa)
       marcadorRef.current = marcador
 
-      const alMoverPin = () => {
-        const lngLat = marcador.getLngLat()
-        const nuevas = { latitud: lngLat.lat, longitud: lngLat.lng }
+      const alSoltarPin = () => {
+        const ll = marcador.getLatLng()
+        const nuevas = { latitud: ll.lat, longitud: ll.lng }
         setCoords(nuevas)
+        void resolverDireccion(nuevas)
       }
-      marcador.on('dragend', () => {
-        const lngLat = marcador.getLngLat()
-        const nuevas = { latitud: lngLat.lat, longitud: lngLat.lng }
+      marcador.on('dragend', alSoltarPin)
+
+      mapa.on('click', (e: L.LeafletMouseEvent) => {
+        marcador.setLatLng(e.latlng)
+        const nuevas = { latitud: e.latlng.lat, longitud: e.latlng.lng }
         setCoords(nuevas)
         void resolverDireccion(nuevas)
       })
 
-      mapa.on('click', (e: maplibregl.MapMouseEvent) => {
-        marcador.setLngLat(e.lngLat)
-        alMoverPin()
-        void resolverDireccion({ latitud: e.lngLat.lat, longitud: e.lngLat.lng })
+      mapa.whenReady(() => {
+        if (cancelado) return
+        mapa?.invalidateSize()
       })
 
       void resolverDireccion(coordenadasIniciales)
     } catch (err) {
-      console.warn('[Carta Ubicación] No se pudo inicializar MapLibre:', err)
+      console.warn('[Carta Ubicación] No se pudo inicializar Leaflet:', err)
       if (!cancelado) setErrorMapa('No se pudo cargar el mapa. Podés seguir con la dirección escrita.')
     }
 
@@ -218,7 +169,7 @@ export default function SelectorUbicacionCarta({ coordenadasIniciales, onCerrar,
               {errorMapa}
             </div>
           )}
-          <div className="pointer-events-none absolute bottom-3 left-3 inline-flex items-center gap-1.5 rounded-full bg-white/95 px-2.5 py-1 text-[10px] font-bold text-[#2A6348] shadow">
+          <div className="pointer-events-none absolute bottom-3 left-3 z-[500] inline-flex items-center gap-1.5 rounded-full bg-white/95 px-2.5 py-1 text-[10px] font-bold text-[#2A6348] shadow">
             <MapPin size={12} />
             {buscando ? 'Buscando dirección…' : direccion}
           </div>
