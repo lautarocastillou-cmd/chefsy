@@ -88,6 +88,57 @@ export function urlsAgenteCandidatas(url: string): string[] {
   return Array.from(new Set(candidatas))
 }
 
+function preguntarConDatosPago(): Promise<boolean> {
+  if (typeof document === 'undefined') return Promise.resolve(false)
+  return new Promise<boolean>((resolve) => {
+    const overlay = document.createElement('div')
+    overlay.setAttribute('role', 'dialog')
+    overlay.setAttribute('aria-modal', 'true')
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.6);padding:16px;font-family:system-ui,sans-serif'
+    const caja = document.createElement('div')
+    caja.style.cssText = 'width:100%;max-width:320px;background:#fff;border-radius:16px;padding:20px;text-align:center;box-shadow:0 20px 50px rgba(0,0,0,0.35)'
+    const titulo = document.createElement('p')
+    titulo.textContent = '¿Imprimir con datos de pago (alias)?'
+    titulo.style.cssText = 'font-size:14px;font-weight:700;color:#1c1917;margin:0'
+    const ayuda = document.createElement('p')
+    ayuda.textContent = 'Tocá S o N, o presioná la tecla'
+    ayuda.style.cssText = 'font-size:11px;font-weight:600;color:#78716c;margin:4px 0 0'
+    const fila = document.createElement('div')
+    fila.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:16px'
+    const btnSi = document.createElement('button')
+    btnSi.type = 'button'
+    btnSi.textContent = 'S — Sí'
+    btnSi.style.cssText = 'border:0;border-radius:12px;background:#2A6348;color:#fff;padding:12px 0;font-size:16px;font-weight:900;cursor:pointer'
+    const btnNo = document.createElement('button')
+    btnNo.type = 'button'
+    btnNo.textContent = 'N — No'
+    btnNo.style.cssText = 'border:0;border-radius:12px;background:#f5f5f4;color:#1c1917;padding:12px 0;font-size:16px;font-weight:900;cursor:pointer'
+    fila.appendChild(btnSi)
+    fila.appendChild(btnNo)
+    caja.appendChild(titulo)
+    caja.appendChild(ayuda)
+    caja.appendChild(fila)
+    overlay.appendChild(caja)
+    document.body.appendChild(overlay)
+    let resuelta = false
+    const responder = (valor: boolean) => {
+      if (resuelta) return
+      resuelta = true
+      window.removeEventListener('keydown', alTeclear, true)
+      overlay.remove()
+      resolve(valor)
+    }
+    const alTeclear = (e: KeyboardEvent) => {
+      const tecla = e.key.toLowerCase()
+      if (tecla === 's') responder(true)
+      else if (tecla === 'n' || tecla === 'enter' || tecla === 'escape') responder(false)
+    }
+    btnSi.addEventListener('click', () => responder(true))
+    btnNo.addEventListener('click', () => responder(false))
+    window.addEventListener('keydown', alTeclear, true)
+    try { btnSi.focus() } catch {}
+  })
+}
 class GestorImpresoraTermica {
   private dispositivoUsb: any = null
   private usbEndpointOut: number = 1
@@ -846,11 +897,10 @@ class GestorImpresoraTermica {
     pedido: Pedido,
     tipo: 'ticket' | 'cocina'
   ): Promise<{ metodo: 'directo' | 'agente' | 'iframe'; exito: boolean; error?: string }> {
-    // Pregunta rápida S/N solo para el ticket del cliente (una vez por ticket).
+    // Pregunta propia S/N solo para el ticket del cliente (una vez por ticket).
     let conDatosPago = false
     if (tipo === 'ticket' && typeof window !== 'undefined') {
-      const respuesta = window.prompt('¿Imprimir con datos de pago (alias)? S = sí, N o Enter = no', 'N')
-      conDatosPago = !!respuesta && respuesta.trim().toLowerCase().startsWith('s')
+      conDatosPago = await preguntarConDatosPago()
     }
     const opciones: OpcionesImpresion = {
       anchoMm: this.config.anchoMm,
