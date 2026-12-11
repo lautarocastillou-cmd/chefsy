@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { X, Check, Banknote, Smartphone, CreditCard, AlertCircle } from 'lucide-react'
 import { formatearPrecio } from '@/lib/utils'
@@ -34,13 +34,18 @@ export default function ModalPagoMixto({
     montosIniciales?.tarjeta ? String(montosIniciales.tarjeta) : ''
   )
 
+  // Sembrar SOLO al abrir: si dependiera de montosIniciales, el objeto nuevo
+  // que pasa el padre en cada render borraría lo que se está tipeando.
+  const estabaAbiertoRef = useRef(false)
   useEffect(() => {
-    if (abierto) {
+    if (abierto && !estabaAbiertoRef.current) {
       setEfectivo(montosIniciales?.efectivo ? String(montosIniciales.efectivo) : '')
       setTransferencia(montosIniciales?.transferencia ? String(montosIniciales.transferencia) : '')
       setTarjeta(montosIniciales?.tarjeta ? String(montosIniciales.tarjeta) : '')
     }
-  }, [abierto, montosIniciales])
+    estabaAbiertoRef.current = abierto
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [abierto])
 
   if (!abierto || typeof document === 'undefined') return null
 

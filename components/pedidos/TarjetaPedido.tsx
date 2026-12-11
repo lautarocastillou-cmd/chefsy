@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useMemo } from 'react'
 import dynamic from 'next/dynamic'
 import { createPortal } from 'react-dom'
 import {
@@ -98,6 +98,14 @@ const TarjetaPedido = React.memo(function TarjetaPedido({ pedido, soloLectura = 
   const [modalImpresion, setModalImpresion] = useState(false)
   const [modalConfigImpresora, setModalConfigImpresora] = useState(false)
   const [modalPagoMixtoAbierto, setModalPagoMixtoAbierto] = useState(false)
+  const montosInicialesMixto = useMemo(
+    () => ({
+      efectivo: pedido.montoEfectivo,
+      transferencia: pedido.montoTransferencia,
+      tarjeta: pedido.montoTarjeta,
+    }),
+    [pedido.montoEfectivo, pedido.montoTransferencia, pedido.montoTarjeta]
+  )
   const [infoImpresora, setInfoImpresora] = useState(gestorImpresora.obtenerInfo())
   const [sheetMobileAbierto, setSheetMobileAbierto] = useState(false)
   const configImpresora = gestorImpresora.obtenerConfiguracion()
@@ -728,11 +736,7 @@ ${pedido.observaciones ? `Notas: ${pedido.observaciones}` : ''}`.trim().replace(
         <ModalPagoMixto
           abierto={modalPagoMixtoAbierto}
           totalPedido={pedido.total}
-          montosIniciales={{
-            efectivo: pedido.montoEfectivo,
-            transferencia: pedido.montoTransferencia,
-            tarjeta: pedido.montoTarjeta,
-          }}
+          montosIniciales={montosInicialesMixto}
           onGuardar={(montos) => {
             cambiarMetodoPago(pedido.id, 'mixto', montos)
             setModalPagoMixtoAbierto(false)
