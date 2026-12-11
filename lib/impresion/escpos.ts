@@ -7,7 +7,7 @@
 // ─────────────────────────────────────────────────────
 
 import { Pedido } from '@/tipos'
-import { formatearPrecio } from '@/lib/utils'
+import { formatearMontoTicket, formatearHoraTicket } from '@/lib/impresion/formato-ticket'
 import {
   anchoColumnas as calcularAnchoColumnas,
   DOTS_POR_MM,
@@ -279,7 +279,7 @@ export function generarEscPosTicketCliente(pedido: Pedido, opciones: OpcionesImp
   const tipografia = normalizarDocumento(opciones.tipografia, TIPOGRAFIA_POR_DEFECTO.ticket)
   const builder = new EscPosBuilder(anchoMm, tipografia)
   const espaciadoTitulo = Math.min(8, tipografia.interletrado + 1)
-  const f = formatearPrecio
+  const f = formatearMontoTicket
 
   if (tipografia.margenSuperior > 0) {
     builder.alimentarDots(tipografia.margenSuperior * DOTS_POR_MM)
@@ -303,7 +303,7 @@ export function generarEscPosTicketCliente(pedido: Pedido, opciones: OpcionesImp
     .espaciado(tipografia.interletrado)
     .negrita(false)
     .linea('Ticket de Pedido')
-    .linea(`Pedido #${pedido.id.slice(0, 6).toUpperCase()} · ${pedido.hora}`)
+    .linea(`Pedido #${pedido.id.slice(0, 6).toUpperCase()} - ${formatearHoraTicket(pedido.hora)}`)
     .separador('-')
 
   // 2. Datos del Cliente

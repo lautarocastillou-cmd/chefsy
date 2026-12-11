@@ -22,7 +22,7 @@ import {
   esErrorBloqueoRedLocal,
   EstadoPermisoRedLocal,
 } from './permisoRedLocal'
-import { formatearPrecio } from '@/lib/utils'
+import { formatearMontoTicket, formatearHoraTicket } from '@/lib/impresion/formato-ticket'
 
 export type TipoDriverImpresora = 'usb' | 'serial' | 'hid' | 'bluetooth' | 'ninguna'
 
@@ -877,7 +877,7 @@ class GestorImpresoraTermica {
     }
 
     // 3. Fallback Iframe
-    const f = formatearPrecio
+    const f = formatearMontoTicket
     const p = pedido
     const metodoPagoLabel: Record<string, string> = {
       efectivo: 'Efectivo',
@@ -915,7 +915,7 @@ class GestorImpresoraTermica {
 ${espacioSuperiorHtml}
 <h1>CHEFSY</h1>
 <div class="sub">Ticket de Pedido</div>
-<div class="sub">Pedido #${p.id.slice(0,6).toUpperCase()} &nbsp;·&nbsp; ${p.hora}</div>
+<div class="sub">Pedido #${p.id.slice(0,6).toUpperCase()} - ${formatearHoraTicket(p.hora)}</div>
 <div class="sep"></div>
 <div class="row"><span><b>Cliente:</b> ${p.cliente}</span></div>
 ${p.telefono && p.telefono !== 'Sin especificar' ? `<div class="row"><span><b>Tel:</b> ${p.telefono}</span></div>` : ''}

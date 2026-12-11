@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { useParams } from 'next/navigation'
 import { ProveedorPedidos, usarPedidos } from '@/contexto/PedidosContexto'
 import { Pedido } from '@/tipos'
-import { formatearPrecio } from '@/lib/utils'
+import { formatearMontoTicket, formatearHoraTicket } from '@/lib/impresion/formato-ticket'
 
 function TicketContenido() {
   const { id } = useParams()
@@ -50,7 +50,7 @@ function TicketContenido() {
       <div className="text-center border-b border-black border-dashed pb-2 mb-2 pt-0">
         <h1 className="text-xl font-bold uppercase tracking-wider mb-0.5 mt-0 pt-0">CHEFSY</h1>
         <p className="text-xs">Ticket de Pedido</p>
-        <p className="text-xs">{pedido.fecha} {pedido.hora}</p>
+        <p className="text-xs">{pedido.fecha} {formatearHoraTicket(pedido.hora)}</p>
         <p className="text-sm font-bold mt-1">Pedido #{pedido.id.slice(0,5)}</p>
       </div>
 
@@ -86,7 +86,7 @@ function TicketContenido() {
                     </div>
                   )}
                 </td>
-                <td className="py-1 align-top text-right">{formatearPrecio(prod.precio * prod.cantidad)}</td>
+                <td className="py-1 align-top text-right tabular-nums">{formatearMontoTicket(prod.precio * prod.cantidad)}</td>
               </tr>
             ))}
           </tbody>
@@ -99,17 +99,17 @@ function TicketContenido() {
           <>
             <div className="flex justify-between">
               <span>Subtotal:</span>
-              <span>{formatearPrecio(pedido.total - pedido.costoEnvio)}</span>
+              <span className="tabular-nums">{formatearMontoTicket(pedido.total - pedido.costoEnvio)}</span>
             </div>
             <div className="flex justify-between">
               <span>Envío {pedido.distanciaKm ? `(${pedido.distanciaKm} km)` : ''}:</span>
-              <span>{formatearPrecio(pedido.costoEnvio)}</span>
+              <span className="tabular-nums">{formatearMontoTicket(pedido.costoEnvio)}</span>
             </div>
           </>
         )}
         <div className="flex justify-between font-bold text-sm">
           <span>TOTAL</span>
-          <span>{formatearPrecio(pedido.total)}</span>
+          <span className="tabular-nums">{formatearMontoTicket(pedido.total)}</span>
         </div>
         <div className="flex justify-between">
           <span>Pago:</span>
