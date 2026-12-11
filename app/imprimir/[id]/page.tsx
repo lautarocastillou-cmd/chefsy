@@ -10,20 +10,25 @@ function TicketContenido() {
   const { id } = useParams()
   const { pedidos, estaListo } = usarPedidos()
   const [pedido, setPedido] = useState<Pedido | null>(null)
+  const [conDatosPago, setConDatosPago] = useState(false)
+  const [preguntaResuelta, setPreguntaResuelta] = useState(false)
 
   useEffect(() => {
-    if (estaListo && id) {
-      const p = pedidos.find(p => p.id === id) || null
-      setPedido(p)
-      
-      // Auto-trigger print when ready
-      if (p) {
-        setTimeout(() => {
-          window.print()
-        }, 500)
-      }
-    }
-  }, [estaListo, id, pedidos])
+    if (!estaListo || !id || preguntaResuelta) return
+    const p = pedidos.find(p => p.id === id) || null
+    setPedido(p)
+    if (!p) return
+
+    const respuesta = window.prompt('¿Imprimir con datos de pago (alias)? S = sí, N o Enter = no', 'N')
+    const quiereDatos = !!respuesta && respuesta.trim().toLowerCase().startsWith('s')
+    setConDatosPago(quiereDatos)
+    setPreguntaResuelta(true)
+
+    const timer = window.setTimeout(() => {
+      window.print()
+    }, 500)
+    return () => window.clearTimeout(timer)
+  }, [estaListo, id, pedidos, preguntaResuelta])
 
   if (!estaListo) return null
   if (!pedido) return <div className="p-4 text-center">Pedido no encontrado</div>
@@ -122,6 +127,16 @@ function TicketContenido() {
         <div className="border-b border-black border-dashed pb-3 mb-3 text-xs">
           <span className="font-bold">NOTAS:</span>
           <p className="mt-1 uppercase">{pedido.observaciones}</p>
+        </div>
+      )}
+
+      {/* Datos de pago al pie (solo si se respondió S a la pregunta) */}
+      {conDatosPago && (
+        <div className="border-t border-black border-dashed mt-3 pt-2 text-xs space-y-0.5">
+          <p className="font-bold">Datos de pago</p>
+          <p>Alias: chefsy</p>
+          <p>Titular: Hector Alejandro Obregón</p>
+          <p>Banco: Mercado Pago</p>
         </div>
       )}
 
