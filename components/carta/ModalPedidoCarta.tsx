@@ -507,9 +507,13 @@ export default function ModalPedidoCarta({
 
                 {!turnoAbiertoVivo && (
                   <div className="mt-3 rounded-2xl border border-amber-300 bg-amber-50 px-3.5 py-3 text-xs text-amber-900">
-                    <p className="font-extrabold">Local cerrado en este momento</p>
+                    <p className="font-extrabold">
+                      {!cartaHabilitadaViva ? 'Pedidos desde la carta pausados' : 'Local cerrado en este momento'}
+                    </p>
                     <p className="mt-0.5 leading-relaxed text-amber-800">
-                      {mensajeTurnoCerrado}
+                      {!cartaHabilitadaViva
+                        ? 'Los pedidos desde la carta están pausados en este momento. Pedilos por WhatsApp o en el local.'
+                        : mensajeTurnoCerrado}
                     </p>
                   </div>
                 )}
@@ -777,8 +781,14 @@ export default function ModalPedidoCarta({
 
             {!turnoAbiertoVivo && (
               <div className="rounded-2xl border border-amber-300 bg-amber-50 px-3.5 py-3 text-xs text-amber-900">
-                <p className="font-extrabold">Local cerrado en este momento</p>
-                <p className="mt-0.5 leading-relaxed text-amber-800">{mensajeTurnoCerrado}</p>
+                <p className="font-extrabold">
+                  {!cartaHabilitadaViva ? 'Pedidos desde la carta pausados' : 'Local cerrado en este momento'}
+                </p>
+                <p className="mt-0.5 leading-relaxed text-amber-800">
+                  {!cartaHabilitadaViva
+                    ? 'Los pedidos desde la carta están pausados en este momento. Pedilos por WhatsApp o en el local.'
+                    : mensajeTurnoCerrado}
+                </p>
               </div>
             )}
 
