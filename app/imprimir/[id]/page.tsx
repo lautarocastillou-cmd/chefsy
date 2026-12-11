@@ -12,23 +12,36 @@ function TicketContenido() {
   const [pedido, setPedido] = useState<Pedido | null>(null)
   const [conDatosPago, setConDatosPago] = useState(false)
   const [preguntaResuelta, setPreguntaResuelta] = useState(false)
+  const [preguntando, setPreguntando] = useState(false)
 
   useEffect(() => {
     if (!estaListo || !id || preguntaResuelta) return
     const p = pedidos.find(p => p.id === id) || null
     setPedido(p)
-    if (!p) return
+    if (p) setPreguntando(true)
+  }, [estaListo, id, pedidos, preguntaResuelta])
 
-    const respuesta = window.prompt('¿Imprimir con datos de pago (alias)? S = sí, N o Enter = no', 'N')
-    const quiereDatos = !!respuesta && respuesta.trim().toLowerCase().startsWith('s')
+  const responderDatosPago = (quiereDatos: boolean) => {
+    if (preguntaResuelta) return
     setConDatosPago(quiereDatos)
     setPreguntaResuelta(true)
-
-    const timer = window.setTimeout(() => {
+    setPreguntando(false)
+    window.setTimeout(() => {
       window.print()
-    }, 500)
-    return () => window.clearTimeout(timer)
-  }, [estaListo, id, pedidos, preguntaResuelta])
+    }, 250)
+  }
+
+  useEffect(() => {
+    if (!preguntando) return
+    const alTeclear = (e: KeyboardEvent) => {
+      const tecla = e.key.toLowerCase()
+      if (tecla === 's') responderDatosPago(true)
+      else if (tecla === 'n' || tecla === 'enter' || tecla === 'escape') responderDatosPago(false)
+    }
+    window.addEventListener('keydown', alTeclear)
+    return () => window.removeEventListener('keydown', alTeclear)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preguntando, preguntaResuelta])
 
   if (!estaListo) return null
   if (!pedido) return <div className="p-4 text-center">Pedido no encontrado</div>
@@ -51,6 +64,33 @@ function TicketContenido() {
         }
       `}} />
       
+      {/* Pregunta propia S/N (sin diálogo nativo ni Enter): tecla o botón confirman al toque */}
+      {preguntando && !preguntaResuelta && (
+        <div className="print:hidden fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-xs rounded-2xl bg-white p-5 text-center shadow-2xl">
+            <p className="text-sm font-bold text-stone-900">¿Imprimir con datos de pago (alias)?</p>
+            <p className="mt-1 text-[11px] font-semibold text-stone-500">Tocá S o N, o presioná la tecla</p>
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                autoFocus
+                onClick={() => responderDatosPago(true)}
+                className="rounded-xl bg-[#2A6348] py-3 text-base font-black text-white hover:bg-[#22503a] cursor-pointer"
+              >
+                S — Sí
+              </button>
+              <button
+                type="button"
+                onClick={() => responderDatosPago(false)}
+                className="rounded-xl bg-stone-100 py-3 text-base font-black text-stone-800 hover:bg-stone-200 cursor-pointer"
+              >
+                N — No
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Encabezado */}
       <div className="text-center border-b border-black border-dashed pb-2 mb-2 pt-0">
         <h1 className="text-xl font-bold uppercase tracking-wider mb-0.5 mt-0 pt-0">CHEFSY</h1>
