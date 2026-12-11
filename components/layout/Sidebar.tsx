@@ -48,6 +48,9 @@ export default function Sidebar({ className, onCloseMobile }: PropsSidebar) {
 
   // Reloj en vivo para el pie de la barra lateral
   const [fechaHora, setFechaHora] = useState({ fecha: '', hora: '' })
+  const [cartaBloqueo, setCartaBloqueo] = useState<boolean | null>(null)
+  const [guardandoCartaBloqueo, setGuardandoCartaBloqueo] = useState(false)
+  const cartaBloqueada = cartaBloqueo === false
 
   useEffect(() => {
     const actualizar = () => {
@@ -62,7 +65,44 @@ export default function Sidebar({ className, onCloseMobile }: PropsSidebar) {
     return () => clearInterval(timer)
   }, [])
 
-  // Determinar si estamos en la vista móvil
+
+  // Candado de emergencia de /carta (solo admin): se lee al montar y se
+  // guarda al tocar el interruptor. El servidor es quien lo hace cumplir.
+  useEffect(() => {
+    if (usuarioActivo?.rol !== 'admin') return
+    let cancelado = false
+    void fetch('/api/admin/carta-bloqueo', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelado && data && typeof data.habilitado === 'boolean') {
+          setCartaBloqueo(data.habilitado)
+        }
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelado = true
+    }
+  }, [usuarioActivo?.rol])
+
+  const alternarCartaBloqueo = async () => {
+    if (guardandoCartaBloqueo || cartaBloqueo === null) return
+    const siguiente = !cartaBloqueo
+    setGuardandoCartaBloqueo(true)
+    try {
+      const res = await fetch('/api/admin/carta-bloqueo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ habilitado: siguiente }),
+      })
+      if (!res.ok) return
+      const data = await res.json().catch(() => ({}))
+      if (typeof data?.habilitado === 'boolean') setCartaBloqueo(data.habilitado)
+    } catch {
+      // Sin conexión: queda como estaba.
+    } finally {
+      setGuardandoCartaBloqueo(false)
+    }
+  }  // Determinar si estamos en la vista móvil
   const isMobile = !!onCloseMobile
 
   // Estado local para colapsar en desktop: colapsado activa el Modo Dock
@@ -336,6 +376,43 @@ export default function Sidebar({ className, onCloseMobile }: PropsSidebar) {
         )}
       </a>
 
+      {/* Candado de emergencia para /carta (solo admin) */}
+      {usuarioActivo?.rol === 'admin' && cartaBloqueo !== null && (
+        <div
+          className={cn(
+            'mt-1 flex shrink-0 items-center rounded-xl border px-2 py-1.5 transition-colors',
+            esDock ? 'w-11 justify-center self-center' : 'w-full justify-between gap-2',
+            cartaBloqueada
+              ? 'border-rose-200/80 bg-rose-50 dark:border-rose-900/60 dark:bg-rose-950/30'
+              : 'border-slate-200/70 dark:border-slate-800'
+          )}
+          title="Pedidos desde /carta"
+        >
+          <span className="flex min-w-0 items-center gap-1.5 text-[10px] font-bold text-slate-500 dark:text-slate-400">
+            <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', cartaBloqueada ? 'bg-rose-500' : 'bg-emerald-500')} />
+            {!esDock && <span className="truncate">Pedidos /carta</span>}
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={!cartaBloqueada}
+            aria-label="Pedidos desde la carta"
+            disabled={guardandoCartaBloqueo}
+            onClick={() => void alternarCartaBloqueo()}
+            className={cn(
+              'relative h-5 w-9 shrink-0 rounded-full transition-colors cursor-pointer disabled:opacity-50',
+              cartaBloqueada ? 'bg-rose-400' : 'bg-emerald-500'
+            )}
+          >
+            <span
+              className={cn(
+                'absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all',
+                cartaBloqueada ? 'left-0.5' : 'left-[18px]'
+              )}
+            />
+          </button>
+        </div>
+      )}
       {/* Pie del Sidebar */}
       <div className="w-full flex flex-col shrink-0 items-center">
         {/* Fecha y Hora en tiempo real con transición de altura sin unmount */}

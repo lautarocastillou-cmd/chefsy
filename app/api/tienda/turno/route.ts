@@ -3,6 +3,7 @@ import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { esDomingoArgentina, obtenerEstadoHorarioLocal } from '@/lib/tiempo'
 import { obtenerDeCache, guardarEnCache } from '@/lib/cache-servidor'
 import { coincideIfNoneMatch, crearEtag } from '@/lib/http-etag'
+import { obtenerCartaPedidosHabilitados } from '@/lib/carta-pedidos-bloqueo'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -41,7 +42,9 @@ export async function GET(request: Request) {
     const turnoActivoEnDb = !error && data && !esTurnoPrueba ? Boolean(data.activo) : false
     const estadoHorario = obtenerEstadoHorarioLocal(turnoActivoEnDb)
 
+    const cartaHabilitada = await obtenerCartaPedidosHabilitados()
     const payload = {
+      cartaHabilitada,
       activo: esTurnoPrueba ? false : estadoHorario.abierto,
       esDomingo: estadoHorario.esDomingo,
       motivo: esTurnoPrueba ? 'turno_prueba' : estadoHorario.motivo,

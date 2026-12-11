@@ -114,6 +114,7 @@ export default function ModalPedidoCarta({
 }: Props) {
   const [paso, setPaso] = useState<'resumen' | 'datos' | 'listo'>('resumen')
   const [turnoAbiertoVivo, setTurnoAbiertoVivo] = useState<boolean>(localAbierto)
+  const [cartaHabilitadaViva, setCartaHabilitadaViva] = useState<boolean>(true)
   const [mensajeTurnoCerrado, setMensajeTurnoCerrado] = useState<string>(
     'El local se encuentra cerrado en este momento. Horarios: Lunes a Sábados de 20:30 a 01:00 hs.'
   )
@@ -147,7 +148,8 @@ export default function ModalPedidoCarta({
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (cancelado || !data) return
-        setTurnoAbiertoVivo(Boolean(data.activo))
+        setCartaHabilitadaViva(data.cartaHabilitada !== false)
+        setTurnoAbiertoVivo(Boolean(data.activo) && data.cartaHabilitada !== false)
         if (typeof data.mensaje === 'string' && data.mensaje.trim()) {
           setMensajeTurnoCerrado(data.mensaje.trim())
         }
@@ -237,7 +239,11 @@ export default function ModalPedidoCarta({
     const nombreLimpio = nombre.trim()
     const telefonoLimpio = telefono.trim()
     if (!turnoAbiertoVivo) {
-      setErrorEnvio(mensajeTurnoCerrado)
+      setErrorEnvio(
+        !cartaHabilitadaViva
+          ? 'Los pedidos desde la carta están pausados en este momento. Pedilos por WhatsApp o en el local.'
+          : mensajeTurnoCerrado
+      )
       return
     }
     if (nombreLimpio.length < 2) {
@@ -301,6 +307,7 @@ export default function ModalPedidoCarta({
         ...(item.recargoPrecio ? { recargoPrecio: item.recargoPrecio } : {}),
       })),
       total: subtotalSnapshot + envioSnapshot,
+      origen: 'carta',
       estado: 'nuevo',
       metodoPago,
       observaciones,

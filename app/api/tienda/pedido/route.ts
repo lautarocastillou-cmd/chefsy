@@ -17,6 +17,7 @@ import {
   obtenerEstadoPromoFlashServidor,
   verificarYAutoDesactivarPromoFlashServidor,
 } from '@/lib/promo-flash-servidor'
+import { obtenerCartaPedidosHabilitados } from '@/lib/carta-pedidos-bloqueo'
 
 const MAX_PEDIDOS_POR_SESION = 3 // máximo 3 pedidos activos por teléfono
 
@@ -112,6 +113,24 @@ export async function POST(request: Request) {
     }
 
     const supabaseAdmin = obtenerSupabaseAdmin()
+
+    // ── 2B. CANDADO DE EMERGENCIA DE /carta: si el admin lo cerró, no entra
+    // ningún pedido desde la carta aunque el turno esté abierto. La tienda y
+    // el POS/mostrador siguen funcionando normalmente.
+    const vieneDeCarta =
+      body.origen === 'carta' ||
+      String(body.id || '').startsWith('carta-') ||
+      String(body.observaciones || '').includes('[carta]')
+    if (vieneDeCarta && !(await obtenerCartaPedidosHabilitados())) {
+      console.warn('[API Pedido] Intento desde /carta con pedidos bloqueados desde IP:', ip)
+      return NextResponse.json(
+        {
+          error: 'Los pedidos desde la carta están pausados en este momento. Pedilos por WhatsApp o en el local.',
+          motivo: 'carta_bloqueada',
+        },
+        { status: 403 }
+      )
+    }
 
     // ── 3. IDEMPOTENCIA: Evitar duplicados por doble-clic o reintento de red ──
     const pedidoId = String(body.id).trim()
