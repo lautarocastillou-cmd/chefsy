@@ -112,9 +112,11 @@ export function usePedidosRealtime({
     {
       revalidateOnFocus: true,
       revalidateOnReconnect: true,
-      // Red de contención (la señal en vivo llega por broadcast). 6s con
-      // pestañas abiertas consumía la cuota Fluid de Vercel sin necesidad.
-      refreshInterval: (datos) => (typeof document !== 'undefined' && document.hidden ? 0 : datos ? 15000 : 6000),
+      // Red de contención: la señal en vivo llega por broadcast. El poll es
+      // solo respaldo (30 s, y se pausa con la pestaña oculta) para no quemar
+      // la cuota Fluid de Vercel con paneles abiertos todo el turno.
+      refreshInterval: (datos) =>
+        typeof document !== 'undefined' && document.hidden ? 0 : datos ? 30000 : 10000,
       dedupingInterval: 1000,
       fallbackData: [],
     }

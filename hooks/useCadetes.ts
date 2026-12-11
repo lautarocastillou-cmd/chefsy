@@ -19,7 +19,7 @@ import { CANAL_CADETES } from '@/lib/cadetes-broadcast'
 // realtime, lo que hacia el doble de requests sin ganar nada: el realtime ya
 // disparaba el refetch. Con broadcast la senal es best-effort, asi que un poll
 // lento es la red de seguridad real.
-const INTERVALO_RESPALDO_MS = 60000
+const INTERVALO_RESPALDO_MS = 180000
 
 interface UseCadetesProps {
   isAdmin?: boolean
