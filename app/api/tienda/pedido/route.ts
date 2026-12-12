@@ -470,6 +470,11 @@ export async function POST(request: Request) {
     }
     delete payload.envioManual
     delete payload.turno_tipo
+    // `origen` es una marca de origen que viaja en el body (ej. "carta") para
+    // el candado de arriba. No es columna de `pedidos`: insertarla daba
+    // "Could not find the 'origen' column of 'pedidos' in the schema cache"
+    // y ningún pedido de la carta entraba.
+    delete payload.origen
 
     const { error: insertError } = await supabaseAdmin.from('pedidos').insert(payload)
 
