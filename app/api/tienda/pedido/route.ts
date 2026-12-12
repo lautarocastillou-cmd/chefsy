@@ -488,7 +488,20 @@ export async function POST(request: Request) {
     // Mientras Chefsitos está en desarrollo, solo se acredita con sesión ADMIN:
     // un pedido de un cliente común queda con 0 puntos y no ensucia el libro.
     const chefsitosHabilitados = await chefsitosHabilitadoParaSesion()
-    const puntosGanadosCalculados = chefsitosHabilitados
+
+    // Un pedido de PRUEBA no acredita puntos reales: el turno de prueba está
+    // para probar el sistema, no para regalar Chefsitos. El turno se lee de
+    // la tabla turnos (el mismo dato que usa el POS) y el body puede marcar
+    // el pedido como prueba por su cuenta.
+    //
+    // Antes esto no se tenía en cuenta: un pedido hecho desde la tienda
+    // durante un turno de prueba acreditaba puntos de verdad.
+    const esPedidoPrueba =
+      Boolean(body?.es_prueba) ||
+      String(body?.turno_tipo ?? '') === 'prueba' ||
+      String(turnoData?.tipo_turno ?? '') === 'prueba'
+
+    const puntosGanadosCalculados = chefsitosHabilitados && !esPedidoPrueba
       ? calcularPuntosPedido(totalCalculado, await obtenerConfigPuntos())
       : 0
 
@@ -511,8 +524,14 @@ export async function POST(request: Request) {
       archivado: false,
     }
     delete payload.envioManual
-    delete payload.turno_tipo
     delete payload.access_token
+    // `turno_tipo` es columna real de `pedidos`. Antes se borraba del body y
+    // el pedido quedaba siempre como 'noche', aunque fuera un turno de
+    // prueba: la auditoría no tenía forma de saber que ese pedido no era
+    // real. Ahora se escribe el turno REAL de la base, no el que manda el
+    // cliente.
+    payload.turno_tipo = String(turnoData?.tipo_turno ?? 'noche')
+    payload.es_prueba = esPedidoPrueba
     // El id de la cuenta no se acepta del cliente: o sale del token, o no hay.
     payload.cliente_id = clienteId,
     // `origen` es una marca de origen que viaja en el body (ej. "carta") para
