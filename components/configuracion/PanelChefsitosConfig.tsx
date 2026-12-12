@@ -1,7 +1,8 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Check, Gift, Loader2 } from 'lucide-react'
+import Link from 'next/link'
+import { ArrowUpRight, Check, Gift, Loader2 } from 'lucide-react'
 
 interface RespuestaConfig {
   limites?: unknown
@@ -112,6 +113,13 @@ export default function PanelChefsitosConfig() {
             </p>
           </div>
         </div>
+        <Link
+          href="/chefsitos"
+          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-chefsy/25 px-2.5 py-1 text-[10px] font-bold text-chefsy transition-colors hover:bg-chefsy/10 dark:border-chefsy-400/30 dark:text-chefsy-400"
+        >
+          Abrir canje
+          <ArrowUpRight size={12} />
+        </Link>
       </div>
 
       {cargando ? (

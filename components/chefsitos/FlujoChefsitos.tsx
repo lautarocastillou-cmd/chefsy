@@ -9,7 +9,6 @@ import {
   Lock,
   Store,
   Truck,
-  X,
 } from 'lucide-react'
 
 interface Premio {
@@ -44,11 +43,6 @@ interface ResultadoCanje {
 type Paso = 'telefono' | 'cuenta' | 'pin' | 'canje' | 'listo'
 type ModoPin = 'crear' | 'cambiar'
 
-interface Props {
-  abierto: boolean
-  onCerrar: () => void
-}
-
 const ETIQUETAS_MOVIMIENTO: Record<string, string> = {
   pedido: 'Pedido',
   cancelacion: 'Pedido cancelado',
@@ -70,13 +64,13 @@ function formatearFecha(valor: string | null): string {
   return fecha.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' })
 }
 
-export default function ModalChefsitos({ abierto, onCerrar }: Props) {
+export default function FlujoChefsitos() {
   const [paso, setPaso] = useState<Paso>('telefono')
   const [telefono, setTelefono] = useState('')
   const [cuenta, setCuenta] = useState<Cuenta | null>(null)
   const [premios, setPremios] = useState<Premio[]>([])
   const [premiosActivos, setPremiosActivos] = useState(true)
-  const [cargandoPremios, setCargandoPremios] = useState(false)
+  const [cargandoPremios, setCargandoPremios] = useState(true)
   const [consultando, setConsultando] = useState(false)
   const [error, setError] = useState('')
   const [aviso, setAviso] = useState('')
@@ -91,24 +85,10 @@ export default function ModalChefsitos({ abierto, onCerrar }: Props) {
   const [canjeando, setCanjeando] = useState(false)
   const [resultado, setResultado] = useState<ResultadoCanje | null>(null)
 
-  // Los premios se cargan al abrir: si el local los cambia, la carta se entera.
+  // Los premios se cargan al entrar a la página: si el local los cambia,
+  // la próxima visita ya los muestra actualizados.
   useEffect(() => {
-    if (!abierto) return
-    // Cada apertura arranca de cero: no se filtra el teléfono ni el saldo
-    // de la consulta anterior, y no reaparece un canje ya terminado.
-    setPaso('telefono')
-    setTelefono('')
-    setCuenta(null)
-    setPremioElegido(null)
-    setResultado(null)
-    setError('')
-    setAviso('')
-    setPinNuevo('')
-    setPinRepetir('')
-    setPinActual('')
-    setPinCanje('')
     let vigente = true
-    setCargandoPremios(true)
     fetch('/api/puntos/premios', { cache: 'no-store' })
       .then(async (res) => {
         const data = await res.json().catch(() => ({}))
@@ -126,9 +106,7 @@ export default function ModalChefsitos({ abierto, onCerrar }: Props) {
     return () => {
       vigente = false
     }
-  }, [abierto])
-
-  if (!abierto) return null
+  }, [])
 
   const limpiarMensajes = () => {
     setError('')
@@ -287,29 +265,9 @@ export default function ModalChefsitos({ abierto, onCerrar }: Props) {
     setPaso('telefono')
   }
 
-  const botonCerrar = (
-    <button
-      type="button"
-      onClick={onCerrar}
-      aria-label="Cerrar Chefsitos"
-      className="rounded-full p-2 text-stone-400 hover:bg-stone-100 cursor-pointer"
-    >
-      <X size={18} />
-    </button>
-  )
-
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-3 sm:items-center sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="chefsitos-titulo"
-      onClick={onCerrar}
-    >
-      <div
-        className="w-full max-w-md rounded-3xl border border-stone-200 bg-white p-5 shadow-2xl max-h-[90dvh] overflow-y-auto"
-        onClick={(evento) => evento.stopPropagation()}
-      >
+    <section aria-labelledby="chefsitos-titulo" className="w-full">
+      <div className="w-full rounded-3xl border border-stone-200 bg-white p-5 shadow-xl sm:p-6">
         {paso !== 'telefono' && paso !== 'listo' && (
           <button
             type="button"
@@ -335,7 +293,7 @@ export default function ModalChefsitos({ abierto, onCerrar }: Props) {
                   <Gift size={20} className="text-[#2A6348]" /> Mis Chefsitos
                 </h2>
               </div>
-              {botonCerrar}
+              
             </div>
             <p className="mt-2 text-sm text-stone-500 leading-relaxed">
               Sumá Chefsitos con cada compra y canjealos por premios. Ingresá el teléfono con el que pediste.
@@ -381,7 +339,7 @@ export default function ModalChefsitos({ abierto, onCerrar }: Props) {
                 </h2>
                 <p className="text-[11px] text-stone-400">{telefono}</p>
               </div>
-              {botonCerrar}
+              
             </div>
 
             <div className="mt-3 rounded-2xl bg-[#2A6348] px-4 py-3 text-white">
@@ -504,7 +462,7 @@ export default function ModalChefsitos({ abierto, onCerrar }: Props) {
                   {modoPin === 'cambiar' ? 'Cambiá tu PIN' : 'Creá tu PIN'}
                 </h2>
               </div>
-              {botonCerrar}
+              
             </div>
             <p className="mt-2 text-sm text-stone-500 leading-relaxed">
               {modoPin === 'cambiar'
@@ -582,7 +540,7 @@ export default function ModalChefsitos({ abierto, onCerrar }: Props) {
                   {formatearChefsitos(premioElegido.precioPuntos)} Chefsitos · te quedan {formatearChefsitos(cuenta.saldo)}
                 </p>
               </div>
-              {botonCerrar}
+              
             </div>
 
             <form onSubmit={canjear} className="mt-4 space-y-3">
@@ -680,7 +638,7 @@ export default function ModalChefsitos({ abierto, onCerrar }: Props) {
               </button>
               <button
                 type="button"
-                onClick={onCerrar}
+                onClick={volverATelefono}
                 className="flex-1 rounded-xl bg-[#2A6348] px-3 py-2 text-xs font-bold text-white hover:bg-[#22523b] cursor-pointer"
               >
                 Listo
@@ -689,6 +647,6 @@ export default function ModalChefsitos({ abierto, onCerrar }: Props) {
           </div>
         )}
       </div>
-    </div>
+    </section>
   )
 }
