@@ -300,11 +300,32 @@ export default function DevToolsPage() {
     }, 4000)
   }, [])
 
-  // Sincronizar precios de Chefsitos desde el contexto de productos
+  // Sincronizar precios de Chefsitos desde la tabla premios: es la misma que
+  // lee el modal de /carta. Si falla, se usa el catálogo viejo como respaldo.
   useEffect(() => {
-    const mapa: Record<string, number> = {}
-    productos.forEach(p => (mapa[p.id] = (p as any).precio_puntos || 0))
-    setPreciosPuntos(mapa)
+    let vigente = true
+    ;(async () => {
+      const mapa: Record<string, number> = {}
+      productos.forEach(p => (mapa[p.id] = 0))
+      try {
+        const res = await fetch('/api/admin/premios', { cache: 'no-store' })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok || !Array.isArray(data?.premios)) {
+          throw new Error(data?.error || 'No se pudieron leer los premios.')
+        }
+        for (const premio of data.premios) {
+          if (!premio?.producto_id) continue
+          mapa[premio.producto_id] =
+            premio.activo === false ? 0 : Number(premio.precio_puntos) || 0
+        }
+      } catch {
+        productos.forEach(p => (mapa[p.id] = (p as any).precio_puntos || 0))
+      }
+      if (vigente) setPreciosPuntos(mapa)
+    })()
+    return () => {
+      vigente = false
+    }
   }, [productos])
 
   // Redirigir si no es admin
@@ -1023,14 +1044,25 @@ export default function DevToolsPage() {
     setGuardandoPuntosId(id)
     try {
       const pts = Number(preciosPuntos[id]) || 0
+      const producto = productos.find(p => p.id === id)
+      const nombre = metadata[id]?.nombre_publico?.trim() || producto?.nombre || id
       const res = await fetch('/api/admin/tienda-chefsitos', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ producto_id: id, precio_puntos: pts }),
+        body: JSON.stringify({
+          producto_id: id,
+          producto_nombre: nombre,
+          precio_puntos: pts,
+        }),
       })
       const data = await res.json()
       if (!res.ok || data.error) throw new Error(data.error || 'Error al guardar')
-      mostrarToast('¡Precio en Chefsitos actualizado con éxito!', 'success')
+      mostrarToast(
+        pts > 0
+          ? '¡Precio en Chefsitos actualizado con éxito!'
+          : 'El producto quedó fuera del canje por Chefsitos.',
+        'success'
+      )
     } catch (err: any) {
       mostrarToast('Error: ' + err.message, 'error')
     } finally {

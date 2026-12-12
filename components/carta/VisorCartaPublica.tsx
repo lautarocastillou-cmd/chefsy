@@ -81,6 +81,10 @@ function formatearPrecioCarta(valor: number): string {
   return '$' + Math.round(valor).toLocaleString('es-AR')
 }
 
+function formatearChefsitosCarta(valor: number): string {
+  return Math.round(Number(valor) || 0).toLocaleString('es-AR')
+}
+
 function normalizarBusquedaCarta(texto: string): string {
   return texto
     .toLowerCase()
@@ -1456,6 +1460,7 @@ export default function VisorCartaPublica({
                       primeraZonaGuia.zona.id === zona.id
 
                     let etiquetaPrecioVivo: string | null = null
+                    let etiquetaPuntosVivo: string | null = null
                     if (mostrarPreciosEnVivo && !sinStock) {
                       if (tieneOpciones) {
                         const preciosOps = (zona.opciones || [])
@@ -1467,8 +1472,24 @@ export default function VisorCartaPublica({
                           etiquetaPrecioVivo =
                             min === max ? formatearPrecioCarta(min) : `desde ${formatearPrecioCarta(min)}`
                         }
-                      } else if (prod && prod.precio > 0) {
-                        etiquetaPrecioVivo = formatearPrecioCarta(prod.precio)
+                        const puntosOps = (zona.opciones || [])
+                          .map((op) => (op.productoId ? productosVinculados[op.productoId]?.precioPuntos : 0) || 0)
+                          .filter((p) => p > 0)
+                        if (puntosOps.length > 0) {
+                          const min = Math.min(...puntosOps)
+                          const max = Math.max(...puntosOps)
+                          etiquetaPuntosVivo =
+                            min === max
+                              ? `${formatearChefsitosCarta(min)} pts`
+                              : `${formatearChefsitosCarta(min)}+ pts`
+                        }
+                      } else {
+                        if (prod && prod.precio > 0) {
+                          etiquetaPrecioVivo = formatearPrecioCarta(prod.precio)
+                        }
+                        if (prod?.precioPuntos && prod.precioPuntos > 0) {
+                          etiquetaPuntosVivo = `${formatearChefsitosCarta(prod.precioPuntos)} pts`
+                        }
                       }
                     }
 
@@ -1521,12 +1542,16 @@ export default function VisorCartaPublica({
                             </span>
                           )
                         )}
-                        {etiquetaPrecioVivo && (
+                        {(etiquetaPrecioVivo || etiquetaPuntosVivo) && (
                           <span
                             aria-hidden="true"
-                            className="pointer-events-none absolute -bottom-2 right-0.5 rounded-md bg-stone-900/95 px-1.5 py-0.5 text-[9px] font-extrabold tabular-nums text-white shadow-sm ring-1 ring-white/25"
+                            className="pointer-events-none absolute -bottom-2 right-0.5 rounded-md bg-stone-900/95 px-1.5 py-0.5 text-[9px] font-extrabold tabular-nums text-white shadow-sm ring-1 ring-white/25 whitespace-nowrap"
                           >
                             {etiquetaPrecioVivo}
+                            {etiquetaPrecioVivo && etiquetaPuntosVivo ? ' · ' : ''}
+                            {etiquetaPuntosVivo && (
+                              <span className="text-emerald-300">{etiquetaPuntosVivo}</span>
+                            )}
                           </span>
                         )}
                         {esAdmin && zonaAdminActiva?.zonaId === zona.id && zonaAdminActiva.hojaId === hoja.id && (
@@ -1713,14 +1738,23 @@ export default function VisorCartaPublica({
                       <span className="shrink-0 rounded-full bg-stone-200 px-2.5 py-1 text-[10px] font-bold uppercase text-stone-600">
                         Sin stock
                       </span>
-                    ) : opProd && opProd.precio > 0 ? (
-                      <span className="shrink-0 rounded-full bg-[#2A6348] px-3 py-1.5 text-xs font-black tabular-nums text-white shadow-sm">
-                        {formatearPrecioCarta(opProd.precio + (opcion.recargoPrecio || 0))}
-                      </span>
                     ) : (
-                      <span className="shrink-0 flex h-8 w-8 items-center justify-center rounded-full bg-[#2A6348] text-white">
-                        <Plus size={16} />
-                      </span>
+                      <div className="shrink-0 flex flex-col items-end gap-1">
+                        {opProd && opProd.precio > 0 ? (
+                          <span className="rounded-full bg-[#2A6348] px-3 py-1.5 text-xs font-black tabular-nums text-white shadow-sm">
+                            {formatearPrecioCarta(opProd.precio + (opcion.recargoPrecio || 0))}
+                          </span>
+                        ) : (
+                          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#2A6348] text-white">
+                            <Plus size={16} />
+                          </span>
+                        )}
+                        {opProd?.precioPuntos && opProd.precioPuntos > 0 && (
+                          <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-200">
+                            {formatearChefsitosCarta(opProd.precioPuntos)} pts
+                          </span>
+                        )}
+                      </div>
                     )}
                   </button>
                 )

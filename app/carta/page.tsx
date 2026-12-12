@@ -84,8 +84,12 @@ export default async function PaginaCartaDigital() {
     : []
   const sesion = await obtenerSesion().catch(() => null)
   const esAdmin = sesion?.rol === 'admin'
-  const listaProductos = await obtenerProductosParaCartaServidor(idsVinculados)
-  const productosAdmin = esAdmin ? await obtenerProductosParaCartaServidor() : undefined
+  // Chefsitos sigue oculto al público: el precio en puntos solo se carga para
+  // una sesión admin. Cuando el programa salga al público, pasar true acá.
+  const listaProductos = await obtenerProductosParaCartaServidor(idsVinculados, esAdmin)
+  const productosAdmin = esAdmin
+    ? await obtenerProductosParaCartaServidor(undefined, true)
+    : undefined
   const categoriasAdmin = esAdmin ? await obtenerCategoriasCompletasParaCarta() : undefined
   const productosVinculados: Record<string, ProductoVinculadoCarta> = {}
   for (const prod of listaProductos) {

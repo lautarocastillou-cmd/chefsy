@@ -317,7 +317,8 @@ export async function obtenerCategoriasCompletasParaCarta(): Promise<CategoriaCa
  * zonas de la carta o mostrar precios/fotos en vivo en /carta.
  */
 export async function obtenerProductosParaCartaServidor(
-  soloIds?: string[]
+  soloIds?: string[],
+  incluirPuntos = false
 ): Promise<ProductoVinculadoCarta[]> {
   try {
     if (Array.isArray(soloIds) && soloIds.length === 0) {
@@ -353,6 +354,29 @@ export async function obtenerProductosParaCartaServidor(
       })
     }
 
+    const premiosPorId = new Map<string, number>()
+    if (incluirPuntos) {
+      const { data: premios, error: errorPremios } = await supabase
+        .from('premios')
+        .select('producto_id, precio_puntos')
+        .eq('activo', true)
+        .in('producto_id', ids)
+
+      if (errorPremios) {
+        console.warn(
+          '[Carta Digital] No se pudieron cargar los premios de Chefsitos:',
+          errorPremios.message
+        )
+      } else {
+        for (const premio of premios || []) {
+          const puntos = Number(premio.precio_puntos)
+          if (Number.isFinite(puntos) && puntos > 0) {
+            premiosPorId.set(String(premio.producto_id), puntos)
+          }
+        }
+      }
+    }
+
     return lista.map((p) => {
       const meta = metaPorId.get(p.id)
       const respaldo = metadataRespaldo[p.id]
@@ -372,6 +396,7 @@ export async function obtenerProductosParaCartaServidor(
         descripcion: meta?.descripcion || descRespaldo,
         activo,
         sinStock: !activo || (stockNum !== null && stockNum <= 0),
+        ...(premiosPorId.has(p.id) ? { precioPuntos: premiosPorId.get(p.id) } : {}),
       }
     })
   } catch (err) {

@@ -54,6 +54,8 @@ export interface ProductoVinculadoCarta {
   nombre: string
   categoriaId?: string
   precio: number
+  /** Precio en Chefsitos cuando el producto está en la tabla premios. */
+  precioPuntos?: number
   imagenUrl?: string
   descripcion?: string
   activo: boolean
