@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { ArrowUpRight, Check, Gift, Loader2 } from 'lucide-react'
+import AjusteManualPuntos from '@/components/chefsitos/AjusteManualPuntos'
 
 interface RespuestaConfig {
   limites?: unknown
@@ -214,6 +215,10 @@ export default function PanelChefsitosConfig() {
           </button>
         </>
       )}
+
+      <div className="border-t border-slate-100 dark:border-slate-800/60 pt-4">
+        <AjusteManualPuntos />
+      </div>
     </div>
   )
 }

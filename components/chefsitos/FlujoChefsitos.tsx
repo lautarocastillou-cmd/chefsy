@@ -49,6 +49,7 @@ const ETIQUETAS_MOVIMIENTO: Record<string, string> = {
   canje: 'Canje de premio',
   canje_revertido: 'Canje devuelto',
   ajuste: 'Ajuste',
+  ajuste_admin: 'Ajuste de Chefsitos',
 }
 
 const numero = new Intl.NumberFormat('es-AR')

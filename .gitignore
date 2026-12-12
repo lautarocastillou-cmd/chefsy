@@ -15,6 +15,9 @@ build/
 # Vercel CLI — metadatos locales del proyecto
 .vercel/
 
+# Supabase CLI — metadatos locales (no se commitean)
+supabase/.temp/
+
 # ─────────────────────────────────────────────────────
 # Variables de entorno — NUNCA subir al repositorio
 # ─────────────────────────────────────────────────────
