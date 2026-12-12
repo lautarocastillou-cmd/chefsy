@@ -4,6 +4,13 @@ import { NextResponse } from 'next/server'
 import { obtenerSesion } from '@/lib/auth-server'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { obtenerFechaNegocio } from '@/lib/tiempo'
+import { obtenerDeCache, guardarEnCache } from '@/lib/cache-servidor'
+import { coincideIfNoneMatch, crearEtag } from '@/lib/http-etag'
+
+// El reporte arma ~18 consultas. Con varias pestañas abiertas o el
+// refresco automático de 60 s, una respuesta reciente se reutiliza en vez
+// de reconstruir todo. Se invalida al guardar la revisión del jefe.
+const TTL_AUDITORIA_SEG = 20
 import { obtenerNotificacionesPagosServidor } from '@/lib/notificaciones-pagos-servidor'
 import { productosCatalogo } from '@/datos/productos'
 import {
@@ -41,6 +48,15 @@ export async function GET(request: Request) {
 
     if (fechaParam && !esFechaValidaYYYYMMDD(fechaParam)) {
       return NextResponse.json({ error: 'Parámetro fecha inválido (YYYY-MM-DD).' }, { status: 400 })
+    }
+
+    const claveCache = `auditoria:${modoParam}:${fechaParam || 'vivo'}:${turnoTipo}`
+    const cacheado = obtenerDeCache<{ cuerpo: unknown; etag: string }>(claveCache)
+    if (cacheado) {
+      if (coincideIfNoneMatch(request, cacheado.etag)) {
+        return new NextResponse(null, { status: 304, headers: { ETag: cacheado.etag, 'Cache-Control': 'private, no-cache, max-age=0' } })
+      }
+      return NextResponse.json(cacheado.cuerpo, { headers: { ETag: cacheado.etag, 'Cache-Control': 'private, no-cache, max-age=0' } })
     }
 
     const fechaHoyNegocio = obtenerFechaNegocio()
@@ -554,8 +570,7 @@ export async function GET(request: Request) {
       },
     }
 
-    return NextResponse.json(
-      {
+    const cuerpo = {
         ok: true,
         reporte,
         nochesRecientes,
@@ -565,13 +580,15 @@ export async function GET(request: Request) {
         migracionCortesiasPendiente,
         migracionSobrePendiente,
         migracionAdelantosPendiente,
-      },
-      {
-        headers: {
-          'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
-        },
-      }
-    )
+    }
+    // Sin cambios desde la última respuesta: el navegador no descarga el JSON.
+    const etag = crearEtag(cuerpo)
+    const headers = { ETag: etag, 'Cache-Control': 'private, no-cache, max-age=0' }
+    guardarEnCache(claveCache, { cuerpo, etag }, TTL_AUDITORIA_SEG)
+    if (coincideIfNoneMatch(request, etag)) {
+      return new NextResponse(null, { status: 304, headers })
+    }
+    return NextResponse.json(cuerpo, { headers })
   } catch (error) {
     console.error('[API Auditoria Noche GET] Error:', error)
     return NextResponse.json({ error: 'Error interno al construir la auditoría de la noche.' }, { status: 500 })

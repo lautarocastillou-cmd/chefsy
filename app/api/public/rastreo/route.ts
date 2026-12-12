@@ -3,6 +3,12 @@ import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { calcularDistanciaKm, resolverDireccionHumana, esEnlaceOCoordenadas } from '@/lib/ubicacion'
 import { obtenerIpCliente, verificarRateLimit } from '@/lib/rate-limit'
 import { extraerIdPedido } from '@/lib/utils'
+import { obtenerDeCache, guardarEnCache } from '@/lib/cache-servidor'
+
+// Ventana mínima de caché por pedido: varios clientes siguiendo el mismo
+// pedido (o el botón flotante + la página de seguimiento) comparten una sola
+// tanda de consultas en lugar de una cada uno.
+const TTL_RASTREO_SEG = 3
 
 // Coordenadas del local Chefsy (San Fernando del Valle de Catamarca)
 const LOCAL_LAT = -28.462809031658047
@@ -71,6 +77,15 @@ export async function GET(request: Request) {
 
     if (!data) {
       return NextResponse.json({ error: 'Pedido no encontrado' }, { status: 404 })
+    }
+
+    // Respuesta reciente para el mismo pedido: se devuelve sin volver a
+    // consultar. Es más corta que el poll de seguimiento (3,5 s), así que un
+    // cliente que sigue su pedido sigue recibiendo datos nuevos en cada vuelta.
+    const claveRastreo = 'rastreo:' + data.id
+    const cacheado = obtenerDeCache<{ cuerpo: unknown; headers: Record<string, string> }>(claveRastreo)
+    if (cacheado) {
+      return NextResponse.json(cacheado.cuerpo, { headers: cacheado.headers })
     }
 
     const pedidoId = data.id
@@ -317,7 +332,7 @@ export async function GET(request: Request) {
       ? `${'*'.repeat(Math.max(0, telRaw.length - 4))}${telRaw.slice(-4)}`
       : (telRaw ? '****' : '')
 
-    return NextResponse.json({
+    const respuestaRastreo = {
       id: data.id,
       cliente: data.cliente,
       telefono: telEnmascarado,
@@ -346,7 +361,11 @@ export async function GET(request: Request) {
       costoEnvio: data.costoEnvio ?? 0,
       hora: data.hora ?? '',
       pedidos_relacionados: pedidosRelacionados,
-    }, { headers })
+    }
+    if (!esPedidoFinalizado) {
+      guardarEnCache(claveRastreo, { cuerpo: respuestaRastreo, headers }, TTL_RASTREO_SEG)
+    }
+    return NextResponse.json(respuestaRastreo, { headers })
   } catch (error) {
     console.error('[API Pública Rastreo GET] Error:', error)
     return NextResponse.json({ error: 'Error interno' }, { status: 500 })

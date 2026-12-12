@@ -18,6 +18,9 @@ import {
   verificarYAutoDesactivarPromoFlashServidor,
 } from '@/lib/promo-flash-servidor'
 import { obtenerCartaPedidosHabilitados } from '@/lib/carta-pedidos-bloqueo'
+import { obtenerSesionCliente } from '@/lib/auth-cliente-server'
+import { acreditarPuntosDePedido, calcularPuntosPedido, obtenerConfigPuntos } from '@/lib/puntos-servidor'
+import { chefsitosHabilitadoParaSesion } from '@/lib/chefsitos-acceso'
 
 const MAX_PEDIDOS_POR_SESION = 3 // máximo 3 pedidos activos por teléfono
 
@@ -168,6 +171,31 @@ export async function POST(request: Request) {
     }
 
     const telefono = String(body.telefono).trim()
+    // La tienda vieja paga con `clientes.puntos_actuales`; ese saldo solo
+    // existe si hay sesión de cliente. El `cliente_id` del body no prueba
+    // nada: cualquiera podría mandar el id de otro y gastarle los puntos.
+    // Se valida el token de Supabase y el id sale de ahí. La carta no usa
+    // este saldo: usa Chefsitos por teléfono.
+    let clienteId: string | null = null
+    // Primero la cuenta propia (teléfono + clave): es la que el contexto del
+    // cliente resuelve con prioridad, así que si existe, manda su cookie.
+    try {
+      const sesionCliente = await obtenerSesionCliente()
+      clienteId = sesionCliente?.clienteId ?? null
+    } catch {
+      clienteId = null
+    }
+    // Si no hay cookie propia, se acepta una sesión de Google validando el
+    // token contra Supabase. Un `cliente_id` del body nunca es prueba.
+    const accessToken = typeof body.access_token === 'string' ? body.access_token.trim() : ''
+    if (!clienteId && accessToken) {
+      try {
+        const { data: authData } = await supabaseAdmin.auth.getUser(accessToken)
+        clienteId = authData?.user?.id ?? null
+      } catch {
+        clienteId = null
+      }
+    }
 
     // ── 5. Límite de pedidos activos por teléfono ─────────────────────────────
     const { count, error: countError } = await supabaseAdmin
@@ -334,6 +362,12 @@ export async function POST(request: Request) {
 
         // Caso A: Pago con Puntos
         if (precioItemCliente === 0 && Boolean(item.pago_con_puntos || item.nombre?.includes('[PAGADO CON PUNTOS]'))) {
+          if (!clienteId) {
+            return NextResponse.json(
+              { error: 'Para pagar con puntos iniciá sesión en la tienda. En la carta, canjeá tus Chefsitos desde el botón Chefsitos.' },
+              { status: 401 }
+            )
+          }
           if (!prodDb.precio_puntos || prodDb.precio_puntos <= 0) {
             return NextResponse.json(
               { error: `El producto "${prodDb.nombre}" no puede canjearse por puntos.` },
@@ -385,7 +419,6 @@ export async function POST(request: Request) {
 
     // ── 8. Validación de Saldo de Puntos del Cliente ─────────────────────────
     const totalPuntosAGastar = Math.max(Number(body.puntos_gastados) || 0, puntosRequeridos)
-    const clienteId = body.cliente_id ? String(body.cliente_id).trim() : null
 
     if (clienteId && totalPuntosAGastar > 0) {
       // La columna se llama `puntos_actuales`, NO `puntos`. Con `puntos`,
@@ -435,20 +468,15 @@ export async function POST(request: Request) {
       )
     }
 
-    // Calcular cashback real: 5% del total
-    const puntosGanadosCalculados = Math.floor(totalCalculado * 0.05)
-
-    // ── 10. Transacción de Puntos (RPC seguro) ──────────────────────────────
-    if (clienteId && (totalPuntosAGastar > 0 || puntosGanadosCalculados > 0)) {
-      const { error: rpcError } = await supabaseAdmin.rpc('procesar_compra_puntos', {
-        p_cliente_id: clienteId,
-        p_puntos_a_gastar: totalPuntosAGastar,
-        p_puntos_a_ganar: puntosGanadosCalculados,
-      })
-      if (rpcError) {
-        console.error('[API Pedido] Error RPC puntos:', rpcError.message)
-      }
-    }
+    // ── 10. Chefsitos que va a sumar este pedido ────────────────────────────
+    // La regla (porcentaje) es configurable desde el panel. Los puntos solo se
+    // acreditan después de que el pedido quedó insertado (más abajo).
+    // Mientras Chefsitos está en desarrollo, solo se acredita con sesión ADMIN:
+    // un pedido de un cliente común queda con 0 puntos y no ensucia el libro.
+    const chefsitosHabilitados = await chefsitosHabilitadoParaSesion()
+    const puntosGanadosCalculados = chefsitosHabilitados
+      ? calcularPuntosPedido(totalCalculado, await obtenerConfigPuntos())
+      : 0
 
     // ── 11. Inserción Autorizada del Pedido con Valores Auditados ────────────
     let direccionAuditada = body.direccion || ''
@@ -470,6 +498,9 @@ export async function POST(request: Request) {
     }
     delete payload.envioManual
     delete payload.turno_tipo
+    delete payload.access_token
+    // El id de la cuenta no se acepta del cliente: o sale del token, o no hay.
+    payload.cliente_id = clienteId,
     // `origen` es una marca de origen que viaja en el body (ej. "carta") para
     // el candado de arriba. No es columna de `pedidos`: insertarla daba
     // "Could not find the 'origen' column of 'pedidos' in the schema cache"
@@ -481,6 +512,37 @@ export async function POST(request: Request) {
     if (insertError) {
       console.error('[API Pedido] Error al insertar:', insertError.message)
       return NextResponse.json({ error: insertError.message }, { status: 500 })
+    }
+
+    // ── Pago con puntos de la tienda vieja ──────────────────────────────────
+    // `clientes.puntos_actuales` es otro saldo, el de las cuentas de la
+    // tienda. Se descuenta recién cuando el pedido ya existe. Si falla, el
+    // pedido queda registrado y se ve en el log; no se pierden puntos.
+    if (clienteId && totalPuntosAGastar > 0) {
+      const { error: rpcPuntosViejos } = await supabaseAdmin.rpc('procesar_compra_puntos', {
+        p_cliente_id: clienteId,
+        p_puntos_a_gastar: totalPuntosAGastar,
+        p_puntos_a_ganar: 0,
+      })
+      if (rpcPuntosViejos) {
+        console.error('[API Pedido] No se descontaron los puntos de la tienda:', rpcPuntosViejos.message)
+      }
+    }
+
+    // ── Chefsitos: se acreditan por teléfono, con o sin cuenta ──────────────
+    // Después del insert a propósito: si esto falla el pedido ya existe y el
+    // cliente no ve un error de compra. El pedido guarda cuánto debía sumar,
+    // así que queda rastro para revisarlo.
+    if (puntosGanadosCalculados > 0) {
+      const resultadoPuntos = await acreditarPuntosDePedido({
+        telefono: telefono,
+        nombre: body.cliente,
+        pedidoId,
+        total: totalCalculado,
+      })
+      if (!resultadoPuntos.ok) {
+        console.error(`[API Pedido] Chefsitos no acreditados para ${pedidoId}:`, resultadoPuntos.error)
+      }
     }
 
     // Si este pedido incluyó Burger Cheese de la Promo Flash, verificamos si se alcanzó

@@ -9,6 +9,12 @@ import { createHash } from 'node:crypto'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { obtenerSesion } from '@/lib/auth-server'
 import { responderError } from '@/lib/api-error'
+import { obtenerDeCache, guardarEnCache, invalidarCache } from '@/lib/cache-servidor'
+
+// Varias pestañas de /cadeteria abiertas comparten una sola tanda de
+// consultas. Más corta que el poll (8 s): una sola pestaña no pierde frescura.
+const CACHE_KEY_TORRE = 'torre_control'
+const TTL_TORRE_SEG = 4
 
 function crearEtag(torreData: unknown[]) {
   // segundos_offline cambia aunque la base no haya cambiado. Se excluye del
@@ -26,6 +32,16 @@ export async function GET(request: Request) {
     const sesion = await obtenerSesion()
     if (!sesion || sesion.rol !== 'admin') {
       return NextResponse.json({ error: 'Acceso denegado' }, { status: 401 })
+    }
+
+    const cacheado = obtenerDeCache<any[]>(CACHE_KEY_TORRE)
+    if (cacheado) {
+      const etag = crearEtag(cacheado)
+      const headers = { ETag: etag, 'Cache-Control': 'private, no-cache, max-age=0' }
+      if (request.headers.get('if-none-match') === etag) {
+        return new NextResponse(null, { status: 304, headers })
+      }
+      return NextResponse.json(cacheado, { headers })
     }
 
     const supabase = obtenerSupabaseAdmin()
@@ -169,6 +185,8 @@ export async function GET(request: Request) {
       return dateB - dateA
     })
 
+    guardarEnCache(CACHE_KEY_TORRE, torreData, TTL_TORRE_SEG)
+
     const etag = crearEtag(torreData)
     const headers = {
       ETag: etag,
@@ -226,6 +244,9 @@ export async function POST(request: Request) {
       console.error('[API Torre Control POST] Error al apagar GPS:', error.message)
       return responderError(error, { contexto: '[API Torre Control POST] apagando GPS' })
     }
+
+    // El kill switch tiene que verse en el panel sin esperar a que venza la caché.
+    invalidarCache(CACHE_KEY_TORRE)
 
     return NextResponse.json({
       ok: true,

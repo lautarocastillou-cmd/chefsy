@@ -3,11 +3,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
-import { MessageCircle, Store, FileText, ArrowUp, WifiOff, X, Plus, ShoppingBag, Search, Check, Undo2, Highlighter, ZoomOut } from 'lucide-react'
+import { MessageCircle, Store, FileText, ArrowUp, WifiOff, X, Plus, ShoppingBag, Search, Check, Undo2, Highlighter, ZoomOut, Gift } from 'lucide-react'
 import { useAnimacionesSuaves } from '@/hooks/useAnimacionesSuaves'
 import BannerTituloCarta from '@/components/carta/BannerTituloCarta'
 import ImagenHojaCarta from '@/components/carta/ImagenHojaCarta'
 import ModalPedidoCarta from '@/components/carta/ModalPedidoCarta'
+import ModalChefsitos from '@/components/carta/ModalChefsitos'
 import {
   construirEnlaceWhatsAppCarta,
   detectarConexionLentaCarta,
@@ -168,6 +169,7 @@ export default function VisorCartaPublica({
   const [ahorroDatos, setAhorroDatos] = useState(false)
   const [bandeja, setBandeja] = useState<ItemBandejaCarta[]>([])
   const [bandejaAbierta, setBandejaAbierta] = useState(false)
+  const [modalChefsitosAbierto, setModalChefsitosAbierto] = useState(false)
   const [selectorVariante, setSelectorVariante] = useState<SelectorVarianteActivo | null>(null)
   const [notaPedido, setNotaPedido] = useState('')
   const [hojasPulsando, setHojasPulsando] = useState<Record<string, boolean>>({})
@@ -1238,6 +1240,20 @@ export default function VisorCartaPublica({
               </span>
             )}
 
+            {/* Chefsitos está en desarrollo: solo se muestra con sesión admin. */}
+            {esAdmin && (
+              <button
+                type="button"
+                onClick={() => setModalChefsitosAbierto(true)}
+                aria-label="Mis Chefsitos"
+                title="Mis Chefsitos"
+                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#2A6348]/25 bg-[#2A6348]/10 px-2.5 text-[11px] font-bold text-[#2A6348] hover:bg-[#2A6348]/15 cursor-pointer"
+              >
+                <Gift size={14} />
+                <span className="hidden sm:inline">Chefsitos</span>
+              </button>
+            )}
+
             {tieneZonasInteractivas && (
               <button
                 type="button"
@@ -1715,6 +1731,10 @@ export default function VisorCartaPublica({
       )}
 
       {/* ── Bottom-sheet de pedido conectado a /pedidos + WhatsApp ── */}
+      {esAdmin && (
+        <ModalChefsitos abierto={modalChefsitosAbierto} onCerrar={() => setModalChefsitosAbierto(false)} />
+      )}
+
       <ModalPedidoCarta
         abierto={bandejaAbierta}
         onCerrar={() => setBandejaAbierta(false)}

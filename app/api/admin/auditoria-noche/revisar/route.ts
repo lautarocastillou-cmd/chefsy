@@ -4,6 +4,7 @@ import { NextResponse } from 'next/server'
 import { obtenerSesion } from '@/lib/auth-server'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { esErrorTablaInexistente, esFechaValidaYYYYMMDD } from '@/lib/auditoria-servidor'
+import { invalidarCache } from '@/lib/cache-servidor'
 
 export async function POST(request: Request) {
   try {
@@ -70,6 +71,8 @@ export async function POST(request: Request) {
       .single()
 
     if (error) throw error
+
+    invalidarCache('auditoria:')
 
     return NextResponse.json({
       ok: true,

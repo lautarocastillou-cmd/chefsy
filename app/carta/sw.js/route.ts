@@ -24,7 +24,9 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(SHELL_CACHE)
-      .then((cache) => cache.addAll(['/carta', '/logo.jpg']).catch(() => undefined))
+      // Solo el logo: el HTML de /carta lo guarda el handler de navegación en
+      // la primera visita. Pedirlo acá rendereaba la página dos veces por visita nueva.
+      .then((cache) => cache.addAll(['/logo.jpg']).catch(() => undefined))
       .then(() => self.skipWaiting())
   );
 });

@@ -225,8 +225,18 @@ export default function PanelDiagnosticoGPS() {
 
   // Auto-refresh
   useEffect(() => {
-    const id = setInterval(obtenerDatos, intervalo * 1000)
-    return () => clearInterval(id)
+    // Pausa con la pestaña oculta y refresca al volver.
+    const id = setInterval(() => {
+      if (!document.hidden) void obtenerDatos()
+    }, intervalo * 1000)
+    const alVolver = () => {
+      if (!document.hidden) void obtenerDatos()
+    }
+    document.addEventListener('visibilitychange', alVolver)
+    return () => {
+      clearInterval(id)
+      document.removeEventListener('visibilitychange', alVolver)
+    }
   }, [intervalo, obtenerDatos])
 
   // ── Estadísticas de resumen ────────────────────────────────────────────────

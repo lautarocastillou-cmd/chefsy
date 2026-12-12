@@ -22,9 +22,11 @@ import {
   UtensilsCrossed,
   AlertCircle,
   Share2,
+  Gift,
 } from 'lucide-react'
 import { CategoriaCatalogo, ProductoCatalogo, ModificadorCatalogo } from '@/tipos/catalogo'
 import ModalCompartirProducto from '@/components/productos/ModalCompartirProducto'
+import PanelPremios from '@/components/productos/PanelPremios'
 
 export default function PaginaAdministracionCatalogos() {
   const {
@@ -37,7 +39,7 @@ export default function PaginaAdministracionCatalogos() {
   } = usarPedidos()
 
   // Control de pestañas
-  const [pestanaActiva, setPestanaActiva] = useState<'productos' | 'categorias' | 'modificadores'>('productos')
+  const [pestanaActiva, setPestanaActiva] = useState<'productos' | 'categorias' | 'modificadores' | 'premios'>('productos')
 
   // Filtros de búsqueda (Productos)
   const [buscarProducto, setBuscarProducto] = useState('')
@@ -451,6 +453,16 @@ export default function PaginaAdministracionCatalogos() {
             }`}
           >
             <Sliders size={14} /> Modificadores
+          </button>
+          <button
+            onClick={() => setPestanaActiva('premios')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+              pestanaActiva === 'premios'
+                ? 'bg-white dark:bg-slate-700 text-chefsy-800 dark:text-slate-100 shadow-sm'
+                : 'text-gray-500 hover:text-gray-800 dark:text-slate-400 dark:hover:text-slate-200'
+            }`}
+          >
+            <Gift size={14} /> Premios
           </button>
         </div>
       </div>
@@ -1324,6 +1336,8 @@ export default function PaginaAdministracionCatalogos() {
           </div>
         </div>
       )}
+
+      {pestanaActiva === 'premios' && <PanelPremios />}
 
       {/* Modal para compartir enlace de producto o promoción */}
       {productoACompartir && (

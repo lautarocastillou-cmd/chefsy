@@ -54,6 +54,9 @@ export default function PaginaAuditoriaNocturna() {
   const [autoPausado, setAutoPausado] = useState(false)
   const [errorSilencioso, setErrorSilencioso] = useState(false)
   const requestIdRef = useRef(0)
+  // ETag de la última respuesta por URL: si el servidor responde 304, el
+  // reporte no cambió y no se descarga de nuevo.
+  const etagAuditoriaRef = useRef<{ url: string; etag: string | null }>({ url: '', etag: null })
 
   // Confirmación de transferencias en 1 toque
   const [confirmandoIds, setConfirmandoIds] = useState<Record<string, boolean>>({})
@@ -84,14 +87,27 @@ export default function PaginaAuditoriaNocturna() {
         if (modo === 'fecha') {
           params.set('fecha', fechaSeleccionada)
         }
-        const res = await fetch(`/api/admin/auditoria-noche?${params.toString()}`, {
+        const url = `/api/admin/auditoria-noche?${params.toString()}`
+        const etagPrevio = etagAuditoriaRef.current.url === url ? etagAuditoriaRef.current.etag : null
+        const res = await fetch(url, {
           cache: 'no-store',
+          headers: etagPrevio ? { 'If-None-Match': etagPrevio } : {},
         })
+        if (res.status === 304) {
+          if (reqId === requestIdRef.current) {
+            setUltimaActualizacionAt(Date.now())
+            setErrorSilencioso(false)
+            if (silencioso) setActualizandoSilencioso(false)
+            else setCargando(false)
+          }
+          return
+        }
         if (!res.ok) {
           const err = await res.json().catch(() => ({}))
           throw new Error(err.error || 'No pudimos cargar el resumen de la noche. Probá actualizar.')
         }
         const data = await res.json()
+        etagAuditoriaRef.current = { url, etag: res.headers.get('etag') }
         if (reqId !== requestIdRef.current) return
 
         setReporte(data.reporte || null)

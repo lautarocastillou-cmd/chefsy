@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from 'next'
 import './globals.css'
 import { ProveedorAuth } from '@/contexto/AuthContexto'
-import { ProveedorClienteAuth } from '@/contexto/ClienteAuthContexto'
 import { ConfiguracionTiendaProvider } from '@/contexto/ConfiguracionTiendaContexto'
 import { ProveedorPedidos } from '@/contexto/PedidosContexto'
 import {
@@ -170,16 +169,14 @@ export default function LayoutRaiz({ children }: { children: React.ReactNode }) 
         <SeoFallbackContent />
         <ConfiguracionTiendaProvider>
           <ProveedorAuth>
-            <ProveedorClienteAuth>
-              <ProveedorPedidos>
-                <SmoothScrollProvider>
-                  <GlobalEvents />
-                  <ToasterProvider />
-                  <CartelAvisoGlobal />
-                  {children}
-                </SmoothScrollProvider>
-              </ProveedorPedidos>
-            </ProveedorClienteAuth>
+            <ProveedorPedidos>
+              <SmoothScrollProvider>
+                <GlobalEvents />
+                <ToasterProvider />
+                <CartelAvisoGlobal />
+                {children}
+              </SmoothScrollProvider>
+            </ProveedorPedidos>
           </ProveedorAuth>
         </ConfiguracionTiendaProvider>
       </body>

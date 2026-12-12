@@ -12,6 +12,9 @@ node_modules/
 out/
 build/
 
+# Vercel CLI — metadatos locales del proyecto
+.vercel/
+
 # ─────────────────────────────────────────────────────
 # Variables de entorno — NUNCA subir al repositorio
 # ─────────────────────────────────────────────────────

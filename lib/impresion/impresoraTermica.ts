@@ -941,6 +941,7 @@ class GestorImpresoraTermica {
       tarjeta: 'Tarjeta',
       transferencia: 'Transferencia',
       mixto: 'Mixto',
+      puntos: 'Chefsitos',
       sin_especificar: 'Sin especificar',
     }
 

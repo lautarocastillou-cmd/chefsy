@@ -7,6 +7,7 @@
 
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { obtenerFechaNegocio } from '@/lib/tiempo'
+import { invalidarCache } from '@/lib/cache-servidor'
 import {
   contarUnidadesPromoFlashEnPedidos,
   crearConfiguracionPromoFlashDefault,
@@ -101,6 +102,9 @@ export async function guardarConfiguracionPromoFlashServidor(
   if (error) {
     throw error
   }
+
+  // La tienda lee el estado desde caché: al guardar hay que refrescarlo.
+  invalidarCache('promo_flash_publico')
 
   return finalConfig
 }

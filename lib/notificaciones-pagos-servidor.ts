@@ -162,7 +162,7 @@ export async function registrarNotificacionPagoServidor(
       const hace12h = new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString()
       const { data: pedidosRecientes } = await supabase
         .from('pedidos')
-        .select('id, cliente, total, estado, metodo_pago, pago_confirmado, cadete_id, cadete_nombre, created_at')
+        .select('id, cliente, total, estado, metodoPago, pago_confirmado, cadete_id, cadete_nombre, created_at')
         .gte('created_at', hace12h)
         .eq('pago_confirmado', false)
         .order('created_at', { ascending: false })

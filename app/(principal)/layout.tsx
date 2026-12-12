@@ -23,6 +23,7 @@ import { usarPedidos } from '@/contexto/PedidosContexto'
 import AlertaPedidosDemoradosFlotante from '@/components/pedidos/AlertaPedidosDemoradosFlotante'
 import AutoImpresionPedidos from '@/components/pedidos/AutoImpresionPedidos'
 import { useAtajoNuevoPedido } from '@/hooks/useAtajoNuevoPedido'
+import { ProveedorConsumosPersonal } from '@/contexto/ConsumosPersonalContexto'
 
 const FormularioPedido = dynamic(() => import('@/components/pedidos/FormularioPedido'), {
   loading: () => <div className="p-8 text-center text-slate-400">Cargando formulario...</div>,
@@ -313,7 +314,9 @@ export default function LayoutPrincipal({ children }: { children: React.ReactNod
   return (
     <>
       {esOperativoImpresion && <AutoImpresionPedidos />}
-      <ContenidoPrincipal>{children}</ContenidoPrincipal>
+      <ProveedorConsumosPersonal>
+        <ContenidoPrincipal>{children}</ContenidoPrincipal>
+      </ProveedorConsumosPersonal>
     </>
   )
 }

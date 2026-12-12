@@ -13,6 +13,7 @@ import SolucionadorImpresion from '@/components/impresion/SolucionadorImpresion'
 import ActualizadorAgente from '@/components/impresion/ActualizadorAgente'
 import GestorCartaDigital from '@/components/carta/GestorCartaDigital'
 import GestorPromoFlash from '@/components/configuracion/GestorPromoFlash'
+import PanelChefsitosConfig from '@/components/configuracion/PanelChefsitosConfig'
 import {
   gestorImpresora,
   ConfiguracionImpresora,
@@ -1579,6 +1580,8 @@ function PestanaParametros({
           </div>
         </div>
       </div>
+
+      <PanelChefsitosConfig />
 
       {/* Acciones del Formulario */}
       <div className="flex items-center gap-3 justify-end pt-3">

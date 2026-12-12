@@ -11,6 +11,7 @@ import { notificarCambioPedido, type TipoCambioPedido } from '@/lib/pedidos-broa
 import { enviarNotificacionCadete } from '@/lib/webpush'
 import { registrarVentaKardex, restituirVentaKardex } from '@/lib/stock-motor'
 import { obtenerFechaNegocio } from '@/lib/tiempo'
+import { ajustarPuntosPorEstado, acreditarPuntosDePedido, calcularPuntosPedido, obtenerConfigPuntos } from '@/lib/puntos-servidor'
 import { contarUnidadesPromoFlashEnItems } from '@/lib/promo-flash'
 import { verificarYAutoDesactivarPromoFlashServidor } from '@/lib/promo-flash-servidor'
 import { desglosarPagoPedido } from '@/lib/pagos-desglose'
@@ -337,6 +338,16 @@ async function procesarPOST(request: Request) {
           return NextResponse.json({ error: errorVal }, { status: 400 })
         }
 
+        // «puntos» es exclusivo del canje de Chefsitos, que crea su pedido
+        // con el débito ya hecho. Un pedido manual con ese método sería un
+        // premio gratis y rompería la devolución al cancelar.
+        if (pedido?.metodoPago === 'puntos') {
+          return NextResponse.json(
+            { error: 'El método «puntos» solo lo usa un canje de Chefsitos desde la carta.' },
+            { status: 400 }
+          )
+        }
+
         // Sanitización estricta por whitelist contra Mass Assignment
         const payload: any = {
           ...filtrarCamposPermitidos(pedido),
@@ -385,25 +396,14 @@ async function procesarPOST(request: Request) {
           }
         }
 
-        // 1. Ejecutar transacción de puntos si aplica (solo para pedidos reales, nunca en turnos de prueba)
+        // 1. Chefsitos que va a sumar (solo pedidos reales, nunca turnos de prueba).
+        // Se acreditan por teléfono DESPUÉS del insert, más abajo.
+        // Mientras Chefsitos está en desarrollo, solo se acredita con sesión ADMIN.
         const esPedidoPrueba = Boolean(payload.es_prueba) || payload.turno_tipo === 'prueba'
-        if (!esPedidoPrueba && payload.cliente_id && (payload.puntos_gastados > 0 || payload.puntos_ganados > 0)) {
-          const puntosAGastar = Math.max(0, Math.min(Number(payload.puntos_gastados) || 0, 50000))
-          // Máximo de puntos ganables limitado al 20% del total para prevenir inyección de saldo infinito
-          const maxPuntosGanables = Math.max(10, Math.floor((Number(payload.total) || 0) * 0.2))
-          const puntosAGanar = Math.max(0, Math.min(Number(payload.puntos_ganados) || 0, maxPuntosGanables))
-
-          const { error: rpcError } = await supabaseAdmin.rpc('procesar_compra_puntos', {
-            p_cliente_id: payload.cliente_id,
-            p_puntos_a_gastar: puntosAGastar,
-            p_puntos_a_ganar: puntosAGanar
-          })
-          
-          if (rpcError) {
-            console.error('[API Pedidos] Error en RPC de puntos:', rpcError.message)
-            return NextResponse.json({ error: `Error procesando puntos: ${rpcError.message}` }, { status: 500 })
-          }
-        }
+        const chefsitosHabilitados = rol === 'admin'
+        const puntosChefsitos = chefsitosHabilitados && !esPedidoPrueba && payload.metodoPago !== 'puntos'
+          ? calcularPuntosPedido(Number(payload.total) || 0, await obtenerConfigPuntos())
+          : 0
 
         const { error } = await supabaseAdmin
           .from('pedidos')
@@ -417,6 +417,20 @@ async function procesarPOST(request: Request) {
           }
           console.error('[API Pedidos] Error al insertar pedido:', error)
           throw error
+        }
+
+        // Chefsitos: se acreditan por teléfono después de que el pedido existe.
+        // Si falla, el pedido igual queda registrado (mismo criterio que la tienda).
+        if (puntosChefsitos > 0) {
+          const resPuntos = await acreditarPuntosDePedido({
+            telefono: payload.telefono,
+            nombre: payload.cliente,
+            pedidoId: payload.id,
+            total: Number(payload.total) || 0,
+          })
+          if (!resPuntos.ok) {
+            console.error(`[API Pedidos] Chefsitos no acreditados para ${payload.id}:`, resPuntos.error)
+          }
         }
 
         // Si el pedido POS incluyó unidades de la Promo Flash y no es de prueba,
@@ -440,6 +454,21 @@ async function procesarPOST(request: Request) {
           return NextResponse.json({ error: 'Datos incompletos para editar.' }, { status: 400 })
         }
 
+        // Un canje de Chefsitos no se edita: sus productos, su total y su
+        // método de pago están atados al débito de puntos y al stock del
+        // premio. Si hay un error, se cancela y el cliente hace otro canje.
+        const { data: pedidoEditar } = await supabaseAdmin
+          .from('pedidos')
+          .select('metodoPago')
+          .eq('id', id)
+          .maybeSingle()
+        if (pedidoEditar?.metodoPago === 'puntos') {
+          return NextResponse.json(
+            { error: 'Los pedidos de canje de Chefsitos no se editan. Si hace falta, cancelalo y hacé un canje nuevo.' },
+            { status: 409 }
+          )
+        }
+
         if (pedido.total !== undefined) {
           const t = Number(pedido.total)
           if (isNaN(t) || !Number.isFinite(t) || t < 0 || t > 10000000) {
@@ -457,6 +486,12 @@ async function procesarPOST(request: Request) {
         }
         if (pedido.metodoPago && !METODOS_PAGO_VALIDOS.includes(pedido.metodoPago)) {
           return NextResponse.json({ error: 'Método de pago inválido.' }, { status: 400 })
+        }
+        if (pedido.metodoPago === 'puntos') {
+          return NextResponse.json(
+            { error: 'El método «puntos» solo lo asigna un canje de Chefsitos.' },
+            { status: 400 }
+          )
         }
 
         // Sanitización estricta por whitelist contra Mass Assignment
@@ -513,9 +548,24 @@ async function procesarPOST(request: Request) {
         // Obtener estado anterior para evitar doble descuento y obtener cadete_id
         const { data: pedidoPrevio } = await supabaseAdmin
           .from('pedidos')
-          .select('estado, cadete_id, created_at, cocina_at, listo_at, en_camino_at, entregado_at')
+          .select('estado, cadete_id, created_at, cocina_at, listo_at, en_camino_at, entregado_at, telefono, total, metodoPago, es_prueba')
           .eq('id', id)
           .single()
+
+        // Un canje pagado con Chefsitos no se puede reactivar: al cancelarlo
+        // se devuelven los puntos y el stock del premio, así que volver atrás
+        // sería regalar el premio. Si se canceló por error, se hace un canje
+        // nuevo desde la carta.
+        if (
+          pedidoPrevio?.metodoPago === 'puntos' &&
+          pedidoPrevio?.estado === 'cancelado' &&
+          estado !== 'cancelado'
+        ) {
+          return NextResponse.json(
+            { error: 'Un canje cancelado no se puede reactivar. El cliente ya recuperó sus Chefsitos; hacé un canje nuevo.' },
+            { status: 409 }
+          )
+        }
 
         // Si el cliente no envía las marcas de tiempo (o la app reintenta el
         // mismo estado), preservarlas/completarlas en vez de reiniciar los
@@ -567,6 +617,30 @@ async function procesarPOST(request: Request) {
           )
         }
 
+        // Chefsitos: cancelar un canje devuelve los puntos y el stock del
+        // premio. La función es idempotente: cancelar dos veces no duplica
+        // la devolución.
+        if (
+          pedidoPrevio?.metodoPago === 'puntos' &&
+          estado === 'cancelado' &&
+          pedidoPrevio?.estado !== 'cancelado'
+        ) {
+          const { error: errorPuntos } = await supabaseAdmin.rpc('revertir_canje_fallido', {
+            p_telefono: pedidoPrevio.telefono ?? '',
+            p_pedido_id: id,
+          })
+          if (errorPuntos) {
+            // Sin devolución el pedido no puede quedar cancelado: el cliente
+            // perdería los Chefsitos. Se restaura el estado anterior.
+            console.error(`[API Pedidos] No se pudieron devolver los Chefsitos del canje ${id}:`, errorPuntos.message)
+            await supabaseAdmin.from('pedidos').update({ estado: pedidoPrevio.estado }).eq('id', id)
+            return NextResponse.json(
+              { error: 'No se pudieron devolver los Chefsitos del canje. El pedido sigue activo.' },
+              { status: 500 }
+            )
+          }
+        }
+
         // Descontar stock y asentar en Kardex cuando pasa a "entregado" (y antes no lo era)
         if (pedidoPrevio?.estado !== 'entregado' && estado === 'entregado' && pedidoAct?.productos) {
           const productosVendidos = pedidoAct.productos.map((p: any) => ({
@@ -593,6 +667,20 @@ async function procesarPOST(request: Request) {
           if (productosDevueltos.length > 0) {
             await restituirVentaKardex(productosDevueltos, id, pedidoAct.cliente)
           }
+        }
+
+        // Chefsitos: si el pedido pasa a cancelado se le quita al cliente lo que
+        // le sumó; si vuelve desde cancelado, se lo devuelve. Los canjes (pagados
+        // con puntos, total 0) no suman ni restan nada acá.
+        const eraPedidoDePrueba = Boolean((pedidoPrevio as any)?.es_prueba)
+        if (!eraPedidoDePrueba && Number(pedidoPrevio?.total) > 0 && pedidoPrevio?.metodoPago !== 'puntos') {
+          await ajustarPuntosPorEstado({
+            telefono: pedidoPrevio?.telefono ?? '',
+            pedidoId: id,
+            total: Number(pedidoPrevio?.total) || 0,
+            estadoAnterior: pedidoPrevio?.estado,
+            estadoNuevo: estado,
+          })
         }
 
         // Notificar al cadete si el pedido es delivery y está listo
@@ -642,9 +730,26 @@ async function procesarPOST(request: Request) {
         // Obtener pedido antes de eliminar para restituir stock si aplica
         const { data: pedidoEliminar } = await supabaseAdmin
           .from('pedidos')
-          .select('estado, productos')
+          .select('estado, productos, metodoPago, telefono')
           .eq('id', id)
           .single()
+
+        // Borrar un canje sin devolver los Chefsitos sería cobrarle al
+        // cliente un premio que desaparece. Se devuelven antes de borrar;
+        // si la devolución falla, no se borra nada.
+        if (pedidoEliminar?.metodoPago === 'puntos' && pedidoEliminar.estado !== 'cancelado') {
+          const { error: errorPuntos } = await supabaseAdmin.rpc('revertir_canje_fallido', {
+            p_telefono: pedidoEliminar.telefono ?? '',
+            p_pedido_id: id,
+          })
+          if (errorPuntos) {
+            console.error(`[API Pedidos] No se pudieron devolver los Chefsitos del canje ${id}:`, errorPuntos.message)
+            return NextResponse.json(
+              { error: 'No se pudieron devolver los Chefsitos del canje. El pedido no se eliminó.' },
+              { status: 500 }
+            )
+          }
+        }
 
         const { error } = await supabaseAdmin
           .from('pedidos')
@@ -868,6 +973,20 @@ async function procesarPOST(request: Request) {
         }
         if (!metodoPago || !METODOS_PAGO_VALIDOS.includes(metodoPago)) {
           return NextResponse.json({ error: `Método de pago inválido. Permitidos: ${METODOS_PAGO_VALIDOS.join(', ')}` }, { status: 400 })
+        }
+
+        // «puntos» solo lo asigna el canje al crear el pedido. Cambiarlo
+        // rompería la devolución de Chefsitos si el pedido se cancela.
+        const { data: pedidoMetodo } = await supabaseAdmin
+          .from('pedidos')
+          .select('metodoPago')
+          .eq('id', id)
+          .maybeSingle()
+        if (pedidoMetodo?.metodoPago === 'puntos' || metodoPago === 'puntos') {
+          return NextResponse.json(
+            { error: 'El método de pago de un canje de Chefsitos no se puede cambiar.' },
+            { status: 409 }
+          )
         }
 
         const updateData: Record<string, any> = { metodoPago }

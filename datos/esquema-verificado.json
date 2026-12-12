@@ -1,7 +1,7 @@
 {
-  "generado": "2026-09-29",
+  "generado": "2026-12-11",
   "fuente": "information_schema.columns en Supabase (proyecto Chefsy)",
-  "nota": "Esquema completo: 23 tablas, todas verificadas contra information_schema. Para actualizar: correr la consulta en Supabase Studio y copiar el resultado a este archivo.",
+  "nota": "Esquema completo: 27 tablas, todas verificadas contra information_schema. Para actualizar: correr la consulta en Supabase Studio y copiar el resultado a este archivo.",
   "sin_verificar": [],
   "tablas": {
     "cadetes": [
@@ -310,6 +310,40 @@
       "producto_id",
       "cantidad",
       "creado_en"
+    ],
+    "puntos_cuentas": [
+      "telefono",
+      "cliente_id",
+      "nombre",
+      "pin_hash",
+      "pin_creado_en",
+      "creado_en",
+      "actualizado_en"
+    ],
+    "puntos_movimientos": [
+      "id",
+      "telefono",
+      "cliente_id",
+      "pedido_id",
+      "premio_id",
+      "tipo",
+      "concepto",
+      "puntos",
+      "saldo_resultante",
+      "creado_en",
+      "creado_por"
+    ],
+    "premios": [
+      "id",
+      "producto_id",
+      "producto_nombre",
+      "precio_puntos",
+      "stock",
+      "canjes",
+      "activo",
+      "orden",
+      "creado_en",
+      "actualizado_en"
     ]
   }
 }

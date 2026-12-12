@@ -7,6 +7,7 @@
 
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { obtenerEstadoHorarioLocal } from '@/lib/tiempo'
+import { obtenerDeCache, guardarEnCache, invalidarCache } from '@/lib/cache-servidor'
 import {
   categoriasCatalogo as categoriasRespaldo,
   metadataRespaldo,
@@ -23,7 +24,15 @@ import {
 
 const ID_FILA_CARTA_DIGITAL = 98
 
+// /carta lee la configuración dos veces por vista (metadata + página). Se
+// reutiliza la lectura durante un minuto; se invalida al guardar.
+const CACHE_KEY_CARTA = 'carta_digital_config'
+const TTL_CARTA_SEG = 60
+
 export async function obtenerConfiguracionCartaServidor(): Promise<ConfiguracionCarta> {
+  const cacheada = obtenerDeCache<ConfiguracionCarta>(CACHE_KEY_CARTA)
+  if (cacheada) return cacheada
+
   try {
     const supabase = obtenerSupabaseAdmin()
     const { data, error } = await supabase
@@ -41,10 +50,12 @@ export async function obtenerConfiguracionCartaServidor(): Promise<Configuracion
       return crearConfiguracionCartaDefault()
     }
 
-    return normalizarConfiguracionCarta({
+    const config = normalizarConfiguracionCarta({
       ...crudo,
       updatedAt: crudo.updatedAt || data.updated_at || '',
     })
+    guardarEnCache(CACHE_KEY_CARTA, config, TTL_CARTA_SEG)
+    return config
   } catch (err) {
     console.error('[Carta Digital] Error leyendo configuración desde Supabase:', err)
     return crearConfiguracionCartaDefault()
@@ -80,6 +91,8 @@ export async function guardarConfiguracionCartaServidor(
   if (error) {
     throw error
   }
+
+  invalidarCache(CACHE_KEY_CARTA)
 
   // Limpiar en segundo plano archivos del bucket `images` que ya no están en la carta
   const urlsHuerfanas = obtenerUrlsEliminadasStorage(anterior.hojas, finalConfig.hojas)

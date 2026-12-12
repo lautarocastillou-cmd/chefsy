@@ -144,7 +144,7 @@ export default function ModalPedidoCarta({
     if (!abierto) return
     let cancelado = false
     setTurnoAbiertoVivo(localAbierto)
-    void fetch(`/api/tienda/turno?t=${Date.now()}`, { cache: 'no-store' })
+    void fetch('/api/tienda/turno', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (cancelado || !data) return

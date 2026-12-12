@@ -4,6 +4,7 @@ import { obtenerSesion } from '@/lib/auth-server'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import configuracionFallback from '@/config/operacion.json'
 import { coincideIfNoneMatch, crearEtag } from '@/lib/http-etag'
+import { invalidarCacheConfigPuntos } from '@/lib/puntos-servidor'
 
 // ─────────────────────────────────────────────────────
 // app/api/admin/configuracion/route.ts
@@ -108,20 +109,48 @@ export async function POST(request: Request) {
       )
     }
 
-    const habilitado = portalCadeteriaHabilitado !== undefined ? Boolean(portalCadeteriaHabilitado) : true
-    const monto = Number(montoBaseCadete ?? 4000)
+    const supabase = obtenerSupabaseAdmin()
+
+    // Se conservan las claves que este formulario no envía (por ejemplo, la
+    // regla de Chefsitos): un guardado desde una pantalla vieja no las borra.
+    const { data: filaActual } = await supabase
+      .from('configuracion_operativa')
+      .select('prioridades')
+      .eq('id', 1)
+      .maybeSingle()
+    const prioridadesActuales = (filaActual?.prioridades && typeof filaActual.prioridades === 'object')
+      ? filaActual.prioridades as Record<string, unknown>
+      : {}
+
+    // Un guardado parcial (por ejemplo, solo la regla de Chefsitos) no debe
+    // resetear el monto del cadete ni el portal: si el body no los trae, se
+    // heredan los valores que ya estaban guardados en la base.
+    const habilitado = portalCadeteriaHabilitado !== undefined
+      ? Boolean(portalCadeteriaHabilitado)
+      : prioridades?.portalCadeteriaHabilitado !== undefined
+        ? Boolean(prioridades.portalCadeteriaHabilitado)
+        : prioridadesActuales.portalCadeteriaHabilitado !== undefined
+          ? Boolean(prioridadesActuales.portalCadeteriaHabilitado)
+          : true
+    const monto = Number(montoBaseCadete ?? prioridades?.montoBaseCadete ?? prioridadesActuales.montoBaseCadete ?? 4000)
     const alerta = {
       ...((configuracionFallback as any).alertaCriticaFlotante || {}),
+      ...((prioridadesActuales.alertaCriticaFlotante as any) || {}),
       ...(prioridades?.alertaCriticaFlotante || {}),
       ...(alertaCriticaFlotante || {}),
     }
     const autocompletado = autocompletadoClientesHabilitado !== undefined
       ? Boolean(autocompletadoClientesHabilitado)
-      : (prioridades.autocompletadoClientesHabilitado !== undefined ? Boolean(prioridades.autocompletadoClientesHabilitado) : true)
+      : (prioridades.autocompletadoClientesHabilitado !== undefined
+        ? Boolean(prioridades.autocompletadoClientesHabilitado)
+        : prioridadesActuales.autocompletadoClientesHabilitado !== undefined
+          ? Boolean(prioridadesActuales.autocompletadoClientesHabilitado)
+          : true)
 
     // Guardar dentro de JSONB prioridades (compatible 100% con Postgres sin columnas extra)
     const prioridadesActualizadas = typeof prioridades === 'object' && prioridades !== null
       ? {
+          ...prioridadesActuales,
           ...prioridades,
           montoBaseCadete: monto,
           portalCadeteriaHabilitado: habilitado,
@@ -129,13 +158,12 @@ export async function POST(request: Request) {
           autocompletadoClientesHabilitado: autocompletado,
         }
       : {
+          ...prioridadesActuales,
           montoBaseCadete: monto,
           portalCadeteriaHabilitado: habilitado,
           alertaCriticaFlotante: alerta,
           autocompletadoClientesHabilitado: autocompletado,
         }
-
-    const supabase = obtenerSupabaseAdmin()
 
     const { error } = await supabase
       .from('configuracion_operativa')
@@ -155,6 +183,10 @@ export async function POST(request: Request) {
         mensaje: 'No se pudo guardar la configuración. Probá de nuevo.',
       })
     }
+
+    // La regla de Chefsitos se cachea 15 s: si el admin la cambia, el
+    // próximo pedido tiene que usar el valor nuevo, no el viejo.
+    invalidarCacheConfigPuntos()
 
     return NextResponse.json({
       ok: true,

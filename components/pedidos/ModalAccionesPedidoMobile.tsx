@@ -20,7 +20,7 @@ interface PropsModalAccionesPedidoMobile {
   pedido: Pedido
   abierto: boolean
   onClose: () => void
-  onEditar: () => void
+  onEditar?: () => void
   onImprimir: () => void
   onCopiarTicket: () => void
   onCopiarWhatsApp: () => void
@@ -58,14 +58,16 @@ export default function ModalAccionesPedidoMobile({
   }
 
   const opciones = [
-    {
-      id: 'editar',
-      label: 'Editar Pedido',
-      descripcion: 'Modificar productos, dirección o cliente',
-      icon: Pencil,
-      color: 'text-indigo-400 bg-indigo-500/10 border-indigo-500/20',
-      action: onEditar,
-    },
+    ...(onEditar
+      ? [{
+          id: 'editar',
+          label: 'Editar Pedido',
+          descripcion: 'Modificar productos, dirección o cliente',
+          icon: Pencil,
+          color: 'text-indigo-400 bg-indigo-500/10 border-indigo-500/20',
+          action: onEditar,
+        }]
+      : []),
     {
       id: 'imprimir',
       label: 'Imprimir Comanda',

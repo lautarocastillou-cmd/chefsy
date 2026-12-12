@@ -8,10 +8,17 @@ import { obtenerCartaPedidosHabilitados } from '@/lib/carta-pedidos-bloqueo'
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
 
+// La respuesta es idéntica para todos los visitantes, así que la responde la
+// red de borde de Vercel y la función no se ejecuta en cada poll de la tienda.
+// Los 10 s de s-maxage coinciden con la caché en memoria de abajo.
+const CACHE_CONTROL_BORDE =
+  'public, max-age=0, s-maxage=10, stale-while-revalidate=10, must-revalidate'
+
 /**
  * GET /api/tienda/turno
  * Ruta pública para consultar si el turno / local está activo en tiempo real.
- * Utiliza caché en memoria de 10s para proteger la cuota de Supabase contra polling masivo.
+ * Utiliza caché en memoria de 10s y caché de borde (s-maxage) para que el
+ * polling de la tienda no ejecute la función ni consulte Supabase en cada vuelta.
  */
 export async function GET(request: Request) {
   try {
@@ -21,7 +28,7 @@ export async function GET(request: Request) {
       const etag = crearEtag(cacheado)
       const headersCache = {
         ETag: etag,
-        'Cache-Control': 'private, no-cache, max-age=0',
+        'Cache-Control': CACHE_CONTROL_BORDE,
         'X-Chefsy-Cache': 'HIT',
       }
       if (coincideIfNoneMatch(request, etag)) {
@@ -58,7 +65,7 @@ export async function GET(request: Request) {
     const etag = crearEtag(payload)
     const headersMiss = {
       ETag: etag,
-      'Cache-Control': 'private, no-cache, max-age=0',
+      'Cache-Control': CACHE_CONTROL_BORDE,
       'X-Chefsy-Cache': 'MISS',
     }
     if (coincideIfNoneMatch(request, etag)) {

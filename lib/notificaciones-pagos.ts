@@ -33,7 +33,7 @@ export interface PedidoCandidatoMatch {
   cliente: string
   total: number
   estado?: string
-  metodo_pago?: string
+  metodoPago?: string
   pago_confirmado?: boolean
   cadete_id?: string | null
   cadete_nombre?: string | null
@@ -253,8 +253,8 @@ export function buscarPedidoCoincidentePago(
     if (simA !== simB) return simB - simA
 
     // 3. Priorizar pedidos con método transferencia
-    const transfA = (a.metodo_pago || '').toLowerCase().includes('transfer') ? 1 : 0
-    const transfB = (b.metodo_pago || '').toLowerCase().includes('transfer') ? 1 : 0
+    const transfA = (a.metodoPago || '').toLowerCase().includes('transfer') ? 1 : 0
+    const transfB = (b.metodoPago || '').toLowerCase().includes('transfer') ? 1 : 0
     if (transfA !== transfB) return transfB - transfA
 
     // 4. Más reciente primero

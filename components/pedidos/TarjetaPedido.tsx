@@ -57,6 +57,7 @@ const etiquetaMetodoPago: Record<string, string> = {
   efectivo: 'Efectivo',
   tarjeta: 'Tarjeta',
   transferencia: 'Transferencia',
+  puntos: 'Chefsitos',
 }
 
 const bordesPorEstado: Record<Pedido['estado'], string> = {
@@ -417,13 +418,15 @@ ${pedido.observaciones ? `Notas: ${pedido.observaciones}` : ''}`.trim().replace(
 
           {/* Botones de escritorio (hidden en mobile) */}
           <div className="hidden md:flex items-center gap-1">
-            <button 
-              onClick={() => onEditarPedido ? onEditarPedido(pedido) : setEditandoPedidoCompleto(true)}
-              className="text-slate-450 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/30 transition-colors p-1 rounded-md border border-slate-100 dark:border-[#3d3d3d] bg-white dark:bg-[#2f2f2f] shadow-sm cursor-pointer"
-              title="Editar Pedido"
-            >
-              <Pencil size={11} />
-            </button>
+            {pedido.metodoPago !== 'puntos' && (
+              <button
+                onClick={() => onEditarPedido ? onEditarPedido(pedido) : setEditandoPedidoCompleto(true)}
+                className="text-slate-450 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/30 transition-colors p-1 rounded-md border border-slate-100 dark:border-[#3d3d3d] bg-white dark:bg-[#2f2f2f] shadow-sm cursor-pointer"
+                title="Editar Pedido"
+              >
+                <Pencil size={11} />
+              </button>
+            )}
             {pedido.estado !== 'nuevo' && pedido.estado !== 'cancelado' && (
               <button 
                 onClick={() => {
@@ -518,7 +521,7 @@ ${pedido.observaciones ? `Notas: ${pedido.observaciones}` : ''}`.trim().replace(
                 cambiarMetodoPago(pedido.id, nuevoMetodo)
               }
             }}
-            disabled={soloLectura}
+            disabled={soloLectura || pedido.metodoPago === 'puntos'}
             className={cn(
               "px-1.5 py-0.5 rounded text-[10px] uppercase font-bold border-none outline-none cursor-pointer transition-colors",
               pedido.metodoPago === 'sin_especificar' 
@@ -531,6 +534,7 @@ ${pedido.observaciones ? `Notas: ${pedido.observaciones}` : ''}`.trim().replace(
             <option value="tarjeta">Tarjeta</option>
             <option value="transferencia">Transf.</option>
             <option value="mixto">Mixto</option>
+            {pedido.metodoPago === 'puntos' && <option value="puntos">Chefsitos</option>}
           </select>
           {pedido.metodoPago === 'mixto' && (
             <button
@@ -589,7 +593,7 @@ ${pedido.observaciones ? `Notas: ${pedido.observaciones}` : ''}`.trim().replace(
               + Envío ({formatearPrecio(pedido.costoEnvio)})
             </span>
           )}
-          {pedido.tipoEntrega === 'delivery' && (!pedido.costoEnvio || pedido.costoEnvio === 0) && !soloLectura && (
+          {pedido.tipoEntrega === 'delivery' && pedido.metodoPago !== 'puntos' && (!pedido.costoEnvio || pedido.costoEnvio === 0) && !soloLectura && (
             <button
               type="button"
               onClick={async (e) => {
@@ -832,7 +836,7 @@ ${pedido.observaciones ? `Notas: ${pedido.observaciones}` : ''}`.trim().replace(
           pedido={pedido}
           abierto={sheetMobileAbierto}
           onClose={() => setSheetMobileAbierto(false)}
-          onEditar={() => {
+          onEditar={pedido.metodoPago === 'puntos' ? undefined : () => {
             if (onEditarPedido) onEditarPedido(pedido)
             else setEditandoPedidoCompleto(true)
           }}

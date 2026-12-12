@@ -292,6 +292,7 @@ export function generarEscPosTicketCliente(pedido: Pedido, opciones: OpcionesImp
     tarjeta: 'Tarjeta',
     transferencia: 'Transferencia',
     mixto: 'Mixto',
+    puntos: 'Chefsitos',
     sin_especificar: 'Sin especificar',
   }
 

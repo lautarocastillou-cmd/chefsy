@@ -44,7 +44,6 @@ import {
 } from './TemaNotificacionContexto'
 import { usarCatalogo, ProveedorCatalogo } from './CatalogoContexto'
 import { desglosarPagoPedido } from '@/lib/pagos-desglose'
-import { ProveedorConsumosPersonal } from './ConsumosPersonalContexto'
 import configuracionOperativaInicial from '../config/operacion.json'
 import { actualizarConfiguracionLocal } from '../lib/problemas'
 import { detectarTipoTurnoActual, parsearFechaHora, obtenerFechaNegocio } from '@/lib/tiempo'
@@ -1087,9 +1086,7 @@ export function ProveedorPedidos({ children }: { children: ReactNode }) {
   return (
     <ProveedorTemaNotificacion>
       <ProveedorCatalogo>
-        <ProveedorConsumosPersonal>
-          <ProveedorPedidosInterno>{children}</ProveedorPedidosInterno>
-        </ProveedorConsumosPersonal>
+        <ProveedorPedidosInterno>{children}</ProveedorPedidosInterno>
       </ProveedorCatalogo>
     </ProveedorTemaNotificacion>
   )

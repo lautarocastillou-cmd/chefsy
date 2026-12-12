@@ -87,7 +87,9 @@ function SeccionDesplegable({
         )}
       >
         <div className="overflow-hidden">
-          <div className="p-4 pt-0">{children}</div>
+          {/* El contenido solo se monta con la sección abierta: así lo que
+              consulta en segundo plano (diagnóstico GPS) no se ejecuta plegado. */}
+          <div className="p-4 pt-0">{abierto && children}</div>
         </div>
       </div>
     </div>

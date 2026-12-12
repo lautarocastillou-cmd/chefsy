@@ -6,5 +6,6 @@
       "*": false
     }
   },
-  "framework": "nextjs"
+  "framework": "nextjs",
+  "regions": ["iad1"]
 }

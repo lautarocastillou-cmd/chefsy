@@ -1,6 +1,6 @@
 'use client'
 import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode, useMemo, useRef } from 'react'
-import { usarClienteAuth } from '@/contexto/ClienteAuthContexto'
+import { ProveedorClienteAuth, usarClienteAuth } from '@/contexto/ClienteAuthContexto'
 import { setCache, getCache, removeCache } from '@/lib/localCache'
 import { ItemCarrito } from '@/tipos/tienda'
 import { Coordenadas, Pedido } from '@/tipos'
@@ -80,7 +80,18 @@ interface ValorContextoCarrito {
 
 const ContextoCarrito = createContext<ValorContextoCarrito | undefined>(undefined)
 
+// La sesión del cliente solo se consulta en la tienda (donde existe el
+// carrito). En el resto del sitio (/carta, seguimiento de pedido) no hace
+// falta y evitaba una llamada a la API en cada visita.
 export function ProveedorCarrito({ children }: { children: ReactNode }) {
+  return (
+    <ProveedorClienteAuth>
+      <ProveedorCarritoInterno>{children}</ProveedorCarritoInterno>
+    </ProveedorClienteAuth>
+  )
+}
+
+function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
   const { configuracion } = usarConfiguracionTienda()
   const promoActiva = configuracion != null && configuracion.promo_popup?.activo !== false
 
@@ -95,7 +106,7 @@ export function ProveedorCarrito({ children }: { children: ReactNode }) {
     const verificarTurno = async () => {
       if (document.hidden) return
       try {
-        const res = await fetch(`/api/tienda/turno?t=${Date.now()}`, { cache: 'no-store' })
+        const res = await fetch('/api/tienda/turno', { cache: 'no-store' })
         if (res.ok) {
           const data = await res.json()
           setTurnoActivo(data.activo)
@@ -485,16 +496,25 @@ export function ProveedorCarrito({ children }: { children: ReactNode }) {
       }
 
     // Obtener sesión actual (cliente logueado) con timeout de 5s
-    let clienteId: string | undefined
+    // La cuenta propia (cookie HttpOnly) ya está resuelta en el contexto; la
+    // de Google trae access token de Supabase. El servidor valida cualquiera
+    // de las dos y nunca confía en un id mandado desde el navegador.
+    let clienteId: string | undefined = usuario?.id
+    let accessToken: string | undefined
     try {
       const sessionResult = await Promise.race([
         supabase.auth.getSession(),
         new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 5000))
       ])
-      clienteId = sessionResult.data?.session?.user?.id
+      const sesionSupabase = sessionResult.data?.session
+      if (sesionSupabase?.user?.id) {
+        clienteId = sesionSupabase.user.id
+        accessToken = sesionSupabase.access_token
+      }
     } catch {
       // Sin sesión o timeout — continuar como invitado
       clienteId = undefined
+      accessToken = undefined
     }
 
     const puntosGanados = Math.floor(totalCarrito * 0.05) // 5% de cashback en puntos
@@ -507,7 +527,7 @@ export function ProveedorCarrito({ children }: { children: ReactNode }) {
       } catch (_) {}
     }
 
-    const nuevoPedido: Pedido & { cliente_id?: string; puntos_gastados?: number; puntos_ganados?: number } = {
+    const nuevoPedido: Pedido & { cliente_id?: string; access_token?: string; puntos_gastados?: number; puntos_ganados?: number } = {
       id: generarId(),
       cliente: nombreCliente.trim(),
       telefono: telefonoCliente.trim(),
@@ -551,12 +571,13 @@ export function ProveedorCarrito({ children }: { children: ReactNode }) {
       fecha: obtenerFechaNegocio(new Date()),
       created_at: new Date().toISOString(),
       cliente_id: clienteId, // Se asigna si el cliente está logueado
+      access_token: accessToken, // El servidor valida el saldo con este token
       puntos_gastados: totalPuntosGastados,
       puntos_ganados: puntosGanados
     }
 
     try {
-      const resTurno = await fetch(`/api/tienda/turno?t=${Date.now()}`, { cache: 'no-store' })
+      const resTurno = await fetch('/api/tienda/turno', { cache: 'no-store' })
       if (resTurno.ok) {
         const dataTurno = await resTurno.json()
         if (!dataTurno.activo) {

@@ -51,6 +51,7 @@ function TicketContenido() {
     tarjeta: 'Tarjeta',
     transferencia: 'Transferencia',
     mixto: 'Mixto',
+    puntos: 'Chefsitos',
     sin_especificar: 'Sin especificar'
   }[pedido.metodoPago || 'sin_especificar'] || 'Desconocido'
 

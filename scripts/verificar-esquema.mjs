@@ -137,6 +137,41 @@ const NO_ES_COLUMNA = new Set([
   'preferences', 'foreignTable', 'referencedTable', 'limit', 'offset',
 ]);
 
+// Claves de primer nivel del objeto literal escrito (insert/update/upsert).
+// Las claves anidadas van dentro de columnas JSONB (catalogo.productos,
+// configuracion_operativa.prioridades) y NO son columnas de la tabla.
+const clavesDeNivelSuperior = (cuerpo) => {
+  const claves = [];
+  let profundidad = 0;
+  let esperandoClave = true;
+  for (let i = 0; i < cuerpo.length; i++) {
+    const ch = cuerpo[i];
+    if (ch === '"' || ch === "'" || ch === '`') {
+      const comilla = ch;
+      i++;
+      while (i < cuerpo.length) {
+        if (cuerpo[i] === '\\') { i += 2; continue; }
+        if (cuerpo[i] === comilla) break;
+        i++;
+      }
+      continue;
+    }
+    if (ch === '{' || ch === '[' || ch === '(') { profundidad++; esperandoClave = false; continue; }
+    if (ch === '}' || ch === ']' || ch === ')') { profundidad = Math.max(0, profundidad - 1); continue; }
+    if (profundidad !== 0) continue;
+    if (ch === ',') { esperandoClave = true; continue; }
+    if (!esperandoClave) continue;
+    const resto = cuerpo.slice(i);
+    const m = resto.match(/^\s*([A-Za-z_]\w*)\s*:/);
+    if (m) {
+      claves.push(m[1]);
+      i += m[0].length - 1;
+      esperandoClave = false;
+    }
+  }
+  return claves;
+};
+
 const resolverColumnas = (crudo) => {
   // .select('id, nombre', { count: 'exact', head: true }) — lo que va después
   // de la coma son opciones de PostgREST, no columnas. Sin esto, `head` y
@@ -186,9 +221,9 @@ for (const f of archivos) {
   for (const m of src.matchAll(
     /\.from\(\s*'(\w+)'\s*\)((?:(?!\.from\()[\s\S]){0,250}?)\.(?:insert|update|upsert)\(\s*\{([\s\S]{0,800}?)\}\s*\)/g
   )) {
-    for (const c of m[3].matchAll(/([A-Za-z_]\w*)\s*:/g)) {
-      if (NO_ES_COLUMNA.has(c[1])) continue;
-      registrar(m[1], c[1], f, 'escritura a columna que no existe');
+    for (const c of clavesDeNivelSuperior(m[3])) {
+      if (NO_ES_COLUMNA.has(c)) continue;
+      registrar(m[1], c, f, 'escritura a columna que no existe');
     }
   }
 

@@ -130,6 +130,20 @@ export async function POST(request: Request) {
       if (metodoFinal && !METODOS_VALIDOS.includes(metodoFinal)) {
         return NextResponse.json({ error: 'Método de pago no reconocido' }, { status: 400 })
       }
+      // El método de pago de un canje de Chefsitos está atado al débito de
+      // puntos: si la app lo cambia, al cancelar ya no se devolverían.
+      const { data: pedidoMetodo } = await supabase
+        .from('pedidos')
+        .select('metodoPago')
+        .eq('id', id)
+        .maybeSingle()
+      if (pedidoMetodo?.metodoPago === 'puntos' && metodoFinal) {
+        return NextResponse.json(
+          { error: 'El método de pago de un canje de Chefsitos no se puede cambiar.' },
+          { status: 409 }
+        )
+      }
+
       const updatePayload: any = {}
       if (metodoFinal) updatePayload.metodoPago = metodoFinal
       if (pago_confirmado !== undefined) updatePayload.pago_confirmado = Boolean(pago_confirmado)
@@ -176,9 +190,13 @@ export async function POST(request: Request) {
 
     const { data: pedidoPrevio } = await supabase
       .from('pedidos')
-      .select('estado, cadete_id, created_at, cocina_at, listo_at, en_camino_at, entregado_at')
+      .select('estado, cadete_id, created_at, cocina_at, listo_at, en_camino_at, entregado_at, metodoPago')
       .eq('id', id)
       .single()
+
+    // Un canje conserva «puntos» pase lo que pase: es lo que permite
+    // devolver los Chefsitos si el pedido se cancela después.
+    if (pedidoPrevio?.metodoPago === 'puntos') delete updatePayload.metodoPago
 
     // No pisar marcas de tiempo ya guardadas si la app reenvía el mismo
     // estado (por ejemplo, un reintento de red). Sin esto, el cronómetro
