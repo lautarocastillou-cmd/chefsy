@@ -40,6 +40,9 @@ const NO_CACHE = { 'Cache-Control': 'no-store' }
 
 // Un PIN son 4 dígitos: sin este límite, 10.000 intentos lo adivinan.
 const MAX_CANJES_POR_IP = 6
+// Por TELÉFONO cada 10 min: los intentos de PIN se cuentan contra la cuenta
+// que se ataca, no solo contra la IP desde la que se ataca.
+const MAX_INTENTOS_POR_TELEFONO = 8
 const VENTANA_SEG = 10 * 60
 
 export async function POST(request: Request) {
@@ -80,6 +83,24 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { error: 'No pudimos identificar el canje. Probá de nuevo.' },
         { status: 400, headers: NO_CACHE }
+      )
+    }
+
+    // Límite POR TELÉFONO, además del límite por IP.
+    //
+    // El PIN son 4 dígitos: 10.000 combinaciones. Con el límite solo por IP,
+    // un atacante que rote direcciones puede probar los 10.000 PINs contra
+    // un número y vaciarle el saldo. Este límite ata los intentos a la
+    // cuenta que se quiere atacar.
+    const limitePorTelefono = verificarRateLimit(
+      `puntos-canje-tel:${telefono}`,
+      MAX_INTENTOS_POR_TELEFONO,
+      VENTANA_SEG
+    )
+    if (!limitePorTelefono.permitido) {
+      return NextResponse.json(
+        { error: 'Demasiados intentos para este número. Esperá unos minutos.' },
+        { status: 429, headers: { ...NO_CACHE, 'Retry-After': String(limitePorTelefono.segundosParaReset) } }
       )
     }
 

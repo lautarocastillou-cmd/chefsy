@@ -24,7 +24,10 @@ export const dynamic = 'force-dynamic'
 const NO_CACHE = { 'Cache-Control': 'no-store' }
 
 const MAX_CONSULTAS = 60        // por IP cada 10 min: ver el saldo no cuesta nada
-const MAX_INTENTOS_PIN = 10     // crear/cambiar PIN
+const MAX_INTENTOS_PIN = 10     // por IP cada 10 min: crear/cambiar PIN
+// Por TELÉFONO cada 10 min. Ata los intentos a la cuenta que se quiere
+// atacar, para que rotar de IP no sirva para probar los 10.000 PINs.
+const MAX_INTENTOS_PIN_POR_TELEFONO = 10
 const VENTANA_SEG = 10 * 60
 
 export async function GET(request: Request) {
@@ -112,6 +115,24 @@ export async function POST(request: Request) {
     const telefono = normalizarTelefono(body?.telefono)
     if (!telefono) {
       return NextResponse.json({ error: MENSAJES_PUNTOS.TELEFONO_INVALIDO }, { status: 400, headers: NO_CACHE })
+    }
+
+    // Límite POR TELÉFONO, además del límite por IP.
+    //
+    // Un PIN son 4 dígitos: 10.000 combinaciones. Con el límite solo por IP,
+    // un atacante que rote direcciones (VPN, proxy rotativo) puede probar los
+    // 10.000 PINs contra un número. El límite por teléfono ata los intentos a
+    // la cuenta que se quiere atacar: 10 intentos por número y por ventana.
+    const limitePorTelefono = verificarRateLimit(
+      `puntos-pin-tel:${telefono}`,
+      MAX_INTENTOS_PIN_POR_TELEFONO,
+      VENTANA_SEG
+    )
+    if (!limitePorTelefono.permitido) {
+      return NextResponse.json(
+        { error: 'Demasiados intentos para este número. Esperá unos minutos.' },
+        { status: 429, headers: { ...NO_CACHE, 'Retry-After': String(limitePorTelefono.segundosParaReset) } }
+      )
     }
 
     const pinNuevo = String(body?.pin ?? '')
