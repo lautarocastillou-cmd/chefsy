@@ -123,10 +123,12 @@ export function calcularPuntosPedido(total: number, config: ConfigPuntos): numbe
 /** Mensajes de las excepciones de la base, para mostrar tal cual. */
 export const MENSAJES_PUNTOS: Record<string, string> = {
   TELEFONO_INVALIDO: 'Ingresá un número de teléfono válido.',
-  SIN_PIN: 'Todavía no creaste tu PIN de Chefsitos. Tocá «Crear PIN» para hacerlo.',
+  SIN_PIN: 'Todavía no tenés un PIN de Chefsitos. Pedíle al local que te lo fije para poder canjear. Tus Chefsitos se siguen acumulando.',
   PIN_INCORRECTO: 'El PIN es incorrecto.',
+  YA_TIENE_PIN: 'Esta cuenta ya tiene PIN. Para cambiarlo, el cliente tiene que saber el PIN actual.',
   PIN_INVALIDO: 'El PIN tiene que tener 4 dígitos.',
   SIN_PEDIDOS_ENTREGADOS: 'Para crear el PIN necesitás tener al menos un pedido entregado con este número.',
+  PIN_DEBE_FIJARLO_EL_LOCAL: 'Todavía no tenés un PIN. Pedile al local que te lo fije para poder canjear. Mientras tanto tus Chefsitos se siguen acumulando.',
   SALDO_INSUFICIENTE: 'No tenés Chefsitos suficientes para este premio.',
   SIN_STOCK: 'Este premio no tiene stock por ahora.',
   PREMIO_NO_DISPONIBLE: 'Este premio no está disponible.',

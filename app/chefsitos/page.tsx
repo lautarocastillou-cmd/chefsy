@@ -5,6 +5,7 @@ import { notFound } from 'next/navigation'
 import { ArrowLeft, Gift, Settings } from 'lucide-react'
 import FlujoChefsitos from '@/components/chefsitos/FlujoChefsitos'
 import { obtenerSesion } from '@/lib/auth-server'
+import './chefsitos.css'
 
 export const dynamic = 'force-dynamic'
 
@@ -21,48 +22,40 @@ export default async function PaginaChefsitos() {
   if (sesion?.rol !== 'admin') notFound()
 
   return (
-    <main className="min-h-dvh bg-[#F7F3EA] px-4 py-6 sm:py-10">
-      <div className="mx-auto w-full max-w-md">
-        <div className="mb-5 flex items-center justify-between gap-3">
+    <main className="chefsitos-root">
+      <div className="mx-auto w-full max-w-md px-4 py-6 sm:py-10">
+        <div className="mb-6 flex items-center justify-between gap-3">
           <Link
             href="/"
-            className="inline-flex items-center gap-1.5 text-xs font-bold text-stone-500 transition-colors hover:text-[#2A6348]"
+            className="cf-cuerpo inline-flex items-center gap-1.5 text-xs font-bold text-[var(--cf-texto-3)] transition-colors hover:text-white"
           >
             <ArrowLeft size={14} /> Volver al inicio
           </Link>
           <div className="flex items-center gap-2">
             <Link
               href="/configuracion?tab=chefsitos"
-              className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white/70 px-2.5 py-1 text-[10px] font-bold text-stone-500 transition-colors hover:border-[#2A6348]/30 hover:text-[#2A6348]"
+              className="cf-cuerpo inline-flex items-center gap-1 rounded-full border border-[var(--cf-borde-fuerte)] bg-white/[0.04] px-2.5 py-1 text-[10px] font-bold text-[var(--cf-texto-2)] transition-colors hover:border-[var(--cf-verde)] hover:text-[var(--cf-verde)]"
             >
               <Settings size={12} /> Configurar
             </Link>
-            <span className="rounded-full border border-[#2A6348]/20 bg-white/70 px-2.5 py-1 text-[10px] font-black uppercase tracking-widest text-[#2A6348]">
-              Acceso admin
-            </span>
+            <span className="cf-chip cf-chip-verde">Acceso admin</span>
           </div>
         </div>
 
-        <header className="mb-5 text-center">
+        <header className="mb-7 text-center">
           <Image
             src="/logo.jpg"
             alt="Chefsy"
-            width={72}
-            height={72}
+            width={64}
+            height={64}
             priority
-            className="mx-auto h-[72px] w-[72px] rounded-2xl object-cover shadow-sm ring-1 ring-black/5"
+            className="mx-auto h-16 w-16 rounded-2xl object-cover shadow-lg ring-1 ring-white/10"
           />
-          <h1 className="mt-3 flex items-center justify-center gap-2 text-2xl font-black text-stone-900">
-            <Gift size={24} className="text-[#2A6348]" /> Mis Chefsitos
-          </h1>
-          <p className="mt-1 text-sm text-stone-500">
-            Consultá tu saldo y canjeá premios.
-          </p>
         </header>
 
         <FlujoChefsitos />
 
-        <p className="mt-5 text-center text-[11px] text-stone-400">
+        <p className="cf-cuerpo mt-8 text-center text-[11px] text-[var(--cf-texto-3)]">
           Chefsy Catamarca · Programa de fidelidad
         </p>
       </div>

@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, type FormEvent } from 'react'
-import { Check, Clock, Loader2, Minus, Plus, Search, Wallet } from 'lucide-react'
+import { Check, Clock, KeyRound, Loader2, Minus, Plus, Search, Wallet } from 'lucide-react'
 
 interface MovimientoAdmin {
   tipo: string
@@ -67,6 +67,12 @@ export default function AjusteManualPuntos() {
   const [aplicando, setAplicando] = useState(false)
   const [error, setError] = useState('')
   const [aviso, setAviso] = useState('')
+  // PIN: lo fija el local, no el cliente (ver migracion 014).
+  const [pinNuevo, setPinNuevo] = useState('')
+  const [pinMotivo, setPinMotivo] = useState('')
+  const [fijandoPin, setFijandoPin] = useState(false)
+  // Resetear un PIN que ya existe: el cliente lo olvido.
+  const [resetPin, setResetPin] = useState(false)
 
   const buscar = async (evento?: FormEvent) => {
     evento?.preventDefault()
@@ -85,11 +91,77 @@ export default function AjusteManualPuntos() {
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data?.error || 'No pudimos buscar la cuenta.')
       setCuenta(normalizarCuenta(data, tel))
+      // Si la cuenta ya tiene PIN, el panel ofrece resetearlo (el cliente
+      // lo olvidó). Si no, se ofrece fijarlo por primera vez.
+      setResetPin(Boolean(data?.tienePin))
     } catch (err) {
       setCuenta(null)
       setError(err instanceof Error ? err.message : 'No pudimos buscar la cuenta.')
     } finally {
       setBuscando(false)
+    }
+  }
+
+  // El local fija el PIN inicial del cliente. Antes lo creaba el cliente
+  // desde /chefsitos con solo su telefono, y eso permitia que alguien que
+  // conociera el numero se quedara con la cuenta.
+  const fijarPin = async (evento: FormEvent) => {
+    evento.preventDefault()
+    setError('')
+    setAviso('')
+
+    if (!cuenta) {
+      setError('Buscá el teléfono antes de fijar el PIN.')
+      return
+    }
+    if (cuenta.tienePin && !resetPin) {
+      setError('Esta cuenta ya tiene PIN. Para cambiarlo, el cliente usa su PIN actual. Si lo olvidó, usá el botón de resetear.')
+      return
+    }
+    if (!/^\d{4}$/.test(pinNuevo)) {
+      setError('El PIN tiene que tener 4 dígitos.')
+      return
+    }
+    const textoMotivo = pinMotivo.trim()
+    if (textoMotivo.length < 3) {
+      setError('Escribí un motivo de al menos 3 caracteres.')
+      return
+    }
+
+    const nombre = cuenta.nombre ? cuenta.nombre : `el teléfono ${cuenta.telefono}`
+    const encabezado = resetPin
+      ? `Vas a RESETEAR el PIN de ${nombre}.\n`
+      : `Vas a fijar el PIN de ${nombre}.\n`
+    const confirmado = window.confirm(
+      encabezado +
+        `El cliente lo usa para canjear Chefsitos.\n` +
+        `Motivo: ${textoMotivo}\n\n¿Confirmás?`
+    )
+    if (!confirmado) return
+
+    setFijandoPin(true)
+    try {
+      const res = await fetch('/api/admin/puntos/pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ telefono: cuenta.telefono, pin: pinNuevo, motivo: textoMotivo, resetear: resetPin }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data?.error || 'No pudimos fijar el PIN.')
+
+      setCuenta((actual) => (actual ? { ...actual, tienePin: true } : actual))
+      setPinNuevo('')
+      setPinMotivo('')
+      setAviso(
+        resetPin
+          ? 'PIN reseteado. Avisale al cliente para que pueda canjear.'
+          : 'PIN fijado. Avisale al cliente para que pueda canjear.'
+      )
+      setResetPin(false)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No pudimos fijar el PIN.')
+    } finally {
+      setFijandoPin(false)
     }
   }
 
@@ -263,6 +335,74 @@ export default function AjusteManualPuntos() {
             <p className="px-3 py-2 text-xs text-slate-400">Todavía no tiene movimientos.</p>
           )}
         </div>
+      )}
+
+      {cuenta && (
+        <form
+          onSubmit={fijarPin}
+          className="space-y-3 rounded-xl border border-amber-200/80 bg-amber-50/40 p-3 dark:border-amber-900/50 dark:bg-amber-950/20"
+        >
+          <div className="flex items-center gap-2">
+            <span className="p-1.5 bg-amber-500/15 text-amber-700 dark:text-amber-400 rounded-lg">
+              <KeyRound size={15} />
+            </span>
+            <div className="min-w-0">
+              <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                {cuenta.tienePin ? 'Resetear PIN del cliente' : 'Fijar PIN del cliente'}
+              </h4>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {cuenta.tienePin
+                  ? 'El cliente olvidó su PIN. Fijale uno nuevo para que pueda canjear otra vez.'
+                  : 'Esta cuenta no tiene PIN. El cliente no puede canjear hasta que se lo fijes.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              PIN de 4 dígitos
+            </label>
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={4}
+              value={pinNuevo}
+              onChange={(e) => setPinNuevo(e.target.value.replace(/\D/g, '').slice(0, 4))}
+              placeholder="0000"
+              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-center text-lg font-black tracking-[0.4em] text-slate-700 outline-none focus:border-chefsy focus:ring-2 focus:ring-chefsy/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Motivo
+            </label>
+            <input
+              type="text"
+              maxLength={200}
+              value={pinMotivo}
+              onChange={(e) => setPinMotivo(e.target.value)}
+              placeholder="Ej.: PIN fijado en mostrador"
+              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-base text-slate-700 outline-none focus:border-chefsy focus:ring-2 focus:ring-chefsy/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 md:text-sm"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={fijandoPin}
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition-all hover:bg-amber-700 active:scale-95 disabled:opacity-60"
+          >
+            {fijandoPin ? (
+              <>
+                <Loader2 size={14} className="animate-spin" /> {cuenta.tienePin ? 'Reseteando...' : 'Fijando...'}
+              </>
+            ) : (
+              <>
+                <KeyRound size={14} /> {cuenta.tienePin ? 'Resetear PIN' : 'Fijar PIN'}
+              </>
+            )}
+          </button>
+        </form>
       )}
 
       {cuenta && (

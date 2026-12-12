@@ -10,12 +10,20 @@ import {
   Store,
   Truck,
 } from 'lucide-react'
+import PantallaCuentaChefsitos from '@/components/chefsitos/PantallaCuentaChefsitos'
+import {
+  MENSAJE_PIN_ACTIVO,
+  MENSAJE_PIN_PEDIDO_AL_LOCAL,
+  etiquetaAccionPin,
+  obtenerEstadoPin,
+} from '@/lib/puntos-pin'
 
 interface Premio {
   id: string
   productoId: string
   nombre: string
   precioPuntos: number
+  imagen: string | null
   disponible: boolean
 }
 
@@ -40,8 +48,10 @@ interface ResultadoCanje {
   pedidoId: string
 }
 
-type Paso = 'telefono' | 'cuenta' | 'pin' | 'canje' | 'listo'
-type ModoPin = 'crear' | 'cambiar'
+type Paso = 'telefono' | 'cuenta' | 'movimientos' | 'pin' | 'canje' | 'listo'
+// El cliente solo puede CAMBIAR un PIN que ya existe: el inicial lo fija
+// el local (migracion 014). Queda un solo modo.
+type ModoPin = 'cambiar'
 
 const ETIQUETAS_MOVIMIENTO: Record<string, string> = {
   pedido: 'Pedido',
@@ -91,7 +101,7 @@ export default function FlujoChefsitos() {
   const [consultando, setConsultando] = useState(false)
   const [error, setError] = useState('')
   const [aviso, setAviso] = useState('')
-  const [modoPin, setModoPin] = useState<ModoPin>('crear')
+  const [modoPin, setModoPin] = useState<ModoPin>('cambiar')
   const [pinNuevo, setPinNuevo] = useState('')
   const [pinRepetir, setPinRepetir] = useState('')
   const [pinActual, setPinActual] = useState('')
@@ -172,9 +182,11 @@ export default function FlujoChefsitos() {
     // servidor no cobra dos veces.
     setClaveCanje(generarClaveCanje())
     if (!cuenta?.tienePin) {
-      setModoPin('crear')
-      setError('Primero creá tu PIN de 4 dígitos para poder canjear.')
-      setPaso('pin')
+      // El PIN inicial lo fija el local, no el cliente (migracion 014).
+      // Antes el cliente lo creaba con solo su telefono, y eso permitia que
+      // alguien que conociera el numero se quedara con la cuenta.
+      setAviso(MENSAJE_PIN_PEDIDO_AL_LOCAL)
+      setPaso('cuenta')
       return
     }
     setPinCanje('')
@@ -188,11 +200,11 @@ export default function FlujoChefsitos() {
       setError('El PIN tiene que ser de 4 dígitos.')
       return
     }
-    if (modoPin === 'crear' && pinNuevo !== pinRepetir) {
+    if (pinNuevo !== pinRepetir) {
       setError('Los dos PIN no coinciden.')
       return
     }
-    if (modoPin === 'cambiar' && !/^\d{4}$/.test(pinActual)) {
+    if (!/^\d{4}$/.test(pinActual)) {
       setError('Ingresá tu PIN actual.')
       return
     }
@@ -205,7 +217,7 @@ export default function FlujoChefsitos() {
         body: JSON.stringify({
           telefono,
           pin: pinNuevo,
-          ...(modoPin === 'cambiar' ? { pinActual } : {}),
+          pinActual,
         }),
       })
       const data = await res.json().catch(() => ({}))
@@ -214,7 +226,7 @@ export default function FlujoChefsitos() {
       setPinNuevo('')
       setPinRepetir('')
       setPinActual('')
-      setAviso(modoPin === 'cambiar' ? 'PIN actualizado.' : 'PIN creado. Ya podés canjear.')
+            setAviso('PIN actualizado. Ya podés canjear.')
       setPaso(premioElegido ? 'canje' : 'cuenta')
     } catch (err: any) {
       setError(err?.message || 'No pudimos guardar tu PIN.')
@@ -249,8 +261,9 @@ export default function FlujoChefsitos() {
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
         if (data?.codigo === 'SIN_PIN') {
-          setModoPin('crear')
-          setPaso('pin')
+          // No tiene PIN: lo tiene que fijar el local.
+          setAviso(MENSAJE_PIN_PEDIDO_AL_LOCAL)
+          setPaso('cuenta')
         }
         // El canje ya se había cobrado antes (reintento): no es un error
         // para el cliente, ya tiene su premio.
@@ -298,387 +311,426 @@ export default function FlujoChefsitos() {
   }
 
   return (
-    <section aria-labelledby="chefsitos-titulo" className="w-full">
-      <div className="w-full rounded-3xl border border-stone-200 bg-white p-5 shadow-xl sm:p-6">
-        {paso !== 'telefono' && paso !== 'listo' && (
-          <button
-            type="button"
-            onClick={() => {
-              limpiarMensajes()
-              if (paso === 'canje') setPaso('cuenta')
-              else if (paso === 'pin' && premioElegido && cuenta?.tienePin) setPaso('canje')
-              else if (paso === 'pin' && premioElegido) { setPremioElegido(null); setPaso('cuenta') }
-              else setPaso('cuenta')
-            }}
-            className="mb-2 inline-flex items-center gap-1 text-[11px] font-bold text-stone-500 hover:text-stone-800 cursor-pointer"
-          >
-            <ArrowLeft size={13} /> Volver
-          </button>
-        )}
+    <section aria-labelledby="chefsitos-titulo" className="cf-cuerpo w-full">
+      {paso !== 'telefono' && paso !== 'listo' && (
+        <button
+          type="button"
+          onClick={() => {
+            limpiarMensajes()
+            if (paso === 'canje') setPaso('cuenta')
+            else if (paso === 'pin' && premioElegido && cuenta?.tienePin) setPaso('canje')
+            else if (paso === 'pin' && premioElegido) { setPremioElegido(null); setPaso('cuenta') }
+            else setPaso('cuenta')
+          }}
+          className="cf-boton cf-boton-fantasma mb-4 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
+        >
+          <ArrowLeft size={13} /> Volver
+        </button>
+      )}
 
-        {paso === 'telefono' && (
-          <>
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-[10px] font-black uppercase tracking-widest text-[#2A6348]">Chefsy</p>
-                <h2 id="chefsitos-titulo" className="mt-0.5 flex items-center gap-2 text-lg font-black leading-tight text-stone-900">
-                  <Gift size={20} className="text-[#2A6348]" /> Mis Chefsitos
-                </h2>
-              </div>
-              
-            </div>
-            <p className="mt-2 text-sm text-stone-500 leading-relaxed">
-              Sumá Chefsitos con cada compra y canjealos por premios. Ingresá el teléfono con el que pediste.
+      {paso === 'telefono' && (
+        <div className="cf-entra">
+          <div className="text-center">
+            <span
+              aria-hidden="true"
+              className="mx-auto grid h-16 w-16 place-items-center rounded-2xl bg-[var(--cf-verde-tenue)] text-[var(--cf-verde)]"
+            >
+              <Gift size={30} />
+            </span>
+            <p className="cf-display mt-5 text-5xl leading-none text-white sm:text-6xl">
+              Mis Chefsitos
             </p>
-            <form onSubmit={consultarCuenta} className="mt-4 space-y-3">
-              <label className="block">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-stone-400">Teléfono</span>
-                <input
-                  type="tel"
-                  inputMode="tel"
-                  autoComplete="tel"
-                  value={telefono}
-                  onChange={(e) => setTelefono(e.target.value)}
-                  placeholder="381 555 4444"
-                  className="mt-1 w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2.5 text-base text-stone-800 outline-none focus:border-[#2A6348] focus:bg-white"
-                />
-              </label>
-              {error && (
-                <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{error}</div>
-              )}
-              <button
-                type="submit"
-                disabled={consultando}
-                className="w-full rounded-xl bg-[#2A6348] px-4 py-2.5 text-sm font-bold text-white transition-all hover:bg-[#22523b] disabled:opacity-60 flex items-center justify-center gap-2"
+            <p className="cf-cuerpo mx-auto mt-3 max-w-sm text-sm leading-relaxed text-[var(--cf-texto-2)]">
+              Sumá Chefsitos con cada compra y canjealos por premios.
+            </p>
+          </div>
+
+          <form onSubmit={consultarCuenta} className="cf-tarjeta mt-7 space-y-4 p-5">
+            <div>
+              <label
+                htmlFor="chefsitos-telefono"
+                className="cf-etiqueta-seccion mb-2 !text-[var(--cf-texto-2)]"
               >
-                {consultando && <Loader2 size={15} className="animate-spin" />}
-                {consultando ? 'Buscando...' : 'Ver mis Chefsitos'}
-              </button>
-            </form>
-            <p className="mt-3 flex items-center gap-1.5 text-[10px] text-stone-400">
-              <Lock size={12} /> Para gastar Chefsitos vas a necesitar un PIN de 4 dígitos.
-            </p>
-          </>
-        )}
-
-        {paso === 'cuenta' && cuenta && (
-          <>
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-[10px] font-black uppercase tracking-widest text-[#2A6348]">Tus Chefsitos</p>
-                <h2 id="chefsitos-titulo" className="mt-0.5 text-lg font-black leading-tight text-stone-900">
-                  {cuenta.nombre ? `Hola, ${cuenta.nombre}` : 'Tu cuenta'}
-                </h2>
-                <p className="text-[11px] text-stone-400">{telefono}</p>
-              </div>
-              
-            </div>
-
-            <div className="mt-3 rounded-2xl bg-[#2A6348] px-4 py-3 text-white">
-              <p className="text-[10px] font-bold uppercase tracking-widest text-white/70">Saldo disponible</p>
-              <p className="mt-0.5 text-3xl font-black tabular-nums leading-none">
-                {formatearChefsitos(cuenta.saldo)}
-                <span className="ml-1.5 text-sm font-bold text-white/80">Chefsitos</span>
+                Tu teléfono
+              </label>
+              <input
+                id="chefsitos-telefono"
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                value={telefono}
+                onChange={(e) => setTelefono(e.target.value)}
+                placeholder="381 555 4444"
+                className="cf-input"
+              />
+              <p className="cf-cuerpo mt-2 text-[11px] text-[var(--cf-texto-3)]">
+                Usá el número con el que hiciste tus pedidos.
               </p>
             </div>
 
-            {aviso && (
-              <div className="mt-3 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700">
-                <Check size={14} /> {aviso}
-              </div>
-            )}
             {error && (
-              <div className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{error}</div>
-            )}
-
-            <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2">
-              <div className="flex items-center gap-2 text-xs text-stone-600">
-                <Lock size={14} className={cuenta.tienePin ? 'text-[#2A6348]' : 'text-amber-600'} />
-                {cuenta.tienePin ? 'PIN activo' : 'Todavía no tenés PIN'}
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  limpiarMensajes()
-                  setModoPin(cuenta.tienePin ? 'cambiar' : 'crear')
-                  setPinNuevo('')
-                  setPinRepetir('')
-                  setPinActual('')
-                  setPaso('pin')
-                }}
-                className="text-[11px] font-bold text-[#2A6348] hover:underline cursor-pointer"
-              >
-                {cuenta.tienePin ? 'Cambiar PIN' : 'Crear PIN'}
-              </button>
-            </div>
-
-            <div className="mt-5">
-              <h3 className="text-[10px] font-black uppercase tracking-widest text-stone-400">Premios para canjear</h3>
-              {cargandoPremios ? (
-                <div className="flex items-center gap-2 py-4 text-xs font-semibold text-stone-400">
-                  <Loader2 size={14} className="animate-spin" /> Cargando premios...
-                </div>
-              ) : !premiosActivos ? (
-                <p className="mt-2 rounded-xl bg-stone-50 px-3 py-3 text-xs text-stone-500">
-                  Los Chefsitos están en pausa por ahora. Tu saldo queda guardado.
-                </p>
-              ) : premios.length === 0 ? (
-                <p className="mt-2 rounded-xl bg-stone-50 px-3 py-3 text-xs text-stone-500">
-                  Todavía no hay premios publicados.
-                </p>
-              ) : (
-                <div className="mt-2 grid grid-cols-2 gap-2">
-                  {premios.map((premio) => {
-                    const faltan = premio.precioPuntos - cuenta.saldo
-                    const puede = premio.disponible && faltan <= 0
-                    return (
-                      <div key={premio.id} className="flex flex-col rounded-2xl border border-stone-200 bg-white p-3">
-                        <Gift size={17} className="text-[#2A6348]" />
-                        <p className="mt-1.5 flex-1 text-xs font-bold leading-tight text-stone-800">{premio.nombre}</p>
-                        <p className="mt-1 text-sm font-black text-[#2A6348] tabular-nums">
-                          {formatearChefsitos(premio.precioPuntos)}
-                          <span className="ml-1 text-[9px] font-bold uppercase text-stone-400">pts</span>
-                        </p>
-                        <button
-                          type="button"
-                          disabled={!puede}
-                          onClick={() => abrirCanje(premio)}
-                          className="mt-2 rounded-lg bg-[#2A6348] px-2 py-1.5 text-[10px] font-bold text-white transition-all hover:bg-[#22523b] disabled:cursor-not-allowed disabled:bg-stone-200 disabled:text-stone-500"
-                        >
-                          {!premio.disponible ? 'Sin stock' : puede ? 'Canjear' : `Faltan ${formatearChefsitos(faltan)}`}
-                        </button>
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-            </div>
-
-            {cuenta.movimientos.length > 0 && (
-              <div className="mt-5">
-                <h3 className="text-[10px] font-black uppercase tracking-widest text-stone-400">Últimos movimientos</h3>
-                <ul className="mt-2 divide-y divide-stone-100">
-                  {cuenta.movimientos.slice(0, 6).map((mov, indice) => (
-                    <li key={`${mov.fecha ?? ''}-${indice}`} className="flex items-center justify-between gap-2 py-2">
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-semibold text-stone-700">
-                          {ETIQUETAS_MOVIMIENTO[mov.concepto] ?? mov.concepto}
-                        </p>
-                        <p className="text-[10px] text-stone-400">{formatearFecha(mov.fecha)}</p>
-                      </div>
-                      <span className={`text-xs font-black tabular-nums ${mov.puntos >= 0 ? 'text-[#2A6348]' : 'text-stone-500'}`}>
-                        {mov.puntos >= 0 ? '+' : '−'}{formatearChefsitos(Math.abs(mov.puntos))}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+              <div className="rounded-xl border border-red-500/30 bg-[var(--cf-rojo-tenue)] px-3 py-2.5 text-xs font-semibold text-[var(--cf-rojo)]">
+                {error}
               </div>
             )}
 
             <button
+              type="submit"
+              disabled={consultando}
+              className="cf-boton cf-boton-verde w-full px-4 py-3 text-sm"
+            >
+              {consultando ? (
+                <span className="inline-flex items-center gap-2">
+                  <Loader2 size={15} className="animate-spin" /> Buscando...
+                </span>
+              ) : (
+                'Ver mis Chefsitos'
+              )}
+            </button>
+
+            <p className="cf-cuerpo flex items-start gap-1.5 text-[11px] leading-relaxed text-[var(--cf-texto-3)]">
+              <Lock size={12} className="mt-0.5 shrink-0" />
+              Para gastar Chefsitos vas a necesitar un PIN de 4 dígitos.
+            </p>
+          </form>
+        </div>
+      )}
+
+      {paso === 'cuenta' && cuenta && (
+        <>
+          {aviso && (
+            <div className="cf-brillo mb-4 flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5 text-xs font-semibold text-emerald-300">
+              <Check size={14} /> {aviso}
+            </div>
+          )}
+          {error && (
+            <div className="mb-4 rounded-xl border border-red-500/30 bg-[var(--cf-rojo-tenue)] px-3 py-2.5 text-xs font-semibold text-[var(--cf-rojo)]">
+              {error}
+            </div>
+          )}
+
+          <PantallaCuentaChefsitos
+            cuenta={cuenta}
+            premios={premios}
+            cargandoPremios={cargandoPremios}
+            premiosActivos={premiosActivos}
+            onElegirPremio={abrirCanje}
+            onGestionarPin={() => {
+              limpiarMensajes()
+              if (!cuenta.tienePin) {
+                // El PIN inicial lo fija el local. El cliente solo puede
+                // cambiar uno que ya existe.
+                setAviso(MENSAJE_PIN_PEDIDO_AL_LOCAL)
+                return
+              }
+              setModoPin('cambiar')
+              setPinNuevo('')
+              setPinRepetir('')
+              setPinActual('')
+              setPaso('pin')
+            }}
+            onConsultarOtro={volverATelefono}
+            onVerMovimientos={() => setPaso('movimientos')}
+          />
+        </>
+      )}
+
+      {paso === 'movimientos' && cuenta && (
+        <div className="cf-entra">
+          <div className="cf-etiqueta-seccion mb-3">Historial completo</div>
+          <ul className="cf-tarjeta divide-y divide-[var(--cf-borde)] overflow-hidden">
+            {cuenta.movimientos.map((mov, indice) => (
+              <li
+                key={(mov.fecha ?? '') + '-' + indice}
+                className="flex items-center justify-between gap-3 px-4 py-3"
+              >
+                <div className="min-w-0">
+                  <p className="cf-cuerpo truncate text-[13px] font-semibold text-white">
+                    {ETIQUETAS_MOVIMIENTO[mov.concepto] ?? mov.concepto}
+                  </p>
+                  <p className="cf-cuerpo text-[11px] text-[var(--cf-texto-3)]">
+                    {formatearFecha(mov.fecha)}
+                  </p>
+                </div>
+                <span
+                  className={
+                    'cf-display shrink-0 text-lg leading-none tabular-nums ' +
+                    (mov.puntos >= 0 ? 'text-[var(--cf-verde)]' : 'text-[var(--cf-texto-3)]')
+                  }
+                >
+                  {mov.puntos >= 0 ? '+' : '−'}
+                  {formatearChefsitos(Math.abs(mov.puntos))}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <button
+            type="button"
+            onClick={() => setPaso('cuenta')}
+            className="cf-boton cf-boton-fantasma mt-4 w-full px-3 py-2.5 text-xs"
+          >
+            Volver a mis Chefsitos
+          </button>
+        </div>
+      )}
+
+      {paso === 'pin' && (
+        <div className="cf-entra">
+          <div className="text-center">
+            <span
+              aria-hidden="true"
+              className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-[var(--cf-cheddar-tenue)] text-[var(--cf-cheddar)]"
+            >
+              <Lock size={24} />
+            </span>
+            <h2 id="chefsitos-titulo" className="cf-display mt-4 text-4xl leading-none text-white">
+              Cambiar tu PIN
+            </h2>
+            <p className="cf-cuerpo mx-auto mt-2 max-w-xs text-sm leading-relaxed text-[var(--cf-texto-2)]">
+              Ingresá tu PIN actual y elegí uno nuevo.
+            </p>
+          </div>
+
+          <form onSubmit={guardarPin} className="cf-tarjeta mt-6 space-y-4 p-5">
+            <div>
+              <label htmlFor="pin-actual" className="cf-etiqueta-seccion mb-2 !text-[var(--cf-texto-2)]">
+                PIN actual
+              </label>
+              <input
+                id="pin-actual"
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                value={pinActual}
+                onChange={(e) => setPinActual(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                placeholder="0000"
+                className="cf-input text-center font-bebas text-2xl tracking-[0.5em]"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="pin-nuevo" className="cf-etiqueta-seccion mb-2 !text-[var(--cf-texto-2)]">
+                PIN nuevo
+              </label>
+              <input
+                id="pin-nuevo"
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                value={pinNuevo}
+                onChange={(e) => setPinNuevo(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                placeholder="••••"
+                className="cf-input text-center font-bebas text-2xl tracking-[0.5em]"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="pin-repetir" className="cf-etiqueta-seccion mb-2 !text-[var(--cf-texto-2)]">
+                Repetí el PIN
+              </label>
+              <input
+                id="pin-repetir"
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                value={pinRepetir}
+                onChange={(e) => setPinRepetir(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                placeholder="••••"
+                className="cf-input text-center font-bebas text-2xl tracking-[0.5em]"
+              />
+            </div>
+
+            {error && (
+              <div className="rounded-xl border border-red-500/30 bg-[var(--cf-rojo-tenue)] px-3 py-2.5 text-xs font-semibold text-[var(--cf-rojo)]">
+                {error}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={guardandoPin}
+              className="cf-boton cf-boton-cheddar w-full px-4 py-3 text-sm"
+            >
+              {guardandoPin ? (
+                <span className="inline-flex items-center gap-2">
+                  <Loader2 size={15} className="animate-spin" /> Guardando...
+                </span>
+              ) : (
+                'Guardar PIN nuevo'
+              )}
+            </button>
+
+            <p className="cf-cuerpo text-[11px] leading-relaxed text-[var(--cf-texto-3)]">
+              Si no te acordás de tu PIN actual, pedile al local que te fije uno nuevo.
+            </p>
+          </form>
+        </div>
+      )}
+
+      {paso === 'canje' && premioElegido && cuenta && (
+        <div className="cf-entra">
+          <p className="cf-etiqueta-seccion">Canjeando</p>
+          <h2 id="chefsitos-titulo" className="cf-titulo mt-2 text-3xl text-white">
+            {premioElegido.nombre}
+          </h2>
+
+          <div className="cf-tarjeta-brillo mt-4 flex items-center justify-between gap-3 p-4">
+            <span className="cf-cuerpo text-sm text-[var(--cf-texto-2)]">Te quedan</span>
+            <span className="cf-display text-2xl leading-none text-[var(--cf-verde)] tabular-nums">
+              {formatearChefsitos(cuenta.saldo)}
+            </span>
+          </div>
+
+          <form onSubmit={canjear} className="cf-tarjeta mt-4 space-y-5 p-5">
+            <div>
+              <span className="cf-etiqueta-seccion mb-2 !text-[var(--cf-texto-2)]">
+                ¿Cómo lo querés recibir?
+              </span>
+              <div className="mt-3 grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setTipoEntrega('retiro')}
+                  className={
+                    'cf-boton flex items-center justify-center gap-1.5 px-3 py-3 text-xs ' +
+                    (tipoEntrega === 'retiro'
+                      ? 'cf-boton-verde'
+                      : 'cf-boton-fantasma')
+                  }
+                >
+                  <Store size={14} /> Retiro
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTipoEntrega('delivery')}
+                  className={
+                    'cf-boton flex items-center justify-center gap-1.5 px-3 py-3 text-xs ' +
+                    (tipoEntrega === 'delivery'
+                      ? 'cf-boton-verde'
+                      : 'cf-boton-fantasma')
+                  }
+                >
+                  <Truck size={14} /> Delivery
+                </button>
+              </div>
+              {tipoEntrega === 'delivery' && (
+                <p className="cf-cuerpo mt-2 text-[11px] text-[var(--cf-texto-3)]">
+                  El local coordina la entrega del premio con vos.
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label htmlFor="pin-canje" className="cf-etiqueta-seccion mb-2 !text-[var(--cf-texto-2)]">
+                Tu PIN de 4 dígitos
+              </label>
+              <input
+                id="pin-canje"
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                autoFocus
+                value={pinCanje}
+                onChange={(e) => setPinCanje(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                placeholder="••••"
+                className="cf-input text-center font-bebas text-2xl tracking-[0.5em]"
+              />
+            </div>
+
+            {error && (
+              <div className="rounded-xl border border-red-500/30 bg-[var(--cf-rojo-tenue)] px-3 py-2.5 text-xs font-semibold text-[var(--cf-rojo)]">
+                {error}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={canjeando}
+              className="cf-boton cf-boton-verde w-full px-4 py-3 text-sm"
+            >
+              {canjeando ? (
+                <span className="inline-flex items-center gap-2">
+                  <Loader2 size={15} className="animate-spin" /> Canjeando...
+                </span>
+              ) : (
+                'Canjear por ' + formatearChefsitos(premioElegido.precioPuntos) + ' Chefsitos'
+              )}
+            </button>
+
+            <p className="cf-cuerpo text-[11px] leading-relaxed text-[var(--cf-texto-3)]">
+              Al confirmar, el premio entra al panel de pedidos. Si el pedido se cancela, los Chefsitos vuelven a tu cuenta.
+            </p>
+          </form>
+        </div>
+      )}
+
+      {paso === 'listo' && resultado && (
+        <div className="cf-entra text-center">
+          <span
+            aria-hidden="true"
+            className="cf-brillo mx-auto grid h-20 w-20 place-items-center rounded-full bg-[var(--cf-verde-tenue)] text-[var(--cf-verde)]"
+          >
+            <Check size={36} strokeWidth={3} />
+          </span>
+          <h2 id="chefsitos-titulo" className="cf-display mt-5 text-5xl leading-none text-white">
+            ¡Canjeado!
+          </h2>
+          <p className="cf-cuerpo mt-3 text-sm text-[var(--cf-texto-2)]">
+            Preparate para tu{' '}
+            <span className="font-bold text-white">{resultado.premio}</span>.
+          </p>
+
+          <dl className="cf-tarjeta mt-6 space-y-2.5 p-4 text-left">
+            <div className="flex items-center justify-between gap-3">
+              <dt className="cf-cuerpo text-xs text-[var(--cf-texto-2)]">Chefsitos gastados</dt>
+              <dd className="cf-display text-lg leading-none text-[var(--cf-cheddar)] tabular-nums">
+                −{formatearChefsitos(resultado.puntosGastados)}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <dt className="cf-cuerpo text-xs text-[var(--cf-texto-2)]">Saldo nuevo</dt>
+              <dd className="cf-display text-lg leading-none text-[var(--cf-verde)] tabular-nums">
+                {formatearChefsitos(resultado.saldoNuevo)}
+              </dd>
+            </div>
+            {resultado.pedidoId && (
+              <div className="border-t border-[var(--cf-borde)] pt-2.5">
+                <dt className="cf-cuerpo text-[10px] uppercase tracking-wider text-[var(--cf-texto-3)]">
+                  Pedido
+                </dt>
+                <dd className="cf-cuerpo mt-0.5 truncate font-mono text-[11px] text-[var(--cf-texto-2)]">
+                  {resultado.pedidoId}
+                </dd>
+              </div>
+            )}
+          </dl>
+
+          <p className="cf-cuerpo mt-4 text-[11px] text-[var(--cf-texto-3)]">
+            Ya está en el panel del local para prepararlo.
+          </p>
+
+          <div className="mt-5 flex flex-col gap-2.5 sm:flex-row">
+            <button
+              type="button"
+              onClick={() => {
+                setResultado(null)
+                setPremioElegido(null)
+                setPaso('cuenta')
+                setAviso('')
+              }}
+              className="cf-boton cf-boton-fantasma flex-1 px-3 py-3 text-xs"
+            >
+              Ver mis Chefsitos
+            </button>
+            <button
               type="button"
               onClick={volverATelefono}
-              className="mt-4 w-full rounded-xl border border-stone-200 px-3 py-2 text-xs font-bold text-stone-500 hover:bg-stone-50 cursor-pointer"
+              className="cf-boton cf-boton-verde flex-1 px-3 py-3 text-xs"
             >
-              Consultar otro teléfono
+              Listo
             </button>
-          </>
-        )}
-
-        {paso === 'pin' && (
-          <>
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-[10px] font-black uppercase tracking-widest text-[#2A6348]">Seguridad</p>
-                <h2 id="chefsitos-titulo" className="mt-0.5 text-lg font-black leading-tight text-stone-900">
-                  {modoPin === 'cambiar' ? 'Cambiá tu PIN' : 'Creá tu PIN'}
-                </h2>
-              </div>
-              
-            </div>
-            <p className="mt-2 text-sm text-stone-500 leading-relaxed">
-              {modoPin === 'cambiar'
-                ? 'Ingresá tu PIN actual y elegí uno nuevo.'
-                : 'El PIN protege tus Chefsitos: sin él, nadie puede canjear. Son 4 dígitos.'}
-            </p>
-            <form onSubmit={guardarPin} className="mt-4 space-y-3">
-              {modoPin === 'cambiar' && (
-                <label className="block">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-stone-400">PIN actual</span>
-                  <input
-                    type="password"
-                    inputMode="numeric"
-                    maxLength={4}
-                    value={pinActual}
-                    onChange={(e) => setPinActual(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                    placeholder="••••"
-                    className="mt-1 w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2.5 text-center text-lg font-black tracking-[0.4em] text-stone-800 outline-none focus:border-[#2A6348] focus:bg-white"
-                  />
-                </label>
-              )}
-              <label className="block">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-stone-400">
-                  {modoPin === 'cambiar' ? 'PIN nuevo' : 'Elegí tu PIN'}
-                </span>
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  maxLength={4}
-                  value={pinNuevo}
-                  onChange={(e) => setPinNuevo(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                  placeholder="••••"
-                  className="mt-1 w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2.5 text-center text-lg font-black tracking-[0.4em] text-stone-800 outline-none focus:border-[#2A6348] focus:bg-white"
-                />
-              </label>
-              <label className="block">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-stone-400">Repetí el PIN</span>
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  maxLength={4}
-                  value={pinRepetir}
-                  onChange={(e) => setPinRepetir(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                  placeholder="••••"
-                  className="mt-1 w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2.5 text-center text-lg font-black tracking-[0.4em] text-stone-800 outline-none focus:border-[#2A6348] focus:bg-white"
-                />
-              </label>
-              {error && (
-                <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{error}</div>
-              )}
-              <button
-                type="submit"
-                disabled={guardandoPin}
-                className="w-full rounded-xl bg-[#2A6348] px-4 py-2.5 text-sm font-bold text-white transition-all hover:bg-[#22523b] disabled:opacity-60 flex items-center justify-center gap-2"
-              >
-                {guardandoPin && <Loader2 size={15} className="animate-spin" />}
-                {guardandoPin ? 'Guardando...' : modoPin === 'cambiar' ? 'Guardar PIN nuevo' : 'Crear PIN'}
-              </button>
-            </form>
-            <p className="mt-3 text-[10px] leading-relaxed text-stone-400">
-              Para crear el PIN necesitás al menos un pedido entregado con este teléfono. Si todavía no compraste, hacé tu primer pedido y volvé.
-            </p>
-          </>
-        )}
-
-        {paso === 'canje' && premioElegido && cuenta && (
-          <>
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-[10px] font-black uppercase tracking-widest text-[#2A6348]">Canje</p>
-                <h2 id="chefsitos-titulo" className="mt-0.5 text-lg font-black leading-tight text-stone-900">
-                  {premioElegido.nombre}
-                </h2>
-                <p className="mt-1 text-xs text-stone-500">
-                  {formatearChefsitos(premioElegido.precioPuntos)} Chefsitos · te quedan {formatearChefsitos(cuenta.saldo)}
-                </p>
-              </div>
-              
-            </div>
-
-            <form onSubmit={canjear} className="mt-4 space-y-3">
-              <div>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-stone-400">¿Cómo lo querés recibir?</span>
-                <div className="mt-1 grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setTipoEntrega('retiro')}
-                    className={`flex items-center justify-center gap-1.5 rounded-xl border px-2 py-2 text-xs font-bold transition-all ${tipoEntrega === 'retiro' ? 'border-[#2A6348] bg-[#2A6348]/5 text-[#2A6348]' : 'border-stone-200 text-stone-500 hover:bg-stone-50'}`}
-                  >
-                    <Store size={14} /> Retiro
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTipoEntrega('delivery')}
-                    className={`flex items-center justify-center gap-1.5 rounded-xl border px-2 py-2 text-xs font-bold transition-all ${tipoEntrega === 'delivery' ? 'border-[#2A6348] bg-[#2A6348]/5 text-[#2A6348]' : 'border-stone-200 text-stone-500 hover:bg-stone-50'}`}
-                  >
-                    <Truck size={14} /> Delivery
-                  </button>
-                </div>
-                {tipoEntrega === 'delivery' && (
-                  <p className="mt-1 text-[10px] text-stone-400">El local coordina la entrega del premio con vos.</p>
-                )}
-              </div>
-
-              <label className="block">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-stone-400">Tu PIN de 4 dígitos</span>
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  maxLength={4}
-                  autoFocus
-                  value={pinCanje}
-                  onChange={(e) => setPinCanje(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                  placeholder="••••"
-                  className="mt-1 w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2.5 text-center text-lg font-black tracking-[0.4em] text-stone-800 outline-none focus:border-[#2A6348] focus:bg-white"
-                />
-              </label>
-              {error && (
-                <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{error}</div>
-              )}
-              <button
-                type="submit"
-                disabled={canjeando}
-                className="w-full rounded-xl bg-[#2A6348] px-4 py-2.5 text-sm font-bold text-white transition-all hover:bg-[#22523b] disabled:opacity-60 flex items-center justify-center gap-2"
-              >
-                {canjeando && <Loader2 size={15} className="animate-spin" />}
-                {canjeando ? 'Canjeando...' : `Canjear por ${formatearChefsitos(premioElegido.precioPuntos)} Chefsitos`}
-              </button>
-              <p className="text-[10px] leading-relaxed text-stone-400">
-                Al confirmar, el premio entra al panel de pedidos. Si el pedido se cancela, los Chefsitos vuelven a tu cuenta.
-              </p>
-            </form>
-          </>
-        )}
-
-        {paso === 'listo' && resultado && (
-          <div className="text-center">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[#2A6348]/10 text-[#2A6348]">
-              <Check size={28} />
-            </div>
-            <h2 id="chefsitos-titulo" className="mt-3 text-lg font-black text-stone-900">Canje registrado</h2>
-            <p className="mt-1 text-sm text-stone-500">
-              Preparate para tu <span className="font-bold text-stone-800">{resultado.premio}</span>.
-            </p>
-            <div className="mt-4 rounded-2xl bg-stone-50 px-4 py-3 text-left">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-stone-500">Chefsitos gastados</span>
-                <span className="font-black text-stone-800">−{formatearChefsitos(resultado.puntosGastados)}</span>
-              </div>
-              <div className="mt-1.5 flex items-center justify-between text-xs">
-                <span className="text-stone-500">Saldo nuevo</span>
-                <span className="font-black text-[#2A6348]">{formatearChefsitos(resultado.saldoNuevo)}</span>
-              </div>
-              {resultado.pedidoId && (
-                <p className="mt-2 border-t border-stone-200 pt-2 text-[10px] text-stone-400">
-                  Pedido <span className="font-mono text-stone-500">{resultado.pedidoId}</span>
-                </p>
-              )}
-            </div>
-            <p className="mt-2 text-[11px] text-stone-400">Ya está en el panel del local para prepararlo.</p>
-            <div className="mt-4 flex gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setResultado(null)
-                  setPremioElegido(null)
-                  setPaso('cuenta')
-                  setAviso('')
-                }}
-                className="flex-1 rounded-xl border border-stone-200 px-3 py-2 text-xs font-bold text-stone-600 hover:bg-stone-50 cursor-pointer"
-              >
-                Ver mis Chefsitos
-              </button>
-              <button
-                type="button"
-                onClick={volverATelefono}
-                className="flex-1 rounded-xl bg-[#2A6348] px-3 py-2 text-xs font-bold text-white hover:bg-[#22523b] cursor-pointer"
-              >
-                Listo
-              </button>
-            </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </section>
   )
 }

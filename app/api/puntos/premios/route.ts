@@ -32,11 +32,28 @@ export async function GET() {
 
     const config = await obtenerConfigPuntos()
 
+    // La foto de cada premio sale de tienda_metadata, la misma tabla que
+    // usa la tienda pública. Si no hay foto, el premio se muestra igual
+    // (sin imagen), pero con su color y tipografía.
+    const ids = (data ?? []).map((p) => p.producto_id).filter(Boolean)
+    const mapaImagenes = new Map<string, string>()
+    if (ids.length > 0) {
+      const { data: metadata } = await obtenerSupabaseAdmin()
+        .from('tienda_metadata')
+        .select('producto_id, imagen_url')
+        .in('producto_id', ids)
+      for (const fila of metadata ?? []) {
+        const url = typeof fila.imagen_url === 'string' ? fila.imagen_url.split('|')[0].trim() : ''
+        if (url) mapaImagenes.set(fila.producto_id, url)
+      }
+    }
+
     const premios = (data ?? []).map((p) => ({
       id: p.id,
       productoId: p.producto_id,
       nombre: p.producto_nombre,
       precioPuntos: p.precio_puntos,
+      imagen: mapaImagenes.get(p.producto_id) ?? null,
       // null = stock ilimitado. No se publica el número exacto: solo si hay.
       disponible: p.stock === null || p.stock > 0,
     }))

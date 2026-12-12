@@ -1,0 +1,437 @@
+/* ─────────────────────────────────────────────────────
+   app/chefsitos/chefsitos.css
+   Sistema visual de la tienda de Chefsitos.
+
+   Chefsitos es parte de la misma marca que /tienda, asi que usa el
+   mismo ADN: fondo casi negro, tipografia condensada (Bebas/Anton),
+   verde Chefsy como color de marca y cheddar como acento.
+
+   Los tokens se_scopean a .chefsitos-root para no tocar el resto de
+   la app.
+   ───────────────────────────────────────────────────── */
+
+.chefsitos-root {
+  /* Superficies: del fondo profundo a la tarjeta */
+  --cf-negro: #0b0b0b;
+  --cf-panel: #141414;
+  --cf-panel-2: #1c1c1c;
+  --cf-panel-3: #242424;
+  --cf-borde: rgba(255, 255, 255, 0.08);
+  --cf-borde-fuerte: rgba(255, 255, 255, 0.16);
+
+  /* Texto */
+  --cf-texto: #f5f5f4;
+  --cf-texto-2: #a8a8a8;
+  --cf-texto-3: #6b6b6b;
+
+  /* Marca */
+  --cf-verde: #2fd07a;
+  --cf-verde-fuerte: #25b365;
+  --cf-verde-oscuro: #0f5132;
+  --cf-verde-tenue: rgba(47, 208, 122, 0.12);
+
+  /* Acento */
+  --cf-cheddar: #ffb81c;
+  --cf-cheddar-tenue: rgba(255, 184, 28, 0.14);
+
+  /* Peligro / error */
+  --cf-rojo: #ff5a5a;
+  --cf-rojo-tenue: rgba(255, 90, 90, 0.12);
+
+  background-color: var(--cf-negro);
+  color: var(--cf-texto);
+  min-height: 100dvh;
+  overflow-x: clip;
+  position: relative;
+}
+
+/* El fondo del body toma el tono de Chefsitos mientras la página está abierta */
+body:has(.chefsitos-root) {
+  background-color: var(--cf-negro) !important;
+  color: var(--cf-texto) !important;
+}
+
+/* ─────────────────────────────────────────────────────
+   Tipografía
+   ───────────────────────────────────────────────────── */
+
+.cf-display {
+  font-family: var(--font-bebas), 'Bebas Neue', sans-serif;
+  letter-spacing: 0.02em;
+  line-height: 0.9;
+  text-transform: uppercase;
+}
+
+.cf-titulo {
+  font-family: var(--font-anton), 'Anton', sans-serif;
+  text-transform: uppercase;
+  letter-spacing: -0.01em;
+  line-height: 1.05;
+}
+
+.cf-cuerpo {
+  font-family: var(--font-plus-jakarta), 'Plus Jakarta Sans', system-ui, sans-serif;
+}
+
+/* ─────────────────────────────────────────────────────
+   Superficies
+   ───────────────────────────────────────────────────── */
+
+.cf-tarjeta {
+  background-color: var(--cf-panel);
+  border: 1px solid var(--cf-borde);
+  border-radius: 1.25rem;
+}
+
+.cf-tarjeta-brillante {
+  background:
+    linear-gradient(180deg, rgba(47, 208, 122, 0.09), rgba(47, 208, 122, 0) 55%),
+    var(--cf-panel);
+  border: 1px solid rgba(47, 208, 122, 0.22);
+  border-radius: 1.25rem;
+}
+
+/* ─────────────────────────────────────────────────────
+   Foco accesible (mismo patrón que tienda-v2)
+   ───────────────────────────────────────────────────── */
+
+.chefsitos-root :is(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 3px solid var(--cf-cheddar);
+  outline-offset: 3px;
+  border-radius: 0.5rem;
+}
+
+/* ─────────────────────────────────────────────────────
+   Etiqueta de puntos: el "chip" que acompaña al saldo
+   ───────────────────────────────────────────────────── */
+
+.cf-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border-radius: 9999px;
+  padding: 0.3rem 0.7rem;
+  font-family: var(--font-bebas), 'Bebas Neue', sans-serif;
+  font-size: 0.95rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.cf-chip-verde {
+  background-color: var(--cf-verde-tenue);
+  color: var(--cf-verde);
+  border: 1px solid rgba(47, 208, 122, 0.28);
+}
+
+.cf-chip-cheddar {
+  background-color: var(--cf-cheddar-tenue);
+  color: var(--cf-cheddar);
+  border: 1px solid rgba(255, 184, 28, 0.3);
+}
+
+/* ─────────────────────────────────────────────────────
+   Barra de progreso hacia el próximo premio
+   ───────────────────────────────────────────────────── */
+
+.cf-progreso {
+  height: 0.5rem;
+  border-radius: 9999px;
+  background-color: var(--cf-panel-3);
+  overflow: hidden;
+}
+
+.cf-progreso-relleno {
+  height: 100%;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, var(--cf-verde-fuerte), var(--cf-verde));
+  transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ─────────────────────────────────────────────────────
+   Sello circular (el "Chefsito" del sello de fidelización)
+   ───────────────────────────────────────────────────── */
+
+.cf-sello {
+  display: grid;
+  place-items: center;
+  border-radius: 9999px;
+  border: 2px dashed rgba(47, 208, 122, 0.4);
+  color: var(--cf-verde);
+  background-color: var(--cf-verde-tenue);
+}
+
+.cf-sello-lleno {
+  border-style: solid;
+  border-color: var(--cf-verde);
+  background-color: rgba(47, 208, 122, 0.18);
+  box-shadow: 0 0 0 4px rgba(47, 208, 122, 0.08);
+}
+
+/* ─────────────────────────────────────────────────────
+   Tarjeta de premio
+   ───────────────────────────────────────────────────── */
+
+.cf-premio {
+  position: relative;
+  overflow: hidden;
+  border-radius: 1.25rem;
+  border: 1px solid var(--cf-borde);
+  background-color: var(--cf-panel);
+  transition:
+    transform 0.25s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.25s ease,
+    box-shadow 0.25s ease;
+}
+
+.cf-premio:hover {
+  transform: translateY(-3px);
+  border-color: rgba(47, 208, 122, 0.35);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45);
+}
+
+.cf-premio:focus-within {
+  border-color: rgba(47, 208, 122, 0.45);
+}
+
+.cf-premio-sin-stock {
+  opacity: 0.55;
+}
+
+/* Brillo diagonal que aparece al pasar el mouse */
+.cf-premio-brillo {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    115deg,
+    transparent 30%,
+    rgba(255, 255, 255, 0.06) 48%,
+    transparent 62%
+  );
+  transform: translateX(-120%);
+  transition: transform 0.75s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.cf-premio:hover .cf-premio-brillo {
+  transform: translateX(120%);
+}
+
+/* ─────────────────────────────────────────────────────
+   Botón principal: relleno que se llena desde abajo
+   ───────────────────────────────────────────────────── */
+
+.cf-boton {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: 0.75rem;
+  font-family: var(--font-bebas), 'Bebas Neue', sans-serif;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  transition: transform 0.15s ease;
+}
+
+.cf-boton:active {
+  transform: scale(0.97);
+}
+
+.cf-boton-verde {
+  background-color: var(--cf-verde);
+  color: #06210f;
+}
+
+.cf-boton-verde:hover:not(:disabled) {
+  background-color: #4ade8f;
+}
+
+.cf-boton-cheddar {
+  background-color: var(--cf-cheddar);
+  color: #2a1a00;
+}
+
+.cf-boton-cheddar:hover:not(:disabled) {
+  background-color: #ffc94d;
+}
+
+.cf-boton-fantasma {
+  background-color: transparent;
+  color: var(--cf-texto-2);
+  border: 1px solid var(--cf-borde-fuerte);
+}
+
+.cf-boton-fantasma:hover:not(:disabled) {
+  color: var(--cf-texto);
+  border-color: var(--cf-verde);
+  background-color: var(--cf-verde-tenue);
+}
+
+.cf-boton:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ─────────────────────────────────────────────────────
+   Entrada de los dígitos del PIN
+   ───────────────────────────────────────────────────── */
+
+.cf-pin-caja {
+  width: 3.25rem;
+  height: 4rem;
+  border-radius: 0.9rem;
+  border: 1px solid var(--cf-borde-fuerte);
+  background-color: var(--cf-panel-2);
+  color: var(--cf-texto);
+  font-family: var(--font-anton), 'Anton', sans-serif;
+  font-size: 1.75rem;
+  text-align: center;
+  outline: none;
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease,
+    transform 0.2s ease;
+}
+
+.cf-pin-caja:focus {
+  border-color: var(--cf-verde);
+  box-shadow: 0 0 0 3px rgba(47, 208, 122, 0.18);
+  transform: translateY(-2px);
+}
+
+/* ─────────────────────────────────────────────────────
+   Entrada de texto
+   ───────────────────────────────────────────────────── */
+
+.cf-input {
+  width: 100%;
+  border-radius: 0.9rem;
+  border: 1px solid var(--cf-borde-fuerte);
+  background-color: var(--cf-panel-2);
+  color: var(--cf-texto);
+  padding: 0.85rem 1rem;
+  font-size: 1.0625rem;
+  outline: none;
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.cf-input::placeholder {
+  color: var(--cf-texto-3);
+}
+
+.cf-input:focus {
+  border-color: var(--cf-verde);
+  box-shadow: 0 0 0 3px rgba(47, 208, 122, 0.16);
+}
+
+/* ─────────────────────────────────────────────────────
+   Animaciones
+   ───────────────────────────────────────────────────── */
+
+@keyframes cf-entrada {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.cf-entra {
+  animation: cf-entrada 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes cf-entrada-lista {
+  from { opacity: 0; transform: translateY(16px) scale(0.97); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.cf-entra-lista {
+  animation: cf-entrada-lista 0.44s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* El saldo cuenta hacia arriba */
+@keyframes cf-pulso {
+  0%, 100% { transform: scale(1); }
+  50%      { transform: scale(1.04); }
+}
+
+.cf-pulso {
+  animation: cf-pulso 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes cf-brillo-verde {
+  0%   { box-shadow: 0 0 0 0 rgba(47, 208, 122, 0.5); }
+  70%  { box-shadow: 0 0 0 14px rgba(47, 208, 122, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(47, 208, 122, 0); }
+}
+
+.cf-brillo {
+  animation: cf-brillo-verde 1.6s ease-out;
+}
+
+/* ─────────────────────────────────────────────────────
+   Sello de "canjeado": el premio que ya te llevaste
+   ───────────────────────────────────────────────────── */
+
+.cf-tache {
+  position: absolute;
+  top: 0.85rem;
+  right: 0.85rem;
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 9999px;
+  background-color: var(--cf-cheddar);
+  color: #2a1a00;
+}
+
+/* ─────────────────────────────────────────────────────
+   Separador con texto (ej.: "MIS CHEFSITOS")
+   ───────────────────────────────────────────────────── */
+
+.cf-etiqueta-seccion {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  font-family: var(--font-bebas), 'Bebas Neue', sans-serif;
+  font-size: 0.95rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--cf-texto-3);
+}
+
+.cf-etiqueta-seccion::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, var(--cf-borde-fuerte), transparent);
+}
+
+/* ─────────────────────────────────────────────────────
+   Respetar la preferencia de menos movimiento
+   ───────────────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .cf-entra,
+  .cf-entra-lista,
+  .cf-pulso,
+  .cf-brillo {
+    animation: none !important;
+    transform: none !important;
+  }
+
+  .cf-premio,
+  .cf-premio-brillo,
+  .cf-boton,
+  .cf-pin-caja,
+  .cf-input,
+  .cf-progreso-relleno {
+    transition: none !important;
+  }
+
+  .cf-premio:hover {
+    transform: none;
+  }
+
+  .cf-premio:hover .cf-premio-brillo {
+    transform: none;
+  }
+}
