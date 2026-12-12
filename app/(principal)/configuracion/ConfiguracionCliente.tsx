@@ -3,7 +3,8 @@
 import { usarPedidos } from '@/contexto/PedidosContexto'
 import operacionDefault from '@/config/operacion.json'
 import { useCallback, useState, useEffect } from 'react'
-import { Save, RefreshCw, Clock, ChefHat, Bike, AlertTriangle, Users, UserPlus, Trash2, Palette, Bell, Volume2, BellOff, Settings, Sliders, Printer, CheckCircle2, Zap, Play, Loader2, Wrench, ShieldAlert, ShieldCheck, FileText, Flame } from 'lucide-react'
+import { Save, RefreshCw, Clock, ChefHat, Bike, AlertTriangle, Users, UserPlus, Trash2, Palette, Bell, Volume2, BellOff, Settings, Sliders, Printer, CheckCircle2, Zap, Play, Loader2, Wrench, ShieldAlert, ShieldCheck, FileText, Flame, Gift, ArrowRight } from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
 import Link from 'next/link'
 import { notificarError, notificarAviso } from '@/lib/notificaciones'
 import { obtenerConfiguracionTienda, actualizarConfiguracionTienda } from '@/servicios/supabase/configuracion'
@@ -14,6 +15,7 @@ import ActualizadorAgente from '@/components/impresion/ActualizadorAgente'
 import GestorCartaDigital from '@/components/carta/GestorCartaDigital'
 import GestorPromoFlash from '@/components/configuracion/GestorPromoFlash'
 import PanelChefsitosConfig from '@/components/configuracion/PanelChefsitosConfig'
+import PanelPremios from '@/components/chefsitos/PanelPremios'
 import {
   gestorImpresora,
   ConfiguracionImpresora,
@@ -1581,8 +1583,6 @@ function PestanaParametros({
         </div>
       </div>
 
-      <PanelChefsitosConfig />
-
       {/* Acciones del Formulario */}
       <div className="flex items-center gap-3 justify-end pt-3">
         <button
@@ -1605,7 +1605,90 @@ function PestanaParametros({
   )
 }
 
+// --- SECCIÓN CHEFSITOS ---
+type SeccionChefsitos = 'regla' | 'premios'
+
+const SUBCECCIONES_CHEFSITOS: { id: SeccionChefsitos; etiqueta: string }[] = [
+  { id: 'regla', etiqueta: 'Regla y ajustes' },
+  { id: 'premios', etiqueta: 'Premios' },
+]
+
+function SeccionChefsitos() {
+  const [subseccion, setSubseccion] = useState<SeccionChefsitos>('regla')
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h2 className="flex items-center gap-2 text-lg font-black text-slate-900 dark:text-slate-100">
+            <Gift size={19} className="text-chefsy dark:text-chefsy-400" />
+            Chefsitos
+          </h2>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            Regla de puntos, premios y ajustes manuales en un solo lugar.
+          </p>
+        </div>
+        <Link
+          href="/chefsitos"
+          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-chefsy px-3.5 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-chefsy-700 active:scale-95"
+        >
+          Abrir canje <ArrowRight size={14} />
+        </Link>
+      </div>
+
+      <div
+        role="tablist"
+        aria-label="Secciones de Chefsitos"
+        className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1 dark:border-slate-700 dark:bg-slate-800/60"
+      >
+        {SUBCECCIONES_CHEFSITOS.map((sub) => {
+          const activa = subseccion === sub.id
+          return (
+            <button
+              key={sub.id}
+              type="button"
+              role="tab"
+              id={'tab-chefsitos-' + sub.id}
+              aria-selected={activa}
+              aria-controls={'panel-chefsitos-' + sub.id}
+              tabIndex={activa ? 0 : -1}
+              onClick={() => setSubseccion(sub.id)}
+              className={
+                'rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ' +
+                (activa
+                  ? 'bg-white text-chefsy shadow-sm dark:bg-slate-900 dark:text-chefsy-400'
+                  : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200')
+              }
+            >
+              {sub.etiqueta}
+            </button>
+          )
+        })}
+      </div>
+
+      <div
+        role="tabpanel"
+        id={'panel-chefsitos-' + subseccion}
+        aria-labelledby={'tab-chefsitos-' + subseccion}
+      >
+        {subseccion === 'regla' ? <PanelChefsitosConfig /> : <PanelPremios />}
+      </div>
+    </div>
+  )
+}
+
 // --- CONTENEDOR PRINCIPAL ---
+type PestanaConfiguracion = 'parametros' | 'chefsitos' | 'promos' | 'carta' | 'impresion' | 'usuarios'
+
+const SECCIONES_CONFIG: { id: PestanaConfiguracion; etiqueta: string; descripcion: string; icono: LucideIcon }[] = [
+  { id: 'parametros', etiqueta: 'Operación', descripcion: 'Tiempos, alertas y reglas del local', icono: Sliders },
+  { id: 'chefsitos', etiqueta: 'Chefsitos', descripcion: 'Puntos, premios y ajustes', icono: Gift },
+  { id: 'promos', etiqueta: 'Promo Flash', descripcion: 'Ofertas por tiempo limitado', icono: Flame },
+  { id: 'carta', etiqueta: 'Carta PDF', descripcion: 'Diseño y contenido de la carta', icono: FileText },
+  { id: 'impresion', etiqueta: 'Impresión', descripcion: 'Comandas e impresoras', icono: Printer },
+  { id: 'usuarios', etiqueta: 'Usuarios', descripcion: 'Empleados y accesos', icono: Users },
+]
+
 export default function PaginaConfiguracion({
   configuracionOperativaInicial = null,
   promoTiendaHabilitadaInicial = null,
@@ -1613,18 +1696,25 @@ export default function PaginaConfiguracion({
   configuracionOperativaInicial?: any
   promoTiendaHabilitadaInicial?: boolean | null
 }) {
-  const [pestanaActiva, setPestanaActiva] = useState<'parametros' | 'promos' | 'carta' | 'impresion' | 'usuarios'>('parametros')
+  const [pestanaActiva, setPestanaActiva] = useState<PestanaConfiguracion>('parametros')
 
   useEffect(() => {
     if (typeof window === 'undefined') return
     const tab = new URLSearchParams(window.location.search).get('tab')
-    if (tab === 'promos' || tab === 'carta' || tab === 'impresion' || tab === 'usuarios' || tab === 'parametros') {
-      setPestanaActiva(tab)
-    }
+    const encontrada = SECCIONES_CONFIG.find((seccion) => seccion.id === tab)
+    if (encontrada) setPestanaActiva(encontrada.id)
   }, [])
 
+  const cambiarPestana = (id: PestanaConfiguracion) => {
+    setPestanaActiva(id)
+    if (typeof window === 'undefined') return
+    const url = new URL(window.location.href)
+    url.searchParams.set('tab', id)
+    window.history.replaceState({}, '', url)
+  }
+
   return (
-    <div className="space-y-6 max-w-5xl pb-12 text-slate-800 dark:text-[#e6e6e6]">
+    <div className="space-y-6 max-w-6xl pb-12 text-slate-800 dark:text-[#e6e6e6]">
       {/* Explicación / Cabecera */}
       <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors">
         <div>
@@ -1632,88 +1722,66 @@ export default function PaginaConfiguracion({
             <Settings size={20} />
             Configuración del Sistema
           </h1>
-          <p className="text-xs text-gray-400 dark:text-slate-400">
-            Administrá los usuarios, los parámetros de los pedidos y la impresión de comandas.
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            Operación, Chefsitos, carta, impresión y usuarios.
           </p>
         </div>
-        <Link 
+        <Link
           href="/configuracion/editor"
-          className="flex items-center gap-2 bg-gradient-to-r from-chefsy-500 to-chefsy-600 hover:from-chefsy-400 hover:to-chefsy-500 text-white font-extrabold py-2 px-4 rounded-xl shadow-lg transition-all active:scale-95"
+          className="inline-flex items-center justify-center gap-2 bg-chefsy hover:bg-chefsy-700 text-white text-sm font-bold py-2.5 px-4 rounded-xl shadow-sm transition-colors active:scale-95"
         >
-          <Palette size={18} />
+          <Palette size={17} />
           <span>Editor de Diseño Visual</span>
         </Link>
       </div>
 
-      {/* Navegación de Pestañas */}
-      <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 overflow-x-auto scrollbar-hide">
-        <button
-          onClick={() => setPestanaActiva('parametros')}
-          className={`shrink-0 whitespace-nowrap px-4 py-3 text-sm font-bold border-b-2 transition-colors ${
-            pestanaActiva === 'parametros' 
-              ? 'border-chefsy text-chefsy dark:text-chefsy-400' 
-              : 'border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
-          }`}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[260px_minmax(0,1fr)] lg:items-start">
+        {/* Navegación de secciones */}
+        <nav
+          aria-label="Secciones de configuración"
+          className="flex gap-1.5 overflow-x-auto rounded-2xl border border-slate-200/80 bg-white p-2 shadow-sm dark:border-slate-800 dark:bg-slate-900 lg:sticky lg:top-4 lg:flex-col lg:overflow-visible"
         >
-          Parámetros de Operación
-        </button>
-        <button
-          onClick={() => setPestanaActiva('promos')}
-          className={`shrink-0 whitespace-nowrap px-4 py-3 text-sm font-bold border-b-2 transition-colors flex items-center gap-1.5 cursor-pointer ${
-            pestanaActiva === 'promos'
-              ? 'border-amber-500 text-amber-600 dark:text-amber-400'
-              : 'border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
-          }`}
-        >
-          <Flame size={15} />
-          Promo Flash
-        </button>
-        <button
-          onClick={() => setPestanaActiva('carta')}
-          className={`shrink-0 whitespace-nowrap px-4 py-3 text-sm font-bold border-b-2 transition-colors flex items-center gap-1.5 cursor-pointer ${
-            pestanaActiva === 'carta'
-              ? 'border-chefsy text-chefsy dark:text-chefsy-400'
-              : 'border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
-          }`}
-        >
-          <FileText size={15} />
-          Carta PDF
-        </button>
-        <button
-          onClick={() => setPestanaActiva('impresion')}
-          className={`shrink-0 whitespace-nowrap px-4 py-3 text-sm font-bold border-b-2 transition-colors flex items-center gap-1.5 ${
-            pestanaActiva === 'impresion'
-              ? 'border-chefsy text-chefsy dark:text-chefsy-400'
-              : 'border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
-          }`}
-        >
-          <Printer size={15} />
-          Impresión
-        </button>
-        <button
-          onClick={() => setPestanaActiva('usuarios')}
-          className={`shrink-0 whitespace-nowrap px-4 py-3 text-sm font-bold border-b-2 transition-colors ${
-            pestanaActiva === 'usuarios' 
-              ? 'border-chefsy text-chefsy dark:text-chefsy-400' 
-              : 'border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
-          }`}
-        >
-          Gestión de Usuarios
-        </button>
-      </div>
+          {SECCIONES_CONFIG.map((seccion) => {
+            const Icono = seccion.icono
+            const activa = pestanaActiva === seccion.id
+            return (
+              <button
+                key={seccion.id}
+                type="button"
+                onClick={() => cambiarPestana(seccion.id)}
+                aria-current={activa ? 'page' : undefined}
+                className={`flex shrink-0 items-center gap-2.5 rounded-xl px-3 py-2.5 text-left transition-colors lg:w-full ${
+                  activa
+                    ? 'bg-chefsy text-white shadow-sm'
+                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Icono size={17} className="shrink-0" />
+                <span className="min-w-0">
+                  <span className="block whitespace-nowrap text-sm font-bold">{seccion.etiqueta}</span>
+                  <span className={`hidden text-[11px] leading-tight lg:block ${activa ? 'text-white/80' : 'text-slate-400'}`}>
+                    {seccion.descripcion}
+                  </span>
+                </span>
+              </button>
+            )
+          })}
+        </nav>
 
-      {/* Contenido de la Pestaña Activa */}
-      <div className="pt-2 animate-[fadeIn_0.2s_ease-out]">
-        {pestanaActiva === 'parametros' && (
-          <PestanaParametros
-            inicialOperativa={configuracionOperativaInicial}
-            promoInicial={promoTiendaHabilitadaInicial}
-          />
-        )}
-        {pestanaActiva === 'promos' && <GestorPromoFlash />}
-        {pestanaActiva === 'carta' && <GestorCartaDigital />}
-        {pestanaActiva === 'impresion' && <PestanaImpresion />}
-        {pestanaActiva === 'usuarios' && <PestanaUsuarios />}
+        {/* Contenido de la sección activa */}
+        <div className="min-w-0 animate-[fadeIn_0.2s_ease-out]">
+          {pestanaActiva === 'parametros' && (
+            <PestanaParametros
+              inicialOperativa={configuracionOperativaInicial}
+              promoInicial={promoTiendaHabilitadaInicial}
+            />
+          )}
+          {pestanaActiva === 'chefsitos' && <SeccionChefsitos />}
+          {pestanaActiva === 'promos' && <GestorPromoFlash />}
+          {pestanaActiva === 'carta' && <GestorCartaDigital />}
+          {pestanaActiva === 'impresion' && <PestanaImpresion />}
+          {pestanaActiva === 'usuarios' && <PestanaUsuarios />}
+        </div>
       </div>
     </div>
   )

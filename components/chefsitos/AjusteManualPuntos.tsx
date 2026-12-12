@@ -171,7 +171,7 @@ export default function AjusteManualPuntos() {
           <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-300">
             Ajuste manual
           </h4>
-          <p className="text-[11px] text-slate-400">
+          <p className="text-xs text-slate-400">
             Acreditá o debitá Chefsitos con un motivo. Queda registrado en el historial.
           </p>
         </div>
@@ -215,13 +215,13 @@ export default function AjusteManualPuntos() {
               <p className="truncate text-xs font-bold text-slate-800 dark:text-slate-200">
                 {cuenta.nombre || (cuenta.existe ? 'Sin nombre' : 'Cuenta nueva')}
               </p>
-              <p className="text-[10px] text-slate-400">
+              <p className="text-[11px] text-slate-400">
                 {cuenta.telefono}
                 {cuenta.existe ? ` · PIN ${cuenta.tienePin ? 'creado' : 'sin crear'}` : ' · todavía no existe'}
               </p>
             </div>
             <div className="shrink-0 rounded-full bg-chefsy/10 px-2.5 py-1 text-right">
-              <p className="text-[9px] font-bold uppercase tracking-wider text-chefsy dark:text-chefsy-400">Saldo</p>
+              <p className="text-[10px] font-bold uppercase tracking-wider text-chefsy dark:text-chefsy-400">Saldo</p>
               <p className="text-sm font-black leading-none text-chefsy dark:text-chefsy-400">
                 {formatearChefsitos(cuenta.saldo)}
               </p>
@@ -233,15 +233,15 @@ export default function AjusteManualPuntos() {
               {cuenta.movimientos.slice(0, 5).map((m, indice) => (
                 <li key={`${m.concepto}-${m.fecha}-${indice}`} className="flex items-start justify-between gap-3 px-3 py-2">
                   <div className="min-w-0">
-                    <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                    <p className="text-xs font-bold text-slate-600 dark:text-slate-300">
                       {ETIQUETAS_MOVIMIENTO[m.concepto] ?? m.concepto}
                     </p>
-                    <p className="flex items-center gap-1 text-[10px] text-slate-400">
+                    <p className="flex items-center gap-1 text-[11px] text-slate-400">
                       <Clock size={10} /> {formatearFecha(m.fecha)}
                       {m.creadoPor ? ` · ${m.creadoPor}` : ''}
                     </p>
                     {m.nota && (
-                      <p className="mt-0.5 break-words text-[10px] leading-snug text-slate-500 dark:text-slate-400">
+                      <p className="mt-0.5 break-words text-[11px] leading-snug text-slate-500 dark:text-slate-400">
                         «{m.nota}»
                       </p>
                     )}
@@ -260,7 +260,7 @@ export default function AjusteManualPuntos() {
               ))}
             </ul>
           ) : (
-            <p className="px-3 py-2 text-[11px] text-slate-400">Todavía no tiene movimientos.</p>
+            <p className="px-3 py-2 text-xs text-slate-400">Todavía no tiene movimientos.</p>
           )}
         </div>
       )}
@@ -271,7 +271,7 @@ export default function AjusteManualPuntos() {
             <button
               type="button"
               onClick={() => setSigno('sumar')}
-              className={`inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-bold transition-colors ${
+              className={`inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-bold transition-colors ${
                 signo === 'sumar'
                   ? 'bg-emerald-500 text-white'
                   : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
@@ -282,7 +282,7 @@ export default function AjusteManualPuntos() {
             <button
               type="button"
               onClick={() => setSigno('restar')}
-              className={`inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-bold transition-colors ${
+              className={`inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-bold transition-colors ${
                 signo === 'restar'
                   ? 'bg-red-500 text-white'
                   : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
@@ -293,7 +293,7 @@ export default function AjusteManualPuntos() {
           </div>
 
           <div className="space-y-1">
-            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
               Cantidad de Chefsitos
             </label>
             <input
@@ -310,7 +310,7 @@ export default function AjusteManualPuntos() {
           </div>
 
           <div className="space-y-1">
-            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
               Motivo
             </label>
             <input

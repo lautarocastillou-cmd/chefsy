@@ -7,23 +7,31 @@
 // traducen sus errores a mensajes para el cliente.
 //
 // La regla de acumulación vive en configuracion_operativa.prioridades.puntos:
-//   puntos = floor(total * porcentaje / 100 / cadaPesos)
-//   • porcentaje 5,  cadaPesos 1   →  5% del total
-//   • porcentaje 100, cadaPesos 100 → 1 punto cada $100
+//   puntos = floor(total / cadaPesos)
+//   • cadaPesos 20  →  1 Chefsito cada $20
+//   • cadaPesos 100 →  1 Chefsito cada $100
+//
+// Solo se guarda `cadaPesos`. Antes la regla tenía dos campos (porcentaje +
+// cada cuántos pesos) que definían lo mismo y confundían. Al leer se acepta
+// el formato viejo y se traduce, para no perder la equivalencia de lo que ya
+// estaba configurado.
 // ─────────────────────────────────────────────────────
 
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { obtenerDeCache, guardarEnCache, invalidarCache } from '@/lib/cache-servidor'
+import {
+  calcularPuntosParaAjuste,
+  decidirAjustePuntos,
+  type UltimoMovimiento,
+} from '@/lib/puntos-estado'
 
 export interface ConfigPuntos {
   activo: boolean
-  /** 0 a 100 */
-  porcentaje: number
-  /** Cada cuántos pesos vale un punto */
+  /** Cada cuántos pesos se gana 1 Chefsito. Mínimo 1. */
   cadaPesos: number
 }
 
-export const CONFIG_PUNTOS_DEFECTO: ConfigPuntos = { activo: true, porcentaje: 5, cadaPesos: 1 }
+export const CONFIG_PUNTOS_DEFECTO: ConfigPuntos = { activo: true, cadaPesos: 20 }
 
 const CLAVE_CACHE = 'config_puntos'
 const TTL_CACHE_SEG = 15
@@ -44,17 +52,33 @@ export function normalizarTelefono(telefono: unknown): string | null {
   // Un número nacional tiene exactamente 10 dígitos.
   return /^\d{10}$/.test(d) ? d : null
 }
-/** Descarta valores imposibles y rellena los faltantes con el default. */
+/**
+ * Descarta valores imposibles y rellena los faltantes con el default.
+ *
+ * Acepta también el formato viejo (porcentaje + cadaPesos): en ese caso se
+ * traduce a "cada cuántos pesos vale 1 Chefsito" para no cambiar la regla que
+ * el local ya tenía configurada.
+ */
 export function sanitizarConfigPuntos(valor: unknown): ConfigPuntos {
   const v = (valor && typeof valor === 'object' ? valor : {}) as Record<string, unknown>
-  const num = (x: unknown, fallback: number, min: number, max: number) => {
-    const n = Number(x)
+  const entero = (x: unknown, fallback: number, min: number, max: number) => {
+    const n = Math.floor(Number(x))
     return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback
   }
+
+  let cadaPesos = entero(v.cadaPesos, CONFIG_PUNTOS_DEFECTO.cadaPesos, 1, 100000)
+
+  // Formato viejo: "porcentaje % del total, en bloques de cadaPesos".
+  // Equivale a 1 punto cada (100 / porcentaje * cadaPesos) pesos.
+  const porcentajeViejo = v.porcentaje === undefined ? null : Number(v.porcentaje)
+  if (porcentajeViejo !== null && Number.isFinite(porcentajeViejo) && porcentajeViejo > 0) {
+    const equivalente = (100 / porcentajeViejo) * cadaPesos
+    cadaPesos = entero(equivalente, CONFIG_PUNTOS_DEFECTO.cadaPesos, 1, 100000)
+  }
+
   return {
     activo: v.activo === undefined ? CONFIG_PUNTOS_DEFECTO.activo : Boolean(v.activo),
-    porcentaje: num(v.porcentaje, CONFIG_PUNTOS_DEFECTO.porcentaje, 0, 100),
-    cadaPesos: num(v.cadaPesos, CONFIG_PUNTOS_DEFECTO.cadaPesos, 1, 100000),
+    cadaPesos,
   }
 }
 
@@ -92,7 +116,8 @@ export function calcularPuntosPedido(total: number, config: ConfigPuntos): numbe
   if (!config.activo) return 0
   const t = Number(total)
   if (!Number.isFinite(t) || t <= 0) return 0
-  return Math.max(0, Math.floor((t * config.porcentaje) / 100 / config.cadaPesos))
+  const cada = Math.max(1, Math.floor(Number(config.cadaPesos) || CONFIG_PUNTOS_DEFECTO.cadaPesos))
+  return Math.max(0, Math.floor(t / cada))
 }
 
 /** Mensajes de las excepciones de la base, para mostrar tal cual. */
@@ -135,14 +160,20 @@ export async function acreditarPuntosDePedido(args: {
     const puntos = calcularPuntosPedido(args.total, await obtenerConfigPuntos())
     if (puntos <= 0) return { puntos: 0, ok: true }
 
-    const { error } = await obtenerSupabaseAdmin().rpc('acreditar_puntos_pedido', {
+    const { data, error } = await obtenerSupabaseAdmin().rpc('acreditar_puntos_pedido', {
       p_telefono: tel,
       p_pedido_id: args.pedidoId,
       p_puntos: puntos,
       p_nombre: args.nombre ?? null,
     })
     if (error) return { puntos: 0, ok: false, error: error.message }
-    return { puntos, ok: true }
+
+    // La base devuelve lo que acreditó DE VERDAD. Si el pedido ya estaba
+    // acreditado devuelve 0, y en ese caso no hay que tocar la columna del
+    // pedido: el crédito ya existía de antes. Si devuelve un número, ese
+    // es el monto real que entró al libro y es el que va en el pedido.
+    const acreditado = Number(data) || 0
+    return { puntos: acreditado, ok: true }
   } catch (e: any) {
     return { puntos: 0, ok: false, error: e?.message ?? String(e) }
   }
@@ -160,41 +191,57 @@ export async function ajustarPuntosPorEstado(args: {
   estadoAnterior: string | null | undefined
   estadoNuevo: string
 }): Promise<void> {
-  const eraCancelado = args.estadoAnterior === 'cancelado'
-  const esCancelado = args.estadoNuevo === 'cancelado'
-  if (eraCancelado === esCancelado) return
-
   try {
     const tel = normalizarTelefono(args.telefono)
     if (!tel) return
     const admin = obtenerSupabaseAdmin()
-    const puntos = calcularPuntosPedido(args.total, await obtenerConfigPuntos())
+
+    // Qué último movimiento tiene este pedido en el libro. Define si hay
+    // algo que revertir o que reponer. Si nunca se tocó el libro, no hay
+    // nada que mover: reactivar un pedido que nunca acreditó puntos no
+    // puede inventar un crédito (si lo hiciera, el saldo quedaría
+    // inflado para siempre, porque la reversión solo revierte lo que
+    // Finds acreditó).
+    const { data: ultimo } = await admin
+      .from('puntos_movimientos')
+      .select('concepto')
+      .eq('pedido_id', args.pedidoId)
+      .in('concepto', ['pedido', 'cancelacion'])
+      .order('creado_en', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+
+    const ultimoMovimiento: UltimoMovimiento =
+      ultimo?.concepto === 'pedido'
+        ? 'pedido'
+        : ultimo?.concepto === 'cancelacion'
+          ? 'cancelacion'
+          : null
+
+    const ajuste = decidirAjustePuntos({
+      estadoAnterior: args.estadoAnterior,
+      estadoNuevo: args.estadoNuevo,
+      ultimoMovimiento,
+    })
+
+    if (ajuste === 'nada') return
 
     // La base revierte/repone el monto real del libro. Si la regla de
     // puntos ahora vale 0, igual hay que avisarle para que saque lo que
     // se acreditó en su momento; por eso el mínimo es 1 (la base ignora
     // ese número cuando ya hay un movimiento del pedido).
-    if (!esCancelado && puntos <= 0) {
-      // Al reactivar, solo tiene sentido si antes se había cancelado. Si
-      // nunca se acreditó, no se inventa un punto.
-      const { data: ultimo } = await admin
-        .from('puntos_movimientos')
-        .select('concepto')
-        .eq('pedido_id', args.pedidoId)
-        .in('concepto', ['pedido', 'cancelacion'])
-        .order('creado_en', { ascending: false })
-        .limit(1)
-        .maybeSingle()
-      if (ultimo?.concepto !== 'cancelacion') return
-    }
+    const puntos = calcularPuntosParaAjuste({
+      puntosCalculados: calcularPuntosPedido(args.total, await obtenerConfigPuntos()),
+      ajuste,
+    })
 
-    const esReversion = esCancelado
+    const esReversion = ajuste === 'revertir'
     const { error } = await admin.rpc(
       esReversion ? 'revertir_puntos_pedido' : 'acreditar_puntos_pedido',
       {
         p_telefono: tel,
         p_pedido_id: args.pedidoId,
-        p_puntos: Math.max(1, puntos),
+        p_puntos: puntos,
         ...(esReversion ? {} : { p_nombre: args.nombre ?? null }),
       }
     )

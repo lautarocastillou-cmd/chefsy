@@ -3,12 +3,26 @@
 // POST → canjea Chefsitos por un premio.
 //
 // Todo lo decide la base en una sola transacción (canjear_premio): PIN,
-// saldo y stock, con la cuenta bloqueada. Este endpoint solo genera el id
-// del pedido de canje, inserta el pedido con ese id y avisa al panel.
+// saldo y stock, con la cuenta bloqueada. Este endpoint arma el id del
+// pedido de canje, inserta el pedido con ese id y avisa al panel.
 //
-// El pedido de canje entra a /pedidos como uno más: total $0, método
-// «puntos» y el nombre del premio, para que cocina lo prepare y el cajero
+// EL PEDIDO DE CANJE ENTRA A /pedidos COMO UNO MÁS: total $0, método
+// "puntos" y el nombre del premio, para que cocina lo prepare y el cajero
 // lo entregue. Si el pedido se cancela, los puntos se devuelven.
+//
+// IDEMPOTENCIA (lo importante)
+// La base deduplica los canjes por pedido_id. Para que esa deduplicación
+// sirva, el id tiene que ser el MISMO en cada reintento del mismo canje.
+// Por eso el cliente manda una clave estable (idempotencyKey) y el id del
+// pedido se deriva de ella.
+//
+// Antes el id se armaba con Date.now() + Math.random() POR REQUEST: dos
+// toques producían dos ids distintos, la deduplicación nunca se activaba y
+// el cliente pagaba el premio dos veces.
+//
+// La clave se genera cuando el cliente elige el premio, no al confirmar:
+// así un doble toque, un reintento por timeout o un refresh en la pantalla
+// de confirmación reutilizan la misma clave.
 // ─────────────────────────────────────────────────────
 
 import { NextResponse } from 'next/server'
@@ -18,6 +32,7 @@ import { obtenerFechaNegocio } from '@/lib/tiempo'
 import { notificarCambioPedido } from '@/lib/pedidos-broadcast'
 import { MENSAJES_PUNTOS, normalizarTelefono, traducirErrorPuntos } from '@/lib/puntos-servidor'
 import { chefsitosHabilitadoParaSesion } from '@/lib/chefsitos-acceso'
+import { construirIdPedidoCanje, normalizarClaveCanje } from '@/lib/puntos-canje'
 
 export const dynamic = 'force-dynamic'
 
@@ -55,15 +70,60 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: MENSAJES_PUNTOS.PIN_INVALIDO }, { status: 400, headers: NO_CACHE })
     }
 
+    // La clave de idempotencia es OBLIGATORIA. Sin ella no hay forma de
+    // distinguir un reintento de un canje nuevo, y un doble toque cobraría
+    // dos veces. Se rechaza en vez de generar una: generar una del lado
+    // del servidor devolvería la falsa sensación de que el canje es
+    // idempotente cuando no lo es.
+    const clave = normalizarClaveCanje(body?.idempotencyKey)
+    if (!clave) {
+      return NextResponse.json(
+        { error: 'No pudimos identificar el canje. Probá de nuevo.' },
+        { status: 400, headers: NO_CACHE }
+      )
+    }
+
     const nombre = typeof body?.nombre === 'string' ? body.nombre.trim().slice(0, 60) : ''
     const tipoEntrega = body?.tipoEntrega === 'delivery' ? 'delivery' : 'retiro'
 
-    // El id del canje lo genera el servidor y es el mismo para el débito de
-    // puntos y para el pedido: si el cliente toca dos veces, la base rechaza
-    // el segundo débito por idempotencia y el pedido no se duplica.
-    const pedidoId = `canje-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    // El id del pedido sale de la clave estable: el mismo canje reintentado
+    // produce siempre el mismo id, y la base lo detecta y no cobra de nuevo.
+    const pedidoId = construirIdPedidoCanje(clave)
 
     const supabase = obtenerSupabaseAdmin()
+
+    // Si el pedido ya existe, este canje ya se procesó. Se devuelve el
+    // resultado guardado en lugar de cobrar otra vez. Esto cubre el caso
+    // en que el insert entró pero la respuesta se perdió.
+    const { data: pedidoExistente } = await supabase
+      .from('pedidos')
+      .select('id, cliente, puntos_gastados, productos')
+      .eq('id', pedidoId)
+      .maybeSingle()
+
+    if (pedidoExistente) {
+      const { data: movimiento } = await supabase
+        .from('puntos_movimientos')
+        .select('puntos, saldo_resultante')
+        .eq('pedido_id', pedidoId)
+        .eq('concepto', 'canje')
+        .maybeSingle()
+
+      const producto = Array.isArray(pedidoExistente.productos) ? pedidoExistente.productos[0] : null
+
+      return NextResponse.json(
+        {
+          ok: true,
+          yaProcesado: true,
+          pedidoId,
+          puntosGastados: Number(pedidoExistente.puntos_gastados) || Math.abs(Number(movimiento?.puntos) || 0),
+          saldoNuevo: Number(movimiento?.saldo_resultante) || 0,
+          premio: producto?.nombre ?? 'Canje de Chefsitos',
+        },
+        { headers: NO_CACHE }
+      )
+    }
+
     const { data, error } = await supabase.rpc('canjear_premio', {
       p_telefono: telefono,
       p_pin: pin,
@@ -72,6 +132,16 @@ export async function POST(request: Request) {
     })
 
     if (error) {
+      // CANJE_YA_PROCESADO: la base ya tenía el débito de este pedido_id.
+      // Puede pasar si el pedido se borró del panel pero el libro no. Se
+      // trata como canje ya hecho: no se cobra de nuevo.
+      if (String(error?.message ?? '').startsWith('CANJE_YA_PROCESADO')) {
+        return NextResponse.json(
+          { error: MENSAJES_PUNTOS.CANJE_YA_PROCESADO, codigo: 'CANJE_YA_PROCESADO' },
+          { status: 409, headers: NO_CACHE }
+        )
+      }
+
       const traducido = traducirErrorPuntos(error)
       return NextResponse.json({ error: traducido.mensaje, codigo: traducido.codigo }, { status: traducido.estado, headers: NO_CACHE })
     }
@@ -90,7 +160,7 @@ export async function POST(request: Request) {
       direccion: tipoEntrega === 'delivery' ? 'A coordinar con el cliente' : 'Retiro por el local',
       productos: [
         {
-          id: `${canje.producto_id}-${Date.now()}`,
+          id: `${canje.producto_id}-${pedidoId}`,
           nombre: canje.producto_nombre,
           cantidad: 1,
           precio: 0,
@@ -101,7 +171,7 @@ export async function POST(request: Request) {
       costoEnvio: 0,
       estado: 'nuevo',
       metodoPago: 'puntos',
-      observaciones: `CANJE DE CHEFSITOS: −${canje.puntos_gastados} pts. No cobrar.`,
+      observaciones: `CANJE DE CHEFSITOS: -${canje.puntos_gastados} pts. No cobrar.`,
       hora: new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }),
       fecha: obtenerFechaNegocio(new Date()),
       created_at: new Date().toISOString(),
@@ -115,14 +185,25 @@ export async function POST(request: Request) {
       // Los puntos ya se debitaron. Se devuelve el dinero del cliente antes de
       // avisar: lo contrario sería cobrarle puntos por un premio que no llega.
       console.error(`[Puntos Canje] El pedido ${pedidoId} no se insertó; se revierten los puntos:`, errorPedido.message)
-      const { error: errorReversion } = await supabase.rpc('revertir_canje_fallido', {
-        p_telefono: telefono,
-        p_pedido_id: pedidoId,
-      })
-      if (errorReversion) {
-        console.error(`[Puntos Canje] FALLÓ la reversión de ${pedidoId}:`, errorReversion.message)
+
+      // Si el insert falló porque el pedido YA existía (carrera con un
+      // reintento simultáneo), no hay que revertir: el canje está bien.
+      const { data: pedidoYaInsertado } = await supabase
+        .from('pedidos')
+        .select('id')
+        .eq('id', pedidoId)
+        .maybeSingle()
+
+      if (!pedidoYaInsertado) {
+        const { error: errorReversion } = await supabase.rpc('revertir_canje_fallido', {
+          p_telefono: telefono,
+          p_pedido_id: pedidoId,
+        })
+        if (errorReversion) {
+          console.error(`[Puntos Canje] FALLÓ la reversión de ${pedidoId}:`, errorReversion.message)
+        }
+        return NextResponse.json({ error: 'No pudimos registrar tu canje. Tus Chefsitos no cambiaron.' }, { status: 500, headers: NO_CACHE })
       }
-      return NextResponse.json({ error: 'No pudimos registrar tu canje. Tus Chefsitos no cambiaron.' }, { status: 500, headers: NO_CACHE })
     }
 
     try {

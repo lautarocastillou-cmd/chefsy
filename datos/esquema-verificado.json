@@ -1,7 +1,7 @@
 {
-  "generado": "2026-12-11",
+  "generado": "2026-12-12T21:26:02.561Z",
   "fuente": "information_schema.columns en Supabase (proyecto Chefsy)",
-  "nota": "Esquema completo: 27 tablas, todas verificadas contra information_schema. Para actualizar: correr la consulta en Supabase Studio y copiar el resultado a este archivo.",
+  "nota": "Esquema completo: 27 tablas, todas verificadas contra information_schema. Para actualizar: correr la consulta en Supabase Studio y copiar el resultado a este archivo. Actualizado: agregada puntos_movimientos.nota (migracion 013).",
   "sin_verificar": [],
   "tablas": {
     "cadetes": [
@@ -331,7 +331,8 @@
       "puntos",
       "saldo_resultante",
       "creado_en",
-      "creado_por"
+      "creado_por",
+      "nota"
     ],
     "premios": [
       "id",

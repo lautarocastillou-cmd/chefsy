@@ -37,6 +37,35 @@ function stockValido(valor: unknown): { ok: boolean; stock: number | null } {
   return n === null ? { ok: false, stock: null } : { ok: true, stock: n }
 }
 
+/**
+ * Mantiene productos.precio_puntos alineado con el premio.
+ *
+ * La fuente de verdad del canje es la tabla premios. Esta columna es solo
+ * compatibilidad con el carrito de la tienda vieja, que la lee para mostrar
+ * los puntos del ítem. Si el producto no existe en esa tabla no pasa nada:
+ * el catálogo real vive en el blob "catalogo", no en "productos".
+ */
+async function sincronizarPrecioProducto(
+  productoId: string,
+  precioPuntos: number,
+  activo = true
+): Promise<void> {
+  try {
+    const { error } = await obtenerSupabaseAdmin()
+      .from('productos')
+      .update({ precio_puntos: activo ? precioPuntos : null })
+      .eq('id', productoId)
+    if (error) {
+      console.warn(
+        '[API Premios] No se pudo actualizar productos.precio_puntos:',
+        error.message
+      )
+    }
+  } catch (err: any) {
+    console.warn('[API Premios] Falló la sincronización de precio en productos:', err?.message ?? err)
+  }
+}
+
 export async function GET() {
   if (!(await hayAdmin())) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 403, headers: NO_CACHE })
@@ -112,6 +141,8 @@ export async function POST(request: Request) {
         }
         throw error
       }
+
+      await sincronizarPrecioProducto(productoId, precioPuntos)
       return NextResponse.json({ ok: true, premio: data }, { headers: NO_CACHE })
     }
 
@@ -145,6 +176,8 @@ export async function POST(request: Request) {
       if (!data) {
         return NextResponse.json({ error: 'Ese premio ya no existe.' }, { status: 404, headers: NO_CACHE })
       }
+
+      await sincronizarPrecioProducto(data.producto_id, precioPuntos, data.activo)
       return NextResponse.json({ ok: true, premio: data }, { headers: NO_CACHE })
     }
 

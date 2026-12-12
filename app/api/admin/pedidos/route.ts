@@ -405,6 +405,13 @@ async function procesarPOST(request: Request) {
           ? calcularPuntosPedido(Number(payload.total) || 0, await obtenerConfigPuntos())
           : 0
 
+        // La columna del pedido se escribe DESPUÉS de acreditar, con lo que
+        // el libro aceptó de verdad. Si se escribiera antes, el pedido
+        // diría que ganó puntos que nunca se acreditaron: es lo que pasó
+        // con los pedidos del 12/12, que quedaron con puntos_ganados: 0 en
+        // el pedido y 1150/675 en el libro.
+        payload.puntos_ganados = 0
+
         const { error } = await supabaseAdmin
           .from('pedidos')
           .insert(payload)
@@ -430,6 +437,19 @@ async function procesarPOST(request: Request) {
           })
           if (!resPuntos.ok) {
             console.error(`[API Pedidos] Chefsitos no acreditados para ${payload.id}:`, resPuntos.error)
+          } else if (resPuntos.puntos > 0) {
+            // El pedido guarda lo que el libro acreditó de verdad. Si el
+            // pedido y el libro no coinciden, la auditoría miente.
+            const { error: errorPuntosGanados } = await supabaseAdmin
+              .from('pedidos')
+              .update({ puntos_ganados: resPuntos.puntos })
+              .eq('id', payload.id)
+            if (errorPuntosGanados) {
+              console.error(
+                `[API Pedidos] No se pudo guardar puntos_ganados en ${payload.id}:`,
+                errorPuntosGanados.message
+              )
+            }
           }
         }
 

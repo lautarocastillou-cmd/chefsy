@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
+import Link from 'next/link'
 import { usarAuth } from '@/contexto/AuthContexto'
 import { usarPedidos } from '@/contexto/PedidosContexto'
 import { formatearPrecio } from '@/lib/utils'
@@ -36,7 +37,8 @@ import {
   FolderOpen,
   Scissors,
   LayoutGrid,
-  Table as TableIcon
+  Table as TableIcon,
+  Settings
 } from 'lucide-react'
 import ModalImportarGoogleDrive from '@/components/admin/ModalImportarGoogleDrive'
 
@@ -230,8 +232,6 @@ export default function DevToolsPage() {
   const [cargandoMetadata, setCargandoMetadata] = useState(true)
 
   const [tabActive, setTabActive] = useState<'visual' | 'banco' | 'chefsitos'>('visual')
-  const [preciosPuntos, setPreciosPuntos] = useState<Record<string, number>>({})
-  const [guardandoPuntosId, setGuardandoPuntosId] = useState<string | null>(null)
 
   // Filtros y Búsqueda
   const [busqueda, setBusqueda] = useState('')
@@ -299,34 +299,6 @@ export default function DevToolsPage() {
       setToasts(prev => prev.filter(t => t.id !== id))
     }, 4000)
   }, [])
-
-  // Sincronizar precios de Chefsitos desde la tabla premios: es la misma que
-  // lee el modal de /carta. Si falla, se usa el catálogo viejo como respaldo.
-  useEffect(() => {
-    let vigente = true
-    ;(async () => {
-      const mapa: Record<string, number> = {}
-      productos.forEach(p => (mapa[p.id] = 0))
-      try {
-        const res = await fetch('/api/admin/premios', { cache: 'no-store' })
-        const data = await res.json().catch(() => ({}))
-        if (!res.ok || !Array.isArray(data?.premios)) {
-          throw new Error(data?.error || 'No se pudieron leer los premios.')
-        }
-        for (const premio of data.premios) {
-          if (!premio?.producto_id) continue
-          mapa[premio.producto_id] =
-            premio.activo === false ? 0 : Number(premio.precio_puntos) || 0
-        }
-      } catch {
-        productos.forEach(p => (mapa[p.id] = (p as any).precio_puntos || 0))
-      }
-      if (vigente) setPreciosPuntos(mapa)
-    })()
-    return () => {
-      vigente = false
-    }
-  }, [productos])
 
   // Redirigir si no es admin
   useEffect(() => {
@@ -1036,37 +1008,6 @@ export default function DevToolsPage() {
       mostrarToast('Error al guardar: ' + (err.message || 'Error desconocido'), 'error')
     } finally {
       setGuardando(false)
-    }
-  }
-
-  // Guardar Precio en Chefsitos
-  const guardarPrecioChefsitos = async (id: string) => {
-    setGuardandoPuntosId(id)
-    try {
-      const pts = Number(preciosPuntos[id]) || 0
-      const producto = productos.find(p => p.id === id)
-      const nombre = metadata[id]?.nombre_publico?.trim() || producto?.nombre || id
-      const res = await fetch('/api/admin/tienda-chefsitos', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          producto_id: id,
-          producto_nombre: nombre,
-          precio_puntos: pts,
-        }),
-      })
-      const data = await res.json()
-      if (!res.ok || data.error) throw new Error(data.error || 'Error al guardar')
-      mostrarToast(
-        pts > 0
-          ? '¡Precio en Chefsitos actualizado con éxito!'
-          : 'El producto quedó fuera del canje por Chefsitos.',
-        'success'
-      )
-    } catch (err: any) {
-      mostrarToast('Error: ' + err.message, 'error')
-    } finally {
-      setGuardandoPuntosId(null)
     }
   }
 
@@ -2488,156 +2429,21 @@ export default function DevToolsPage() {
           </div>
         )}
 
-        {/* Pestaña 3: Tienda Chefsitos (Precios en Puntos) */}
+                {/* Los premios de Chefsitos se editan en un solo lugar: Configuración. */}
         {tabActive === 'chefsitos' && (
-          <div className="space-y-6">
-            {/* Toolbar Chefsitos */}
-            <div className="flex flex-col sm:flex-row gap-3">
-              <div className="relative flex-1">
-                <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-                <input
-                  type="text"
-                  placeholder="Buscar plato para configurar puntos Chefsitos..."
-                  value={busqueda}
-                  onChange={e => setBusqueda(e.target.value)}
-                  className="w-full pl-11 pr-4 py-3.5 bg-slate-900 border border-slate-800 rounded-2xl focus:ring-2 focus:ring-amber-500 outline-none font-medium text-sm text-white placeholder:text-slate-500 transition-all shadow-inner"
-                />
-                {busqueda && (
-                  <button
-                    onClick={() => setBusqueda('')}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-white"
-                  >
-                    <X size={16} />
-                  </button>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2">
-                <select
-                  value={filtroCategoria}
-                  onChange={e => setFiltroCategoria(e.target.value)}
-                  className="bg-slate-900 border border-slate-800 text-slate-200 text-xs sm:text-sm font-bold rounded-2xl px-4 py-3.5 outline-none focus:ring-2 focus:ring-amber-500 transition-all cursor-pointer"
-                >
-                  <option value="todas">Todas las Categorías ({productos.length})</option>
-                  {categorias.map(cat => {
-                    const cant = productos.filter(p => p.categoriaId === cat.id).length
-                    return (
-                      <option key={cat.id} value={cat.id}>
-                        {cat.nombre} ({cant})
-                      </option>
-                    )
-                  })}
-                </select>
-
-                {(filtroCategoria !== 'todas' || busqueda) && (
-                  <button
-                    onClick={() => {
-                      setFiltroCategoria('todas')
-                      setBusqueda('')
-                    }}
-                    className="px-3.5 py-3.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-2xl text-xs font-bold flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
-                    title="Restablecer filtros"
-                  >
-                    <RotateCcw size={14} />
-                    <span>Restablecer</span>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {productosFiltrados.length === 0 ? (
-              <div className="bg-slate-900/40 border border-slate-800/80 rounded-3xl p-12 text-center space-y-4">
-                <AlertTriangle className="mx-auto text-amber-500 w-12 h-12" />
-                <h3 className="text-lg font-bold text-slate-300">No se encontraron productos</h3>
-                <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                  No hay platos que coincidan con la búsqueda o categoría seleccionada.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBusqueda('')
-                    setFiltroCategoria('todas')
-                  }}
-                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold transition-all inline-flex items-center gap-2 cursor-pointer"
-                >
-                  <RotateCcw size={14} />
-                  <span>Ver Todos los Platos</span>
-                </button>
-              </div>
-            ) : (
-              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {productosFiltrados.map(prod => {
-                  const meta = metadata[prod.id]
-                  const pts = preciosPuntos[prod.id] ?? 0
-                  const fotos = parsearFotosDeUrl(meta?.imagen_url)
-                  const fallback = OBTENER_DETALLES_COMPLEMENTARIOS(prod.categoriaId, prod.nombre, prod.id)
-                  const fotoAMostrar = fotos[0] || fallback.img
-
-                  return (
-                    <div
-                      key={prod.id}
-                      className="bg-slate-900 border border-amber-500/20 p-4 rounded-3xl shadow-lg flex flex-col justify-between gap-4 relative overflow-hidden"
-                    >
-                      <div className="absolute top-0 right-0 w-32 h-32 bg-amber-500/5 rounded-full pointer-events-none"></div>
-                      
-                      <div className="space-y-3 relative z-10">
-                        <div className="flex items-start gap-3.5">
-                          <div className="w-16 h-16 bg-slate-950 rounded-2xl overflow-hidden shrink-0 border border-slate-800 flex items-center justify-center">
-                            {fotoAMostrar ? (
-                              <img src={fotoAMostrar} alt={prod.nombre} className="w-full h-full object-cover" />
-                            ) : (
-                              <ImageIcon className="text-slate-600" />
-                            )}
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <h3 className="font-bold text-white leading-tight truncate">
-                              {meta?.nombre_publico || prod.nombre}
-                            </h3>
-                            <p className="text-xs text-slate-400 truncate mt-0.5">Precio normal: {formatearPrecio(prod.precio)}</p>
-                          </div>
-                        </div>
-
-                        <div className="bg-slate-950/60 border border-slate-800 p-3 rounded-2xl space-y-2">
-                          <label className="text-[11px] font-bold text-amber-400 flex items-center gap-1.5">
-                            <Star size={13} className="text-amber-400" />
-                            <span>Canje por Chefsitos (Puntos)</span>
-                          </label>
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="number"
-                              min="0"
-                              step="10"
-                              value={pts}
-                              onChange={e =>
-                                setPreciosPuntos({
-                                  ...preciosPuntos,
-                                  [prod.id]: parseInt(e.target.value) || 0,
-                                })
-                              }
-                              placeholder="0 = No canjeable"
-                              className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none font-bold text-white text-sm"
-                            />
-                            <span className="text-xs font-black text-amber-400 shrink-0">pts</span>
-                          </div>
-                          <p className="text-[10px] text-slate-500">
-                            {pts > 0 ? 'Visible en la sección de Canje por Puntos.' : 'Oculto de la sección de canje.'}
-                          </p>
-                        </div>
-                      </div>
-
-                      <button
-                        onClick={() => guardarPrecioChefsitos(prod.id)}
-                        disabled={guardandoPuntosId === prod.id}
-                        className="w-full py-2.5 bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 text-xs font-black rounded-xl transition-all shadow-md active:scale-95 cursor-pointer flex items-center justify-center gap-2 relative z-10"
-                      >
-                        {guardandoPuntosId === prod.id ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
-                        {guardandoPuntosId === prod.id ? 'Guardando...' : 'Guardar Precio Chefsitos'}
-                      </button>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
+          <div className="rounded-3xl border border-amber-500/20 bg-slate-900/40 p-10 text-center space-y-4">
+            <Star size={40} className="mx-auto text-amber-500" />
+            <h3 className="text-lg font-bold text-slate-200">Los premios de Chefsitos se configuran en Configuración</h3>
+            <p className="mx-auto max-w-md text-xs text-slate-500">
+              Está la regla de acumulación, la lista de premios y los ajustes manuales, todo en un solo lugar.
+            </p>
+            <Link
+              href="/configuracion?tab=chefsitos"
+              className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 text-xs font-black rounded-xl px-4 py-2.5 shadow-md transition-all active:scale-95"
+            >
+              <Settings size={16} />
+              Ir a Configuración
+            </Link>
           </div>
         )}
 

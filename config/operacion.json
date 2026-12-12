@@ -9,7 +9,11 @@
     "pedidoAtrasadoAltaMinutos": 45,
     "listoDemoradoAltaMinutos": 15,
     "sinCadeteAltaMinutos": 15,
-    "cocinaDemoradoAltaMinutos": 30
+    "cocinaDemoradoAltaMinutos": 30,
+    "puntos": {
+      "activo": true,
+      "cadaPesos": 20
+    }
   },
   "montoBaseCadete": 4000,
   "portalCadeteriaHabilitado": true,

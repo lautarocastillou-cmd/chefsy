@@ -238,6 +238,19 @@ export async function POST(request: Request) {
 
     const mapProductosDb = new Map((productosDb || []).map((p) => [p.id, p]))
 
+    // El precio en Chefsitos vive en la tabla premios, no en productos.
+    // Se leen solo los premios activos para que un producto pausado no se
+    // pueda canjear por la tienda vieja.
+    const { data: premiosDb } = await supabaseAdmin
+      .from('premios')
+      .select('producto_id, precio_puntos, activo')
+      .in('producto_id', idsCatalogo)
+    const mapPremiosDb = new Map(
+      (premiosDb || [])
+        .filter((p) => p.activo !== false)
+        .map((p) => [p.producto_id, Number(p.precio_puntos) || 0])
+    )
+
     // ── 6A. BLINDAJE PROMO BEBIDA GRATIS: si está desactivada, retirar el regalo ──
     try {
       const { data: cfgTienda } = await supabaseAdmin
@@ -368,13 +381,14 @@ export async function POST(request: Request) {
               { status: 401 }
             )
           }
-          if (!prodDb.precio_puntos || prodDb.precio_puntos <= 0) {
+          const precioPuntosPremio = mapPremiosDb.get(prodDb.id) || 0
+          if (precioPuntosPremio <= 0) {
             return NextResponse.json(
               { error: `El producto "${prodDb.nombre}" no puede canjearse por puntos.` },
               { status: 400 }
             )
           }
-          puntosRequeridos += prodDb.precio_puntos * cantidad
+          puntosRequeridos += precioPuntosPremio * cantidad
         } else {
           // Caso B: Pago normal en dinero
           const precioBaseDb = Number(prodDb.precio) || 0

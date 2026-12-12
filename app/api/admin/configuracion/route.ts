@@ -4,7 +4,7 @@ import { obtenerSesion } from '@/lib/auth-server'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import configuracionFallback from '@/config/operacion.json'
 import { coincideIfNoneMatch, crearEtag } from '@/lib/http-etag'
-import { invalidarCacheConfigPuntos } from '@/lib/puntos-servidor'
+import { invalidarCacheConfigPuntos, sanitizarConfigPuntos } from '@/lib/puntos-servidor'
 
 // ─────────────────────────────────────────────────────
 // app/api/admin/configuracion/route.ts
@@ -56,9 +56,17 @@ export async function GET(request: Request) {
       ? Boolean(prioridades.autocompletadoClientesHabilitado)
       : (configuracionFallback as any).autocompletadoClientesHabilitado ?? true
 
+    // La regla de Chefsitos se devuelve siempre en su formato canónico
+    // (un solo campo "cadaPesos"), aunque en la base esté guardada con el
+    // formato viejo. Así la UI nunca tiene que leer dos campos.
+    const prioridadesConPuntos = {
+      ...prioridades,
+      puntos: sanitizarConfigPuntos((prioridades as any)?.puntos),
+    }
+
     const payloadConfig = {
       limites: data.limites || configuracionFallback.limites,
-      prioridades,
+      prioridades: prioridadesConPuntos,
       montoBaseCadete,
       portalCadeteriaHabilitado,
       alertaCriticaFlotante,
@@ -147,11 +155,18 @@ export async function POST(request: Request) {
           ? Boolean(prioridadesActuales.autocompletadoClientesHabilitado)
           : true)
 
+    // La regla de Chefsitos se guarda normalizada: un solo campo "cadaPesos".
+    // Si viene el formato viejo (porcentaje + cadaPesos), se traduce.
+    const puntosGuardados = sanitizarConfigPuntos(
+      (prioridades as any)?.puntos ?? (prioridadesActuales as any)?.puntos
+    )
+
     // Guardar dentro de JSONB prioridades (compatible 100% con Postgres sin columnas extra)
     const prioridadesActualizadas = typeof prioridades === 'object' && prioridades !== null
       ? {
           ...prioridadesActuales,
           ...prioridades,
+          puntos: puntosGuardados,
           montoBaseCadete: monto,
           portalCadeteriaHabilitado: habilitado,
           alertaCriticaFlotante: alerta,
@@ -159,6 +174,7 @@ export async function POST(request: Request) {
         }
       : {
           ...prioridadesActuales,
+          puntos: puntosGuardados,
           montoBaseCadete: monto,
           portalCadeteriaHabilitado: habilitado,
           alertaCriticaFlotante: alerta,

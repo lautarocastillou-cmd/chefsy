@@ -1,8 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import Link from 'next/link'
-import { ArrowUpRight, Check, Gift, Loader2 } from 'lucide-react'
+import { Check, Gift, Loader2 } from 'lucide-react'
 import AjusteManualPuntos from '@/components/chefsitos/AjusteManualPuntos'
 
 interface RespuestaConfig {
@@ -11,8 +10,13 @@ interface RespuestaConfig {
   [clave: string]: unknown
 }
 
-const PORCENTAJE_DEFECTO = 5
-const CADA_PESOS_DEFECTO = 1
+interface ReglaPuntos {
+  activo: boolean
+  cadaPesos: number
+}
+
+const CADA_PESOS_DEFECTO = 20
+const TOTAL_EJEMPLO = 10000
 
 export default function PanelChefsitosConfig() {
   const [cargando, setCargando] = useState(true)
@@ -21,7 +25,6 @@ export default function PanelChefsitosConfig() {
   const [ok, setOk] = useState('')
   const [config, setConfig] = useState<RespuestaConfig | null>(null)
   const [activo, setActivo] = useState(true)
-  const [porcentaje, setPorcentaje] = useState(String(PORCENTAJE_DEFECTO))
   const [cadaPesos, setCadaPesos] = useState(String(CADA_PESOS_DEFECTO))
 
   useEffect(() => {
@@ -33,11 +36,9 @@ export default function PanelChefsitosConfig() {
         if (!res.ok) throw new Error(data?.error || 'No pudimos leer la configuración.')
         if (!vigente) return
         setConfig(data)
-        const puntos = (data?.prioridades as any)?.puntos ?? {}
+        const puntos = ((data?.prioridades as any)?.puntos ?? {}) as Partial<ReglaPuntos>
         setActivo(puntos.activo !== undefined ? Boolean(puntos.activo) : true)
-        const pct = Number(puntos.porcentaje)
         const cada = Number(puntos.cadaPesos)
-        setPorcentaje(String(Number.isFinite(pct) ? pct : PORCENTAJE_DEFECTO))
         setCadaPesos(String(Number.isFinite(cada) && cada >= 1 ? cada : CADA_PESOS_DEFECTO))
       } catch (err: any) {
         if (vigente) setError(err?.message || 'No pudimos leer la configuración.')
@@ -53,14 +54,9 @@ export default function PanelChefsitosConfig() {
   const guardar = async () => {
     setError('')
     setOk('')
-    const pct = Number(porcentaje)
     const cada = Number(cadaPesos)
-    if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
-      setError('El porcentaje tiene que estar entre 0 y 100.')
-      return
-    }
     if (!Number.isFinite(cada) || cada < 1) {
-      setError('«Cada cuántos pesos» tiene que ser 1 o más.')
+      setError('Cada cuántos pesos tiene que ser 1 o más.')
       return
     }
     if (!config) {
@@ -77,7 +73,7 @@ export default function PanelChefsitosConfig() {
           limites: config.limites,
           prioridades: {
             ...(config.prioridades ?? {}),
-            puntos: { activo, porcentaje: pct, cadaPesos: cada },
+            puntos: { activo, cadaPesos: Math.floor(cada) },
           },
         }),
       })
@@ -91,36 +87,24 @@ export default function PanelChefsitosConfig() {
     }
   }
 
-  // Ejemplo con un pedido de $10.000, calculado igual que en el servidor.
-  const pct = Number(porcentaje)
   const cada = Number(cadaPesos)
-  const ejemplo = activo && Number.isFinite(pct) && Number.isFinite(cada) && cada >= 1
-    ? Math.max(0, Math.floor((10000 * pct) / 100 / cada))
-    : 0
+  const reglaValida = Number.isFinite(cada) && cada >= 1
+  const ejemplo = activo && reglaValida ? Math.floor(TOTAL_EJEMPLO / Math.floor(cada)) : 0
 
   return (
     <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5 shadow-sm space-y-4">
-      <div className="border-b border-slate-100 dark:border-slate-800/60 pb-3 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <span className="p-2 bg-chefsy/10 text-chefsy dark:text-chefsy-400 rounded-xl">
-            <Gift size={18} />
-          </span>
-          <div>
-            <h3 className="text-sm font-extrabold uppercase tracking-wider text-slate-800 dark:text-slate-200">
-              Chefsitos
-            </h3>
-            <p className="text-[11px] text-slate-400">
-              Puntos que suma cada compra. Se acreditan solos al crear el pedido.
-            </p>
-          </div>
+      <div className="border-b border-slate-100 dark:border-slate-800/60 pb-3 flex items-center gap-2.5">
+        <span className="p-2 bg-chefsy/10 text-chefsy dark:text-chefsy-400 rounded-xl">
+          <Gift size={18} />
+        </span>
+        <div>
+          <h3 className="text-sm font-extrabold uppercase tracking-wider text-slate-800 dark:text-slate-200">
+            Regla de acumulación
+          </h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Cuántos Chefsitos suma cada compra. Se acreditan al crear el pedido.
+          </p>
         </div>
-        <Link
-          href="/chefsitos"
-          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-chefsy/25 px-2.5 py-1 text-[10px] font-bold text-chefsy transition-colors hover:bg-chefsy/10 dark:border-chefsy-400/30 dark:text-chefsy-400"
-        >
-          Abrir canje
-          <ArrowUpRight size={12} />
-        </Link>
       </div>
 
       {cargando ? (
@@ -134,7 +118,7 @@ export default function PanelChefsitosConfig() {
               <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
                 Sumar Chefsitos en las compras
               </p>
-              <p className="text-[11px] text-slate-400 leading-relaxed">
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                 Si lo desactivás, se dejan de sumar. Los saldos que ya existen no se tocan.
               </p>
             </div>
@@ -149,44 +133,29 @@ export default function PanelChefsitosConfig() {
             </label>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <label className="text-[10px] font-bold text-slate-400 dark:text-slate-350 uppercase tracking-wider block">
-                Porcentaje del total</label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="number"
-                  inputMode="decimal"
-                  min="0"
-                  max="100"
-                  step="0.5"
-                  value={porcentaje}
-                  onChange={(e) => setPorcentaje(e.target.value)}
-                  className="w-full border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-chefsy focus:border-transparent bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-100"
-                />
-                <span className="text-xs font-bold text-slate-400">%</span>
-              </div>
+          <div className="space-y-2">
+            <label
+              htmlFor="chefsitos-cada-pesos"
+              className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider"
+            >
+              Cada cuántos pesos gana 1 Chefsito
+            </label>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold text-slate-400">$</span>
+              <input
+                id="chefsitos-cada-pesos"
+                type="number"
+                inputMode="numeric"
+                min="1"
+                step="1"
+                value={cadaPesos}
+                onChange={(e) => setCadaPesos(e.target.value)}
+                aria-describedby="chefsitos-cada-pesos-ayuda"
+                className="w-full border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-chefsy focus:border-transparent bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-100"
+              />
+              <span className="shrink-0 text-xs font-bold text-slate-400">= 1 Chefsito</span>
             </div>
-            <div className="space-y-1">
-              <label className="text-[10px] font-bold text-slate-400 dark:text-slate-350 uppercase tracking-wider block">
-                Cada cuántos pesos</label>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-slate-400">$</span>
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min="1"
-                  step="1"
-                  value={cadaPesos}
-                  onChange={(e) => setCadaPesos(e.target.value)}
-                  className="w-full border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-chefsy focus:border-transparent bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-100"
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700 px-3 py-2.5">
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+            <p id="chefsitos-cada-pesos-ayuda" className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
               Con esta regla, un pedido de <span className="font-bold text-slate-700 dark:text-slate-200">$10.000</span> suma
               {' '}<span className="font-black text-chefsy dark:text-chefsy-400">{ejemplo.toLocaleString('es-AR')} Chefsitos</span>.
               {' '}El cálculo se redondea siempre hacia abajo.

@@ -123,6 +123,9 @@ if (archivos.length === 0) {
 // que llegan por indirección.
 const constantes = new Map();
 for (const f of archivos) {
+  // Un archivo listado por git puede haber sido borrado sin commitear:
+  // se ignora en vez de cortar el chequeo.
+  if (!fs.existsSync(path.join(RAIZ, f))) continue;
   const src = fs.readFileSync(path.join(RAIZ, f), 'utf8');
   for (const m of src.matchAll(/(?:const|export const)\s+([A-Z_][A-Z0-9_]*)\s*=\s*'([^']+)'/g)) {
     constantes.set(m[1], m[2]);
@@ -206,6 +209,7 @@ const registrar = (tabla, columna, archivo, tipo) => {
 };
 
 for (const f of archivos) {
+  if (!fs.existsSync(path.join(RAIZ, f))) continue;
   const src = fs.readFileSync(path.join(RAIZ, f), 'utf8').replace(/\s+/g, ' ');
 
   for (const m of src.matchAll(/\.from\(\s*'(\w+)'\s*\)\s*\.select\(\s*([^)]+?)\s*\)/g)) {

@@ -23,10 +23,11 @@ import {
   AlertCircle,
   Share2,
   Gift,
+  ArrowRight,
 } from 'lucide-react'
 import { CategoriaCatalogo, ProductoCatalogo, ModificadorCatalogo } from '@/tipos/catalogo'
 import ModalCompartirProducto from '@/components/productos/ModalCompartirProducto'
-import PanelPremios from '@/components/productos/PanelPremios'
+import Link from 'next/link'
 
 export default function PaginaAdministracionCatalogos() {
   const {
@@ -39,7 +40,7 @@ export default function PaginaAdministracionCatalogos() {
   } = usarPedidos()
 
   // Control de pestañas
-  const [pestanaActiva, setPestanaActiva] = useState<'productos' | 'categorias' | 'modificadores' | 'premios'>('productos')
+  const [pestanaActiva, setPestanaActiva] = useState<'productos' | 'categorias' | 'modificadores'>('productos')
 
   // Filtros de búsqueda (Productos)
   const [buscarProducto, setBuscarProducto] = useState('')
@@ -454,18 +455,22 @@ export default function PaginaAdministracionCatalogos() {
           >
             <Sliders size={14} /> Modificadores
           </button>
-          <button
-            onClick={() => setPestanaActiva('premios')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-              pestanaActiva === 'premios'
-                ? 'bg-white dark:bg-slate-700 text-chefsy-800 dark:text-slate-100 shadow-sm'
-                : 'text-gray-500 hover:text-gray-800 dark:text-slate-400 dark:hover:text-slate-200'
-            }`}
-          >
-            <Gift size={14} /> Premios
-          </button>
         </div>
       </div>
+
+      {/* Los premios de Chefsitos se editan en un solo lugar: Configuración. */}
+      <Link
+        href="/configuracion?tab=chefsitos"
+        className="flex items-center justify-between gap-3 rounded-2xl border border-chefsy/25 bg-chefsy/5 px-4 py-3 transition-colors hover:bg-chefsy/10"
+      >
+        <span className="flex items-center gap-2.5 text-sm font-bold text-slate-700 dark:text-slate-200">
+          <Gift size={17} className="shrink-0 text-chefsy dark:text-chefsy-400" />
+          Premios de Chefsitos
+        </span>
+        <span className="flex shrink-0 items-center gap-1 text-xs font-bold text-chefsy dark:text-chefsy-400">
+          Configurar <ArrowRight size={14} />
+        </span>
+      </Link>
 
       {/* Contenido según Pestaña */}
       {pestanaActiva === 'productos' && (
@@ -1337,7 +1342,6 @@ export default function PaginaAdministracionCatalogos() {
         </div>
       )}
 
-      {pestanaActiva === 'premios' && <PanelPremios />}
 
       {/* Modal para compartir enlace de producto o promoción */}
       {productoACompartir && (

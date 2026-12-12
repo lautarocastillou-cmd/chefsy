@@ -65,6 +65,22 @@ function formatearFecha(valor: string | null): string {
   return fecha.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' })
 }
 
+/**
+ * Genera la clave de idempotencia del canje.
+ *
+ * Se genera UNA vez por premio elegido, no en cada intento: si el cliente
+ * toca dos veces, o reintenta porque se le cortó la red, la clave se
+ * mantiene y el servidor reconoce que es el mismo canje. Así no se cobra
+ * dos veces.
+ */
+function generarClaveCanje(): string {
+  const aleatorio =
+    typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID().replace(/-/g, '').slice(0, 16)
+      : Math.random().toString(36).slice(2, 12) + Date.now().toString(36)
+  return Date.now().toString(36) + aleatorio
+}
+
 export default function FlujoChefsitos() {
   const [paso, setPaso] = useState<Paso>('telefono')
   const [telefono, setTelefono] = useState('')
@@ -85,6 +101,9 @@ export default function FlujoChefsitos() {
   const [tipoEntrega, setTipoEntrega] = useState<'retiro' | 'delivery'>('retiro')
   const [canjeando, setCanjeando] = useState(false)
   const [resultado, setResultado] = useState<ResultadoCanje | null>(null)
+  // Clave de idempotencia del canje en curso. Se genera al ELEGIR el premio
+  // y se mantiene en todos los intentos hasta que el canje termina.
+  const [claveCanje, setClaveCanje] = useState<string>('')
 
   // Los premios se cargan al entrar a la página: si el local los cambia,
   // la próxima visita ya los muestra actualizados.
@@ -148,6 +167,10 @@ export default function FlujoChefsitos() {
   const abrirCanje = (premio: Premio) => {
     limpiarMensajes()
     setPremioElegido(premio)
+    // La clave se genera al abrir el canje, no al confirmar: así un doble
+    // toque o un reintento por timeout reutilizan la misma clave y el
+    // servidor no cobra dos veces.
+    setClaveCanje(generarClaveCanje())
     if (!cuenta?.tienePin) {
       setModoPin('crear')
       setError('Primero creá tu PIN de 4 dígitos para poder canjear.')
@@ -220,6 +243,7 @@ export default function FlujoChefsitos() {
           pin: pinCanje,
           nombre: cuenta?.nombre ?? '',
           tipoEntrega,
+          idempotencyKey: claveCanje,
         }),
       })
       const data = await res.json().catch(() => ({}))
@@ -227,6 +251,13 @@ export default function FlujoChefsitos() {
         if (data?.codigo === 'SIN_PIN') {
           setModoPin('crear')
           setPaso('pin')
+        }
+        // El canje ya se había cobrado antes (reintento): no es un error
+        // para el cliente, ya tiene su premio.
+        if (data?.codigo === 'CANJE_YA_PROCESADO') {
+          setError('Este canje ya estaba registrado. Revisá tus Chefsitos.')
+          setPaso('cuenta')
+          return
         }
         throw new Error(data?.error || 'No pudimos procesar el canje.')
       }

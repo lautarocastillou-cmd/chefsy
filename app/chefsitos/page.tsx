@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import Image from 'next/image'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { ArrowLeft, Gift } from 'lucide-react'
+import { ArrowLeft, Gift, Settings } from 'lucide-react'
 import FlujoChefsitos from '@/components/chefsitos/FlujoChefsitos'
 import { obtenerSesion } from '@/lib/auth-server'
 
@@ -30,9 +30,17 @@ export default async function PaginaChefsitos() {
           >
             <ArrowLeft size={14} /> Volver al inicio
           </Link>
-          <span className="rounded-full border border-[#2A6348]/20 bg-white/70 px-2.5 py-1 text-[10px] font-black uppercase tracking-widest text-[#2A6348]">
-            Acceso admin
-          </span>
+          <div className="flex items-center gap-2">
+            <Link
+              href="/configuracion?tab=chefsitos"
+              className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white/70 px-2.5 py-1 text-[10px] font-bold text-stone-500 transition-colors hover:border-[#2A6348]/30 hover:text-[#2A6348]"
+            >
+              <Settings size={12} /> Configurar
+            </Link>
+            <span className="rounded-full border border-[#2A6348]/20 bg-white/70 px-2.5 py-1 text-[10px] font-black uppercase tracking-widest text-[#2A6348]">
+              Acceso admin
+            </span>
+          </div>
         </div>
 
         <header className="mb-5 text-center">
