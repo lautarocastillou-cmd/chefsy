@@ -1,5 +1,6 @@
 'use client'
 
+import Demanda from './Demanda'
 import React, { useState, useMemo, useEffect } from 'react'
 import { Pedido, PuntoRutaBreadcrumb } from '@/tipos'
 import { usarPedidos } from '@/contexto/PedidosContexto'
@@ -155,7 +156,7 @@ export default function InformeRendimientoCadetes({
         </div>
       </div>
 
-      {/* Tarjetas KPI de la Flota */}
+      <Demanda pedidos={pedidosEvaluados} km={resumenFlota.totalKmRecorridos}/>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
         {/* Velocidad en Marcha */}
         <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 rounded-2xl shadow-sm flex flex-col justify-between relative overflow-hidden">

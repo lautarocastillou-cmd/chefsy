@@ -120,7 +120,7 @@ function ContenidoPrincipal({ children }: { children: React.ReactNode }) {
         <div className="pointer-events-none absolute inset-y-0 left-0 z-40 hidden md:flex items-stretch">
           <Sidebar className="pointer-events-auto" />
         </div>
-        <main className="absolute inset-0 min-w-0 min-h-0 overflow-hidden">
+        <main className="absolute inset-0 md:left-20 min-w-0 min-h-0 overflow-hidden">
           {children}
         </main>
       </div>

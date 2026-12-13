@@ -27,6 +27,7 @@ interface UsePedidosRealtimeProps {
   cambiosLocalesRef?: MutableRefObject<Record<string, RegistroCambioLocal>>
   eliminadosLocalesRef?: MutableRefObject<Record<string, number>>
   habilitado?: boolean
+  ambito?: string
 }
 
 function sonPedidosIguales(a: Pedido[], b: Pedido[]): boolean {
@@ -58,6 +59,9 @@ function sonPedidosIguales(a: Pedido[], b: Pedido[]): boolean {
       pA.fecha !== pB.fecha ||
       pA.observaciones !== pB.observaciones ||
       pA.direccion !== pB.direccion ||
+      pA.coordenadas?.latitud!==pB.coordenadas?.latitud ||
+      pA.coordenadas?.longitud!==pB.coordenadas?.longitud ||
+      pA.costoEnvio!==pB.costoEnvio ||
       pA.tipoEntrega !== pB.tipoEntrega ||
       pA.cocina_at !== pB.cocina_at ||
       pA.listo_at !== pB.listo_at ||
@@ -72,22 +76,23 @@ function sonPedidosIguales(a: Pedido[], b: Pedido[]): boolean {
   return true
 }
 
-let etagPedidosActivos: string | null = null
-let pedidosActivosCache: Pedido[] = []
-
-const fetcher = async () => {
+const cacheActivos=new Map<string,{etag:string;pedidos:Pedido[]}>()
+const fetcher = async ([,ambito]:string[]) => {
+  const previa=cacheActivos.get(ambito)
+  const etagPedidosActivos=previa?.etag
   const headers: HeadersInit = etagPedidosActivos ? { 'If-None-Match': etagPedidosActivos } : {}
   const res = await fetch('/api/admin/pedidos?activos=1&limite=100', {
     credentials: 'same-origin',
     cache: 'no-store',
     headers,
   })
-  if (res.status === 304) return pedidosActivosCache
+  if (res.status === 304&&previa) return previa.pedidos
   if (!res.ok) throw new Error('Error HTTP ' + res.status)
   const etag = res.headers.get('etag')
-  if (etag) etagPedidosActivos = etag
+
   const data = await res.json().catch(() => ({}))
-  pedidosActivosCache = ((data?.pedidos || []) as Pedido[])
+  const pedidosActivosCache = ((data?.pedidos || []) as Pedido[])
+  if(etag){cacheActivos.clear();cacheActivos.set(ambito,{etag,pedidos:pedidosActivosCache})}
   return pedidosActivosCache
 }
 
@@ -97,6 +102,7 @@ export function usePedidosRealtime({
   cambiosLocalesRef,
   eliminadosLocalesRef,
   habilitado = true,
+  ambito='general',
 }: UsePedidosRealtimeProps) {
   const [estaListo, setEstaListo] = useState(!habilitado)
   const [dbEstado, setDbEstado] = useState<'conectado' | 'desconectado' | 'cargando'>(
@@ -108,7 +114,7 @@ export function usePedidosRealtime({
 
   // 1) Carga inicial y caché con SWR (solo se ejecuta si es staff)
   const { data: pedidosSWR, error, mutate } = useSWR(
-    habilitado ? 'pedidosActivos' : null,
+    habilitado ? ['pedidosActivos',ambito] : null,
     fetcher,
     {
       revalidateOnFocus: true,
@@ -134,7 +140,7 @@ export function usePedidosRealtime({
       console.error('[SWR] Error cargando pedidos:', error)
     }
 
-    if (pedidosSWR) {
+    if (pedidosSWR && !error) {
       const ahora = Date.now()
       const colaOffline =
         typeof window !== 'undefined' ? leerColaOffline(window.localStorage, ahora).items : []

@@ -3,10 +3,13 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import dynamic from 'next/dynamic'
 import { CadeteData } from '@/components/torre-control/MapaGlobal'
+import Despacho,{useOperaciones} from '@/components/cadeteria/Despacho'
+import Rendiciones from '@/components/cadeteria/Rendiciones'
 import { Badge } from '@/components/ui/badge'
 import { Bike, Navigation, Radio, ClipboardList, Activity, ChevronDown } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
+import { usarAuth } from '@/contexto/AuthContexto'
 import { usarPedidos } from '@/contexto/PedidosContexto'
 import { esPedidoDelivery } from '@/lib/entrega'
 import { UBICACION_LOCAL, calcularDistanciaKm } from '@/lib/ubicacion'
@@ -103,6 +106,8 @@ function firmarCadetes(cadetes: CadeteData[]) {
     cadete.lng,
     cadete.speed,
     cadete.heading,
+    cadete.accuracy,
+    cadete.gps_activo_db,
     cadete.gps_activo,
     cadete.bateria,
     cadete.updated_at,
@@ -111,7 +116,34 @@ function firmarCadetes(cadetes: CadeteData[]) {
   ].join(':')).join('|')
 }
 
-export default function TorreControlPage() {
+export default function CadeteriaPage(){
+  const {usuarioActivo,cerrarSesion}=usarAuth()
+  const [gps,abrirGps]=useState(false)
+  const {pedidos,cambiarEstado,dbEstado,refrescarPedidos}=usarPedidos()
+  if(!usuarioActivo)return null
+  if(usuarioActivo.rol==='admin')return <TorreControlPage/>
+  const propio=usuarioActivo.rol==='cadete'
+  const visibles=pedidos.filter(p=>esPedidoDelivery(p)&&!p.archivado&&['listo','en_camino','en_cocina'].includes(p.estado)
+    &&(propio?p.cadete_id?.toLowerCase()===usuarioActivo.usuario.toLowerCase():usuarioActivo.rol==='cajero'))
+  const ruta=ordenarPedidosPorCercaniaOManual(visibles)
+  return <main className="h-dvh overflow-y-auto bg-slate-100 dark:bg-slate-950 pb-12">
+    <div className="sticky top-0 z-20 bg-slate-900 text-white p-4 flex justify-between items-center">
+      <div><h1 className="text-2xl uppercase" style={{fontFamily:'var(--font-anton)'}}>{propio?'Mi recorrido':'Repartos'} · {ruta.length}</h1>
+        <p className="text-sm">{usuarioActivo.nombre} · {dbEstado}</p></div>
+      {propio&&<button className="p-2 rounded-lg bg-emerald-700" onClick={()=>abrirGps(true)}>GPS</button>}
+      <button className="p-2" aria-label="Actualizar" onClick={refrescarPedidos}><Radio size={18}/></button>
+      {propio&&<button onClick={()=>void cerrarSesion()}>Salir</button>}
+    </div>
+    <div className="max-w-xl mx-auto space-y-4 p-3">
+      {dbEstado==='desconectado'&&<p role="status" className="p-3 bg-amber-100 text-amber-950 rounded-xl">Sin conexión. Revisá los cambios al recuperar la señal.</p>}
+      {!ruta.length&&<p className="text-center py-8">Sin repartos pendientes</p>}
+      {ruta.map((p,i)=><TarjetaPedidoCadete key={p.id} pedido={p} cambiarEstado={cambiarEstado} posicionParada={propio?i+1:undefined} totalParadas={propio?ruta.length:undefined}/>)}
+    </div>
+    {propio&&<ModalCompartirUbicacion abierto={gps} onClose={()=>abrirGps(false)}/>}
+  </main>
+}
+
+function TorreControlPage() {
   const [cadetes, setCadetes] = useState<CadeteData[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
@@ -124,7 +156,7 @@ export default function TorreControlPage() {
   const [vistaMobile, setVistaMobile] = useState<'mapa' | 'cadetes'>('mapa')
 
   // Tabs de la Cadetería unificada.
-  const [tabSuperior, setTabSuperior] = useState<'mapa' | 'repartos' | 'gps' | 'rendimiento'>('mapa')
+  const [tabSuperior, setTabSuperior] = useState<'mapa' | 'repartos' | 'gps' | 'rendimiento' | 'cierres'>('mapa')
   const [guardandoOrdenCadete, setGuardandoOrdenCadete] = useState<string | null>(null)
   const [modoBajoConsumo, setModoBajoConsumo] = useState(false)
   const firmaCadetesRef = useRef('')
@@ -132,6 +164,12 @@ export default function TorreControlPage() {
   const consultaEnCursoRef = useRef(false)
   const { pedidos, cambiarEstado, reordenarPedidosCadete } = usarPedidos()
 
+  const [sync,setSync]=useState('Conectando…')
+  const [seleccion,seleccionar]=useState<string[]>([])
+  const entregas=useMemo(()=>pedidos.filter(p=>esPedidoDelivery(p)&&!p.archivado&&p.estado!=='cancelado'&&p.estado!=='nuevo'),[pedidos])
+  const operaciones=useOperaciones(cadetes,entregas)
+  const flotaPanel=useMemo(()=>operaciones.equipo.map(x=>({...x.c,estadoOperativo:x.estado})),[operaciones.equipo])
+  const preview=useMemo(()=>seleccion.map(id=>entregas.find(p=>p.id===id&&p.estado==='listo')?.coordenadas).filter((p):p is NonNullable<typeof p>=>!!p),[seleccion,entregas])
   // Estado GPS derivado de los datos que ya trae la torre (sin fetch extra)
   useEffect(() => {
     const parametros = new URLSearchParams(window.location.search)
@@ -197,7 +235,9 @@ export default function TorreControlPage() {
       const headers: HeadersInit = etagTorreRef.current
         ? { 'If-None-Match': etagTorreRef.current }
         : {}
-      const res = await fetch('/api/admin/torre-control', { cache: 'no-store', headers })
+      const res = await fetch('/api/admin/torre-control', { cache: 'no-store', headers, signal:AbortSignal.timeout(12000) })
+      if(!res.ok&&res.status!==304)throw Error('Sin sincronizar')
+      setSync('Actualizado '+new Date().toLocaleTimeString('es-AR'))
       if (res.status === 304) return
       if (res.ok) {
         const etag = res.headers.get('etag')
@@ -210,6 +250,7 @@ export default function TorreControlPage() {
         }
       }
     } catch (error) {
+      setSync('Sin sincronizar · datos anteriores')
       console.error('Error fetching torre control data:', error)
     } finally {
       consultaEnCursoRef.current = false
@@ -218,7 +259,7 @@ export default function TorreControlPage() {
     }
   }, [])
 
-  const enRuta=cadetes.some(c=>c.pedidoActivo || c.pedidosActivos?.length)
+  const enRuta=pedidosDeliveryActivos.some(p=>p.estado==='en_camino')||cadetes.some(c=>c.pedidosActivos?.some(p=>p.estado==='en_camino'))
   const frecuencia=tabSuperior!=='mapa'?60_000:enRuta?(modoBajoConsumo?20_000:12_000):45_000
   useEffect(() => {
     let intervalId: NodeJS.Timeout | null = null
@@ -313,22 +354,21 @@ export default function TorreControlPage() {
   }, [guardarOrden])
 
   return (
-    <div className={cn(
+    <div id="central-chefsy" className={cn(
       'relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-slate-100 dark:bg-slate-950',
       modoBajoConsumo && 'modo-bajo-consumo'
     )}>
       {/* ── Tabs superiores de Cadetería ── */}
       <div className={cn(
-        'z-30 flex items-end justify-center gap-1 overflow-x-auto scrollbar-none',
-        tabSuperior === 'mapa'
-          ? 'absolute left-1/2 top-3 max-w-[calc(100%-1.5rem)] -translate-x-1/2 rounded-xl border border-slate-200 bg-white px-1 shadow-lg dark:border-slate-700 dark:bg-slate-900'
-          : 'relative w-full shrink-0 border-b border-gray-200 bg-white/90 px-1 dark:border-slate-800 dark:bg-slate-950/90'
+        'z-30 flex items-end justify-start lg:justify-center gap-1 overflow-x-auto scrollbar-none',
+        'relative w-full shrink-0 border-b border-gray-200 bg-white/90 px-1 dark:border-slate-800 dark:bg-slate-950/90'
       )}>
         {(
           [
             { valor: 'mapa', etiqueta: 'Mapa en Vivo', icono: <Navigation className="w-3.5 h-3.5 text-emerald-600" /> },
             { valor: 'repartos', etiqueta: 'Repartos', icono: <ClipboardList className="w-3.5 h-3.5 text-slate-500" /> },
             { valor: 'gps', etiqueta: 'GPS y Recorridos', icono: <Radio className="w-3.5 h-3.5 text-slate-500" /> },
+            { valor: 'cierres', etiqueta: 'Rendiciones', icono: <ClipboardList size={15}/> },
             { valor: 'rendimiento', etiqueta: 'Rendimiento', icono: <Activity className="w-3.5 h-3.5 text-slate-500" /> },
           ] as const
         ).map((tab) => (
@@ -363,9 +403,9 @@ export default function TorreControlPage() {
       </div>
 
       {tabSuperior === 'mapa' && (
-        <>
+        <div className="relative flex-1 min-h-0">
       {/* Selector de Pestañas Móvil */}
-      <div className="absolute left-1/2 top-[3.7rem] z-30 flex w-[calc(100%-1.5rem)] -translate-x-1/2 items-center rounded-xl border border-gray-200 bg-white p-1 shadow-lg md:hidden dark:border-slate-700 dark:bg-slate-900">
+      <div className="absolute left-1/2 top-[74px] z-30 flex w-[calc(100%-1.5rem)] -translate-x-1/2 items-center rounded-xl border border-gray-200 bg-white p-1 shadow-lg md:hidden dark:border-slate-700 dark:bg-slate-900">
         <button
           type="button"
           onClick={() => setVistaMobile('mapa')}
@@ -400,8 +440,9 @@ export default function TorreControlPage() {
 
       {/* Contenedor Principal (Lado a lado en Desktop, Pestaña activa en Móvil) */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
+         <Despacho {...operaciones} pedidos={entregas} foco={focusedId} elegir={seleccionarCadete} actualizar={actualizarTorre} sync={sync} seleccion={seleccion} seleccionar={seleccionar}/>
          <PanelCadetesOperativo
-           cadetes={cadetes}
+           cadetes={flotaPanel}
            pedidosActivosCount={pedidosDeliveryActivos.length}
            pedidosOrdenadosPorCadete={pedidosOrdenadosPorCadete}
            focusedId={focusedId}
@@ -419,9 +460,10 @@ export default function TorreControlPage() {
          />
 
       {/* Main Area: Mapa */}
-      <div className={`${vistaMobile === 'mapa' ? 'flex' : 'hidden'} pointer-events-auto absolute inset-0 z-0 flex-col`}>
+      <div className={`${vistaMobile === 'mapa' ? 'flex' : 'hidden'} pointer-events-auto md:flex absolute inset-x-0 top-[68px] bottom-0 md:left-[350px] xl:right-[calc(min(26%,410px)+24px)] z-0 flex-col`}>
         <MapaGlobalMemo
           cadetes={cadetes}
+          preview={preview}
           focusedId={focusedId}
           onSelectCadete={setFocusedId}
           bajoConsumo={modoBajoConsumo}
@@ -429,8 +471,9 @@ export default function TorreControlPage() {
 
       </div>
     </div>
-        </>
+        </div>
       )}
+      {tabSuperior==='cierres'&&<Rendiciones/>}
 
       {/* ── Tab GPS y Recorridos: info migrada desde /cadeteria (Fase 1) ── */}
       {tabSuperior === 'gps' && (

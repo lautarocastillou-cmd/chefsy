@@ -53,7 +53,7 @@ export async function GET(request: Request) {
     const [cadetesResult, usuariosResult, pedidosResult] = await Promise.all([
       supabase
         .from('cadetes')
-        .select('id, lat, lng, gps_activo, bateria, updated_at, speed, heading'),
+        .select('id, lat, lng, gps_activo, bateria, updated_at, speed, heading, accuracy'),
       supabase
         .from('usuarios')
         .select('usuario, nombre, rol')
@@ -165,6 +165,7 @@ export async function GET(request: Request) {
         nombre: entry.nombre,
         lat: tieneCoordsValidas ? numLat : null,
         lng: tieneCoordsValidas ? numLng : null,
+        accuracy: cadete?.accuracy??null,
         speed: cadete?.speed != null && Number.isFinite(Number(cadete.speed)) ? Number(cadete.speed) : null,
         heading: cadete?.heading != null && Number.isFinite(Number(cadete.heading)) ? Number(cadete.heading) : null,
         gps_activo: gpsActivo,

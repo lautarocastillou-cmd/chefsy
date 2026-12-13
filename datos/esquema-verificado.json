@@ -355,6 +355,25 @@
       "orden",
       "creado_en",
       "actualizado_en"
+    ],
+    "despacho_eventos": [
+      "id",
+      "instante",
+      "operador",
+      "accion",
+      "detalle"
+    ],
+    "despacho_cierres": [
+      "fecha",
+      "turno",
+      "cadete",
+      "resumen",
+      "operador",
+      "instante"
+    ],
+    "despacho_ajustes": [
+      "id",
+      "limites"
     ]
   }
 }

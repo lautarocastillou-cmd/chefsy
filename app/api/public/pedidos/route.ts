@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server'
+import { notificarCambioPedido } from '@/lib/pedidos-broadcast'
+import { invalidarCache } from '@/lib/cache-servidor'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { obtenerFechaNegocio } from '@/lib/tiempo'
 import { registrarVentaKardex } from '@/lib/stock-motor'
@@ -154,6 +156,7 @@ export async function POST(request: Request) {
         .eq('id', id)
 
       if (error) throw error
+      await notificarCambioPedido(id,'update')
       return NextResponse.json({ ok: true })
     }
 
@@ -230,11 +233,13 @@ export async function POST(request: Request) {
       }
     }
 
-    const { data: updateData, error } = await supabase
-      .from('pedidos')
-      .update(updatePayload)
-      .eq('id', id)
-      .select(COLUMNAS_PEDIDOS_CADETE)
+    if(!pedidoPrevio||pedidoPrevio.estado==='cancelado'||(pedidoPrevio.estado==='entregado'&&estado!=='entregado'))
+      return NextResponse.json({error:'Este pedido ya no está en reparto.'},{status:409})
+    let cambio=supabase.from('pedidos').update(updatePayload).eq('id',id)
+      .eq('archivado',false).eq('estado',pedidoPrevio.estado)
+    cambio=pedidoPrevio.cadete_id==null?cambio.is('cadete_id',null):cambio.eq('cadete_id',pedidoPrevio.cadete_id)
+    const {data:updateData,error}=await cambio.select(COLUMNAS_PEDIDOS_CADETE)
+    if(!error&&!updateData?.length)return NextResponse.json({error:'Pedido actualizado en otra pantalla.'},{status:409})
 
     if (error) throw error
 
@@ -253,6 +258,8 @@ export async function POST(request: Request) {
       }
     }
 
+    invalidarCache('torre_control')
+    await notificarCambioPedido(id,'update')
     return NextResponse.json({ ok: true, pedido: pedidoAct })
   } catch (error) {
     console.error('[API Pública Pedidos POST] Error:', error)

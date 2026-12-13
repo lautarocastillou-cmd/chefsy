@@ -172,6 +172,7 @@ interface ValorContextoPedidosInterno {
   obtenerPedidosPorFecha: (fecha: string) => Promise<Pedido[]>
   configuracionOperativa: typeof configuracionOperativaInicial
   guardarConfiguracionOperativa: (nuevaConfig: typeof configuracionOperativaInicial, mensajeExito?: string) => Promise<boolean>
+  refrescarPedidos: () => void
   refrescarCadetes: () => Promise<void>
   estadoTurno: EstadoTurno
   iniciarTurno: (cajaInicial: number, tipoTurno?: TipoTurno) => Promise<boolean>
@@ -264,6 +265,7 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
     cambiosLocalesRef,
     eliminadosLocalesRef,
     habilitado: esStaff,
+    ambito:rolActual+'-'+usuarioActivo?.usuario,
   })
 
   const refrescarDesdeOffline = useCallback(() => {
@@ -658,8 +660,11 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
       }, false)
 
       try {
-        await enviarAccionPedido({ accion: 'actualizar_estado', id, ...updates })
+        await enviarAccionPedido({ accion: 'actualizar_estado', id, ...updates, previo:pedido.estado, asignado:pedido.cadete_id??null })
       } catch (e: any) {
+        delete cambiosLocalesRef.current[id]
+        despachar({tipo:'EDITAR_PEDIDO',pedido})
+        void mutateSWR()
         console.error('[Servidor/Supabase] Error al cambiar estado:', e)
         agregarNotificacion(`Error del servidor: ${e.message}`, 'warning')
       }
@@ -778,7 +783,7 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
         return current.map((p) => (p.id === id ? pedidoActualizado : p))
       }, false)
       try {
-        await enviarAccionPedido({ accion: 'asignar_cadete', id, cadete_id, cadete_nombre })
+        await enviarAccionPedido({ accion: 'asignar_cadete', id, cadete_id, cadete_nombre, anterior:pedido.cadete_id??null })
       } catch (e: any) {
         console.error('[Servidor/Supabase] Error al asignar cadete', e)
         delete cambiosLocalesRef.current[id]
@@ -1036,6 +1041,7 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
       obtenerPedidosPorFecha,
       configuracionOperativa,
       guardarConfiguracionOperativa,
+      refrescarPedidos: refrescarDesdeOffline,
       refrescarCadetes,
       estadoTurno,
       iniciarTurno,
@@ -1114,6 +1120,7 @@ interface ValorContextoPedidos {
   obtenerPedidosPorFecha: (fecha: string) => Promise<Pedido[]>
   configuracionOperativa: typeof configuracionOperativaInicial
   guardarConfiguracionOperativa: (nuevaConfig: typeof configuracionOperativaInicial, mensajeExito?: string) => Promise<boolean>
+  refrescarPedidos: () => void
   refrescarCadetes: () => Promise<void>
   estadoTurno: EstadoTurno
   iniciarTurno: (cajaInicial: number, tipoTurno?: TipoTurno) => Promise<boolean>
@@ -1159,6 +1166,7 @@ export function usarPedidos(): ValorContextoPedidos {
     obtenerPedidosPorFecha: contextoPedidos.obtenerPedidosPorFecha,
     configuracionOperativa: contextoPedidos.configuracionOperativa,
     guardarConfiguracionOperativa: contextoPedidos.guardarConfiguracionOperativa,
+    refrescarPedidos: contextoPedidos.refrescarPedidos,
     refrescarCadetes: contextoPedidos.refrescarCadetes,
     estadoTurno: contextoPedidos.estadoTurno,
     iniciarTurno: contextoPedidos.iniciarTurno,

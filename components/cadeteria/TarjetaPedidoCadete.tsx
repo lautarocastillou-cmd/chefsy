@@ -9,6 +9,7 @@
 // ─────────────────────────────────────────────────────
 
 import { useState, useEffect } from 'react'
+import { cobro } from '@/lib/despacho'
 import { Pedido, EstadoPedido } from '@/tipos'
 import BadgeEstado from '@/components/pedidos/BadgeEstado'
 import InfoEntregaPedido from '@/components/pedidos/InfoEntregaPedido'
@@ -83,7 +84,8 @@ export default function TarjetaPedidoCadete({
         navigator.vibrate([200, 100, 200])
       }
 
-      cambiarEstado(pedido.id, 'entregado', false)
+      if(pago.revisar && !window.confirm('El pago requiere verificación. ¿Confirmás que ya lo revisaste antes de entregar?'))return
+      await cambiarEstado(pedido.id, 'entregado', false)
       localStorage.removeItem(`original-pago-${pedido.id}`)
     } catch (e) {
       notificarError('Error al intentar marcar como entregado. Reintentá.')
@@ -91,6 +93,7 @@ export default function TarjetaPedidoCadete({
     }
   }
 
+  const pago=cobro(pedido)
   const cambioMetodo = metodoOriginal && metodoOriginal !== pedido.metodoPago
 
   const marcarComoListo = async () => {
@@ -218,11 +221,16 @@ export default function TarjetaPedidoCadete({
 
       <div className="flex items-center justify-between border-t border-gray-100 dark:border-slate-800 pt-3">
         <div>
-          <p className="text-xs text-gray-400">Cobrar</p>
+          <p className="text-xs text-gray-400">{pago.titulo}</p>
           <p className="text-lg font-bold text-gray-900 dark:text-slate-100">
-            {formatearPrecio(pedido.total)}
+            {pago.revisar ? "Total "+formatearPrecio(pedido.total) : formatearPrecio(pago.saldo)}
           </p>
-          {pedido.costoEnvio && (
+          {pedido.metodoPago==='mixto'&&<div className="text-xs font-medium">
+            <p>Efectivo · {formatearPrecio(pago.efectivo)}</p>
+            <p>Tarjeta · {formatearPrecio(pago.tarjeta)}</p>
+            <p>Transferencia · {formatearPrecio(pago.transferencia)} {pedido.pago_confirmado?'confirmada':'por verificar'}</p>
+          </div>}
+          {!!pedido.costoEnvio && (
             <p className="text-[10px] text-gray-500 font-medium mt-0.5">
               (Incluye {formatearPrecio(pedido.costoEnvio)} envío)
             </p>
@@ -273,7 +281,10 @@ export default function TarjetaPedidoCadete({
       )}
 
       {/* Estado "En Camino" con opción a entregar (cuando está listo para el cadete, ya está en camino hacia el cliente) */}
-      {(pedido.estado === 'listo' || pedido.estado === 'en_camino') && (
+      {pedido.estado==='listo' && (pedido.cadete_id ?
+        <SwipeToConfirm onConfirm={async()=>{await cambiarEstado(pedido.id,'en_camino',false)}} texto="Deslizá para salir" variante="verde"/> :
+        <p className="font-bold text-amber-600">Listo · Falta asignar cadete</p>)}
+      {pedido.estado === 'en_camino' && (
         <div className="pt-2 pb-1 flex flex-col gap-2">
           <div className="w-full text-center py-2 bg-blue-100 text-blue-700 font-bold rounded-lg border border-blue-200 uppercase tracking-widest text-xs animate-pulse">
             En Camino

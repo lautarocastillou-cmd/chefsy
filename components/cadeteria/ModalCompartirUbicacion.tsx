@@ -33,6 +33,7 @@ interface ModalCompartirUbicacionProps {
 export default function ModalCompartirUbicacion({ abierto, onClose }: ModalCompartirUbicacionProps) {
   const { cadetes, pedidos } = usarPedidos()
   const { usuarioActivo } = usarAuth()
+  const soloGps=usuarioActivo?.rol==='cadete'
   const destinosRef=useRef<Array<{latitud:number;longitud:number}|null>>([])
   useEffect(()=>{
     destinosRef.current=pedidos.filter(p=>p.estado==='en_camino' && p.tipoEntrega==='delivery' &&
@@ -226,10 +227,10 @@ export default function ModalCompartirUbicacion({ abierto, onClose }: ModalCompa
             </div>
             <div>
               <h2 className="text-base font-black text-slate-900 dark:text-white leading-tight">
-                Compartir Ubicación en Vivo
+                {soloGps?'GPS de reparto':'Compartir Ubicación en Vivo'}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Cualquiera con el link podrá ver la posición GPS sin iniciar sesión
+                {soloGps?'Activá la ubicación solo durante tu turno.':'Cualquiera con el link podrá ver la posición GPS sin iniciar sesión'}
               </p>
             </div>
           </div>
@@ -246,6 +247,7 @@ export default function ModalCompartirUbicacion({ abierto, onClose }: ModalCompa
         {/* Contenido Scrollable */}
         <div className="p-4 sm:p-5 space-y-4 overflow-y-auto">
           
+          {!soloGps&&<>
           {/* 1. Selector de Cadete */}
           <div className="space-y-1.5">
             <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between">
@@ -288,6 +290,7 @@ export default function ModalCompartirUbicacion({ abierto, onClose }: ModalCompa
             </div>
           </div>
 
+          </>}
           {/* 2. Opción de Transmisión Directa desde este Dispositivo (Navegador) */}
           <div className="p-3.5 rounded-2xl bg-gradient-to-r from-emerald-500/10 via-teal-500/10 to-transparent border border-emerald-500/20 flex items-center justify-between gap-3">
             <div className="min-w-0">
@@ -323,6 +326,7 @@ export default function ModalCompartirUbicacion({ abierto, onClose }: ModalCompa
             </button>
           </div>
 
+          {!soloGps&&<>
           {/* 3. Tarjeta del Enlace Público */}
           <div className="space-y-2">
             <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
@@ -405,6 +409,7 @@ export default function ModalCompartirUbicacion({ abierto, onClose }: ModalCompa
             </p>
           </div>
 
+          </>}
         </div>
 
         {/* Footer */}

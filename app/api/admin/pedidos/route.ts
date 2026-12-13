@@ -208,7 +208,8 @@ export async function GET(request: Request) {
       ? Math.min(Number.isFinite(limiteParam) && limiteParam > 0 ? limiteParam : 100, 200)
       : 2000
 
-    const clave=JSON.stringify([soloActivos,fecha,limite])
+    const propio=sesion.rol==='cadete'?sesion.usuario.trim().toLowerCase():null
+    const clave=JSON.stringify([soloActivos,fecha,limite,propio])
     const {pedidos,etag}=await consultasLista(clave,async()=>{
       const supabase = obtenerSupabaseAdmin()
 
@@ -218,6 +219,7 @@ export async function GET(request: Request) {
         .not('es_prueba', 'is', true)
         .or('turno_tipo.is.null,turno_tipo.neq.prueba')
 
+      if(propio!==null)query=query.ilike('cadete_id',propio.replace(/[\\%_]/g,'\\$&')).eq('tipoEntrega','delivery').eq('archivado',false)
       if (soloActivos) {
         query = query.eq('archivado', false)
       }
@@ -579,6 +581,14 @@ async function procesarPOST(request: Request) {
           .eq('id', id)
           .single()
 
+        if(!pedidoPrevio)return NextResponse.json({error:'Pedido no disponible.'},{status:404})
+        if(rol==='cadete' && pedidoPrevio.cadete_id?.toLowerCase()!==sesion.usuario.toLowerCase())
+          return NextResponse.json({error:'Pedido no asignado.'},{status:403})
+        if(pedidoPrevio.estado===estado)return NextResponse.json({ok:true})
+        if((body.previo && body.previo!==pedidoPrevio.estado) ||
+          ('asignado' in body && body.asignado!==pedidoPrevio.cadete_id))
+          return NextResponse.json({error:'Cambió el pedido. Revisá su estado actual.'},{status:409})
+
         // Un canje pagado con Chefsitos no se puede reactivar: al cancelarlo
         // se devuelven los puntos y el stock del premio, así que volver atrás
         // sería regalar el premio. Si se canceló por error, se hace un canje
@@ -626,11 +636,10 @@ async function procesarPOST(request: Request) {
         }
 
         // C4: Una sola query — update + select en la misma operación
-        const { data: updateData, error } = await supabaseAdmin
-          .from('pedidos')
-          .update(updatePayload)
-          .eq('id', id)
-          .select('id, cadete_id, tipoEntrega, cliente, productos')
+        let cambio=supabaseAdmin.from('pedidos').update(updatePayload).eq('id',id).eq('estado',pedidoPrevio.estado)
+        cambio=pedidoPrevio.cadete_id==null?cambio.is('cadete_id',null):cambio.eq('cadete_id',pedidoPrevio.cadete_id)
+        const {data:updateData,error}=await cambio.select('id, cadete_id, tipoEntrega, cliente, productos')
+        if(!error&&!updateData?.length)return NextResponse.json({error:'El pedido cambió en otra pantalla.'},{status:409})
 
         if (error) throw error
         
@@ -968,11 +977,11 @@ async function procesarPOST(request: Request) {
           return NextResponse.json({ error: 'Nombre de cadete inválido.' }, { status: 400 })
         }
 
-        const { data: updateData, error } = await supabaseAdmin
-          .from('pedidos')
-          .update({ cadete_id: cadete_id || null, cadete_nombre: cadete_nombre || null })
-          .eq('id', id)
-          .select('cliente')
+        let asignacion=supabaseAdmin.from('pedidos').update({cadete_id:cadete_id||null,cadete_nombre:cadete_nombre||null})
+          .eq('id',id).eq('archivado',false).in('estado',['nuevo','en_cocina','listo','en_camino'])
+        if('anterior' in body)asignacion=body.anterior==null?asignacion.is('cadete_id',null):asignacion.eq('cadete_id',body.anterior)
+        const {data:updateData,error}=await asignacion.select('cliente')
+        if(!error&&!updateData?.length)return NextResponse.json({error:'Cambió la asignación. Actualizá el pedido.'},{status:409})
 
         if (error) throw error
 

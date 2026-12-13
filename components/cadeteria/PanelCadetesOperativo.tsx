@@ -1,4 +1,5 @@
 'use client'
+import {colorFlota} from '@/lib/despacho'
 
 import { memo, useCallback, useState, type MouseEvent } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
@@ -67,7 +68,7 @@ function TarjetaCadeteOperativo({
         isSelected ? 'border-blue-400 ring-2 ring-blue-100 dark:ring-blue-950' : 'border-slate-200 dark:border-slate-800'
       )}
     >
-      <div className={cn('h-1', pedidosRuta.length > 0 ? 'bg-orange-500' : 'bg-emerald-500')} />
+      <div className="h-1" style={{background:colorFlota(cadete.id)}}/>
       <CardContent className="p-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
@@ -77,24 +78,24 @@ function TarjetaCadeteOperativo({
           <Badge
             variant="secondary"
             className={cn(
-              'shrink-0 px-1.5 py-0 text-[9px] font-black uppercase tracking-wide',
+              'shrink-0 px-1.5 py-0 text-xs font-black uppercase tracking-wide',
               cadete.gps_activo
                 ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
                 : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
             )}
           >
-            {cadete.gps_activo ? 'Online' : 'Offline'}
+            {cadete.estadoOperativo || (cadete.gps_activo ? 'Online' : 'Offline')}
           </Badge>
         </div>
 
         {pedidosRuta.length > 0 ? (
           <div className="mt-2 rounded-lg border border-orange-200 bg-orange-50/70 p-2 dark:border-orange-900/50 dark:bg-orange-950/20">
             <div className="mb-1.5 flex items-center justify-between gap-2">
-              <span className="text-[10px] font-black uppercase tracking-wide text-orange-700 dark:text-orange-300">
+              <span className="text-xs font-black uppercase tracking-wide text-orange-700 dark:text-orange-300">
                 {pedidosRuta.length} {pedidosRuta.length === 1 ? 'entrega' : 'entregas'} en ruta
               </span>
               {puedeEditarRuta && guardandoOrden && (
-                <span className="text-[10px] font-bold text-orange-700 dark:text-orange-300">Guardando…</span>
+                <span className="text-xs font-bold text-orange-700 dark:text-orange-300">Guardando…</span>
               )}
             </div>
             <div className="space-y-1">
@@ -148,8 +149,8 @@ function TarjetaCadeteOperativo({
             </div>
           </div>
         ) : (
-          <div className="mt-2 flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-2 text-[10px] dark:border-emerald-900/50 dark:bg-emerald-950/20">
-            <span className="font-black uppercase tracking-wide text-emerald-700 dark:text-emerald-300">Disponible</span>
+          <div className="mt-2 flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-2 text-xs dark:border-emerald-900/50 dark:bg-emerald-950/20">
+            <span className="font-black uppercase tracking-wide text-emerald-700 dark:text-emerald-300">{cadete.estadoOperativo || 'Sin asignación'}</span>
             <span className="text-slate-500 dark:text-slate-400">Sin entregas</span>
           </div>
         )}
@@ -161,7 +162,7 @@ function TarjetaCadeteOperativo({
               event.stopPropagation()
               onSelect(cadete.id)
             }}
-            className="flex-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1.5 text-[10px] font-extrabold text-blue-700 transition-colors hover:bg-blue-100 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-blue-300"
+            className="flex-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1.5 text-xs font-extrabold text-blue-700 transition-colors hover:bg-blue-100 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-blue-300"
           >
             <Navigation className="mr-1 inline h-3 w-3" /> Ver mapa
           </button>
@@ -171,7 +172,7 @@ function TarjetaCadeteOperativo({
               event.stopPropagation()
               onAbrirPagoExtra(cadete.id)
             }}
-            className="flex-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1.5 text-[10px] font-extrabold text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300"
+            className="flex-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1.5 text-xs font-extrabold text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300"
           >
             <DollarSign className="mr-1 inline h-3 w-3" /> Extra
           </button>
@@ -180,7 +181,7 @@ function TarjetaCadeteOperativo({
               type="button"
               disabled={apagando}
               onClick={(event) => onApagarGps(event, cadete.id, cadete.nombre)}
-              className="rounded-lg border border-red-200 bg-red-50 px-2 py-1.5 text-[10px] font-extrabold text-red-700 transition-colors hover:bg-red-100 disabled:opacity-50 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300"
+              className="rounded-lg border border-red-200 bg-red-50 px-2 py-1.5 text-xs font-extrabold text-red-700 transition-colors hover:bg-red-100 disabled:opacity-50 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300"
               title="Apagar GPS"
             >
               <PowerOff className={cn('h-3 w-3', apagando && 'animate-spin')} />
@@ -281,15 +282,15 @@ function PanelCadetesOperativo({
   const finalizarArrastre = useCallback(() => setPedidoArrastrado(null), [])
 
   return (
-    <div className={`${vistaMobile === 'cadetes' ? 'flex' : 'hidden'} pointer-events-auto absolute bottom-3 left-3 top-[4.5rem] z-20 w-[min(22rem,calc(100%-1.5rem))] flex-col overflow-hidden rounded-2xl border border-gray-200 bg-gray-50 shadow-xl md:left-24 md:flex dark:border-slate-700 dark:bg-slate-900`}>
+    <div className={`${vistaMobile === 'cadetes' ? 'flex' : 'hidden'} pointer-events-auto absolute bottom-[76px] left-3 top-[138px] md:top-[80px] md:bottom-3 z-20 w-[min(22rem,calc(100%-1.5rem))] flex-col overflow-hidden rounded-2xl border border-gray-200 bg-gray-50 shadow-xl md:w-[326px] md:flex dark:border-slate-700 dark:bg-slate-900`}>
       <div className="border-b border-slate-200 bg-white px-3 py-3 shrink-0 dark:border-slate-800 dark:bg-slate-950">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
             <h1 className="flex items-center gap-1.5 text-base font-black text-slate-900 dark:text-slate-100">
               <Zap className="h-4 w-4 shrink-0 text-emerald-500" />
               Cadetería
             </h1>
-            <p className="mt-0.5 text-[10px] font-medium text-slate-500 dark:text-slate-400">
+            <p className="mt-0.5 text-xs font-medium text-slate-500 dark:text-slate-400">
               {cadetes.length} cadetes · {pedidosActivosCount} pedidos activos
             </p>
           </div>
@@ -297,7 +298,7 @@ function PanelCadetesOperativo({
             <button
               type="button"
               onClick={() => onAbrirPagoExtra(null)}
-              className="flex items-center gap-1 rounded-lg bg-emerald-600 px-2 py-1.5 text-[10px] font-extrabold text-white shadow-sm transition-all hover:bg-emerald-500 active:scale-95 cursor-pointer"
+              className="flex items-center gap-1 rounded-lg bg-emerald-600 px-2 py-1.5 text-xs font-extrabold text-white shadow-sm transition-all hover:bg-emerald-500 active:scale-95 cursor-pointer"
               title="Registrar viaje a la carnicería, insumos o pago extra"
             >
               <Plus size={14} />

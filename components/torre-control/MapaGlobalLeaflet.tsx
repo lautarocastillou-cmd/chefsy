@@ -15,6 +15,7 @@ import {
   Coordenadas
 } from '@/lib/ubicacion'
 import { formatearPrecio } from '@/lib/utils'
+import {colorFlota} from '@/lib/despacho'
 import { calcularVelocidadEnVivoKmH } from '@/lib/telemetriaCadetes'
 import { Compass, Store, Maximize2, Layers, Activity, Navigation } from 'lucide-react'
 import 'leaflet/dist/leaflet.css'
@@ -24,6 +25,9 @@ const LOCAL_LAT = UBICACION_LOCAL.latitud
 const LOCAL_LNG = UBICACION_LOCAL.longitud
 
 export interface CadeteData {
+  estadoOperativo?:string
+  gps_activo_db?:boolean
+  accuracy?:number|null
   id: string
   nombre: string
   lat: number | null
@@ -56,6 +60,7 @@ export interface CadeteData {
 }
 
 export interface MapaGlobalProps {
+  preview?:Coordenadas[]
   cadetes: CadeteData[]
   focusedId?: string | null
   onSelectCadete?: (id: string) => void
@@ -101,7 +106,7 @@ interface CadeteAnimState {
   terminado?: boolean
 }
 
-export default function MapaGlobal({ cadetes, focusedId, onSelectCadete, bajoConsumo = false }: MapaGlobalProps) {
+export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete, bajoConsumo = false }: MapaGlobalProps) {
   const mapContainerRef = useRef<HTMLDivElement>(null)
   const mapInstanceRef = useRef<any>(null)
   const markersRef = useRef<{
@@ -483,14 +488,15 @@ export default function MapaGlobal({ cadetes, focusedId, onSelectCadete, bajoCon
         : (cadete.pedidoActivo ? [cadete.pedidoActivo] : [])
       const esEnViaje = listaPedidos.length > 0
 
-      const colorBg = esEnViaje ? '#E11D48' : '#10B981'
-      const sombraColor = esEnViaje ? 'rgba(225,29,72,0.5)' : 'rgba(16,185,129,0.5)'
+      const colorBg = colorFlota(cadete.id)
+      const sombraColor = colorBg+'75'
 
       // Medir lapso entre updates para suavizado dinámico con solapamiento continuo (1.10x)
       const ultimoT = ultimosUpdatesRef.current[cadete.id] || 0
       const lapsoReal = ultimoT > 0 ? ahora - ultimoT : 4000
       ultimosUpdatesRef.current[cadete.id] = ahora
-      const duracionAnim = Math.min(Math.max(lapsoReal * 1.10, 2200), 4500)
+      const duracionAnim = window.matchMedia('(prefers-reduced-motion: reduce)').matches?1:
+        lapsoReal>20000?400:Math.min(Math.max(lapsoReal*0.92,600),9000)
 
       // Posición GPS real y fiel para seguimiento continuo (sin desvíos ni saltos artificiales)
       const targetLatAjustado = targetLat
@@ -940,7 +946,7 @@ export default function MapaGlobal({ cadetes, focusedId, onSelectCadete, bajoCon
 
         if (!markersRef.current.rutasBase[rutaKey]) {
           markersRef.current.rutasBase[rutaKey] = L.polyline(rutaCoords, {
-            color: '#059669',
+            color: colorFlota(cadete.id),
             weight: 5,
             opacity: 0.45,
             lineCap: 'round',
@@ -949,7 +955,7 @@ export default function MapaGlobal({ cadetes, focusedId, onSelectCadete, bajoCon
           }).addTo(map)
 
           if (!bajoConsumo) markersRef.current.rutasDash[rutaKey] = L.polyline(rutaCoords, {
-            color: '#10B981',
+            color: colorFlota(cadete.id),
             weight: 3,
             dashArray: '8, 12',
             className: 'animated-polyline-dash',
@@ -1015,6 +1021,34 @@ export default function MapaGlobal({ cadetes, focusedId, onSelectCadete, bajoCon
   }, [focusedId])
 
   // â”€â”€ Acciones de CÃ¡mara HUD â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  useEffect(()=>{
+    const map=mapInstanceRef.current
+    if(!map)return
+    const L:typeof import('leaflet')=require('leaflet')
+    const grupo=L.layerGroup().addTo(map)
+    for(const c of cadetes){
+      if(c.gps_activo&&c.accuracy&&c.accuracy>35&&c.lat!=null&&c.lng!=null)
+        L.circle([c.lat,c.lng],{radius:Math.min(c.accuracy,1000),color:colorFlota(c.id),weight:1,fillOpacity:0.08,interactive:false}).addTo(grupo)
+    }
+    return ()=>{grupo.remove()}
+  },[cadetes])
+  const firmaPreview=JSON.stringify(preview||[])
+  useEffect(()=>{
+    const map=mapInstanceRef.current
+    if(!map||firmaPreview==='[]')return
+    const L:typeof import('leaflet')=require('leaflet')
+    const grupo=L.layerGroup().addTo(map)
+    const puntos:Array<[number,number]>=[[LOCAL_LAT,LOCAL_LNG]]
+    for(const p of JSON.parse(firmaPreview)){
+      if(!Number.isFinite(p.latitud)||!Number.isFinite(p.longitud))continue
+      const par:[number,number]=[p.latitud,p.longitud]
+      L.marker(par,{icon:L.divIcon({className:'',html:'<b style="display:grid;place-items:center;background:#fbbf24;color:#172033;border:2px solid white;border-radius:50%;width:32px;height:32px">'+puntos.length+'</b>',iconSize:[32,32]})}).addTo(grupo)
+      puntos.push(par)
+    }
+    L.polyline(puntos,{color:'#d97706',weight:4,dashArray:'6 7'}).addTo(grupo)
+    map.fitBounds(puntos,{padding:[50,65],maxZoom:16,animate:!bajoConsumo})
+    return ()=>{grupo.remove()}
+  },[firmaPreview,bajoConsumo])
   const encuadrarTodaLaFlota = () => {
     if (!mapInstanceRef.current) return
     const L = require('leaflet')
