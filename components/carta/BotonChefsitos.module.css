@@ -1,0 +1,90 @@
+.enlace {
+  display: inline-grid;
+  align-items: center;
+  min-height: 44px;
+  border-radius: 999px;
+  perspective: 340px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.enlace:focus-visible {
+  outline: 3px solid #744000;
+  outline-offset: 2px;
+}
+
+.oro {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 13px;
+  border: 1px solid transparent;
+  border-radius: inherit;
+  color: #392000;
+  font: 800 12px/1 var(--font-plus-jakarta), sans-serif;
+  background:
+    radial-gradient(ellipse 54% 105% at var(--luz, 30%) 0%, #fff9ce, transparent 86%) padding-box,
+    linear-gradient(165deg, #ffdd6e, #ffb81c 60%, #ffcf48) padding-box,
+    linear-gradient(155deg, #cd8200, #fff1a0 40%, #ac5e00 82%) border-box;
+  box-shadow: inset 0 1px 1px #fff9dc, inset 0 -2px 2px #cb710044,
+    0 2px 4px #90480030, 0 0 14px #ffac0080;
+}
+
+.oro::before, .oro::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+}
+
+.oro::before {
+  background: linear-gradient(110deg, transparent 25%, #fff8cb77 41%, #fff 48%,
+    #ffffff66 52%, transparent 55% 59%, #fff9d9aa 61%, transparent 68%);
+  transform: translateX(-100%);
+}
+
+.oro::after {
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px #fff3ac;
+}
+
+.enlace:active .oro {
+  filter: brightness(1.1);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .oro {
+    transition: transform 360ms cubic-bezier(.18, 1.55, .35, 1), box-shadow 240ms;
+  }
+  .oro::before {
+    animation: reflejo 3.2s ease-in-out infinite;
+  }
+  .oro::after {
+    animation: pulso 2.4s ease-in-out infinite alternate;
+  }
+  .enlace[data-cerca] .oro {
+    transform: translate3d(calc(var(--x) * 5px), calc(var(--y) * 3px), 0)
+      rotateX(calc(var(--y) * -11deg)) rotateY(calc(var(--x) * 9deg)) scale(1.055);
+    transition-duration: 110ms, 200ms;
+    transition-timing-function: ease-out;
+    box-shadow: inset 0 1px 2px white, inset 0 -2px 3px #bc630040,
+      0 3px 6px #9c510044, 0 0 10px #ffc729, 0 0 24px #ffad008c;
+  }
+  .enlace:active .oro {
+    scale: .94;
+  }
+}
+
+@keyframes reflejo {
+  0%, 12% { transform: translateX(-100%); }
+  46%, 100% { transform: translateX(100%); }
+}
+
+@keyframes pulso {
+  from { opacity: .25; }
+  to { opacity: 1; }
+}

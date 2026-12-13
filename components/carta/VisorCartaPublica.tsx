@@ -3,7 +3,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
-import { MessageCircle, Store, FileText, ArrowUp, WifiOff, X, Plus, ShoppingBag, Search, Check, Undo2, Highlighter, ZoomOut, Gift } from 'lucide-react'
+import { MessageCircle, Store, FileText, ArrowUp, WifiOff, X, Plus, ShoppingBag, Search, Check, Undo2, Highlighter, ZoomOut } from 'lucide-react'
+import BotonChefsitos from './BotonChefsitos'
 import { useAnimacionesSuaves } from '@/hooks/useAnimacionesSuaves'
 import BannerTituloCarta from '@/components/carta/BannerTituloCarta'
 import ImagenHojaCarta from '@/components/carta/ImagenHojaCarta'
@@ -1242,15 +1243,7 @@ export default function VisorCartaPublica({
 
             {/* Chefsitos: por ahora solo lo ve el admin. Cuando se lance al
              * publico, se saca la condicion y se muestra siempre. */}
-            {esAdmin && (
-              <Link
-                href="/chefsitos"
-                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#2A6348]/25 bg-[#2A6348]/8 px-3 text-[11px] font-bold text-[#2A6348] transition-colors hover:bg-[#2A6348]/15"
-              >
-                <Gift size={13} />
-                Chefsitos
-              </Link>
-            )}
+            {esAdmin && <BotonChefsitos />}
 
             {tieneZonasInteractivas && (
               <button
