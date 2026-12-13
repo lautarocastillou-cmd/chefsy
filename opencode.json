@@ -180,6 +180,15 @@
           "cost": { "input": 0.15, "output": 0.5, "cache": { "read": 0.03, "write": 0 } },
           "limit": { "context": 1000000, "input": 800000, "output": 128000 }
         },
+        "z-ai/glm-5.3-flash-free": {
+          "modelID": "z-ai/glm-5.3-flash-free",
+          "name": "GLM-5.3 Flash (gratis)",
+          "family": "glm-5",
+          "releaseDate": "2026-12",
+          "cost": { "input": 0, "output": 0, "cache": { "read": 0, "write": 0 } },
+          "capabilities": { "tools": true, "vision": true, "reasoning": true, "input": ["text", "image"], "output": ["text"] },
+          "limit": { "context": 1000000, "input": 999999, "output": 65536 }
+        },
         "deepseek/deepseek-v4.1-flash": {
           "modelID": "deepseek/deepseek-v4.1-flash",
           "name": "DeepSeek V4.1 Flash",
