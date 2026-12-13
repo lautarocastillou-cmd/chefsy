@@ -135,6 +135,7 @@ export const MENSAJES_PUNTOS: Record<string, string> = {
   SOLICITUD_VENCIDA: 'Esa solicitud vencio. Proponá un PIN nuevo.',
   SALDO_INSUFICIENTE: 'No tenés Chefsitos suficientes para este premio.',
   CANJE_CANCELADO: 'Este canje se canceló. Volvé a consultar tu saldo.',
+  NIVEL_INSUFICIENTE: 'Este premio requiere un nivel superior.',
   CANJES_PAUSADOS: 'Los canjes están en pausa. Tu saldo sigue guardado.',
   SIN_STOCK: 'Este premio no tiene stock por ahora.',
   PREMIO_NO_DISPONIBLE: 'Este premio no está disponible.',

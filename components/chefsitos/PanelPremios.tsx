@@ -32,7 +32,7 @@ function formatearChefsitos(valor: number): string {
   return numero.format(Math.round(Number(valor) || 0))
 }
 
-export default function PanelPremios() {
+export default function PanelPremios({onCambio}:{onCambio?:()=>void}={}) {
   const { productos, categorias } = usarCatalogo()
   const [premios, setPremios] = useState<Premio[]>([])
   const [cargando, setCargando] = useState(true)
@@ -139,6 +139,7 @@ export default function PanelPremios() {
           : producto.nombre + ' ya no se puede canjear.'
       )
       await cargar()
+      onCambio?.()
     } catch (err: any) {
       setError(err?.message || 'No pudimos guardar el premio.')
     } finally {
@@ -164,6 +165,7 @@ export default function PanelPremios() {
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data?.error || 'No pudimos actualizar el premio.')
       await cargar()
+      onCambio?.()
     } catch (err: any) {
       setError(err?.message || 'No pudimos actualizar el premio.')
     }
@@ -188,6 +190,7 @@ export default function PanelPremios() {
       if (!res.ok) throw new Error(data?.error || 'No pudimos quitar el premio.')
       setOk(data?.desactivado ? 'El premio quedó pausado.' : 'Premio quitado.')
       await cargar()
+      onCambio?.()
     } catch (err: any) {
       setError(err?.message || 'No pudimos quitar el premio.')
     }

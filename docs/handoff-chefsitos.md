@@ -1,5 +1,22 @@
 # Chefsitos · entrega del 12 de diciembre de 2026
 
+## Club privado y panel de administración
+
+El panel está en `/chefsitos-admin`. Solo admite administradores. En Niveles se pueden previsualizar las cinco tarjetas sin activar el club. Configuración separa la regla base de puntos del interruptor general del club y sus doce opciones. Todos los beneficios nuevos empiezan apagados. Activarlos permite que pedidos reales acrediten bonos aunque la interfaz siga reservada a administradores. Para probar con saldos ficticios usá una base aislada.
+
+1. Ejecutar el workflow Chefsitos en una rama de prueba. Incluye la base descartable, casos de saldo y cancelación, concurrencia y un ensayo de copia y restauración. El chequeo de columnas de la aplicación no ejecuta estas pruebas.
+2. Antes de migrar una base real, comprobar que se cuenta con un respaldo recuperable y que están instaladas las migraciones 012 a 015 y 017. Aplicar `supabase/migrations/018_club_chefsitos.sql` una sola vez. Incluir los esquemas public y chefsy_club en los respaldos posteriores. El ensayo de CI solo cubre datos sintéticos.
+3. Revisar Auditoría y los saldos antes de habilitar beneficios. Los cortes registran totales e incidencias diariamente con pg_cron a las 09.10 UTC si el servidor usa UTC, o al abrir el panel ese día. Revisar duplicados desde Clientes sin sumar automáticamente saldos. Los cortes no reemplazan el respaldo.
+4. Configurar y guardar los módulos en la base de prueba. Los cambios en la ficha, los ajustes y el catálogo se guardan por separado. Si otro administrador cambió las reglas, actualizar y descartar el borrador antes de volver a editar.
+
+Las compras computables son entregas con total positivo y crédito de puntos vigente. Se excluyen pruebas y pagos con puntos. Para fechas se usa la creación del pedido en Argentina. Los niveles iniciales son Bronce, Plata, Oro, Black y Leyenda desde 0, 5, 15, 30 y 50 compras. Los extras sugeridos de 0, 10, 20, 30 y 40 % se calculan sobre los puntos base según el nivel previo. Las compras históricas cuentan para el nivel. La instalación no otorga bonos retroactivos.
+
+Cada misión tiene su propio interruptor, fechas y presupuesto acumulado en puntos por tipo de misión. Cambiar las fechas no reinicia el gasto. Los incentivos pueden acumularse. Las anulaciones revierten los bonos vinculados incluso con el club pausado. Apagar el club o las restricciones de nivel y vigencia vuelve a dejar los premios activos en el catálogo general. Desactivar también el premio para retirarlo.
+
+El QR contiene un identificador aleatorio que se puede ingresar con un lector externo en Socios. El canje sigue requiriendo PIN. La verificación de titular es manual. Para cumpleaños solo se guarda mes y día. Registrar al invitador verificado antes de la primera compra del invitado y verificar a ambos para acreditar el beneficio. Los avisos aparecen dentro de la cuenta.
+
+La analítica usa costos unitarios registrados al canjear. Para estimar margen por campaña se aplica el porcentaje bruto configurado a las ventas asociadas y se resta el costo estimado de los puntos del bono. Un pedido puede aparecer en varias campañas. Evitar sumar esas ventas o interpretarlas como ventas incrementales.
+
 ## Estado
 
 El programa sigue restringido a administradores. La portada y la cuenta usan Anton y Plus Jakarta Sans. Las fuentes alternativas de la tienda siguen disponibles en configuración. El saldo proviene del libro de movimientos. La actividad muestra hasta 20 registros.

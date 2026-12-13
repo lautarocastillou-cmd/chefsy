@@ -15,13 +15,13 @@ export const dynamic = 'force-dynamic'
 
 const NO_CACHE = { 'Cache-Control': 'no-store' }
 
-export async function GET(request: Request) {
+export async function POST(request: Request) {
   const sesion = await obtenerSesion()
   if (!sesion || sesion.rol !== 'admin') {
     return NextResponse.json({ error: 'No autorizado' }, { status: 403, headers: NO_CACHE })
   }
 
-  const telefono = normalizarTelefono(new URL(request.url).searchParams.get('telefono') ?? '')
+  const telefono = normalizarTelefono((await request.json().catch(() => null))?.telefono)
   if (!telefono) {
     return NextResponse.json({ error: MENSAJES_PUNTOS.TELEFONO_INVALIDO }, { status: 400, headers: NO_CACHE })
   }

@@ -1,5 +1,7 @@
 'use client'
 
+import { conceptoClub } from '@/lib/club-chefsitos'
+
 import { useState, type FormEvent } from 'react'
 import { Check, Clock, KeyRound, Loader2, Minus, Plus, Search, Wallet } from 'lucide-react'
 
@@ -57,8 +59,8 @@ function normalizarCuenta(data: Record<string, unknown> | null, telefono: string
   }
 }
 
-export default function AjusteManualPuntos() {
-  const [telefono, setTelefono] = useState('')
+export default function AjusteManualPuntos({ inicial = '', onCambio }: { inicial?: string; onCambio?:()=>void } = {}) {
+  const [telefono, setTelefono] = useState(inicial)
   const [cuenta, setCuenta] = useState<CuentaAdmin | null>(null)
   const [buscando, setBuscando] = useState(false)
   const [signo, setSigno] = useState<'sumar' | 'restar'>('sumar')
@@ -87,7 +89,7 @@ export default function AjusteManualPuntos() {
 
     setBuscando(true)
     try {
-      const res = await fetch(`/api/admin/puntos/cuenta?telefono=${encodeURIComponent(tel)}`, { cache: 'no-store' })
+      const res = await fetch('/api/admin/puntos/cuenta', { method: 'POST', headers: {'Content-Type':'application/json'}, body:JSON.stringify({ telefono:tel }), cache:'no-store' })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data?.error || 'No pudimos buscar la cuenta.')
       setCuenta(normalizarCuenta(data, tel))
@@ -223,6 +225,7 @@ export default function AjusteManualPuntos() {
             }
           : actual
       )
+      onCambio?.()
       setCantidad('')
       setMotivo('')
       setAviso(`Ajuste aplicado. Saldo nuevo: ${formatearChefsitos(saldoNuevo)} Chefsitos.`)
@@ -306,7 +309,7 @@ export default function AjusteManualPuntos() {
                 <li key={`${m.concepto}-${m.fecha}-${indice}`} className="flex items-start justify-between gap-3 px-3 py-2">
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                      {ETIQUETAS_MOVIMIENTO[m.concepto] ?? m.concepto}
+                      {ETIQUETAS_MOVIMIENTO[m.concepto] ?? conceptoClub(m.concepto)}
                     </p>
                     <p className="flex items-center gap-1 text-[11px] text-slate-400">
                       <Clock size={10} /> {formatearFecha(m.fecha)}

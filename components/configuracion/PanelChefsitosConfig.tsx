@@ -19,7 +19,7 @@ interface ReglaPuntos {
 const CADA_PESOS_DEFECTO = 20
 const TOTAL_EJEMPLO = 10000
 
-export default function PanelChefsitosConfig() {
+export default function PanelChefsitosConfig({ soloRegla = false }: { soloRegla?: boolean } = {}) {
   const [cargando, setCargando] = useState(true)
   const [guardando, setGuardando] = useState(false)
   const [error, setError] = useState('')
@@ -186,6 +186,7 @@ export default function PanelChefsitosConfig() {
         </>
       )}
 
+      {!soloRegla && <>
       <div className="border-t border-slate-100 dark:border-slate-800/60 pt-4">
         <PanelSolicitudesPin />
       </div>
@@ -193,6 +194,7 @@ export default function PanelChefsitosConfig() {
       <div className="border-t border-slate-100 dark:border-slate-800/60 pt-4">
         <AjusteManualPuntos />
       </div>
+      </>}
     </div>
   )
 }

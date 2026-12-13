@@ -1,7 +1,11 @@
 'use client'
 
-import { useMemo } from 'react'
+import { conceptoClub } from '@/lib/club-chefsitos'
+
+import { useMemo, useState } from 'react'
 import { organizarPremios } from '@/lib/premios-chefsitos'
+import { detallePremio, metales, objetivoVisible, type PerfilClub } from '@/lib/club-chefsitos'
+import { TarjetaClub, VidaClub } from './TarjetaClub'
 import Image from 'next/image'
 import { Check, Gift, Loader2, Lock } from 'lucide-react'
 
@@ -29,6 +33,7 @@ interface SolicitudPin {
 }
 
 interface Cuenta {
+  club: PerfilClub | null
   saldo: number
   tienePin: boolean
   nombre: string | null
@@ -59,6 +64,7 @@ function formatearFecha(valor: string | null): string {
 }
 
 interface Props {
+  onObjetivo: (premio:string|null) => Promise<void>
   cuenta: Cuenta
   premios: Premio[]
   cargandoPremios: boolean
@@ -86,10 +92,38 @@ export default function PantallaCuentaChefsitos({
   onGestionarPin,
   onConsultarOtro,
   onVerMovimientos,
+  onObjetivo,
 }: Props) {
-  const { ordenados, proximo, progreso, listos } = organizarPremios(
-    premios, cuenta.saldo, premiosActivos && !cargandoPremios
-  )
+  const club = cuenta.club
+  const [filtro, filtrar] = useState('Todos')
+  const [guardando, guardar] = useState(false)
+  const [mensaje, avisar] = useState('')
+  const catalogo = premios.map(p => {
+    const regla = detallePremio(club,p.id)
+    return {...p,...regla,disponible:p.disponible && !regla.bloqueado}
+  }).filter(p=>!p.vencido)
+  const activo = premiosActivos && !cargandoPremios
+  const { ordenados, proximo: sugerencia, progreso: avance, listos } = organizarPremios(catalogo, cuenta.saldo, activo)
+  const objetivo = objetivoVisible(club,catalogo,cuenta.saldo,activo)
+  const proximo = objetivo?.premio ?? sugerencia
+  const progreso = objetivo?.porcentaje ?? avance
+  const grupos = [
+    {titulo:'Todos', items:ordenados},
+    {titulo:'Ya son tuyos',items:ordenados.filter(p=>p.disponible && p.precioPuntos<=cuenta.saldo)},
+    {titulo:'Muy cerca',items:ordenados.filter(p=>p.disponible && p.precioPuntos>cuenta.saldo && cuenta.saldo>=p.precioPuntos*.75)},
+    {titulo:'Exclusivos',items:ordenados.filter(p=>p.minimo>0)},
+    {titulo:'Edición limitada',items:ordenados.filter(p=>p.hasta)},
+  ].filter(g=>g.items.length)
+  const grupo = club?.opciones.secciones ? grupos.find(g=>g.titulo===filtro) ?? grupos[0] : grupos[0]
+  async function elegir(id:string|null) {
+    guardar(true)
+    avisar('')
+    try {
+      await onObjetivo(id)
+      avisar(id ? 'Objetivo guardado' : 'Objetivo quitado')
+    } catch { avisar('No pudimos guardar el objetivo. Intentá otra vez.') }
+    finally { guardar(false) }
+  }
 
   const estadoSolicitud = useMemo(() => {
     const solicitud = cuenta.solicitud
@@ -105,7 +139,10 @@ export default function PantallaCuentaChefsitos({
 
   return (
     <div className="cf-entra space-y-6">
-      <section className="cf-pase cf-socio" aria-label="Saldo disponible">
+      {club?.opciones.tarjeta ? <>
+        <h1 id="chefsitos-titulo" className="sr-only">Tus Chefsitos</h1>
+        <TarjetaClub perfil={club} nombre={cuenta.nombre || 'Socio'} saldo={cuenta.saldo}/>
+      </> : <section className="cf-pase cf-socio" aria-label="Saldo disponible">
         <h1 id="chefsitos-titulo" className="cf-kicker">Tus Chefsitos</h1>
         <p className="cf-display cf-saldo" style={{ fontSize: Math.min(17, 117 / formatearChefsitos(cuenta.saldo).length) + 'cqi' }} key={cuenta.saldo}>
           {formatearChefsitos(cuenta.saldo)}
@@ -115,7 +152,8 @@ export default function PantallaCuentaChefsitos({
           <span className="truncate">{cuenta.nombre || 'Chefsy Club'}</span>
           <span className="shrink-0">{listos ? (listos === 1 ? '1 premio listo' : listos + ' premios listos') : 'Tarjeta de socio'}</span>
         </div>
-      </section>
+      </section>}
+      {club && <VidaClub perfil={club}/>}
 
       {/* Progreso hacia el próximo premio */}
       {proximo && (
@@ -125,16 +163,16 @@ export default function PantallaCuentaChefsitos({
         >
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <p className="cf-etiqueta-seccion">{progreso >= 80 ? '¡Ya casi es tuyo!' : 'Tu próximo premio'}</p>
+              <p className="cf-etiqueta-seccion">{objetivo ? 'Mi objetivo' : progreso >= 80 ? '¡Ya casi es tuyo!' : 'Tu próximo premio'}</p>
               <p className="cf-titulo mt-2 break-words text-lg text-white">
                 {proximo.nombre}
               </p>
               <p className="cf-cuerpo mt-1 text-xs text-[var(--cf-texto-2)]">
-                Te faltan{' '}
+                {objetivo?.faltan === 0 ? '¡Ya podés canjearlo!' : <>Te faltan{' '}
                 <span className="font-bold text-[var(--cf-cheddar)]">
                   {formatearChefsitos(proximo.precioPuntos - cuenta.saldo)}
                 </span>{' '}
-                Chefsitos
+                Chefsitos</>}
               </p>
             </div>
             {proximo.imagen ? (
@@ -156,6 +194,7 @@ export default function PantallaCuentaChefsitos({
           </div>
           <p className="cf-cuerpo mt-2 text-[11px] text-[var(--cf-texto-3)]">
             {progreso}% del camino
+            {objetivo && objetivo.pesos>0 && ' · Aproximadamente $'+objetivo.pesos.toLocaleString('es-AR')+' en compras sin contar bonos'}
           </p>
         </section>
       )}
@@ -215,6 +254,14 @@ export default function PantallaCuentaChefsitos({
             : 'Premios para canjear'}
         </div>
 
+        {club?.opciones.secciones && grupos.length>1 && <div className="mb-4 flex flex-wrap gap-2">
+          {grupos.map(g=><button key={g.titulo} type="button" aria-pressed={grupo===g}
+            className={'cf-boton px-3 py-2 text-xs '+(grupo===g ? 'cf-boton-cheddar' : 'cf-boton-fantasma')}
+            onClick={()=>filtrar(g.titulo)}>{g.titulo} · {g.items.length}</button>)}
+        </div>}
+        {mensaje && <p role="status" className="mb-3 text-sm">{mensaje}</p>}
+        {club?.opciones.objetivos && club.objetivo && !objetivo && activo &&
+          <button type="button" className="cf-boton cf-boton-fantasma mb-3 w-full text-xs" disabled={guardando} onClick={()=>elegir(null)}>Quitar objetivo no disponible</button>}
         {cargandoPremios ? (
           <div className="cf-cuerpo flex items-center gap-2 py-6 text-xs font-semibold text-[var(--cf-texto-3)]">
             <Loader2 size={14} className="animate-spin" /> Cargando premios...
@@ -223,13 +270,13 @@ export default function PantallaCuentaChefsitos({
           <p className="cf-tarjeta px-4 py-5 text-center text-xs text-[var(--cf-texto-2)]">
             Los Chefsitos están en pausa por ahora. Tu saldo queda guardado.
           </p>
-        ) : premios.length === 0 ? (
+        ) : catalogo.length === 0 ? (
           <p className="cf-tarjeta px-4 py-5 text-center text-xs text-[var(--cf-texto-2)]">
             Todavía no hay premios publicados.
           </p>
         ) : (
           <ul className="grid grid-cols-2 gap-3">
-            {ordenados.map((premio, indice) => {
+            {grupo?.items.map((premio, indice) => {
               const faltan = premio.precioPuntos - cuenta.saldo
               const puede = premio.disponible && faltan <= 0
               return (
@@ -237,7 +284,7 @@ export default function PantallaCuentaChefsitos({
                   key={premio.id}
                   className={
                     'cf-premio cf-entra-lista ' +
-                    (!premio.disponible ? 'cf-premio-sin-stock' : '')
+                    (!premio.disponible && !premio.bloqueado ? 'cf-premio-sin-stock' : '')
                   }
                   style={{ animationDelay: Math.min(indice, 8) * 45 + 'ms' }}
                 >
@@ -262,7 +309,7 @@ export default function PantallaCuentaChefsitos({
                     {!premio.disponible && (
                       <span className="absolute inset-0 grid place-items-center bg-black/60">
                         <span className="cf-chip bg-black/50 text-white">
-                          Sin stock
+                          {premio.bloqueado ? metales[premio.minimo] : 'Sin stock'}
                         </span>
                       </span>
                     )}
@@ -293,8 +340,14 @@ export default function PantallaCuentaChefsitos({
                         (puede ? 'cf-boton-cheddar' : 'cf-boton-fantasma')
                       }
                     >
-                      {!premio.disponible ? 'Sin stock' : puede ? 'Quiero mi premio' : 'Faltan ' + formatearChefsitos(faltan)}
+                      {premio.bloqueado ? 'Desde '+metales[premio.minimo] : !premio.disponible ? 'Sin stock' : puede ? 'Quiero mi premio' : 'Faltan ' + formatearChefsitos(faltan)}
                     </button>
+                    {premio.hasta && <p className="mt-2 text-xs text-amber-200">Hasta {premio.hasta.split('-').reverse().join('/')}</p>}
+                    {club?.opciones.objetivos && premio.disponible && (!puede || club.objetivo===premio.id) &&
+                      <button className="cf-boton mt-1 w-full text-xs text-amber-300" type="button" disabled={guardando}
+                        onClick={()=>elegir(club.objetivo===premio.id ? null : premio.id)}>
+                        {club.objetivo===premio.id ? 'Quitar objetivo' : 'Elegir objetivo'}
+                      </button>}
                   </div>
                 </li>
               )
@@ -315,7 +368,7 @@ export default function PantallaCuentaChefsitos({
               >
                 <div className="min-w-0">
                   <p className="cf-cuerpo truncate text-[13px] font-semibold text-white">
-                    {ETIQUETAS_MOVIMIENTO[mov.concepto] ?? mov.concepto}
+                    {ETIQUETAS_MOVIMIENTO[mov.concepto] ?? conceptoClub(mov.concepto)}
                   </p>
                   <p className="cf-cuerpo text-[11px] text-[var(--cf-texto-3)]">
                     {formatearFecha(mov.fecha)}

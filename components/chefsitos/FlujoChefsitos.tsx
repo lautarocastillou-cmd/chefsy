@@ -1,5 +1,7 @@
 'use client'
 
+import { conceptoClub } from '@/lib/club-chefsitos'
+
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowLeft,
@@ -44,6 +46,7 @@ interface SolicitudPin {
 }
 
 interface Cuenta {
+  club: import('@/lib/club-chefsitos').PerfilClub | null
   saldo: number
   tienePin: boolean
   nombre: string | null
@@ -211,6 +214,7 @@ export default function FlujoChefsitos() {
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data?.error || 'No pudimos consultar tus Chefsitos.')
       irACuenta({
+        club: data?.club ?? null,
         saldo: Number(data?.saldo) || 0,
         tienePin: Boolean(data?.tienePin),
         nombre: typeof data?.nombre === 'string' ? data.nombre : null,
@@ -387,6 +391,7 @@ export default function FlujoChefsitos() {
         .then((d) => {
           if (!d || revision !== revisionCuenta.current) return
           setCuenta({
+            club: d?.club ?? null,
             saldo: Number(d?.saldo) || 0,
             tienePin: Boolean(d?.tienePin),
             nombre: typeof d?.nombre === 'string' ? d.nombre : null,
@@ -515,6 +520,16 @@ export default function FlujoChefsitos() {
 
           <PantallaCuentaChefsitos
             cuenta={cuenta}
+            onObjetivo={async premio => {
+              const revision = revisionCuenta.current
+              const r = await fetch('/api/admin/puntos/club', {
+                method:'POST', headers:{'Content-Type':'application/json'},
+                body:JSON.stringify({accion:'objetivo',telefono,premio}),
+              })
+              const club = await r.json()
+              if (!r.ok) throw new Error(club.error)
+              if (revisionCuenta.current === revision) setCuenta(prev => prev ? {...prev,club} : prev)
+            }}
             premios={premios}
             cargandoPremios={cargandoPremios}
             premiosActivos={premiosActivos}
@@ -553,7 +568,7 @@ export default function FlujoChefsitos() {
               >
                 <div className="min-w-0">
                   <p className="cf-cuerpo truncate text-[13px] font-semibold text-white">
-                    {ETIQUETAS_MOVIMIENTO[mov.concepto] ?? mov.concepto}
+                    {ETIQUETAS_MOVIMIENTO[mov.concepto] ?? conceptoClub(mov.concepto)}
                   </p>
                   <p className="cf-cuerpo text-[11px] text-[var(--cf-texto-3)]">
                     {formatearFecha(mov.fecha)}

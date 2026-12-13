@@ -17,7 +17,7 @@ import { ThemeToggle } from '@/components/ui/theme-toggle'
 import {
   LogOut, Settings,
   LayoutDashboard, ClipboardList, Wallet, UtensilsCrossed, Users, Store, Paintbrush,
-  ChevronLeft, Radar, FileText, ShieldCheck
+  ChevronLeft, Radar, FileText, ShieldCheck, Gift
 } from 'lucide-react'
 
 // TTL de preferencias de UI del admin: 90 días
@@ -32,6 +32,7 @@ const elementosNavegacion = [
   { href: '/cierre',        etiqueta: 'Cierre de Caja',  icono: Wallet },
   { href: '/auditoria',     etiqueta: 'Control de la Noche', icono: ShieldCheck },
   { href: '/productos',     etiqueta: 'Productos',       icono: UtensilsCrossed },
+  { href: '/chefsitos-admin', etiqueta: 'Chefsitos', icono: Gift },
   { href: '/clientes',      etiqueta: 'Clientes',        icono: Users },
   { href: '/dev-tools',     etiqueta: 'Tienda Diseño',   icono: Paintbrush },
 ]
@@ -132,7 +133,7 @@ export default function Sidebar({ className, onCloseMobile }: PropsSidebar) {
 
   const elementosFiltrados = elementosNavegacion.filter((item) => {
     if (usuarioActivo?.rol !== 'admin') {
-      if (item.href === '/dev-tools') {
+      if (item.href === '/dev-tools' || item.href === '/chefsitos-admin') {
         return false
       }
     }

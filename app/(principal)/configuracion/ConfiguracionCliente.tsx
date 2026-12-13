@@ -1629,10 +1629,10 @@ function SeccionChefsitos() {
           </p>
         </div>
         <Link
-          href="/chefsitos"
+          href="/chefsitos-admin"
           className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-chefsy px-3.5 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-chefsy-700 active:scale-95"
         >
-          Abrir canje <ArrowRight size={14} />
+          Administrar club <ArrowRight size={14} />
         </Link>
       </div>
 

@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'app/api/puntos/**'
+      - 'app/api/admin/puntos/**'
+      - 'app/(principal)/chefsitos-admin/**'
       - 'components/chefsitos/**'
       - 'lib/**'
       - 'supabase/**'
@@ -35,7 +37,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: node --experimental-strip-types --test tests/puntos-*.test.mjs tests/whatsapp-pin.test.mjs tests/premios-chefsitos.test.mjs
+      - run: node --experimental-strip-types --test tests/puntos-*.test.mjs tests/whatsapp-pin.test.mjs tests/premios-chefsitos.test.mjs tests/club-chefsitos.test.mjs
       - name: Validar la transacción en PostgreSQL descartable
         env:
           PGPASSWORD: solo_pruebas
@@ -43,7 +45,10 @@ jobs:
           psql -X -h 127.0.0.1 -U postgres -d chefsy_test -v ON_ERROR_STOP=1 \
             -f supabase/tests/base_aislada.sql \
             -f supabase/migrations/012_puntos_fidelizacion.sql \
+            -f supabase/migrations/013_ajuste_manual_puntos.sql \
             -f supabase/migrations/017_canje_atomico.sql \
+            -f supabase/migrations/018_club_chefsitos.sql \
+            -f supabase/tests/club_chefsitos.sql \
             -f supabase/tests/canje_atomico.sql \
             -f supabase/operaciones/resguardar_saldos_legacy.sql \
             -f supabase/operaciones/conciliar_chefsitos.sql
@@ -68,3 +73,44 @@ jobs:
           test "$(sql "SELECT saldo_puntos('1100000001')")" = 700
           test "$(sql "SELECT count(*) FROM pedidos WHERE id='canje-paralelo'")" = 1
           test "$(sql "SELECT stock FROM premios WHERE id='test'")" = 0
+
+      - name: Respetar el presupuesto con dos entregas concurrentes
+        env:
+          PGPASSWORD: solo_pruebas
+        shell: bash
+        run: |
+          set -euo pipefail
+          sql() { psql -X -h 127.0.0.1 -U postgres -d chefsy_test -v ON_ERROR_STOP=1 -Atc "$1"; }
+          sql "SELECT club_guardar('{\"activo\":true,\"opciones\":{\"misiones\":true},\"misiones\":{\"retiro\":{\"activa\":true,\"puntos\":50,\"tope\":50}}}',0,'ci');"
+          for n in 7 8; do
+            sql "INSERT INTO pedidos(id,telefono,total,estado,\"tipoEntrega\",\"metodoPago\",productos,created_at)
+                 VALUES('retiro-$n','110000000$n',2000,'nuevo','retiro','efectivo','[]',now());
+                 SELECT acreditar_puntos_pedido('110000000$n','retiro-$n',100);"
+          done
+          sql "UPDATE pedidos SET estado='entregado' WHERE id='retiro-7'" &
+          primero=$!
+          sql "UPDATE pedidos SET estado='entregado' WHERE id='retiro-8'" &
+          segundo=$!
+          wait "$primero"
+          wait "$segundo"
+          test "$(sql "SELECT sum(puntos) FROM puntos_movimientos WHERE concepto='club_retiro'")" = 50
+
+      - name: Ensayar copia y restauración de la base sintética
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker exec "$PG_CONTAINER" createdb -U postgres chefsy_restore_test
+          docker exec "$PG_CONTAINER" pg_dump -U postgres -Fc chefsy_test |
+            docker exec -i "$PG_CONTAINER" pg_restore --exit-on-error -U postgres -d chefsy_restore_test
+          resumen() {
+            docker exec "$PG_CONTAINER" psql -X -U postgres -d "$1" -v ON_ERROR_STOP=1 -Atc "
+              SELECT club_panel('',0)->'resumen', count(*), sum(puntos) FROM puntos_movimientos;
+              SELECT telefono,saldo_puntos(telefono) FROM puntos_cuentas ORDER BY telefono;
+              SELECT version,config FROM chefsy_club.reglas;
+              SELECT id,stock,canjes FROM premios ORDER BY id;"
+          }
+          original=$(resumen chefsy_test)
+          restaurado=$(resumen chefsy_restore_test)
+          test -n "$original" && test "$original" = "$restaurado"

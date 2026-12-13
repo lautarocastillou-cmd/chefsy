@@ -33,7 +33,7 @@ export default async function PaginaChefsitos() {
           </Link>
           <div className="flex items-center gap-2">
             <Link
-              href="/configuracion?tab=chefsitos"
+              href="/chefsitos-admin"
               className="cf-cuerpo inline-flex items-center gap-1 rounded-full border border-[var(--cf-borde-fuerte)] bg-white/[0.04] px-2.5 py-1 text-[10px] font-bold text-[var(--cf-texto-2)] transition-colors hover:border-[var(--cf-verde)] hover:text-[var(--cf-verde)]"
             >
               <Settings size={12} /> Configurar

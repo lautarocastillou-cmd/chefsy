@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { obtenerIpCliente, verificarRateLimit } from '@/lib/rate-limit'
 import {
+  obtenerConfigPuntos,
   MENSAJES_PUNTOS,
   normalizarTelefono,
   traducirErrorPuntos,
@@ -67,6 +68,10 @@ async function consultarSaldo(request: Request, telefono: string) {
     if (errorSolicitudes) throw errorSolicitudes
     const solicitud = solicitudes?.[0] ?? null
 
+    // La cuenta base sigue operativa en instalaciones anteriores a 018.
+    const perfil = cuenta ? await supabase.rpc('club_perfil', {tel:telefono,elegir:false,premio:null}) : null
+    if (perfil?.error && !['PGRST202','42883'].includes(perfil.error.code)) throw perfil.error
+    const club = perfil?.data ? {...perfil.data, cadaPesos:(await obtenerConfigPuntos()).cadaPesos} : null
     const lista = movimientos ?? []
     const saldo = Number(saldoReal)
     if (saldoReal == null || !Number.isSafeInteger(saldo)) throw new Error('Saldo inválido')
@@ -74,6 +79,7 @@ async function consultarSaldo(request: Request, telefono: string) {
     return NextResponse.json(
       {
         saldo,
+        club,
         tienePin: Boolean(cuenta?.pin_hash),
         nombre: cuenta?.nombre ?? null,
         solicitud: solicitud
