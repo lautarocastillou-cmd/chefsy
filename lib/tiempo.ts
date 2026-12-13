@@ -30,8 +30,53 @@ export function obtenerHoraArgentina(fechaReferencia: Date = new Date()): Date {
   return new Date(utc - (3 * 3600000))
 }
 
+// ─────────────────────────────────────────────────────
+// EL BUG DE LA MADRUGADA DEL DOMINGO
+// ─────────────────────────────────────────────────────
+//
+// El local atiende de LUN a SAB, de 20:30 a 01:00. El turno de la noche
+// CRUZA la medianoche: la noche del sabado sigue siendo la noche del
+// sabado a las 00:30 del domingo.
+//
+// Antes, la regla de domingos miraba el dia de la semana del CALENDARIO.
+// A las 00:10 del domingo eso daba domingo y el local se cerraba aunque
+// el turno estuviera activo: los pedidos entraban hasta las 23:58 y a las
+// 00:00 la tienda se cerraba sola, en medio del turno.
+//
+// La regla correcta: es domingo si el DIA DE NEGOCIO es domingo. La fecha
+// de negocio ya retrocede un dia despues de las 05:00 (por eso el corte es
+// a las 5 y no a medianoche). Con el mismo criterio:
+//   - sabado 23:50  -> fecha de negocio sabado  -> se atiende
+//   - domingo 00:30 -> fecha de negocio sabado  -> se atiende (mismo turno)
+//   - domingo 05:01 -> fecha de negocio domingo -> cerrado (dia nuevo)
+//   - lunes   00:30 -> fecha de negocio domingo -> cerrado (la madrugada
+//                   del domingo no se atiende)
+//
+// Devuelve el dia de la semana (0 = domingo) de la fecha de negocio.
+export function obtenerDiaSemanaNegocio(fechaReferencia: Date = new Date()): number {
+  const arg = obtenerHoraArgentina(fechaReferencia)
+  if (arg.getHours() < 5) {
+    arg.setDate(arg.getDate() - 1)
+  }
+  return arg.getDay()
+}
+
 /**
- * Verifica si es domingo en Argentina (día 0).
+ * Verifica si es domingo segun la FECHA DE NEGOCIO.
+ *
+ * Esta es la que usa la regla de cierres del local. Para el dia del
+ * calendario (sin el cruce de la madrugada), ver esDomingoArgentina.
+ */
+export function esDomingoNegocio(fechaReferencia: Date = new Date()): boolean {
+  return obtenerDiaSemanaNegocio(fechaReferencia) === 0
+}
+
+/**
+ * Verifica si es domingo en Argentina (dia 0) segun el CALENDARIO.
+ *
+ * Ojo: la regla de cierres usa esDomingoNegocio, que tiene en cuenta el
+ * cruce de la medianoche. Esta queda para lo que realmente quiera el dia
+ * del calendario.
  */
 export function esDomingoArgentina(fechaReferencia: Date = new Date()): boolean {
   const horaArg = obtenerHoraArgentina(fechaReferencia)
@@ -44,7 +89,9 @@ export function esDomingoArgentina(fechaReferencia: Date = new Date()): boolean 
  * - Ningún turno se activa automáticamente si no se inicia manualmente.
  */
 export function obtenerEstadoHorarioLocal(turnoActivo: boolean | null | undefined, fechaReferencia: Date = new Date()) {
-  const esDomingo = esDomingoArgentina(fechaReferencia)
+  // La regla de cierres sigue la FECHA DE NEGOCIO: la madrugada del
+  // domingo pertenece a la noche del sabado y el local esta abierto.
+  const esDomingo = esDomingoNegocio(fechaReferencia)
 
   // 1. REGLA ESTRICTA DE DOMINGOS: El local permanece 100% CERRADO los domingos
   if (esDomingo) {

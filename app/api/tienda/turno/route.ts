@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
-import { esDomingoArgentina, obtenerEstadoHorarioLocal } from '@/lib/tiempo'
+import { esDomingoNegocio, obtenerEstadoHorarioLocal } from '@/lib/tiempo'
 import { obtenerDeCache, guardarEnCache } from '@/lib/cache-servidor'
 import { coincideIfNoneMatch, crearEtag } from '@/lib/http-etag'
 import { obtenerCartaPedidosHabilitados } from '@/lib/carta-pedidos-bloqueo'
@@ -77,7 +77,7 @@ export async function GET(request: Request) {
     return NextResponse.json(
       {
         activo: false,
-        esDomingo: esDomingoArgentina(),
+        esDomingo: esDomingoNegocio(),
         motivo: 'error_conexion',
         mensaje: 'El local se encuentra cerrado temporalmente.',
       },
