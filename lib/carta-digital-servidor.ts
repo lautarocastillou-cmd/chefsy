@@ -123,9 +123,22 @@ export async function obtenerEstadoHorarioCartaServidor(): Promise<EstadoHorario
     const supabase = obtenerSupabaseAdmin()
     const { data: turnoData } = await supabase
       .from('turnos')
-      .select('activo')
+      .select('activo, tipo_turno')
       .eq('id', 1)
       .maybeSingle()
+
+    // Un turno de PRUEBA deja la tienda online cerrada para los clientes
+    // externos (misma regla que /api/tienda/turno y /api/tienda/pedido). Antes
+    // la carta solo miraba `activo` y mostraba "Abierto ahora" durante un
+    // turno de prueba, cuando en realidad no se podian hacer pedidos.
+    if (turnoData?.tipo_turno === 'prueba') {
+      return {
+        abierto: false,
+        esDomingo: false,
+        etiquetaCorta: 'Cerrado por ahora',
+        detalle: 'Estamos probando el sistema. Vuelven en un rato.',
+      }
+    }
 
     const estado = obtenerEstadoHorarioLocal(Boolean(turnoData?.activo))
     if (estado.abierto) {

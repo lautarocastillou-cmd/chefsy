@@ -156,6 +156,24 @@ export async function POST(request: Request) {
       .single()
 
     const estaActivoDb = !turnoError && turnoData ? Boolean(turnoData.activo) : false
+    const esTurnoPrueba = turnoData?.tipo_turno === 'prueba'
+
+    // Un turno de PRUEBA deja la tienda online cerrada para los clientes
+    // externos (misma regla que /api/tienda/turno). Antes este endpoint solo
+    // miraba `activo`, asi que un POST directo entraba igual durante un turno
+    // de prueba, aunque la tienda se mostrara cerrada.
+    if (esTurnoPrueba) {
+      console.warn(`[API Pedido] Intento de compra con turno de prueba desde IP: ${ip}`)
+      return NextResponse.json(
+        {
+          error: 'El local se encuentra cerrado temporalmente.',
+          motivo: 'turno_prueba',
+          esDomingo: false,
+        },
+        { status: 400 }
+      )
+    }
+
     const estadoLocal = obtenerEstadoHorarioLocal(estaActivoDb)
 
     if (!estadoLocal.abierto) {
