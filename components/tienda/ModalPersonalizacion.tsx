@@ -28,7 +28,7 @@ interface ModalPersonalizacionProps {
   onAlternarModificador: (mod: ModificadorCatalogo) => void
   onSetCantidad: (cantidad: number) => void
   onSetNota: (nota: string) => void
-  onAgregar: (conPuntos: boolean) => void
+  onAgregar: () => void
 }
 
 export default function ModalPersonalizacion({
@@ -661,7 +661,7 @@ export default function ModalPersonalizacion({
                           texto: `${cantidadModal > 1 ? `${cantidadModal}x ` : ''}${producto.nombre}`,
                           origenRect: rect,
                         })
-                        onAgregar(false)
+                        onAgregar()
                       }}
                       disabled={estaCerrado}
                       className={`w-full font-bebas text-lg tracking-wider py-2.5 px-3 rounded-xl transition-all text-center leading-none ${
@@ -900,7 +900,7 @@ export default function ModalPersonalizacion({
                         texto: `${cantidadModal > 1 ? `${cantidadModal}x ` : ''}${producto.nombre}`,
                         origenRect: rect,
                       })
-                      onAgregar(false)
+                      onAgregar()
                     }}
                     disabled={estaCerrado}
                     className={`w-full font-bebas text-lg tracking-wider py-2.5 px-3 rounded-xl transition-all text-center leading-none ${

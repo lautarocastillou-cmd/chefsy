@@ -87,9 +87,8 @@ export async function POST(request: Request) {
         nombre: nombre.trim(),
         telefono: telLimpio,
         clave_hash: claveHash,
-        puntos_actuales: 0,
       })
-      .select('id, nombre, telefono, puntos_actuales')
+      .select('id, nombre, telefono')
       .single()
 
     if (insertError || !nuevoCliente) {
@@ -113,7 +112,6 @@ export async function POST(request: Request) {
         id:              nuevoCliente.id,
         nombre:          nuevoCliente.nombre,
         telefono:        nuevoCliente.telefono,
-        puntos_actuales: nuevoCliente.puntos_actuales,
       },
     })
   } catch (err) {

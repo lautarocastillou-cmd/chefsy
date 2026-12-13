@@ -20,7 +20,6 @@ export interface PerfilCliente {
   id:              string
   nombre:          string | null
   telefono:        string | null
-  puntos_actuales: number
 }
 
 // Fuente de la sesión: sistema propio vs Google
@@ -170,13 +169,12 @@ export function ProveedorClienteAuth({ children }: { children: ReactNode }) {
       id:              uid,
       nombre:          user.user_metadata?.full_name || user.email?.split('@')[0] || 'Cliente',
       telefono:        user.phone || null,
-      puntos_actuales: 0,
     }
 
     try {
       const { data } = await supabase
         .from('clientes')
-        .select('id, nombre, telefono, puntos_actuales')
+        .select('id, nombre, telefono')
         .eq('id', uid)
         .maybeSingle()
 
@@ -185,7 +183,7 @@ export function ProveedorClienteAuth({ children }: { children: ReactNode }) {
       } else {
         const { error: insertErr } = await supabase
           .from('clientes')
-          .upsert({ id: uid, nombre: fallback.nombre, telefono: fallback.telefono, puntos_actuales: 0 })
+          .upsert({ id: uid, nombre: fallback.nombre, telefono: fallback.telefono })
         guardarSesionCache(fallback, 'google')
         if (insertErr) console.warn('[ClienteAuth] No se pudo insertar perfil Google:', insertErr.message)
       }

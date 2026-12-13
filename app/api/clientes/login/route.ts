@@ -47,7 +47,7 @@ export async function POST(request: Request) {
     const supabase = obtenerSupabaseAdmin()
     const { data: cliente, error } = await supabase
       .from('clientes')
-      .select('id, nombre, telefono, clave_hash, puntos_actuales')
+      .select('id, nombre, telefono, clave_hash')
       .eq('telefono', telLimpio)
       .maybeSingle()
 
@@ -85,7 +85,6 @@ export async function POST(request: Request) {
         id:              cliente.id,
         nombre:          cliente.nombre,
         telefono:        cliente.telefono,
-        puntos_actuales: cliente.puntos_actuales,
       },
     })
   } catch (err) {

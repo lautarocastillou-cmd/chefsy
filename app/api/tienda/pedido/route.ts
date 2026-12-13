@@ -171,11 +171,10 @@ export async function POST(request: Request) {
     }
 
     const telefono = String(body.telefono).trim()
-    // La tienda vieja paga con `clientes.puntos_actuales`; ese saldo solo
-    // existe si hay sesión de cliente. El `cliente_id` del body no prueba
-    // nada: cualquiera podría mandar el id de otro y gastarle los puntos.
-    // Se valida el token de Supabase y el id sale de ahí. La carta no usa
-    // este saldo: usa Chefsitos por teléfono.
+    // El id de la cuenta sale del token del cliente o de un token de Google.
+    //
+    // El `cliente_id` del body no prueba nada: cualquiera podria mandar el id
+    // de otro. Se valida el token y el id sale de ahi.
     let clienteId: string | null = null
     // Primero la cuenta propia (teléfono + clave): es la que el contexto del
     // cliente resuelve con prioridad, así que si existe, manda su cookie.
@@ -238,18 +237,6 @@ export async function POST(request: Request) {
 
     const mapProductosDb = new Map((productosDb || []).map((p) => [p.id, p]))
 
-    // El precio en Chefsitos vive en la tabla premios, no en productos.
-    // Se leen solo los premios activos para que un producto pausado no se
-    // pueda canjear por la tienda vieja.
-    const { data: premiosDb } = await supabaseAdmin
-      .from('premios')
-      .select('producto_id, precio_puntos, activo')
-      .in('producto_id', idsCatalogo)
-    const mapPremiosDb = new Map(
-      (premiosDb || [])
-        .filter((p) => p.activo !== false)
-        .map((p) => [p.producto_id, Number(p.precio_puntos) || 0])
-    )
 
     // ── 6A. BLINDAJE PROMO BEBIDA GRATIS: si está desactivada, retirar el regalo ──
     try {
@@ -313,7 +300,6 @@ export async function POST(request: Request) {
     }
 
     let subtotalCalculado = 0
-    let puntosRequeridos = 0
 
     for (const item of body.productos) {
       const idProducto = item.idCatalogo || item.id
@@ -373,24 +359,21 @@ export async function POST(request: Request) {
 
         const precioItemCliente = Number(item.precio) || 0
 
-        // Caso A: Pago con Puntos
-        if (precioItemCliente === 0 && Boolean(item.pago_con_puntos || item.nombre?.includes('[PAGADO CON PUNTOS]'))) {
-          if (!clienteId) {
-            return NextResponse.json(
-              { error: 'Para pagar con puntos iniciá sesión en la tienda. En la carta, canjeá tus Chefsitos desde el botón Chefsitos.' },
-              { status: 401 }
-            )
-          }
-          const precioPuntosPremio = mapPremiosDb.get(prodDb.id) || 0
-          if (precioPuntosPremio <= 0) {
-            return NextResponse.json(
-              { error: `El producto "${prodDb.nombre}" no puede canjearse por puntos.` },
-              { status: 400 }
-            )
-          }
-          puntosRequeridos += precioPuntosPremio * cantidad
-        } else {
-          // Caso B: Pago normal en dinero
+        // El pago con puntos del carrito se elimino: la economia vieja
+        // (clientes.puntos_actuales) ya no existe, y Chefsitos se canjea
+        // desde /chefsitos, no mezclado en el carrito.
+        //
+        // Si alguien manda un item con precio 0 marcado como pagado con
+        // puntos, se rechaza en vez de dejarlo pasar como gratis.
+        if (Boolean(item.pago_con_puntos || item.nombre?.includes('[PAGADO CON PUNTOS]'))) {
+          return NextResponse.json(
+            { error: 'El pago con puntos en el carrito ya no esta disponible. Canjea tus Chefsitos desde Chefsitos.' },
+            { status: 400 }
+          )
+        }
+
+        {
+          // Pago normal en dinero
           const precioBaseDb = Number(prodDb.precio) || 0
 
           // El precio unitario no puede ser inferior al precio base registrado en la base de datos
@@ -432,35 +415,14 @@ export async function POST(request: Request) {
     }
 
     // ── 8. Validación de Saldo de Puntos del Cliente ─────────────────────────
-    const totalPuntosAGastar = Math.max(Number(body.puntos_gastados) || 0, puntosRequeridos)
-
-    if (clienteId && totalPuntosAGastar > 0) {
-      // La columna se llama `puntos_actuales`, NO `puntos`. Con `puntos`,
-      // Postgres devolvía 42703 y caía al 400 de abajo, así que pagar con
-      // puntos desde la tienda no funcionaba para ningún cliente.
-      // Los otros 19 lugares del proyecto que consultan `clientes` ya usan
-      // el nombre correcto; este se había quedado atrás.
-      const { data: clienteDb, error: errCliente } = await supabaseAdmin
-        .from('clientes')
-        .select('id, puntos_actuales')
-        .eq('id', clienteId)
-        .single()
-
-      if (errCliente || !clienteDb) {
-        console.error('[API Pedido] Error verificando saldo del cliente:', errCliente)
-        return NextResponse.json({ error: 'No se pudo verificar la cuenta del cliente.' }, { status: 400 })
-      }
-
-      const saldoActual = Number(clienteDb.puntos_actuales) || 0
-      if (saldoActual < totalPuntosAGastar) {
-        return NextResponse.json(
-          {
-            error: `Puntos insuficientes. Tu saldo actual es de ${saldoActual} pts (se requieren ${totalPuntosAGastar} pts).`,
-          },
-          { status: 400 }
-        )
-      }
-    }
+    // El pago con puntos en el carrito se elimino junto con la economia
+    // vieja (clientes.puntos_actuales). Chefsitos se canjea desde
+    // /chefsitos, donde el PIN protege el canje.
+    //
+    // puntos_gastados queda en 0 en los pedidos de la tienda: un canje
+    // de Chefsitos es un pedido de $0 con metodoPago "puntos", que se
+    // crea desde otro lado.
+    const totalPuntosAGastar = 0
 
     // ── 9. Comparación Final y Detección de Discrepancias ────────────────────
     const totalCalculado = subtotalCalculado + costoEnvioCalculado
@@ -547,20 +509,6 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: insertError.message }, { status: 500 })
     }
 
-    // ── Pago con puntos de la tienda vieja ──────────────────────────────────
-    // `clientes.puntos_actuales` es otro saldo, el de las cuentas de la
-    // tienda. Se descuenta recién cuando el pedido ya existe. Si falla, el
-    // pedido queda registrado y se ve en el log; no se pierden puntos.
-    if (clienteId && totalPuntosAGastar > 0) {
-      const { error: rpcPuntosViejos } = await supabaseAdmin.rpc('procesar_compra_puntos', {
-        p_cliente_id: clienteId,
-        p_puntos_a_gastar: totalPuntosAGastar,
-        p_puntos_a_ganar: 0,
-      })
-      if (rpcPuntosViejos) {
-        console.error('[API Pedido] No se descontaron los puntos de la tienda:', rpcPuntosViejos.message)
-      }
-    }
 
     // ── Chefsitos: se acreditan por teléfono, con o sin cuenta ──────────────
     // Después del insert a propósito: si esto falla el pedido ya existe y el

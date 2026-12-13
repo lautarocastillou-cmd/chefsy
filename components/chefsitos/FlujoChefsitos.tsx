@@ -38,11 +38,19 @@ interface Movimiento {
   fecha: string | null
 }
 
+interface SolicitudPin {
+  codigo: string
+  estado: 'pendiente' | 'aprobada' | 'rechazada'
+  creadaEn: string
+  activadaEn: string | null
+}
+
 interface Cuenta {
   saldo: number
   tienePin: boolean
   nombre: string | null
   movimientos: Movimiento[]
+  solicitud: SolicitudPin | null
 }
 
 interface ResultadoCanje {
@@ -70,6 +78,30 @@ const numero = new Intl.NumberFormat('es-AR')
 
 function formatearChefsitos(valor: number): string {
   return numero.format(Math.round(Number(valor) || 0))
+}
+
+/**
+ * Normaliza la solicitud de PIN que devuelve la API.
+ *
+ * La respuesta puede no traer solicitud (el cliente nunca propuso un PIN),
+ * y su estado es siempre uno de los tres conocidos.
+ */
+function normalizarSolicitud(valor: unknown): SolicitudPin | null {
+  if (!valor || typeof valor !== 'object') return null
+  const datos = valor as Record<string, unknown>
+  const codigo = typeof datos.codigo === 'string' ? datos.codigo : ''
+  if (!codigo) return null
+  const estado = datos.estado
+  const estadoValido =
+    estado === 'pendiente' || estado === 'aprobada' || estado === 'rechazada'
+      ? estado
+      : 'pendiente'
+  return {
+    codigo,
+    estado: estadoValido,
+    creadaEn: typeof datos.creadaEn === 'string' ? datos.creadaEn : '',
+    activadaEn: typeof datos.activadaEn === 'string' ? datos.activadaEn : null,
+  }
 }
 
 function formatearFecha(valor: string | null): string {
@@ -174,6 +206,7 @@ export default function FlujoChefsitos() {
         tienePin: Boolean(data?.tienePin),
         nombre: typeof data?.nombre === 'string' ? data.nombre : null,
         movimientos: Array.isArray(data?.movimientos) ? data.movimientos : [],
+        solicitud: normalizarSolicitud(data?.solicitud),
       })
     } catch (err: any) {
       setError(err?.message || 'No pudimos consultar tus Chefsitos.')
@@ -337,6 +370,7 @@ export default function FlujoChefsitos() {
             tienePin: Boolean(d?.tienePin),
             nombre: typeof d?.nombre === 'string' ? d.nombre : null,
             movimientos: Array.isArray(d?.movimientos) ? d.movimientos : [],
+            solicitud: normalizarSolicitud(d?.solicitud),
           })
         })
         .catch(() => undefined)

@@ -75,6 +75,17 @@ export async function GET(request: Request) {
       .eq('telefono', telefono)
       .maybeSingle()
 
+    // La ultima solicitud de PIN: el cliente necesita saber si el local ya
+    // la activo, si sigue pendiente o si la rechazo.
+    const { data: solicitudes } = await supabase
+      .from('puntos_solicitudes_pin')
+      .select('codigo, estado, creado_en, activado_en')
+      .eq('telefono', telefono)
+      .order('creado_en', { ascending: false })
+      .limit(1)
+
+    const solicitud = solicitudes?.[0] ?? null
+
     const lista = movimientos ?? []
     const saldo = Number(saldoReal) || 0
 
@@ -83,6 +94,14 @@ export async function GET(request: Request) {
         saldo,
         tienePin: Boolean(cuenta?.pin_hash),
         nombre: cuenta?.nombre ?? null,
+        solicitud: solicitud
+          ? {
+              codigo: solicitud.codigo,
+              estado: solicitud.estado,
+              creadaEn: solicitud.creado_en,
+              activadaEn: solicitud.activado_en ?? null,
+            }
+          : null,
         movimientos: lista.map((m) => ({
           tipo: m.tipo,
           concepto: m.concepto,

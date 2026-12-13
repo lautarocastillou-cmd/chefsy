@@ -106,7 +106,6 @@
       "id",
       "nombre",
       "telefono",
-      "puntos_actuales",
       "created_at",
       "clave_hash"
     ],

@@ -1,5 +1,6 @@
 'use client'
 
+import { useMemo } from 'react'
 import Image from 'next/image'
 import { Check, Gift, Loader2, Lock } from 'lucide-react'
 
@@ -19,11 +20,19 @@ interface Movimiento {
   fecha: string | null
 }
 
+interface SolicitudPin {
+  codigo: string
+  estado: 'pendiente' | 'aprobada' | 'rechazada'
+  creadaEn: string
+  activadaEn: string | null
+}
+
 interface Cuenta {
   saldo: number
   tienePin: boolean
   nombre: string | null
   movimientos: Movimiento[]
+  solicitud: SolicitudPin | null
 }
 
 const ETIQUETAS_MOVIMIENTO: Record<string, string> = {
@@ -87,6 +96,20 @@ export default function PantallaCuentaChefsitos({
   const progreso = proximo
     ? Math.min(100, Math.round((cuenta.saldo / proximo.precioPuntos) * 100))
     : 100
+
+  // Estado de la solicitud de PIN, para que el cliente sepa si el local ya
+  // la activo sin tener que pedirle que le avise.
+  const estadoSolicitud = useMemo(() => {
+    const solicitud = cuenta.solicitud
+    if (!solicitud) return null
+    if (solicitud.estado === 'aprobada') {
+      return { texto: 'PIN activado', tone: 'aprobada' as const }
+    }
+    if (solicitud.estado === 'rechazada') {
+      return { texto: 'Solicitud rechazada', tone: 'rechazada' as const }
+    }
+    return { texto: `Código ${solicitud.codigo} pendiente`, tone: 'pendiente' as const }
+  }, [cuenta.solicitud])
 
   return (
     <div className="cf-entra space-y-6">
@@ -170,7 +193,7 @@ export default function PantallaCuentaChefsitos({
           >
             <Lock size={16} />
           </span>
-          <div>
+          <div className="min-w-0">
             <p className="cf-cuerpo text-sm font-bold text-white">
               {cuenta.tienePin ? 'PIN activo' : 'Todavía no tenés PIN'}
             </p>
@@ -179,6 +202,20 @@ export default function PantallaCuentaChefsitos({
                 ? 'Pedilo para canjear tus Chefsitos.'
                 : 'Elegí tu PIN y mandá el código al local por WhatsApp para poder canjear.'}
             </p>
+            {estadoSolicitud && (
+              <p
+                className={
+                  'cf-cuerpo mt-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ' +
+                  (estadoSolicitud.tone === 'pendiente'
+                    ? 'bg-[var(--cf-cheddar-tenue)] text-[var(--cf-cheddar)]'
+                    : estadoSolicitud.tone === 'aprobada'
+                      ? 'bg-[var(--cf-verde-tenue)] text-[var(--cf-verde)]'
+                      : 'bg-red-500/15 text-red-300')
+                }
+              >
+                {estadoSolicitud.texto}
+              </p>
+            )}
           </div>
         </div>
         <button

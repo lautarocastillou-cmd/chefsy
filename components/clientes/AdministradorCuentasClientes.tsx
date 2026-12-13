@@ -11,7 +11,6 @@ interface CuentaCliente {
   id: string
   nombre: string
   telefono: string
-  puntos_actuales: number
   created_at?: string
 }
 
@@ -31,7 +30,6 @@ export default function AdministradorCuentasClientes() {
   const [formNombre, setFormNombre] = useState('')
   const [formTel, setFormTel] = useState('')
   const [formClave, setFormClave] = useState('')
-  const [formPuntos, setFormPuntos] = useState(0)
   const [guardando, setGuardando] = useState(false)
   const [formError, setFormError] = useState('')
 
@@ -58,7 +56,6 @@ export default function AdministradorCuentasClientes() {
     setFormNombre('')
     setFormTel('')
     setFormClave('')
-    setFormPuntos(0)
     setFormError('')
   }
 
@@ -77,7 +74,6 @@ export default function AdministradorCuentasClientes() {
     limpiarForm()
     setFormNombre((c.nombre || '').toString())
     setFormTel((c.telefono || '').toString())
-    setFormPuntos(Number(c.puntos_actuales) || 0)
     setModalEditar(c)
   }
 
@@ -102,7 +98,6 @@ export default function AdministradorCuentasClientes() {
           nombre: formNombre,
           telefono: formTel,
           clave: formClave,
-          puntos: formPuntos
         })
       })
       const data = await res.json()
@@ -162,7 +157,6 @@ export default function AdministradorCuentasClientes() {
           id: modalEditar?.id,
           nombre: formNombre,
           telefono: formTel,
-          puntos: formPuntos
         })
       })
       const data = await res.json()
@@ -284,11 +278,6 @@ export default function AdministradorCuentasClientes() {
                         {c.telefono}
                       </div>
                     </td>
-                    <td className="px-6 py-4">
-                      <span className="inline-flex items-center gap-1 bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 font-bold px-2.5 py-1 rounded-full text-xs border border-amber-200/50 dark:border-amber-800/50">
-                        {c.puntos_actuales || 0} pts
-                      </span>
-                    </td>
                     <td className="px-6 py-4 text-xs text-slate-400">
                       {c.created_at ? new Date(c.created_at).toLocaleDateString('es-AR') : '-'}
                     </td>
@@ -373,12 +362,6 @@ export default function AdministradorCuentasClientes() {
 
               <div>
                 <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Chefsitos Iniciales</label>
-                <input
-                  type="number"
-                  value={formPuntos === 0 ? '' : formPuntos}
-                  onChange={(e) => setFormPuntos(e.target.value === '' ? 0 : Number(e.target.value))}
-                  className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-chefsy"
-                />
               </div>
 
               {formError && (
@@ -495,12 +478,6 @@ export default function AdministradorCuentasClientes() {
 
               <div>
                 <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Chefsitos (Puntos)</label>
-                <input
-                  type="number"
-                  value={formPuntos === 0 ? '' : formPuntos}
-                  onChange={(e) => setFormPuntos(e.target.value === '' ? 0 : Number(e.target.value))}
-                  className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-chefsy"
-                />
               </div>
 
               {formError && (

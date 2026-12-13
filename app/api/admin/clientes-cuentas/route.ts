@@ -15,7 +15,7 @@ export async function GET() {
     const supabase = obtenerSupabaseAdmin()
     const { data, error } = await supabase
       .from('clientes')
-      .select('id, nombre, telefono, puntos_actuales, created_at')
+      .select('id, nombre, telefono, created_at')
       .order('created_at', { ascending: false })
 
     if (error) throw error
@@ -80,7 +80,6 @@ export async function POST(request: Request) {
           nombre: nombre.trim(),
           telefono: telLimpio,
           clave_hash: claveHash,
-          puntos_actuales: Number(puntos) || 0,
         })
 
       if (insertErr) throw insertErr
@@ -128,7 +127,6 @@ export async function POST(request: Request) {
         .update({
           nombre: nombre.trim(),
           telefono: telLimpio,
-          puntos_actuales: Number(puntos) || 0,
         })
         .eq('id', id)
 

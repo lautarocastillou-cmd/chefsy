@@ -25,7 +25,7 @@ export async function GET() {
     const supabase = obtenerSupabaseAdmin()
     const { data: cliente } = await supabase
       .from('clientes')
-      .select('id, nombre, telefono, puntos_actuales')
+      .select('id, nombre, telefono')
       .eq('id', sesion.clienteId)
       .maybeSingle()
 
@@ -38,7 +38,6 @@ export async function GET() {
         id:              cliente.id,
         nombre:          cliente.nombre,
         telefono:        cliente.telefono,
-        puntos_actuales: cliente.puntos_actuales,
       },
     }, { status: 200, headers })
   } catch (err) {

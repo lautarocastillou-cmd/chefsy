@@ -19,7 +19,6 @@ export interface PerfilClienteDB {
   id:              string
   nombre:          string
   telefono:        string
-  puntos_actuales: number
 }
 
 export interface PayloadCliente extends JWTPayload {

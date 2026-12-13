@@ -150,21 +150,18 @@ export async function POST(request: Request) {
     if (telefonosParaBuscar.length > 0) {
       const { data: cuentasMatch } = await supabase
         .from('clientes')
-        .select('id, nombre, telefono, puntos_actuales')
+        .select('id, nombre, telefono')
         .in('telefono', telefonosParaBuscar)
 
       if (cuentasMatch && cuentasMatch.length > 1) {
         const principal = cuentasMatch.find(c => c.telefono === telCanonico) || cuentasMatch[0]
         const secundarias = cuentasMatch.filter(c => c.id !== principal.id)
 
-        const sumaPuntosSecundarios = secundarias.reduce((acc, c) => acc + (Number(c.puntos_actuales) || 0), 0)
-        const totalPuntosFinal = (Number(principal.puntos_actuales) || 0) + sumaPuntosSecundarios
 
         await supabase
           .from('clientes')
           .update({
             nombre: nombreCanonico,
-            puntos_actuales: totalPuntosFinal,
           })
           .eq('id', principal.id)
 

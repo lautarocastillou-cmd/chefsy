@@ -203,9 +203,6 @@ export default function SidebarTienda({
                     <p className="text-xs font-bold text-white truncate">
                       {perfil?.nombre || 'Mi Perfil'}
                     </p>
-                    <p className="text-[10px] text-emerald-400 font-semibold">
-                      {perfil?.puntos_actuales ?? 0} pts Chefsy
-                    </p>
                   </div>
                 </div>
                 <button

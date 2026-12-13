@@ -67,7 +67,6 @@ interface ValorContextoCarrito {
   totalProductosCarrito: number
   subtotalCarrito: number
   totalCarrito: number
-  totalPuntosGastados: number
 
   pedidoCompletado: Pedido | null
   setPedidoCompletado: (p: Pedido | null) => void
@@ -192,8 +191,8 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
           ...item,
           modificadoresSeleccionados: mods,
           idCart: modsIdsStr
-            ? `${item.producto.id}-${modsIdsStr}${item.pago_con_puntos ? '-pts' : ''}`
-            : `${item.producto.id}${item.pago_con_puntos ? '-pts' : ''}`,
+            ? `${item.producto.id}-${modsIdsStr}`
+            : `${item.producto.id}`,
         }
       })
     })
@@ -293,7 +292,7 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
     return productoAPersonalizar.precio + extra
   }, [productoAPersonalizar, modsSeleccionados])
 
-  const agregarAlCarritoDesdeModal = useCallback((conPuntos: boolean = false) => {
+  const agregarAlCarritoDesdeModal = useCallback(() => {
     if (!productoAPersonalizar) return
     const aplicaPromoBebida = esProductoPromo(productoAPersonalizar.id, productoAPersonalizar.nombre, promoActiva, productoAPersonalizar.esCombo, productoAPersonalizar.categoriaId)
     let modsFinales = aplicaPromoBebida
@@ -308,10 +307,10 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
     const extra = modsFinales.reduce((acc, curr) => acc + curr.precioExtra, 0)
     const precioUnitario = productoAPersonalizar.precio + extra
     const modsIdsStr = modsFinales.map(m => m.id).sort().join('-')
-    const idCart = modsIdsStr ? `${productoAPersonalizar.id}-${modsIdsStr}${conPuntos ? '-pts' : ''}` : `${productoAPersonalizar.id}${conPuntos ? '-pts' : ''}`
+    const idCart = modsIdsStr ? `${productoAPersonalizar.id}-${modsIdsStr}` : `${productoAPersonalizar.id}`
 
     setCarrito(prev => {
-      const indexExistente = prev.findIndex(item => item.idCart === idCart && !!item.pago_con_puntos === conPuntos)
+      const indexExistente = prev.findIndex(item => item.idCart === idCart)
       if (indexExistente > -1) {
         const nuevoCarrito = [...prev]
         nuevoCarrito[indexExistente].cantidad += cantidadModal
@@ -324,7 +323,6 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
           modificadoresSeleccionados: modsFinales,
           precioUnitario,
           notaPersonalizacion: notaPersonalizacion.trim() || undefined,
-          pago_con_puntos: conPuntos
         }]
       }
     })
@@ -347,7 +345,7 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
     }
 
     const cantSegura = Math.max(1, Math.floor(cantidad))
-    const existente = carrito.find((item) => item.idCart === prod.id && !item.pago_con_puntos)
+    const existente = carrito.find((item) => item.idCart === prod.id)
     const cantidadActual = existente?.cantidad || 0
 
     if (typeof maxCantidadTotal === 'number' && cantidadActual + cantSegura > maxCantidadTotal) {
@@ -360,7 +358,7 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
     }
 
     setCarrito((prev) => {
-      const idx = prev.findIndex((item) => item.idCart === prod.id && !item.pago_con_puntos)
+      const idx = prev.findIndex((item) => item.idCart === prod.id)
       if (idx > -1) {
         const copia = [...prev]
         copia[idx] = { ...copia[idx], cantidad: copia[idx].cantidad + cantSegura }
@@ -374,7 +372,6 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
           cantidad: cantSegura,
           modificadoresSeleccionados: [],
           precioUnitario: prod.precio,
-          pago_con_puntos: false,
         },
       ]
     })
@@ -421,8 +418,7 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
   }, [coordenadasCliente, tipoEntrega])
 
   const totalProductosCarrito = carrito.reduce((acc, curr) => acc + curr.cantidad, 0)
-  const subtotalCarrito = carrito.reduce((acc, curr) => acc + (curr.pago_con_puntos ? 0 : (curr.precioUnitario * curr.cantidad)), 0)
-  const totalPuntosGastados = carrito.reduce((acc, curr) => acc + (curr.pago_con_puntos && curr.producto.precio_puntos ? (curr.producto.precio_puntos * curr.cantidad) : 0), 0)
+  const subtotalCarrito = carrito.reduce((acc, curr) => acc + (curr.precioUnitario * curr.cantidad), 0)
   const totalCarrito = subtotalCarrito + (tipoEntrega === 'delivery' ? costoEnvio : 0)
 
   useEffect(() => {
@@ -545,9 +541,6 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
         if (item.notaPersonalizacion) {
           anexos.push(`"${item.notaPersonalizacion}"`)
         }
-        if (item.pago_con_puntos) {
-          anexos.push(`[PAGADO CON PUNTOS]`)
-        }
         if (anexos.length > 0) {
           nombreFormateado += ` (+ ${anexos.join(' | ')})`
         }
@@ -555,7 +548,7 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
           id: `${item.producto.id}-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
           nombre: nombreFormateado,
           cantidad: item.cantidad,
-          precio: item.pago_con_puntos ? 0 : item.precioUnitario,
+          precio: item.precioUnitario,
           idCatalogo: item.producto.id,
           categoriaId: item.producto.categoriaId
         }
@@ -572,7 +565,6 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
       created_at: new Date().toISOString(),
       cliente_id: clienteId, // Se asigna si el cliente está logueado
       access_token: accessToken, // El servidor valida el saldo con este token
-      puntos_gastados: totalPuntosGastados,
       puntos_ganados: puntosGanados
     }
 
@@ -664,7 +656,7 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
       metodoPago, setMetodoPago,
       observaciones, setObservaciones,
       distanciaClienteKm, costoEnvio,
-      totalProductosCarrito, subtotalCarrito, totalCarrito, totalPuntosGastados,
+      totalProductosCarrito, subtotalCarrito, totalCarrito,
       pedidoCompletado, setPedidoCompletado,
       procesarCompra, turnoActivo, esDomingoCerrado, mensajeCierre, procesandoCompra
     }),
@@ -683,7 +675,7 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
       metodoPago,
       observaciones,
       distanciaClienteKm, costoEnvio,
-      totalProductosCarrito, subtotalCarrito, totalCarrito, totalPuntosGastados,
+      totalProductosCarrito, subtotalCarrito, totalCarrito,
       pedidoCompletado,
       procesarCompra, turnoActivo, esDomingoCerrado, mensajeCierre, procesandoCompra
     ]
