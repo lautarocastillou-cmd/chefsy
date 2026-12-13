@@ -1,5 +1,7 @@
 'use client'
 
+import ListaPorVentana from '@/components/ui/ListaPorVentana'
+import {formatearMinutos} from '@/lib/tiempo'
 import React, { useMemo, useState } from 'react'
 import {
   ClipboardList,
@@ -380,7 +382,7 @@ export default function ExploradorVentasAuditoria({
         </div>
       ) : (
         <div className="space-y-2">
-          {pedidosFiltrados.map((p) => {
+          <ListaPorVentana datos={pedidosFiltrados} altura={145}>{(p) => {
             const abierto = expandidoId === p.id
             const esCancelado = p.estado === 'cancelado'
             const tieneTr =
@@ -485,7 +487,7 @@ export default function ExploradorVentasAuditoria({
                         <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">
                           Sin entregar (
                           {ETIQUETAS_ESTADO_PEDIDO[(p.estado || '').toLowerCase()] || p.estado}
-                          {p.minutosSinEntregar !== null ? ` · ${p.minutosSinEntregar} min` : ''})
+                          {p.minutosSinEntregar !== null ? ` · ${formatearMinutos(p.minutosSinEntregar)}` : ''})
                         </span>
                       )}
                       {esCancelado && (
@@ -550,9 +552,9 @@ export default function ExploradorVentasAuditoria({
                     <div className="flex flex-wrap gap-3 text-[11px] text-slate-500 dark:text-slate-400">
                       {p.telefono && <span>Teléfono: {p.telefono}</span>}
                       {p.direccion && <span>Dirección: {p.direccion}</span>}
-                      {p.tiempoCocinaMin !== null && <span>Tardó en cocina: {p.tiempoCocinaMin} min</span>}
-                      {p.tiempoDeliveryMin !== null && <span>Tardó el cadete: {p.tiempoDeliveryMin} min</span>}
-                      {p.tiempoTotalMin !== null && <span>Demora total: {p.tiempoTotalMin} min</span>}
+                      {p.tiempoCocinaMin !== null && <span>Tardó en cocina: {formatearMinutos(p.tiempoCocinaMin)}</span>}
+                      {p.tiempoDeliveryMin !== null && <span>Tardó el cadete: {formatearMinutos(p.tiempoDeliveryMin)}</span>}
+                      {p.tiempoTotalMin !== null && <span>Demora total: {formatearMinutos(p.tiempoTotalMin)}</span>}
                     </div>
 
                     {!esCancelado && p.tieneDiferenciaPrecio && (
@@ -589,7 +591,7 @@ export default function ExploradorVentasAuditoria({
                 )}
               </div>
             )
-          })}
+          }}</ListaPorVentana>
         </div>
       )}
     </section>

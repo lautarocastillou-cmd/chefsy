@@ -28,18 +28,18 @@ import {
   obtenerEtiquetaAccionEstado,
   obtenerSiguienteEstado,
 } from '@/lib/entrega'
-import { usarPedidos } from '@/contexto/PedidosContexto'
-import { usarCatalogo } from '@/contexto/CatalogoContexto'
+import { usarAccionesTarjeta } from '@/contexto/PedidosContexto'
+import { usarModificadores } from '@/contexto/CatalogoContexto'
 import { crearEnlaceGoogleMaps, calcularCostoEnvio } from '@/lib/ubicacion'
 import { gestorImpresora } from '@/lib/impresion/impresoraTermica'
 import { copiarConNotificacion, notificarError } from '@/lib/notificaciones'
-import ModalPagoMixto from './ModalPagoMixto'
+const ModalPagoMixto = dynamic(()=>import('./ModalPagoMixto'),{ssr:false})
 import BadgeEstado from './BadgeEstado'
 import InfoEntregaPedido from './InfoEntregaPedido'
 import TimerPedido from './TimerPedido'
-import ModalAccionesPedidoMobile from './ModalAccionesPedidoMobile'
+const ModalAccionesPedidoMobile = dynamic(()=>import('./ModalAccionesPedidoMobile'),{ssr:false})
 import SelectorCadetePedido from './SelectorCadetePedido'
-import ModalConfiguracionImpresora from '@/components/impresion/ModalConfiguracionImpresora'
+const ModalConfiguracionImpresora = dynamic(()=>import('@/components/impresion/ModalConfiguracionImpresora'),{ssr:false})
 
 const ModalBreadcrumbTrail = dynamic(() => import('@/components/cadeteria/ModalBreadcrumbTrail'), {
   ssr: false
@@ -85,8 +85,8 @@ interface PropsTarjetaPedido {
 }
 
 const TarjetaPedido = React.memo(function TarjetaPedido({ pedido, soloLectura = false, onEditarPedido }: PropsTarjetaPedido) {
-  const { cambiarEstado, editarPedido, eliminarPedido, marcarPagoConfirmado, asignarCadete, cambiarMetodoPago, revertirEstado, cadetes } = usarPedidos()
-  const { modificadores: catalogoModificadores } = usarCatalogo()
+  const { cambiarEstado, editarPedido, eliminarPedido, marcarPagoConfirmado, asignarCadete, cambiarMetodoPago, revertirEstado, cadetes } = usarAccionesTarjeta()
+  const catalogoModificadores = usarModificadores()
   const siguienteEstado = obtenerSiguienteEstado(pedido.estado, pedido.tipoEntrega)
   const [montado, setMontado] = useState(false)
   const [copiado, setCopiado] = useState(false)
@@ -107,7 +107,7 @@ const TarjetaPedido = React.memo(function TarjetaPedido({ pedido, soloLectura = 
     }),
     [pedido.montoEfectivo, pedido.montoTransferencia, pedido.montoTarjeta]
   )
-  const [infoImpresora, setInfoImpresora] = useState(gestorImpresora.obtenerInfo())
+  const [infoImpresora, setInfoImpresora] = useState(()=>gestorImpresora.obtenerInfo())
   const [sheetMobileAbierto, setSheetMobileAbierto] = useState(false)
   const configImpresora = gestorImpresora.obtenerConfiguracion()
   const agenteConfigurado = gestorImpresora.tieneAgenteConfigurado()
@@ -358,6 +358,7 @@ ${pedido.observaciones ? `Notas: ${pedido.observaciones}` : ''}`.trim().replace(
 
   return (
     <div 
+      data-conservar={editandoNota||verMapa||verBreadcrumb||editandoPedidoCompleto||modalImpresion||modalConfigImpresora||modalPagoMixtoAbierto||sheetMobileAbierto||procesando}
       style={{
         contentVisibility: 'auto',
         containIntrinsicSize: '0 260px',
@@ -953,13 +954,13 @@ ${pedido.observaciones ? `Notas: ${pedido.observaciones}` : ''}`.trim().replace(
       )}
 
       {/* Modal de Configuración de Impresora Térmica Directa */}
-      <ModalConfiguracionImpresora
+      {modalConfigImpresora && <ModalConfiguracionImpresora
         abierto={modalConfigImpresora}
         onCerrar={() => {
           setModalConfigImpresora(false)
           setInfoImpresora(gestorImpresora.obtenerInfo())
         }}
-      />
+      />}
     </div>
   )
 })

@@ -1,5 +1,6 @@
 'use client'
 
+import {formatearMinutos} from '@/lib/tiempo'
 import React from 'react'
 import { Clock } from 'lucide-react'
 import { formatearPrecio, cn } from '@/lib/utils'
@@ -11,12 +12,7 @@ interface PropsLineaTiempoTurno {
   cajaInicial: number
 }
 
-function formatearDuracion(mins: number): string {
-  if (mins < 60) return `${mins} min`
-  const h = Math.floor(mins / 60)
-  const rest = mins % 60
-  return rest > 0 ? `${h} h ${rest} min` : `${h} h`
-}
+
 
 export default function LineaTiempoTurnoAuditoria({
   lineaTiempo,
@@ -25,7 +21,7 @@ export default function LineaTiempoTurnoAuditoria({
 }: PropsLineaTiempoTurno) {
   const durCierre =
     lineaTiempo.minutosTrasUltimoPedido !== null
-      ? formatearDuracion(lineaTiempo.minutosTrasUltimoPedido)
+      ? formatearMinutos(lineaTiempo.minutosTrasUltimoPedido)
       : null
 
   return (
@@ -121,7 +117,7 @@ export default function LineaTiempoTurnoAuditoria({
                 : 'bg-slate-200 text-slate-700 dark:bg-[#333] dark:text-slate-200'
             )}
           >
-            {lineaTiempo.bacheMasLargo.minutos} min
+            {formatearMinutos(lineaTiempo.bacheMasLargo.minutos)}
           </span>
         </div>
       )}

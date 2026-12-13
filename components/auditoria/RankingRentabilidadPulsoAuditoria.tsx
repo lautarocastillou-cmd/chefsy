@@ -1,5 +1,6 @@
 'use client'
 
+import {formatearMinutos} from '@/lib/tiempo'
 import React, { useMemo, useState } from 'react'
 import {
   Award,
@@ -327,12 +328,12 @@ export default function RankingRentabilidadPulsoAuditoria({
             <div className="flex flex-wrap items-center gap-2 text-[11px]">
               {slaResumen.promCocinaMin !== null && (
                 <span className="px-2 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 font-bold">
-                  Prom. cocina: {slaResumen.promCocinaMin} min
+                  Prom. cocina: {formatearMinutos(slaResumen.promCocinaMin)}
                 </span>
               )}
               {slaResumen.promDeliveryMin !== null && (
                 <span className="px-2 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/30 text-blue-800 dark:text-blue-300 font-bold">
-                  Prom. envío: {slaResumen.promDeliveryMin} min
+                  Prom. envío: {formatearMinutos(slaResumen.promDeliveryMin)}
                 </span>
               )}
               {slaResumen.promTotalMin !== null && (
@@ -340,7 +341,7 @@ export default function RankingRentabilidadPulsoAuditoria({
                   className="px-2 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 font-bold"
                   title="Desde que entra el pedido hasta que se entrega"
                 >
-                  Prom. total: {slaResumen.promTotalMin} min
+                  Prom. total: {formatearMinutos(slaResumen.promTotalMin)}
                 </span>
               )}
             </div>

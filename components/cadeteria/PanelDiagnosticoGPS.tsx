@@ -1,5 +1,6 @@
 "use client"
 
+import {formatearSegundos} from '@/lib/tiempo'
 import { useState, useEffect, useRef, useCallback } from "react"
 import {
   Wifi,
@@ -63,12 +64,7 @@ function horaActual() {
   return new Date().toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
 }
 
-function formatearSegundos(segundos: number | null): string {
-  if (segundos === null) return "—"
-  if (segundos < 60) return `${segundos}s`
-  if (segundos < 3600) return `${Math.floor(segundos / 60)}m ${segundos % 60}s`
-  return `+1h`
-}
+
 
 function formatearVelocidad(ms: number | null): string {
   if (ms === null) return "—"
@@ -242,9 +238,6 @@ export default function PanelDiagnosticoGPS() {
   // ── Estadísticas de resumen ────────────────────────────────────────────────
   const activos = cadetes.filter(c => c.gps_activo).length
   const offline = cadetes.filter(c => !c.gps_activo).length
-  const latenciaPromedio = cadetes.length > 0
-    ? Math.round(cadetes.filter(c => c.segundos_offline !== null).reduce((s, c) => s + (c.segundos_offline ?? 0), 0) / cadetes.filter(c => c.segundos_offline !== null).length)
-    : null
   const bateriaCritica = cadetes
     .filter(c => c.bateria !== null)
     .sort((a, b) => (a.bateria ?? 100) - (b.bateria ?? 100))[0]
@@ -265,7 +258,7 @@ export default function PanelDiagnosticoGPS() {
             <div>
               <p className="text-sm font-bold text-slate-800 dark:text-slate-100">Diagnóstico GPS en Vivo</p>
               <p className="text-[10px] text-slate-400">
-                {ultimaActualizacion ? `Actualizado a las ${ultimaActualizacion}` : "Cargando..."} · Auto-refresh {intervalo}s
+                {ultimaActualizacion ? `Actualizado a las ${ultimaActualizacion}` : "Cargando..."} · Actualización cada {formatearSegundos(intervalo)}
               </p>
             </div>
           </div>
@@ -304,7 +297,7 @@ export default function PanelDiagnosticoGPS() {
                         : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700"
                     )}
                   >
-                    {s}s
+                    {formatearSegundos(s)}
                   </button>
                 ))}
               </div>

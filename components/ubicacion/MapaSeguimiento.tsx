@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, useRef, useState, useMemo } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { esTramoPropio } from '@/lib/tramo-visible'
 import { Pedido } from '@/tipos'
 import { 
   UBICACION_LOCAL, 
@@ -118,13 +119,8 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
   const esAdmin = variant === 'admin'
   const mapRef = useRef<HTMLDivElement>(null)
   const leafletMapRef = useRef<any>(null)
-  const markersRef = useRef<{ local?: any; cliente?: any; cadete?: any; paradas?: any[] }>({ paradas: [] })
-  const polylineRef = useRef<{
-    recorrida?: any
-    glow?: any
-    core?: any
-    dash?: any
-  }>({})
+  const markersRef = useRef<{ local?: any; cliente?: any; cadete?: any }>({})
+  const polylineRef = useRef<{core?:import('leaflet').Polyline}>({})
   const rutaGeometriaRef = useRef<[number, number][]>([])
   const estaVisibleRef = useRef<boolean>(true)
   const indiceRutaRef = useRef<number>(0)
@@ -167,27 +163,14 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
   const paradasPrevias = Number((pedido as any).paradas_previas ?? 0)
   const totalParadas = Number((pedido as any).total_paradas ?? 1)
   const paradaActual = Number((pedido as any).parada_actual ?? 1)
-  const totalPrevios = Number((pedido as any).total_previos ?? 0)
-  const previosEntregados = Number((pedido as any).previos_entregados ?? 0)
+
   const esProximaEntrega = (pedido as any).es_proxima_entrega !== undefined 
     ? Boolean((pedido as any).es_proxima_entrega) 
     : (paradasPrevias === 0)
 
-  // La referencia va en una variable propia: dentro del array de dependencias
-  // no se puede poner una expresión compleja, porque ESLint no la puede
-  // verificar estáticamente y la dependencia quedaría sin comprobar.
-  const paradasPedido = (pedido as any)?.itinerario_paradas
-
-  const itinerario: any[] = useMemo(() => {
-    return paradasPedido || []
-  }, [paradasPedido])
-
-  // Firma única de la secuencia de paradas: reacciona inmediatamente al reordenar pedidos en cadetería
-  const paradasSignature = useMemo(() => {
-    return itinerario
-      .map((p: any) => `${p.id}:${p.orden}:${p.coordenadas?.latitud},${p.coordenadas?.longitud}`)
-      .join('|')
-  }, [itinerario])
+  const mostrarRuta = esAdmin
+    ? !['entregado','cancelado'].includes(pedido.estado)
+    : esTramoPropio(pedido) && !!pedido.cadete_coordenadas
 
   useEffect(() => {
     modoCamaraRef.current = modoCamara
@@ -221,134 +204,50 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
   const pedidoRef = useRef(pedido)
   useEffect(() => { pedidoRef.current = pedido })
 
-  // Función de recálculo estable (no recrea en cada render, lee todo desde refs)
-  // Función de recálculo estable (no recrea en cada render, lee todo desde refs)
+  // Un único tramo por destino. El mismo controlador invalida tanto la
+  // primera consulta como cualquier recálculo por desvío.
   const recalcularRutaRef = useRef<(() => Promise<void>) | null>(null)
+  const conGps = !!pedido.cadete_coordenadas
   useEffect(() => {
-    recalcularRutaRef.current = async () => {
-      const p = pedidoRef.current
-      if (['entregado', 'cancelado'].includes(p.estado) || !p.cadete_coordenadas) return
+    rutaGeometriaRef.current = []
+    indiceRutaRef.current = 0
+    conteoDesviosRef.current = 0
+    ultimoIndiceRutaDibujadoRef.current = -1
+    polylineRef.current.core?.setLatLngs([])
+    if (!mapaListo || !mostrarRuta || !pedido.coordenadas || !leafletMapRef.current) return
 
-      const posActual = posicionAnimadaRef.current
-      const origen: { latitud: number; longitud: number } = posActual
-        ? { latitud: posActual.latitud, longitud: posActual.longitud }
-        : p.cadete_coordenadas
-
-      const itinerario: any[] = (p as any).itinerario_paradas || []
-      const destino: { latitud: number; longitud: number } = (itinerario.length > 0 && itinerario[0]?.coordenadas)
-        ? itinerario[0].coordenadas
-        : (p.coordenadas || UBICACION_LOCAL)
-
-      try {
-        const ruta = await obtenerRutaConduccion(origen, destino)
-        if (!ruta || ruta.puntos.length < 2) return
-
-        // Swap atómico: la ruta vieja sigue visible hasta que llega la nueva
-        rutaGeometriaRef.current = ruta.puntos
-
-        const posCadete: [number, number] = [origen.latitud, origen.longitud]
-        const idx = encontrarIndiceMasCercano(posCadete, ruta.puntos, 0)
-        indiceRutaRef.current = idx
-
-        if (typeof ruta.distanciaKm === 'number') {
-          actualizarDistanciaRestante(ruta.distanciaKm)
-        }
-
-        // Actualizar polilíneas inmediatamente con la ruta recalculada
-        if (leafletMapRef.current) {
-          const puntosRecorridos = [...ruta.puntos.slice(0, idx + 1), posCadete]
-          const puntosRestantes = [posCadete, ...ruta.puntos.slice(idx + 1)]
-          polylineRef.current.recorrida?.setLatLngs(puntosRecorridos)
-          polylineRef.current.glow?.setLatLngs(puntosRestantes)
-          polylineRef.current.core?.setLatLngs(puntosRestantes)
-          polylineRef.current.dash?.setLatLngs(puntosRestantes)
-        }
-      } catch (_) {
-        // Sin crash: si falla, la ruta vieja sigue en pantalla
-      }
+    const L:typeof import('leaflet') = require('leaflet')
+    const linea = polylineRef.current.core ??= L.polyline([], {
+      color:'#047857', weight:5, opacity:0.92, lineCap:'round',
+      lineJoin:'round', interactive:false, smoothFactor:1.2
+    }).addTo(leafletMapRef.current)
+    const destino = pedido.coordenadas
+    let solicitud:AbortController|undefined
+    const cargar = async () => {
+      solicitud?.abort()
+      const actual = solicitud = new AbortController()
+      const origen = pedidoRef.current.cadete_coordenadas ?? UBICACION_LOCAL
+      ultimoRecalculoRef.current=Date.now()
+      const ruta = await obtenerRutaConduccion(origen,destino,actual.signal)
+      if (actual.signal.aborted || !ruta || ruta.puntos.length < 2) return
+      const pos = pedidoRef.current.cadete_coordenadas ?? origen
+      const inicio:[number,number]=[pos.latitud,pos.longitud]
+      const indice=encontrarIndiceMasCercano(inicio,ruta.puntos,0)
+      rutaGeometriaRef.current=ruta.puntos
+      indiceRutaRef.current=indice
+      linea.setLatLngs([inicio,...ruta.puntos.slice(indice+1)])
+      if (typeof ruta.distanciaKm==='number') actualizarDistanciaRestante(ruta.distanciaKm)
     }
-  }, []) // [] → se crea una sola vez; lee TODO desde refs, nunca stale
-
-  // ── 1.2. Carga inicial de ruta (cuando cambia destino/estado/itinerario) ───────
-  useEffect(() => {
-    let cancelado = false
-    const abortCtrl = new AbortController()
-
-    const cargarRutaInicial = async () => {
-      try {
-        if (['entregado', 'cancelado'].includes(pedido.estado)) {
-          rutaGeometriaRef.current = []
-          actualizarDistanciaRestante(null)
-          if (leafletMapRef.current) {
-            polylineRef.current.recorrida?.setLatLngs([])
-            polylineRef.current.glow?.setLatLngs([])
-            polylineRef.current.core?.setLatLngs([])
-            polylineRef.current.dash?.setLatLngs([])
-          }
-          return
-        }
-
-        const itinerario: any[] = (pedido as any).itinerario_paradas || []
-        const origen: { latitud: number; longitud: number } = pedido.cadete_coordenadas?.latitud
-          ? pedido.cadete_coordenadas
-          : UBICACION_LOCAL
-
-        let destino: { latitud: number; longitud: number } | null | undefined = null
-        if (itinerario.length > 0 && itinerario[0]?.coordenadas) {
-          destino = itinerario[0].coordenadas
-        } else {
-          destino = pedido.coordenadas || UBICACION_LOCAL
-        }
-
-        if (!destino) return
-
-        const ruta = await obtenerRutaConduccion(origen, destino, abortCtrl.signal)
-        if (cancelado || !ruta) return
-
-        // Swap atómico
-        rutaGeometriaRef.current = ruta.puntos
-
-        const posCadete: [number, number] = posicionAnimadaRef.current
-          ? [posicionAnimadaRef.current.latitud, posicionAnimadaRef.current.longitud]
-          : [origen.latitud, origen.longitud]
-
-        const idx = encontrarIndiceMasCercano(posCadete, ruta.puntos, 0)
-        indiceRutaRef.current = idx
-
-        if (typeof ruta.distanciaKm === 'number' && esProximaEntrega) {
-          actualizarDistanciaRestante(ruta.distanciaKm)
-        }
-
-        if (mapaListo && leafletMapRef.current) {
-          const puntosRecorridos = [...ruta.puntos.slice(0, idx + 1), posCadete]
-          const puntosRestantes = [posCadete, ...ruta.puntos.slice(idx + 1)]
-          polylineRef.current.recorrida?.setLatLngs(puntosRecorridos)
-          polylineRef.current.glow?.setLatLngs(puntosRestantes)
-          polylineRef.current.core?.setLatLngs(puntosRestantes)
-          polylineRef.current.dash?.setLatLngs(puntosRestantes)
-        }
-      } catch (_) {
-        // Ignorar cancelaciones
-      }
-    }
-
-    cargarRutaInicial().catch(() => {})
-
+    recalcularRutaRef.current = cargar
+    void cargar().catch(()=>{})
     return () => {
-      cancelado = true
-      abortCtrl.abort()
+      solicitud?.abort()
+      recalcularRutaRef.current=null
+      linea.setLatLngs([])
     }
-  }, [
-    mapaListo,
-    pedido.coordenadas?.latitud,
-    pedido.coordenadas?.longitud,
-    pedido.cadete_coordenadas ? 'cadete-activo' : 'local',
-    pedido.estado,
-    esProximaEntrega,
-    paradasSignature
-  ])
+  },[mapaListo,mostrarRuta,conGps,pedido.id,pedido.cadete_id,pedido.coordenadas?.latitud,pedido.coordenadas?.longitud])
 
-  // ── 2. Inicializar el mapa Leaflet SOLO UNA VEZ al montar ───────────────────
+  // 2. Inicializar el mapa Leaflet SOLO UNA VEZ al montar ───────────────────
   useEffect(() => {
     if (typeof window === 'undefined' || !mapRef.current) return
 
@@ -446,10 +345,7 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
       }
       if (resizeObserver) resizeObserver.disconnect()
       if (leafletMapRef.current) {
-        if (markersRef.current.paradas) {
-          markersRef.current.paradas.forEach((m: any) => m.remove())
-        }
-        markersRef.current = { paradas: [] }
+        markersRef.current = {}
         polylineRef.current = {}
         setMapaListo(false)
       }
@@ -498,49 +394,7 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
     }
   }, [mapaListo, pedido.coordenadas?.latitud, pedido.coordenadas?.longitud, pedido.cliente, pedido.estado, totalParadas, paradaActual])
 
-  // ── 3.1. Marcadores de Paradas Múltiples / Itinerario ───────────────────────
-  useEffect(() => {
-    if (!mapaListo || !leafletMapRef.current) return
-    const L = require('leaflet')
-    const itinerario: any[] = (pedido as any).itinerario_paradas || []
-
-    // Limpiar paradas previas
-    if (markersRef.current.paradas) {
-      markersRef.current.paradas.forEach((m: any) => m.remove())
-      markersRef.current.paradas = []
-    }
-
-    if (pedido.estado === 'entregado' || pedido.estado === 'cancelado') return
-
-    itinerario.forEach((parada: any) => {
-      if (!parada.es_mi_pedido && parada.coordenadas?.latitud && parada.coordenadas?.longitud) {
-        const paradaIcon = L.divIcon({
-          html: `
-            <div style="display:flex;flex-direction:column;align-items:center;user-select:none;">
-              <div style="background:#f59e0b;color:#ffffff;width:30px;height:30px;border-radius:50%;border:2.5px solid #ffffff;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:900;box-shadow:0 4px 10px rgba(245,158,11,0.5);">
-                ${parada.orden}
-              </div>
-              <div style="margin-top:2px;background:#b45309;color:#fef3c7;font-size:9.5px;font-weight:900;padding:1.5px 7px;border-radius:8px;box-shadow:0 2px 5px rgba(0,0,0,0.3);white-space:nowrap;border:1px solid #fde68a;letter-spacing:0.2px;">
-                Entrega previa #${parada.orden}
-              </div>
-            </div>
-          `,
-          className: 'custom-parada-icon',
-          iconSize: [110, 54],
-          iconAnchor: [55, 15],
-        })
-
-        const m = L.marker([parada.coordenadas.latitud, parada.coordenadas.longitud], {
-          icon: paradaIcon,
-          zIndexOffset: 150,
-        }).addTo(leafletMapRef.current).bindPopup(`<b>Parada ${parada.orden}</b><br/>Entrega previa en camino antes de tu domicilio`)
-
-        markersRef.current.paradas?.push(m)
-      }
-    })
-  }, [mapaListo, paradasSignature, pedido.estado])
-
-  // ── 3.2. Suspensión de recursos al pasar a segundo plano (Battery/CPU Saver) ─
+  // 3.2. Suspensión de recursos al pasar a segundo plano (Battery/CPU Saver) ─
   useEffect(() => {
     const handleVisibilidad = () => {
       const visible = !document.hidden
@@ -588,7 +442,7 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
     const L = require('leaflet')
     const esModestoAnim = detectarDispositivoModesto()
     const umbralPolilineaMs = esModestoAnim ? 600 : 300
-    const umbralFallbackMs = esModestoAnim ? 600 : 350
+
     const rawLat = Number(pedido.cadete_coordenadas?.latitud)
     const rawLng = Number(pedido.cadete_coordenadas?.longitud)
     if (!Number.isFinite(rawLat) || !Number.isFinite(rawLng)) return
@@ -638,6 +492,12 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
       }
     }
 
+
+    if(mostrarRuta && !rutaActualMatching.length && !recalculandoRef.current &&
+       Date.now()-ultimoRecalculoRef.current>30000 && recalcularRutaRef.current){
+      recalculandoRef.current=true
+      void recalcularRutaRef.current().catch(()=>{}).finally(()=>{recalculandoRef.current=false})
+    }
 
     // Helper para actualizar la rotación en el DOM sin recrear elementos.
     // Los nodos se cachean una sola vez (antes: querySelectorAll a 60 fps).
@@ -810,13 +670,7 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
       elementosCadeteRef.current?.root?.classList.toggle('cadete-en-movimiento', progresoCrudo < 1)
 
       // 3. Acortar y desvanecer la polilínea de la ruta de forma desacoplada y eficiente
-      const itinerario = (pedidoRef.current as any)?.itinerario_paradas || []
-      const proximaCoords = itinerario.length > 0 && itinerario[0]?.coordenadas
-        ? itinerario[0].coordenadas
-        : pedido.coordenadas
-      const destinoPuntos = proximaCoords
-
-      if (destinoPuntos) {
+      if (mostrarRuta) {
         const rutaCompleta = rutaGeometriaRef.current
         const posCadete: [number, number] = [latActual, lngActual]
 
@@ -837,34 +691,7 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
             ultimoRenderPolilineaRef.current = timestamp
             ultimoIndiceRutaDibujadoRef.current = idx
 
-            const puntosRecorridos: [number, number][] = [
-              ...rutaCompleta.slice(0, idx + 1),
-              posCadete
-            ]
-
-            const puntosRestantes: [number, number][] = [
-              posCadete,
-              ...rutaCompleta.slice(idx + 1)
-            ]
-
-            polylineRef.current.recorrida?.setLatLngs(puntosRecorridos)
-            polylineRef.current.glow?.setLatLngs(puntosRestantes)
-            polylineRef.current.core?.setLatLngs(puntosRestantes)
-            polylineRef.current.dash?.setLatLngs(puntosRestantes)
-          }
-        } else {
-          // Fallback directo si la geometría OSRM aún no cargó
-          const debeActualizarFallback = timestamp - ultimoRenderPolilineaRef.current > umbralFallbackMs
-          if (debeActualizarFallback) {
-            ultimoRenderPolilineaRef.current = timestamp
-            const rutaDirecta: [number, number][] = [
-              posCadete,
-              [destinoPuntos.latitud, destinoPuntos.longitud]
-            ]
-            polylineRef.current.recorrida?.setLatLngs([])
-            polylineRef.current.glow?.setLatLngs(rutaDirecta)
-            polylineRef.current.core?.setLatLngs(rutaDirecta)
-            polylineRef.current.dash?.setLatLngs(rutaDirecta)
+            polylineRef.current.core?.setLatLngs([posCadete,...rutaCompleta.slice(idx+1)])
           }
         }
       }
@@ -881,95 +708,9 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
     }
 
     animFrameRef.current = requestAnimationFrame(pasoGliding)
-  }, [mapaListo, pedido.cadete_coordenadas?.latitud, pedido.cadete_coordenadas?.longitud, pedido.estado, esProximaEntrega])
+  }, [mapaListo, pedido.cadete_coordenadas?.latitud, pedido.cadete_coordenadas?.longitud, pedido.estado, esProximaEntrega, mostrarRuta, pedido.cadete_id])
 
-  // ── 5. Inicialización de Polilíneas de Ruta (Neón & Flow + Tramo Recorrido + Multi-Paradas) ──
-  useEffect(() => {
-    if (!mapaListo || !leafletMapRef.current) return
-    const L = require('leaflet')
-
-    if (['entregado', 'cancelado'].includes(pedido.estado)) {
-      polylineRef.current.recorrida?.setLatLngs([])
-      polylineRef.current.glow?.setLatLngs([])
-      polylineRef.current.core?.setLatLngs([])
-      polylineRef.current.dash?.setLatLngs([])
-      return
-    }
-
-    let puntosRuta: [number, number][] = []
-    const itinerario = (pedido as any)?.itinerario_paradas || []
-    const destinoCoords = (itinerario.length > 0 && itinerario[0]?.coordenadas ? itinerario[0].coordenadas : pedido.coordenadas)
-
-    if (rutaGeometriaRef.current.length >= 2) {
-      puntosRuta = rutaGeometriaRef.current
-    } else if (posicionAnimadaRef.current && destinoCoords) {
-      puntosRuta = [
-        [posicionAnimadaRef.current.latitud, posicionAnimadaRef.current.longitud],
-        [destinoCoords.latitud, destinoCoords.longitud]
-      ]
-    } else if (pedido.cadete_coordenadas && destinoCoords) {
-      puntosRuta = [
-        [pedido.cadete_coordenadas.latitud, pedido.cadete_coordenadas.longitud],
-        [destinoCoords.latitud, destinoCoords.longitud]
-      ]
-    } else if (destinoCoords) {
-      puntosRuta = [
-        [UBICACION_LOCAL.latitud, UBICACION_LOCAL.longitud],
-        [destinoCoords.latitud, destinoCoords.longitud]
-      ]
-    }
-
-    if (!polylineRef.current.glow && leafletMapRef.current) {
-      // 1. Tramo recorrido anterior (desvanecido suavemente)
-      polylineRef.current.recorrida = L.polyline([], {
-        color: '#065F46',
-        weight: 3,
-        opacity: 0.22,
-        dashArray: '4, 8',
-        lineCap: 'round',
-        lineJoin: 'round',
-        smoothFactor: 1.5,
-      }).addTo(leafletMapRef.current)
-
-      // 2. Resplandor Neón exterior translúcido (acelerado por hardware)
-      polylineRef.current.glow = L.polyline(puntosRuta, {
-        color: '#059669',
-        weight: 8,
-        opacity: 0.28,
-        lineCap: 'round',
-        lineJoin: 'round',
-        smoothFactor: 1.5,
-        className: 'neon-glow-polyline'
-      }).addTo(leafletMapRef.current)
-
-      // 3. Núcleo esmeralda vibrante
-      polylineRef.current.core = L.polyline(puntosRuta, {
-        color: '#10B981',
-        weight: 4,
-        opacity: 0.95,
-        lineCap: 'round',
-        lineJoin: 'round',
-        smoothFactor: 1.5,
-      }).addTo(leafletMapRef.current)
-
-      // 4. Estela animada de flujo hacia el destino
-      polylineRef.current.dash = L.polyline(puntosRuta, {
-        color: '#A7F3D0',
-        weight: 2.5,
-        dashArray: '10, 16',
-        smoothFactor: 1.5,
-        className: 'animated-polyline-dash',
-        lineCap: 'round',
-        lineJoin: 'round',
-      }).addTo(leafletMapRef.current)
-    } else if (polylineRef.current.glow && puntosRuta.length >= 2) {
-      polylineRef.current.glow.setLatLngs(puntosRuta)
-      polylineRef.current.core?.setLatLngs(puntosRuta)
-      polylineRef.current.dash?.setLatLngs(puntosRuta)
-    }
-  }, [mapaListo, pedido.coordenadas?.latitud, pedido.coordenadas?.longitud, pedido.estado, esProximaEntrega, paradasSignature])
-
-  // ── 6. Auto-encuadre inicial cuando cambia pedido ────────────────────────────
+  // 6. Auto-encuadre inicial cuando cambia pedido ────────────────────────────
   useEffect(() => {
     if (!mapaListo || !leafletMapRef.current || modoCamara !== 'todo') return
     const L = require('leaflet')
@@ -981,7 +722,7 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
       return
     }
 
-    const bounds = L.latLngBounds([[UBICACION_LOCAL.latitud, UBICACION_LOCAL.longitud]])
+    const bounds = L.latLngBounds(pedido.cadete_coordenadas && pedido.coordenadas ? [] : [[UBICACION_LOCAL.latitud, UBICACION_LOCAL.longitud]])
     if (pedido.coordenadas) {
       bounds.extend([pedido.coordenadas.latitud, pedido.coordenadas.longitud])
     }
@@ -1019,7 +760,7 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
     if (!leafletMapRef.current) return
     const L = require('leaflet')
     setModoCamara('todo')
-    const bounds = L.latLngBounds([[UBICACION_LOCAL.latitud, UBICACION_LOCAL.longitud]])
+    const bounds = L.latLngBounds(pedido.cadete_coordenadas && pedido.coordenadas ? [] : [[UBICACION_LOCAL.latitud, UBICACION_LOCAL.longitud]])
     if (pedido.coordenadas) {
       bounds.extend([pedido.coordenadas.latitud, pedido.coordenadas.longitud])
     }
@@ -1044,7 +785,7 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
   }
 
   const esperandoGps = !pedido.cadete_coordenadas
-  const enLaPuerta = esProximaEntrega && distanciaRestanteKm !== null && distanciaRestanteKm < 0.09 && ['listo', 'en_camino'].includes(pedido.estado)
+  const enLaPuerta = mostrarRuta && esProximaEntrega && distanciaRestanteKm !== null && distanciaRestanteKm < 0.09 && ['listo', 'en_camino'].includes(pedido.estado)
 
   return (
     <div className="absolute inset-0 w-full h-full overflow-hidden z-0 bg-slate-100">
@@ -1098,15 +839,6 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
           0% { transform: scale(0.7); opacity: 0.9; }
           80%, 100% { transform: scale(1.6); opacity: 0; }
         }
-        .neon-glow-polyline {
-          pointer-events: none;
-        }
-        @keyframes polyline-dash {
-          to { stroke-dashoffset: -52; }
-        }
-        .animated-polyline-dash {
-          animation: polyline-dash 1.4s linear infinite;
-        }
         .leaflet-container {
           width: 100% !important;
           height: 100% !important;
@@ -1150,29 +882,7 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
             </div>
           </div>
         </div>
-      ) : paradasPrevias > 0 && !esperandoGps ? (
-        <div className="absolute top-[11.5rem] sm:top-44 left-0 right-0 z-[350] flex justify-center pointer-events-none px-3">
-          <div className="bg-[#1c1917] text-white px-3.5 py-1.5 rounded-full shadow-2xl flex items-center gap-2 animate-in fade-in slide-in-from-top-2 border border-amber-400/40 pointer-events-auto">
-            <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
-            <span className="text-xs font-bold text-amber-200 tracking-wide">
-              {previosEntregados > 0
-                ? `Pedido ${previosEntregados} de ${totalPrevios} entregado • Falta ${paradasPrevias}`
-                : `Entrega previa en curso • Tu turno: Parada ${paradaActual} de ${totalParadas}`}
-            </span>
-          </div>
-        </div>
-      ) : esProximaEntrega && pedido.cadete_coordenadas && ['listo', 'en_camino'].includes(pedido.estado) && !esperandoGps ? (
-        <div className="absolute top-[11.5rem] sm:top-44 left-0 right-0 z-[350] flex justify-center pointer-events-none px-3">
-          <div className="bg-[#032e22] text-white px-3.5 py-1.5 rounded-full shadow-2xl flex items-center gap-2 animate-in fade-in slide-in-from-top-2 border border-emerald-400/40 pointer-events-auto">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-            <span className="text-xs font-bold text-emerald-200 tracking-wide">
-              {totalPrevios > 0 && previosEntregados >= totalPrevios
-                ? `Pedido ${previosEntregados} de ${totalPrevios} entregado • ¡Sos el próximo destino!`
-                : (pedido.cadete_nombre ? `${pedido.cadete_nombre} va directo a tu domicilio` : 'Repartidor en camino directo a tu domicilio')}
-            </span>
-          </div>
-        </div>
-        ) : null
+      ) : null
       ) : null}
 
       {/* HUD de Botones de Cámara Inteligente y Zoom */}

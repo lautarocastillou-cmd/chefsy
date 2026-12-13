@@ -1,5 +1,7 @@
 'use client'
 
+import {formatearSegundos} from '@/lib/tiempo'
+import {useRelojGlobal} from '@/hooks/useRelojGlobal'
 import React, { use, useEffect, useState, useRef, useMemo } from 'react'
 import dynamic from 'next/dynamic'
 import { supabaseAnon } from '@/lib/supabase'
@@ -47,6 +49,42 @@ interface CadeteInfo {
   activo: boolean
 }
 
+function EstadoSenal({cadete,enReparto}:{cadete:CadeteInfo;enReparto:boolean}){
+  const ahora=useRelojGlobal()
+  const segundosDesdeUpdate = useMemo(() => {
+    if (!cadete?.updated_at) return Infinity
+    const ts = new Date(cadete.updated_at).getTime()
+    return Math.max(0, Math.floor((ahora - ts) / 1000))
+  }, [cadete?.updated_at, ahora])
+
+  const estaEnVivo = segundosDesdeUpdate < 90 && cadete?.gps_activo !== false
+  return (
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h1 className="text-sm font-extrabold text-white truncate">
+                {cadete.nombre || 'Cadete'}
+              </h1>
+              {estaEnVivo ? (
+                <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-400/30">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+                  En Vivo
+                </span>
+              ) : (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30">
+                  Pausado
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-400 truncate mt-0.5">
+              {estaEnVivo
+                ? segundosDesdeUpdate < 5 ? 'Señal en tiempo real' : 'Actualizado hace '+formatearSegundos(segundosDesdeUpdate)
+                : Number.isFinite(segundosDesdeUpdate) ? 'Última señal hace '+formatearSegundos(segundosDesdeUpdate) : 'Sin señal reciente'}
+              {enReparto ? ' • En reparto' : ''}
+            </p>
+          </div>
+  )
+}
+
 export default function PaginaUbicacionPublica({ params }: { params: Promise<{ id: string }> }) {
   const { id: cadeteIdParam } = use(params)
   const cadeteId = decodeURIComponent(cadeteIdParam || '').trim()
@@ -57,13 +95,7 @@ export default function PaginaUbicacionPublica({ params }: { params: Promise<{ i
   const [enReparto, setEnReparto] = useState(false)
   const [historialPuntos, setHistorialPuntos] = useState<Array<{ lat: number; lng: number }>>([])
   const [copiado, setCopiado] = useState(false)
-  const [ahora, setAhora] = useState<number>(Date.now())
 
-  // Actualizar timer de "hace X segundos" cada segundo
-  useEffect(() => {
-    const timer = setInterval(() => setAhora(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [])
 
   // 1. Cargar datos iniciales del cadete
   const cargarDatos = async (silencioso = false) => {
@@ -172,13 +204,7 @@ export default function PaginaUbicacionPublica({ params }: { params: Promise<{ i
   }, [cadete?.id])
 
   // Calcular segundos transcurridos desde el último ping de GPS
-  const segundosDesdeUpdate = useMemo(() => {
-    if (!cadete?.updated_at) return 9999
-    const ts = new Date(cadete.updated_at).getTime()
-    return Math.max(0, Math.floor((ahora - ts) / 1000))
-  }, [cadete?.updated_at, ahora])
 
-  const estaEnVivo = segundosDesdeUpdate < 90 && cadete?.gps_activo !== false
 
   // Formato de velocidad en km/h
   const velocidadKmH = useMemo(() => {
@@ -259,31 +285,7 @@ export default function PaginaUbicacionPublica({ params }: { params: Promise<{ i
           <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-400 flex items-center justify-center shrink-0 shadow-inner">
             <Bike className="w-5 h-5" />
           </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm font-extrabold text-white truncate">
-                {cadete.nombre || 'Cadete'}
-              </h1>
-              {estaEnVivo ? (
-                <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-400/30">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
-                  En Vivo
-                </span>
-              ) : (
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30">
-                  Pausado
-                </span>
-              )}
-            </div>
-            <p className="text-[11px] text-slate-400 truncate mt-0.5">
-              {estaEnVivo
-                ? segundosDesdeUpdate < 5 ? 'Señal en tiempo real' : `Actualizado hace ${segundosDesdeUpdate}s`
-                : segundosDesdeUpdate < 3600
-                  ? `Última señal hace ${Math.floor(segundosDesdeUpdate / 60)} min`
-                  : 'Sin señal reciente'}
-              {enReparto ? ' • En reparto' : ''}
-            </p>
-          </div>
+          <EstadoSenal cadete={cadete} enReparto={enReparto}/>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">

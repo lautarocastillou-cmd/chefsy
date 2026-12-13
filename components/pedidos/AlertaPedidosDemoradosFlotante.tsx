@@ -1,5 +1,6 @@
 'use client'
 
+import {formatearMinutos} from '@/lib/tiempo'
 import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { useRouter, usePathname } from 'next/navigation'
 import { usarPedidos } from '@/contexto/PedidosContexto'
@@ -254,7 +255,7 @@ export default function AlertaPedidosDemoradosFlotante() {
           lista.push({
             pedido: p,
             minutos: minCocina,
-            motivo: `Lleva ${minCocina} min en cocina (límite: ${config.tiempoCocinaMinutos} min)`,
+            motivo: `Lleva ${formatearMinutos(minCocina)} en cocina (límite: ${config.tiempoCocinaMinutos} min)`,
             etapa: 'cocina',
           })
           return
@@ -268,7 +269,7 @@ export default function AlertaPedidosDemoradosFlotante() {
           lista.push({
             pedido: p,
             minutos: minListo,
-            motivo: `Lleva ${minListo} min empaquetado (límite: ${config.tiempoListoMinutos} min)`,
+            motivo: `Lleva ${formatearMinutos(minListo)} empaquetado (límite: ${config.tiempoListoMinutos} min)`,
             etapa: 'listo',
           })
           return
@@ -281,7 +282,7 @@ export default function AlertaPedidosDemoradosFlotante() {
           lista.push({
             pedido: p,
             minutos: minTotal,
-            motivo: `Lleva ${minTotal} min sin comandar a cocina`,
+            motivo: `Lleva ${formatearMinutos(minTotal)} sin comandar a cocina`,
             etapa: 'nuevo',
           })
           return
@@ -293,7 +294,7 @@ export default function AlertaPedidosDemoradosFlotante() {
         lista.push({
           pedido: p,
           minutos: minTotal,
-          motivo: `Lleva ${minTotal} min activo en total (límite: ${config.tiempoTotalMinutos} min)`,
+          motivo: `Lleva ${formatearMinutos(minTotal)} activo en total (límite: ${config.tiempoTotalMinutos} min)`,
           etapa: 'total',
         })
       }

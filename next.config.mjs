@@ -1,5 +1,6 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  reactProductionProfiling: process.env.CHEFSY_PERFIL_REACT === '1',
   compress: true, // Habilitar compresión Gzip explícitamente
   poweredByHeader: false, // Ocultar tecnología del servidor
   async headers() {

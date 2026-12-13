@@ -1,3 +1,4 @@
+import {formatearSegundos} from '@/lib/tiempo'
 import React, { useEffect, useRef, useState, useMemo, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { Pedido, PuntoRutaBreadcrumb } from '@/tipos'
@@ -40,11 +41,7 @@ function calcularRumbo(lat1: number, lon1: number, lat2: number, lon2: number): 
   return (brng + 360) % 360
 }
 
-function formatearSegundosMin(seg: number) {
-  const m = Math.floor(seg / 60)
-  const s = seg % 60
-  return `${m}m ${s.toString().padStart(2, '0')}s`
-}
+
 
 export default function ModalBreadcrumbTrail({ pedido, onCerrar }: ModalBreadcrumbTrailProps) {
   const [montado, setMontado] = useState(false)
@@ -733,7 +730,7 @@ export default function ModalBreadcrumbTrail({ pedido, onCerrar }: ModalBreadcru
             </div>
             <div>
               <p className="text-[9px] text-slate-400 uppercase font-black tracking-wider">Duración Total</p>
-              <p className="text-sm font-black text-slate-100">{formatearSegundosMin(metricas.duracionTotalSegundos)}</p>
+              <p className="text-sm font-black text-slate-100">{formatearSegundos(metricas.duracionTotalSegundos)}</p>
               <p className="text-[9px] text-emerald-400 font-semibold">{metricas.porcentajeTiempoMovimiento}% en movimiento</p>
             </div>
           </div>

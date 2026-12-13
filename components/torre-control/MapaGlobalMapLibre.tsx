@@ -1,4 +1,6 @@
 'use client'
+import { motoEnFoco, proximaParada } from '@/lib/tramo-visible'
+
 
 import { useEffect, useRef, useState } from 'react'
 import * as maplibregl from 'maplibre-gl'
@@ -8,7 +10,6 @@ import {
   UBICACION_LOCAL,
   calcularDistanciaKm,
   obtenerRutaConduccion,
-  obtenerRutaMultiParada,
   type Coordenadas,
 } from '@/lib/ubicacion'
 import { formatearPrecio } from '@/lib/utils'
@@ -406,6 +407,7 @@ export default function MapaGlobalMapLibre({
     }
 
     const idsClientesActivos = new Set<string>()
+    const focoRuta=motoEnFoco(cadetes,focusedId)
     cadetes.forEach((cadete) => {
       if (!cadete.gps_activo || cadete.lat == null || cadete.lng == null) return
       const pedidos = obtenerPedidos(cadete)
@@ -464,7 +466,7 @@ export default function MapaGlobalMapLibre({
         }
       }
 
-      const mostrarDetallesRuta = !bajoConsumo || cadete.id === focusedId
+      const mostrarDetallesRuta = cadete.id === focoRuta
       const paradas = pedidos.filter((pedido) =>
         mostrarDetallesRuta &&
         pedido.coordenadas &&
@@ -508,22 +510,26 @@ export default function MapaGlobalMapLibre({
         if (!firmasMarcadorClienteRef.current[key]) firmasMarcadorClienteRef.current[key] = firmaMarcadorCliente
       })
 
-      if (paradas.length) {
-        const firma = paradas.map((pedido) =>
-          `${pedido.id}:${pedido.coordenadas!.latitud.toFixed(5)},${pedido.coordenadas!.longitud.toFixed(5)}`
-        ).join('|')
-        const start: [number, number] = [cadete.lng, cadete.lat]
-        const geometria = geometriaRutaRef.current[cadete.id]
-        const coordenadasRuta = geometria?.length
-          ? [[...start], ...geometria.slice(1)]
-          : [start, ...paradas.map((pedido) => [pedido.coordenadas!.longitud, pedido.coordenadas!.latitud])]
-
-        featuresRutaRef.current[cadete.id] = {
-          type: 'Feature',
-          properties: { cadeteId: cadete.id },
-          geometry: { type: 'LineString', coordinates: coordenadasRuta },
+      const proxima = mostrarDetallesRuta ? proximaParada(pedidos) : null
+      if (proxima?.coordenadas) {
+        const destino=proxima.coordenadas
+        const firma=[proxima.id,destino.latitud,destino.longitud].join(':')
+        if(firmasRutaRef.current[cadete.id]!==firma){
+          delete geometriaRutaRef.current[cadete.id]
+          delete featuresRutaRef.current[cadete.id]
         }
-
+        const geometria=geometriaRutaRef.current[cadete.id]
+        if(geometria?.length){
+          const inicio:[number,number]=[cadete.lng,cadete.lat]
+          let cerca=0
+          for(let i=1;i<geometria.length;i++){
+            if(Math.hypot(geometria[i][0]-inicio[0],geometria[i][1]-inicio[1])<Math.hypot(geometria[cerca][0]-inicio[0],geometria[cerca][1]-inicio[1]))cerca=i
+          }
+          const resto=[inicio,...geometria.slice(cerca+1)]
+          geometriaRutaRef.current[cadete.id]=resto
+          if(resto.length<2)delete featuresRutaRef.current[cadete.id]
+          else featuresRutaRef.current[cadete.id]={type:'Feature',properties:{cadeteId:cadete.id},geometry:{type:'LineString',coordinates:resto}}
+        }
         const solicitudAnterior = ultimasSolicitudesRutaRef.current[cadete.id]
         const distanciaDesdeUltimaSolicitud = solicitudAnterior
           ? calcularDistanciaKm(
@@ -537,7 +543,7 @@ export default function MapaGlobalMapLibre({
         const haySolicitudEnCurso = Boolean(abortRutasRef.current[cadete.id])
         const tieneGeometria = Boolean(geometriaRutaRef.current[cadete.id]?.length)
 
-        if (itinerarioCambio || (!tieneGeometria && !haySolicitudEnCurso) || (puedeRecalcularPorAvance && !haySolicitudEnCurso)) {
+        if (itinerarioCambio || (!tieneGeometria && !haySolicitudEnCurso && (!solicitudAnterior || performance.now()-solicitudAnterior.at>=30000)) || (puedeRecalcularPorAvance && !haySolicitudEnCurso)) {
           firmasRutaRef.current[cadete.id] = firma
           if (itinerarioCambio) abortRutasRef.current[cadete.id]?.abort()
           const controller = new AbortController()
@@ -548,16 +554,9 @@ export default function MapaGlobalMapLibre({
             at: performance.now(),
           }
           const origen: Coordenadas = { latitud: cadete.lat, longitud: cadete.lng }
-          const destinos: Coordenadas[] = paradas.map((pedido) => ({
-            latitud: pedido.coordenadas!.latitud,
-            longitud: pedido.coordenadas!.longitud,
-          }))
           const cadeteId = cadete.id
           const nombre = cadete.nombre
-          const solicitarRuta = destinos.length === 1
-            ? obtenerRutaConduccion(origen, destinos[0], controller.signal)
-            : obtenerRutaMultiParada([origen, ...destinos], controller.signal)
-
+          const solicitarRuta = obtenerRutaConduccion(origen,destino,controller.signal)
           void solicitarRuta.then((ruta) => {
             if (!ruta?.puntos?.length || controller.signal.aborted || mapaRef.current !== mapa) return
             geometriaRutaRef.current[cadeteId] = ruta.puntos.map(([lat, lng]) => [lng, lat])
@@ -566,8 +565,8 @@ export default function MapaGlobalMapLibre({
               properties: { cadeteId },
               geometry: { type: 'LineString', coordinates: geometriaRutaRef.current[cadeteId] },
             }
+            firmaCapaRutasRef.current='actualizada'
             instalarCapaRutas(mapa, featuresRutaRef.current)
-            firmaCapaRutasRef.current = ''
           }).catch((error: unknown) => {
             if (!controller.signal.aborted) console.warn(`[TorreControl] Error al obtener ruta para ${nombre}:`, error)
           }).finally(() => {
@@ -664,15 +663,12 @@ export default function MapaGlobalMapLibre({
     }
 
     if (modo === 'flota') {
+      onSelectCadete?.(null)
       const bounds = new maplibregl.LngLatBounds()
       bounds.extend([UBICACION_LOCAL.longitud, UBICACION_LOCAL.latitud])
       cadetesRef.current.forEach((cadete) => {
         if (cadete.gps_activo && cadete.lat != null && cadete.lng != null) bounds.extend([cadete.lng, cadete.lat])
-        obtenerPedidos(cadete).forEach((pedido) => {
-          if (pedido.coordenadas && Number.isFinite(pedido.coordenadas.latitud) && Number.isFinite(pedido.coordenadas.longitud)) {
-            bounds.extend([pedido.coordenadas.longitud, pedido.coordenadas.latitud])
-          }
-        })
+
       })
       mapa.fitBounds(bounds, { padding: 70, maxZoom: 16, pitch: vista3D ? 25 : 0, duration: 700 })
     }

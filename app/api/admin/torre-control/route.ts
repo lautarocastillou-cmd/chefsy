@@ -1,3 +1,5 @@
+import { compararParadas } from '@/lib/tramo-visible'
+import { UBICACION_LOCAL } from '@/lib/ubicacion'
 import { notificarCambioCadete } from '@/lib/cadetes-broadcast'
 // ─────────────────────────────────────────────────────
 // app/api/admin/torre-control/route.ts
@@ -91,14 +93,7 @@ export async function GET(request: Request) {
     // Cada grupo se ordena una sola vez antes de construir la respuesta.
     // Además de ser más explícito, evita ordenar dentro del map de cadetes.
     for (const pedidos of pedidosPorCadete.values()) {
-      pedidos.sort((a: any, b: any) => {
-        const ordenA = a.orden_entrega != null ? Number(a.orden_entrega) : null
-        const ordenB = b.orden_entrega != null ? Number(b.orden_entrega) : null
-        if (ordenA !== null && ordenB !== null) return ordenA - ordenB
-        if (ordenA !== null) return -1
-        if (ordenB !== null) return 1
-        return new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime()
-      })
+      pedidos.sort((a,b)=>compararParadas(a,b,UBICACION_LOCAL))
     }
 
     // Agregar todos los usuarios con rol cadete

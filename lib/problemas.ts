@@ -1,5 +1,5 @@
 import { Pedido, EstadoPedido } from '@/tipos'
-import { parsearFechaHora, calcularDiferenciaSegundos } from './tiempo'
+import { formatearMinutos, parsearFechaHora, calcularDiferenciaSegundos } from './tiempo'
 import configuracionOperativa from '../config/operacion.json'
 
 export type TipoProblema =
@@ -139,7 +139,7 @@ export function obtenerProblemasOperativos(pedidos: Pedido[]): AlertaOperativa[]
         id: `${pedido.id}-atrasado`,
         pedidoId: pedido.id,
         cliente: pedido.cliente,
-        mensaje: `Pedido atrasado: lleva ${minutosDesdeCreacion} min activo`,
+        mensaje: `Pedido atrasado: lleva ${formatearMinutos(minutosDesdeCreacion)} activo`,
         tipo: 'atrasado',
         prioridad: calcularPrioridadProblema('atrasado', minutosDesdeCreacion),
         minutosTranscurridos: minutosDesdeCreacion,
@@ -155,7 +155,7 @@ export function obtenerProblemasOperativos(pedidos: Pedido[]): AlertaOperativa[]
           id: `${pedido.id}-listo_demorado`,
           pedidoId: pedido.id,
           cliente: pedido.cliente,
-          mensaje: `Listo hace mucho: lleva ${minutosEnListo} min esperando salida`,
+          mensaje: `Listo hace mucho: lleva ${formatearMinutos(minutosEnListo)} esperando salida`,
           tipo: 'listo_demorado',
           prioridad: calcularPrioridadProblema('listo_demorado', minutosEnListo),
           minutosTranscurridos: minutosEnListo,
@@ -179,7 +179,7 @@ export function obtenerProblemasOperativos(pedidos: Pedido[]): AlertaOperativa[]
         id: `${pedido.id}-sin_cadete`,
         pedidoId: pedido.id,
         cliente: pedido.cliente,
-        mensaje: `Pedido de delivery sin cadete asignado hace ${minutosEsperandoCadete} min`,
+        mensaje: `Pedido de delivery sin cadete asignado hace ${formatearMinutos(minutosEsperandoCadete)}`,
         tipo: 'sin_cadete',
         prioridad: calcularPrioridadProblema('sin_cadete', minutosEsperandoCadete),
         minutosTranscurridos: minutosEsperandoCadete,
@@ -196,7 +196,7 @@ export function obtenerProblemasOperativos(pedidos: Pedido[]): AlertaOperativa[]
           id: `${pedido.id}-cocina_demorado`,
           pedidoId: pedido.id,
           cliente: pedido.cliente,
-          mensaje: `Demorado en cocina: lleva ${minutosEnCocina} min preparándose`,
+          mensaje: `Demorado en cocina: lleva ${formatearMinutos(minutosEnCocina)} preparándose`,
           tipo: 'cocina_demorado',
           prioridad: calcularPrioridadProblema('cocina_demorado', minutosEnCocina),
           minutosTranscurridos: minutosEnCocina,
@@ -221,7 +221,7 @@ export function obtenerProblemasOperativos(pedidos: Pedido[]): AlertaOperativa[]
         id: `${pedido.id}-olvidado`,
         pedidoId: pedido.id,
         cliente: pedido.cliente,
-        mensaje: `Pedido sin cambios de estado ni actividad hace ${minutosSinActividad} min`,
+        mensaje: `Pedido sin cambios de estado ni actividad hace ${formatearMinutos(minutosSinActividad)}`,
         tipo: 'olvidado',
         prioridad: calcularPrioridadProblema('olvidado', minutosSinActividad),
         minutosTranscurridos: minutosSinActividad,

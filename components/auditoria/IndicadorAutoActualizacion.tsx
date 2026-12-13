@@ -1,6 +1,7 @@
 'use client'
 
-import React, { useEffect, useState } from 'react'
+import {formatearSegundos} from '@/lib/tiempo'
+import {useRelojGlobal} from '@/hooks/useRelojGlobal'
 import { RefreshCw } from 'lucide-react'
 
 interface PropsIndicadorAutoActualizacion {
@@ -15,9 +16,7 @@ interface PropsIndicadorAutoActualizacion {
 function formatearTiempoTranscurrido(ms: number): string {
   const seg = Math.max(0, Math.floor(ms / 1000))
   if (seg < 5) return 'recién'
-  if (seg < 60) return `hace ${seg} s`
-  const min = Math.floor(seg / 60)
-  return `hace ${min} min`
+  return 'hace '+formatearSegundos(seg)
 }
 
 export default function IndicadorAutoActualizacion({
@@ -28,12 +27,7 @@ export default function IndicadorAutoActualizacion({
   onTogglePausa,
   onActualizarAhora,
 }: PropsIndicadorAutoActualizacion) {
-  const [ahora, setAhora] = useState(() => Date.now())
-
-  useEffect(() => {
-    const id = window.setInterval(() => setAhora(Date.now()), 1000)
-    return () => window.clearInterval(id)
-  }, [])
+  const ahora = useRelojGlobal(!!ultimaActualizacionAt)
 
   const textoTiempo = ultimaActualizacionAt
     ? formatearTiempoTranscurrido(ahora - ultimaActualizacionAt)

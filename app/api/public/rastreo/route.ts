@@ -2,7 +2,8 @@ import { leerGps, recienteGps } from '@/lib/gps-viaje'
 import { unirConsultas } from '@/lib/consumo'
 import { NextResponse } from 'next/server'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
-import { calcularDistanciaKm, resolverDireccionHumana, esEnlaceOCoordenadas } from '@/lib/ubicacion'
+import { compararParadas } from '@/lib/tramo-visible'
+import { resolverDireccionHumana, esEnlaceOCoordenadas } from '@/lib/ubicacion'
 import { obtenerIpCliente, verificarRateLimit } from '@/lib/rate-limit'
 import { extraerIdPedido } from '@/lib/utils'
 import { obtenerDeCache, guardarEnCache } from '@/lib/cache-servidor'
@@ -218,20 +219,12 @@ async function cargarRastreo(idReal:string,pedidoIdRaw:string,modo:string) {
     // el mensaje antes que mostrar una promesa incorrecta al cliente.
     let esProximaEntrega = false
 
-    let itinerarioParadas: Array<{
-      id: string
-      orden: number
-      es_mi_pedido: boolean
-      cliente: string
-      coordenadas: { latitud: number; longitud: number }
-      estado: string
-      es_proxima_entrega: boolean
-    }> = []
+    // Las paradas ajenas solo se cuentan en el servidor.
 
     if (data.cadete_id && data.estado !== 'entregado' && data.estado !== 'cancelado') {
       const { data: pedidosCadete } = await supabase
         .from('pedidos')
-        .select('id, estado, hora, created_at, coordenadas, orden_entrega, cliente')
+        .select('id, estado, hora, created_at, coordenadas, orden_entrega')
         .eq('tipoEntrega', 'delivery')
         .eq('archivado', false)
         .in('estado', ['en_cocina', 'listo', 'en_camino'])
@@ -258,34 +251,7 @@ async function cargarRastreo(idReal:string,pedidoIdRaw:string,modo:string) {
         const todosDelViaje = Array.from(mapaPendientes.values())
         totalParadas = todosDelViaje.length
 
-        // Ordenar la cola de entregas:
-        // 1. Manual si existe 'orden_entrega' asignado desde /cadeteria
-        // 2. Cercanía geográfica al local (la casa más cercana primero)
-        // 3. Fallback a created_at
-        const ordenarCola = (lista: any[]) => {
-          return [...lista].sort((a, b) => {
-            const ordA = a.orden_entrega != null ? Number(a.orden_entrega) : null
-            const ordB = b.orden_entrega != null ? Number(b.orden_entrega) : null
-            if (ordA !== null && ordB !== null) return ordA - ordB
-            if (ordA !== null) return -1
-            if (ordB !== null) return 1
-
-            const distA = a.coordenadas?.latitud && a.coordenadas?.longitud
-              ? calcularDistanciaKm({ latitud: LOCAL_LAT, longitud: LOCAL_LNG }, a.coordenadas)
-              : 9999
-            const distB = b.coordenadas?.latitud && b.coordenadas?.longitud
-              ? calcularDistanciaKm({ latitud: LOCAL_LAT, longitud: LOCAL_LNG }, b.coordenadas)
-              : 9999
-
-            if (Math.abs(distA - distB) > 0.05) {
-              return distA - distB
-            }
-
-            return new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime()
-          })
-        }
-
-        const colaOrdenada = ordenarCola(todosDelViaje)
+        const colaOrdenada=todosDelViaje.sort((a,b)=>compararParadas(a,b,{latitud:LOCAL_LAT,longitud:LOCAL_LNG}))
 
         // Localizar la posición de ESTE pedido en la cola de entregas del cadete
         const indiceMiPedido = colaOrdenada.findIndex((p) => p.id === pedidoId)
@@ -308,35 +274,6 @@ async function cargarRastreo(idReal:string,pedidoIdRaw:string,modo:string) {
           cadeteOcupadoEnOtroViaje = false
         }
 
-        // PRIVACIDAD ESTRICTA Y RUTA ACTIVA:
-        // El cliente solo ve en el mapa su propio destino y las paradas intermedias PENDIENTES.
-        // Las entregas que el cadete ya finalizó ('entregado') se quitan del mapa porque ya no son paradas futuras.
-        const paradasPendientesRuta = indiceMiPedido >= 0
-          ? colaOrdenada.slice(0, indiceMiPedido + 1).filter((p) => p.id === pedidoId || p.estado !== 'entregado')
-          : [data]
-
-        itinerarioParadas = paradasPendientesRuta
-          .filter(
-            (p) =>
-              p.coordenadas &&
-              typeof p.coordenadas.latitud === 'number' &&
-              typeof p.coordenadas.longitud === 'number'
-          )
-          .map((p, idx) => {
-            const esMiPedido = p.id === pedidoId
-            return {
-              id: p.id,
-              orden: idx + 1,
-              es_mi_pedido: esMiPedido,
-              cliente: esMiPedido ? (data.cliente || 'Tu Domicilio') : `Parada previa (${idx + 1})`,
-              coordenadas: {
-                latitud: Number(p.coordenadas.latitud),
-                longitud: Number(p.coordenadas.longitud),
-              },
-              estado: p.estado,
-              es_proxima_entrega: idx === 0,
-            }
-          })
       }
     }
 
@@ -389,7 +326,7 @@ async function cargarRastreo(idReal:string,pedidoIdRaw:string,modo:string) {
       total_previos: totalPrevios,
       previos_entregados: previosEntregados,
       es_proxima_entrega: esProximaEntrega,
-      itinerario_paradas: itinerarioParadas,
+      itinerario_paradas: [],
       local_coordenadas: { latitud: LOCAL_LAT, longitud: LOCAL_LNG },
       productos: data.productos ?? [],
       tipoEntrega: data.tipoEntrega ?? 'delivery',

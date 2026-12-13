@@ -1,5 +1,6 @@
 'use client'
 
+import {formatearSegundos} from '@/lib/tiempo'
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { BarChart3, ChevronDown, ChevronUp, Flame, Loader2, RefreshCw } from 'lucide-react'
 import type { HojaCarta } from '@/lib/carta-digital'
@@ -43,11 +44,7 @@ function estiloCalorZona(clics: number, maxClics: number): {
   }
 }
 
-function formatearSegundos(segundos: number | null | undefined): string {
-  if (segundos === null || segundos === undefined || !Number.isFinite(segundos)) return '—'
-  if (segundos < 60) return `${Math.round(segundos)} s`
-  return `${Math.floor(segundos / 60)} min ${Math.round(segundos % 60)} s`
-}
+
 
 export default function PanelAnaliticasCarta({ hojas }: Props) {
   const [abierto, setAbierto] = useState(false)

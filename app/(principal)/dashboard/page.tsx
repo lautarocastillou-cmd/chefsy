@@ -239,7 +239,7 @@ export default function PaginaDashboard() {
                 <TarjetaPedidoErrorBoundary key={pedido.id} pedidoId={pedido.id} cliente={pedido.cliente}>
                   <TarjetaPedido 
                     pedido={pedido} 
-                    onEditarPedido={(p) => setPedidoSeleccionadoParaEditar(p)} 
+                    onEditarPedido={setPedidoSeleccionadoParaEditar}
                   />
                 </TarjetaPedidoErrorBoundary>
               ))}

@@ -46,6 +46,7 @@ export default function MapaSeguimientoCadetePublico({
   const mapInstanceRef = useRef<any>(null)
   const motoMarkerRef = useRef<any>(null)
   const localMarkerRef = useRef<any>(null)
+  const [verRastro,mostrarRastro]=useState(false)
   const polylineRef = useRef<any>(null)
 
   const [seguirMoto, setSeguirMoto] = useState<boolean>(true)
@@ -198,16 +199,9 @@ export default function MapaSeguimientoCadetePublico({
   useEffect(() => {
     if (!polylineRef.current) return
 
-    if (historialPuntos && historialPuntos.length >= 2) {
-      polylineRef.current.setLatLngs(historialPuntos.map(p => [p.lat, p.lng]))
-    } else if (posicion?.lat && posicion?.lng) {
-      // Al menos el local y la posición actual
-      polylineRef.current.setLatLngs([
-        [UBICACION_LOCAL.latitud, UBICACION_LOCAL.longitud],
-        [posicion.lat, posicion.lng]
-      ])
-    }
-  }, [historialPuntos, posicion?.lat, posicion?.lng])
+    polylineRef.current.setLatLngs(verRastro&&historialPuntos.length>=2
+      ? historialPuntos.slice(-12).map(p=>[p.lat,p.lng]) : [])
+  },[historialPuntos,verRastro])
 
   // ── Renderizar Marcador de Moto (Rotación y Flip) ───────────────────────────
   const actualizarMarcadorEnMapa = useCallback((lat: number, lng: number, rumbo: number) => {
@@ -406,6 +400,12 @@ export default function MapaSeguimientoCadetePublico({
         >
           <Compass size={20} />
         </button>
+        {historialPuntos.length>=2&&<button type="button" aria-pressed={verRastro}
+          title={verRastro?'Ocultar recorrido reciente':'Mostrar recorrido reciente'}
+          onClick={()=>mostrarRastro(!verRastro)}
+          className={'p-3 rounded-2xl shadow-xl '+(verRastro?'bg-emerald-700 text-white':'bg-white text-slate-700')}>
+          <Layers size={20}/>
+        </button>}
       </div>
     </div>
   )

@@ -1,4 +1,5 @@
 'use client'
+import {formatearSegundos, formatearMinutos} from '@/lib/tiempo'
 import { useEffect,useState,useRef,useMemo } from 'react'
 import { Bell,SlidersHorizontal,Maximize,ChevronUp,ChevronDown,X,MapPin,Truck,Check,Volume2 } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -151,7 +152,7 @@ export default function Despacho({equipo,corregir,ahora,reglas,ajustar,error,ped
           {!activos.length&&<p>Todo al día. Sin alertas pendientes.</p>}
           {activos.map(a=><div key={a.id} className="flex items-center rounded-xl bg-amber-50 text-amber-950 p-3"><button className="flex-1 text-left" onClick={()=>{if(a.cadete)elegir(a.cadete);if(listos.some(p=>p.id===a.pedido)){seleccionar([a.pedido]);ver('cola')}}}><strong>{a.nombre}</strong><br/>{a.texto}</button><button aria-label="Descartar" onClick={()=>omitir([...omitidos,a.id])}><X size={16}/></button></div>)}
         </>:<>
-          {enfocado&&<div className="bg-slate-100 dark:bg-slate-800 rounded-xl p-3"><strong>{enfocado.c.nombre} · {enfocado.estado}</strong><div>{enfocado.c.bateria??'—'}% batería · {Number.isFinite(enfocado.segundos)?Math.floor(enfocado.segundos)+' s':'sin GPS'}</div>{siguiente&&<div>Próxima · {siguiente.cliente} {enfocado.online&&siguiente.coordenadas?' · ~'+Math.ceil(3+4*km({latitud:enfocado.c.lat!,longitud:enfocado.c.lng!},siguiente.coordenadas))+' min':''}</div>}</div>}
+          {enfocado&&<div className="bg-slate-100 dark:bg-slate-800 rounded-xl p-3"><strong>{enfocado.c.nombre} · {enfocado.estado}</strong><div>{enfocado.c.bateria??'—'}% batería · {Number.isFinite(enfocado.segundos)?formatearSegundos(enfocado.segundos):'sin GPS'}</div>{siguiente&&<div>Próxima · {siguiente.cliente} {enfocado.online&&siguiente.coordenadas?' · ~'+formatearMinutos(Math.ceil(3+4*km({latitud:enfocado.c.lat!,longitud:enfocado.c.lng!},siguiente.coordenadas))):''}</div>}</div>}
           {enfocado?.online&&!enfocado.ruta.length&&<label className="block text-xs">Disponibilidad en esta pantalla
             <select className="block w-full p-2 border rounded-xl dark:bg-slate-900 text-sm" value={enfocado.manual} onChange={e=>{const valor=e.target.value;corregir(prev=>({...prev,[enfocado.c.id]:valor}))}}>
               <option value="">Automática</option>
@@ -161,7 +162,7 @@ export default function Despacho({equipo,corregir,ahora,reglas,ajustar,error,ped
           {undo&&ahora-undo.t<300000&&<button className={boton} disabled={ocupado} onClick={()=>ejecutar('deshacer')}>Deshacer última asignación</button>}
           {!listos.length&&<div className="py-6 text-center"><Check className="mx-auto text-emerald-500"/>Sin pedidos listos para salir</div>}
           {listos.map(p=><button key={p.id} aria-pressed={seleccion.includes(p.id)} onClick={()=>{seleccionar(seleccion.includes(p.id)?seleccion.filter(x=>x!==p.id):[...seleccion,p.id].slice(0,12));abrir(true)}} className={'block text-left w-full rounded-xl border p-3 '+(seleccion.includes(p.id)?'bg-emerald-50 border-emerald-500 text-emerald-950':'border-slate-200 dark:border-slate-700')}>
-            <div className="flex gap-2"><strong className="flex-1 truncate">{p.cliente}</strong><b>{minutos(p.listo_at,ahora)} min</b></div>
+            <div className="flex gap-2"><strong className="flex-1 truncate">{p.cliente}</strong><b>{formatearSegundos((ahora-Date.parse(p.listo_at||''))/1000)}</b></div>
             <div className="truncate"><MapPin className="inline" size={13}/> {p.direccion||'Sin dirección'}</div>
             <div className="text-xs mt-1">{p.cadete_nombre||'Sin asignar'} · {cobro(p).titulo} {cobro(p).saldo>0&&!cobro(p).revisar?formatearPrecio(cobro(p).saldo):''}</div>
           </button>)}

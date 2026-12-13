@@ -660,16 +660,16 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
             <Bike size={22} className="animate-bounce" />
           </div>
           <div className="min-w-0 flex-1">
-            <h3 className="text-xs font-black text-amber-200">
-              {previosEntregados > 0
-                ? `¡Pedido ${previosEntregados} de ${totalPrevios} entregado!`
-                : `¡${cadeteNombre} está realizando ${paradasPrevias === 1 ? '1 entrega previa' : `${paradasPrevias} entregas previas`} en tu zona!`}
+            <h3 className="text-sm font-black text-amber-100">
+              {paradasPrevias===1?'Queda una entrega antes de la tuya':'Quedan '+paradasPrevias+' entregas antes de la tuya'}
             </h3>
-            <p className="text-[11px] text-amber-300/80">
-              {previosEntregados > 0
-                ? `Falta ${paradasPrevias === 1 ? '1 entrega previa antes' : `${paradasPrevias} entregas previas antes`} de tu domicilio. Tu turno: Parada #${paradaActual} de ${totalParadas}.`
-                : `Tu pedido es la Parada #${paradaActual} de ${totalParadas}. Podés seguir la ubicación del cadete en vivo en el mapa. Apenas se dirija a tu casa, te avisaremos.`}
+            <p className="mt-1 text-xs text-slate-200">
+              Cuando sea tu turno, vas a ver la ruta hasta tu casa.
             </p>
+            <div className="mt-2 flex gap-1 items-center" aria-hidden="true">
+              {Array.from({length:Math.min(6,paradasPrevias)},(_,i)=><span key={i} className="h-2 w-2 rounded-full bg-amber-300"/>)}
+              <span className="h-px w-6 bg-white/40"/><span className="text-xs font-bold text-white">Tu casa</span>
+            </div>
           </div>
         </div>
       ) : debeMostrarDestinoDirecto({

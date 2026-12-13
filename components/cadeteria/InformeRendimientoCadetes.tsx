@@ -4,7 +4,7 @@ import Demanda from './Demanda'
 import React, { useState, useMemo, useEffect } from 'react'
 import { Pedido, PuntoRutaBreadcrumb } from '@/tipos'
 import { usarPedidos } from '@/contexto/PedidosContexto'
-import { obtenerFechaNegocio } from '@/lib/tiempo'
+import { obtenerFechaNegocio, formatearMinutos, formatearSegundos } from '@/lib/tiempo'
 import {
   consolidarMetricasCadetes,
   calcularTelemetriaRuta,
@@ -198,9 +198,8 @@ export default function InformeRendimientoCadetes({
           <div className="mt-3">
             <div className="flex items-baseline gap-1.5">
               <span className="text-2xl font-black text-slate-900 dark:text-white">
-                {resumenFlota.tiempoPromedioEntregaMinutos}
+                {formatearMinutos(resumenFlota.tiempoPromedioEntregaMinutos)}
               </span>
-              <span className="text-xs font-bold text-slate-400">min</span>
             </div>
             <p className="text-[10px] text-slate-400 mt-0.5">
               Desde salida de cocina hasta entrega
@@ -381,8 +380,7 @@ export default function InformeRendimientoCadetes({
                         Prom. Viaje
                       </span>
                       <div className="text-sm font-black text-blue-600 dark:text-blue-400 flex items-center justify-center gap-0.5">
-                        <span>{cadete.tiempoPromedioPorPedidoMinutos}</span>
-                        <span className="text-[10px] font-normal text-slate-400">min</span>
+                        <span>{formatearMinutos(cadete.tiempoPromedioPorPedidoMinutos)}</span>
                       </div>
                     </div>
 
@@ -471,7 +469,7 @@ export default function InformeRendimientoCadetes({
                                         <Zap size={11} /> {telemetriaPedido.velocidadMediaMovimiento} km/h
                                       </span>
                                       <span className="flex items-center gap-1"><Navigation size={11} /> {telemetriaPedido.distanciaTotalKm} km</span>
-                                      <span className="flex items-center gap-1"><Clock size={11} /> {Math.round(telemetriaPedido.duracionTotalSegundos / 60)} min</span>
+                                      <span className="flex items-center gap-1"><Clock size={11} /> {formatearSegundos(telemetriaPedido.duracionTotalSegundos)}</span>
                                     </div>
                                   )}
                                 </div>

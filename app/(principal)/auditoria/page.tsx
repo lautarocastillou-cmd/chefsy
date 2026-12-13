@@ -21,7 +21,8 @@ import CascadaDineroAuditoria from '@/components/auditoria/CascadaDineroAuditori
 import DrawerTrazabilidadAuditoria, { type ConceptoTrazabilidad } from '@/components/auditoria/DrawerTrazabilidadAuditoria'
 import BuscadorYFichaProductoAuditoria from '@/components/auditoria/BuscadorYFichaProductoAuditoria'
 import ExploradorVentasAuditoria from '@/components/auditoria/ExploradorVentasAuditoria'
-import RankingRentabilidadPulsoAuditoria from '@/components/auditoria/RankingRentabilidadPulsoAuditoria'
+import dynamic from 'next/dynamic'
+const RankingRentabilidadPulsoAuditoria=dynamic(()=>import('@/components/auditoria/RankingRentabilidadPulsoAuditoria'),{ssr:false,loading:()=> <div className="py-6 text-sm text-slate-500">Cargando gráficos…</div>})
 import CadetesPersonalGastosAuditoria from '@/components/auditoria/CadetesPersonalGastosAuditoria'
 import SelloJefeYExportacion, { generarTextoWhatsAppAuditoria } from '@/components/auditoria/SelloJefeYExportacion'
 import ErrorBoundary from '@/components/ui/ErrorBoundary'

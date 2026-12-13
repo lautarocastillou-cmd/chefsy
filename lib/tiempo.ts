@@ -193,20 +193,20 @@ export function calcularDiferenciaSegundos(inicio: Date, fin: Date): number {
   return Math.max(1, Math.floor(diff / 1000))
 }
 
-/**
- * Formatea un total de segundos en una cadena con formato "MM:SS".
- *
- * @param segundosTotales Cantidad de segundos transcurridos
- * @returns Cadena con formato "MM:SS" (ej: "03:45", "102:05")
- */
-export function formatearSegundos(segundosTotales: number): string {
-  const minutos = Math.floor(segundosTotales / 60)
-  const segundos = segundosTotales % 60
+/** Duraciones visibles. Conserva las dos unidades mayores sin redondear hacia arriba. */
+export function formatearSegundos(valor: number | null | undefined): string {
+  if (valor == null || !Number.isFinite(valor)) return '—'
+  const segundos = Math.max(0, Math.floor(valor))
+  if (segundos < 60) return segundos + 's'
+  const minutos = Math.floor(segundos / 60)
+  const horas = Math.floor(minutos / 60)
+  const principal = horas ? horas + 'h' : minutos + 'm'
+  const resto = horas ? minutos % 60 : segundos % 60
+  return resto ? principal + ' ' + resto + (horas ? 'm' : 's') : principal
+}
 
-  const strMinutos = minutos.toString().padStart(2, '0')
-  const strSegundos = segundos.toString().padStart(2, '0')
-
-  return `${strMinutos}:${strSegundos}`
+export function formatearMinutos(valor: number | null | undefined): string {
+  return formatearSegundos(valor == null ? null : Math.round(valor * 60))
 }
 
 export interface RangoSemanaISO {

@@ -6,6 +6,7 @@
 // Incluye Sidebar + Header responsivo + área de contenido.
 // ─────────────────────────────────────────────────────
 
+import RendimientoPanel from '@/components/layout/RendimientoPanel'
 import { Suspense, useState } from 'react'
 import dynamic from 'next/dynamic'
 import Sidebar from '@/components/layout/Sidebar'
@@ -19,7 +20,7 @@ import AccesoRestringido from '@/components/auth/AccesoRestringido'
 import { ThemeToggle } from '@/components/ui/theme-toggle'
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
-import { usarPedidos } from '@/contexto/PedidosContexto'
+import { usarPanelPedido } from '@/contexto/PedidosContexto'
 import AlertaPedidosDemoradosFlotante from '@/components/pedidos/AlertaPedidosDemoradosFlotante'
 import AutoImpresionPedidos from '@/components/pedidos/AutoImpresionPedidos'
 import { useAtajoNuevoPedido } from '@/hooks/useAtajoNuevoPedido'
@@ -37,7 +38,7 @@ const ModalHerramientasTesteo = dynamic(() => import('@/components/dev/ModalHerr
 function ContenidoPrincipal({ children }: { children: React.ReactNode }) {
   const [menuAbierto, setMenuAbierto] = useState(false)
   const { usuarioActivo, cerrarSesion } = usarAuth()
-  const { modalNuevoPedidoAbierto, abrirModalNuevoPedido, cerrarModalNuevoPedido, estadoTurno } = usarPedidos()
+  const { modalNuevoPedidoAbierto, abrirModalNuevoPedido, cerrarModalNuevoPedido, estadoTurno } = usarPanelPedido()
   const pathname = usePathname()
   const router = useRouter()
 
@@ -314,9 +315,11 @@ export default function LayoutPrincipal({ children }: { children: React.ReactNod
   return (
     <>
       {esOperativoImpresion && <AutoImpresionPedidos />}
+      <RendimientoPanel admin={usuarioActivo.rol==='admin'}>
       <ProveedorConsumosPersonal>
         <ContenidoPrincipal>{children}</ContenidoPrincipal>
       </ProveedorConsumosPersonal>
+      </RendimientoPanel>
     </>
   )
 }

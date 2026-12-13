@@ -1,4 +1,6 @@
 'use client'
+import { motoEnFoco, proximaParada } from '@/lib/tramo-visible'
+
 
 import { useEffect, useRef, useState, useCallback } from 'react'
 import {
@@ -7,7 +9,6 @@ import {
   esEnlaceOCoordenadas,
   CARTO_VOYAGER_URL,
   CARTO_ATTRIBUTION,
-  obtenerRutaMultiParada,
   obtenerRutaConduccion,
   encontrarIndiceMasCercano,
   distanciaMinAPolilinea,
@@ -63,7 +64,7 @@ export interface MapaGlobalProps {
   preview?:Coordenadas[]
   cadetes: CadeteData[]
   focusedId?: string | null
-  onSelectCadete?: (id: string) => void
+  onSelectCadete?: (id: string|null) => void
   /** Desactiva interpolación y efectos caros en equipos con pocos recursos. */
   bajoConsumo?: boolean
 }
@@ -132,13 +133,11 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
   const conteoDesviosRef = useRef<Record<string, number>>({})
   const abortControllersRef = useRef<Record<string, AbortController>>({})
   const estaVisibleRef = useRef<boolean>(true)
-  const cadetesDataRef = useRef<CadeteData[]>([])
+  const despertarRef = useRef<()=>void>(()=>{})
   const focusedIdRef = useRef<string | null | undefined>(focusedId)
   const [modoCamara, setModoCamara] = useState<'todo' | 'cadete' | 'manual'>('todo')
   const modoCamaraRef = useRef<'todo' | 'cadete' | 'manual'>('todo')
-  useEffect(() => {
-    cadetesDataRef.current = cadetes
-  }, [cadetes])
+
 
   useEffect(() => {
     focusedIdRef.current = focusedId
@@ -168,6 +167,9 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
       ;(el as any)._rotCache = cached
     }
 
+    const angulo=Math.round(rumbo*10)
+    if(cached.angulo===angulo)return
+    cached.angulo=angulo
     // 1. Rotar faro delantero y flecha direccional en 360Â°
     if (cached.arrow) {
       cached.arrow.style.transform = `rotate(${rumbo}deg) translateY(-27px)`
@@ -287,11 +289,18 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
 
   // â”€â”€ 2. Bucle Global de AnimaciÃ³n a 60 FPS (Gliding Multi-Cadete Optimizado) â”€â”€
   useEffect(() => {
+    let ultimoCuadro=0
     const loopAnimacion = (timestamp: number) => {
+      animFrameRef.current=null
       if (!estaVisibleRef.current) return
-
-      const states = animStatesRef.current
-      const cadetesList = cadetesDataRef.current
+      // El progreso usa el reloj real. Omitir un cuadro no alarga el recorrido.
+      if(document.documentElement.dataset.calidadPanel==='ligera' && timestamp-ultimoCuadro<32){
+        despertarRef.current()
+        return
+      }
+      ultimoCuadro=timestamp
+      let pendiente=false
+      const states=animStatesRef.current
       const focused = focusedIdRef.current
       const map = mapInstanceRef.current
 
@@ -337,44 +346,13 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
 
         // 3. Acortar polilÃ­nea de entrega en tiempo real si tiene pedidos activos (con throttle por cadete)
         const ultimoRender = ultimoRenderCadetesRef.current[id] || 0
-        if (timestamp - ultimoRender > 100) {
-          ultimoRenderCadetesRef.current[id] = timestamp
-          const cadeteInfo = cadetesList.find((c) => c.id === id)
-          const listaPedidos = (cadeteInfo?.pedidosActivos && cadeteInfo.pedidosActivos.length > 0)
-            ? cadeteInfo.pedidosActivos
-            : (cadeteInfo?.pedidoActivo ? [cadeteInfo.pedidoActivo] : [])
-
-          const paradasValidas = listaPedidos.filter(
-            (p) => p.coordenadas && p.coordenadas.latitud != null && p.coordenadas.longitud != null
-          )
-          const rutaKey = `ruta_${id}`
-
-          if (paradasValidas.length > 0) {
-            const geom = rutasGeometriaRef.current[id]
-            let puntosRuta: [number, number][]
-
-            if (geom && geom.length > 1) {
-              const ultimoIdx = indicesRutaRef.current[id] || 0
-              const nuevoIdx = encontrarIndiceMasCercano([lat, lng], geom, ultimoIdx)
-              indicesRutaRef.current[id] = nuevoIdx
-              const resto = geom.slice(nuevoIdx + 1)
-              puntosRuta = resto.length > 0
-                ? [[lat, lng], ...resto]
-                : [[lat, lng], geom[geom.length - 1]]
-            } else {
-              puntosRuta = [
-                [lat, lng],
-                ...paradasValidas.map((p) => [p.coordenadas!.latitud, p.coordenadas!.longitud] as [number, number])
-              ]
-            }
-
-            if (markersRef.current.rutasBase[rutaKey]) {
-              markersRef.current.rutasBase[rutaKey].setLatLngs(puntosRuta)
-            }
-            if (markersRef.current.rutasDash[rutaKey]) {
-              markersRef.current.rutasDash[rutaKey].setLatLngs(puntosRuta)
-            }
-          }
+        const linea=markersRef.current.rutasBase['ruta_'+id]
+        const geom=rutasGeometriaRef.current[id]
+        if(linea && geom?.length>1 && (timestamp-ultimoRender>100 || progresoCrudo>=1)){
+          ultimoRenderCadetesRef.current[id]=timestamp
+          const indice=encontrarIndiceMasCercano([lat,lng],geom,indicesRutaRef.current[id]||0)
+          indicesRutaRef.current[id]=indice
+          linea.setLatLngs([[lat,lng],...geom.slice(indice+1)])
         }
 
         // 4. Si es el cadete enfocado y la cÃ¡mara estÃ¡ en modo cadete, acompaÃ±ar suavemente
@@ -383,15 +361,21 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
         }
 
         if (progresoCrudo >= 1) {
+          marker.getElement()?.classList.remove('en-movimiento')
           s.terminado = true
-        }
+        } else pendiente=true
       }
 
-      if (estaVisibleRef.current) {
+      if (pendiente && estaVisibleRef.current) {
         animFrameRef.current = requestAnimationFrame(loopAnimacion)
       }
     }
 
+    despertarRef.current=()=>{
+      if(!bajoConsumo && estaVisibleRef.current && animFrameRef.current===null){
+        animFrameRef.current=requestAnimationFrame(loopAnimacion)
+      }
+    }
     const handleVisibilidad = () => {
       const visible = !document.hidden
       estaVisibleRef.current = visible
@@ -404,24 +388,13 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
         Object.values(abortControllersRef.current).forEach((ctrl) => ctrl.abort())
         abortControllersRef.current = {}
       } else {
-        // Reanudar timestamps para evitar saltos temporales bruscos
-        const ahora = performance.now()
-        Object.values(animStatesRef.current).forEach((s) => {
-          s.startTime = ahora
-        })
-        if (!bajoConsumo && !animFrameRef.current) {
-          animFrameRef.current = requestAnimationFrame(loopAnimacion)
-        }
+        if(Object.values(animStatesRef.current).some(s=>!s.terminado))despertarRef.current()
       }
     }
-
+    estaVisibleRef.current = !document.hidden
     document.addEventListener('visibilitychange', handleVisibilidad)
-
-    if (!bajoConsumo && estaVisibleRef.current) {
-      animFrameRef.current = requestAnimationFrame(loopAnimacion)
-    }
-
     return () => {
+      despertarRef.current=()=>{}
       document.removeEventListener('visibilitychange', handleVisibilidad)
       if (animFrameRef.current) {
         cancelAnimationFrame(animFrameRef.current)
@@ -475,6 +448,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
 
     const activeClientOrderIds = new Set<string>()
 
+    const focoRuta = preview?.length ? null : motoEnFoco(cadetes,focusedId)
     cadetes.forEach((cadete) => {
       const rawLat = Number(cadete.lat)
       const rawLng = Number(cadete.lng)
@@ -525,7 +499,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
           targetLngAjustado - estadoActual.lngActual
         )
 
-        if (distDelta > 0.008) {
+        if (bajoConsumo || window.matchMedia('(prefers-reduced-motion: reduce)').matches || distDelta > 0.008) {
           // Salto grande (> 800m, reactivación de app o teleport inicial): posicionar de inmediato sin vuelo irreal
           estadoActual.latActual = targetLatAjustado
           estadoActual.lngActual = targetLngAjustado
@@ -535,9 +509,10 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
           estadoActual.lngDestino = targetLngAjustado
           estadoActual.startTime = ahora
           estadoActual.duracion = duracionAnim
+          markersRef.current.cadetes[cadete.id]?.getElement()?.classList.remove('en-movimiento')
           estadoActual.terminado = true
           markersRef.current.cadetes[cadete.id]?.setLatLng([targetLatAjustado, targetLngAjustado])
-        } else if (distDelta > 0.00001) {
+        } else if (distDelta > 0.00001 && (targetLatAjustado!==estadoActual.latDestino || targetLngAjustado!==estadoActual.lngDestino)) {
           const targetHeading = cadete.heading != null && cadete.heading >= 0
             ? Math.round(cadete.heading)
             : Math.round(calcularRumbo(estadoActual.latActual, estadoActual.lngActual, targetLatAjustado, targetLngAjustado))
@@ -550,7 +525,9 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
           estadoActual.rumboDestino = targetHeading
           estadoActual.startTime = ahora
           estadoActual.duracion = duracionAnim
+          markersRef.current.cadetes[cadete.id]?.getElement()?.classList.add('en-movimiento')
           estadoActual.terminado = false
+          despertarRef.current()
         }
       }
 
@@ -714,6 +691,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
         })
           .addTo(map)
           .bindPopup(popupContent)
+          .on('click',()=>onSelectCadete?.(cadete.id))
         firmasMarcadorCadeteRef.current[cadete.id] = firmaMarcadorCadete
         firmasPopupCadeteRef.current[cadete.id] = firmaPopupCadete
         markersRef.current.cadetes[cadete.id] = newMarker
@@ -723,7 +701,8 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
       const todosLosPedidosConCoords = listaPedidos.filter(
         (p) => p.coordenadas && p.coordenadas.latitud != null && p.coordenadas.longitud != null
       )
-      const mostrarDetallesRuta = !bajoConsumo || cadete.id === focusedId
+      const mostrarDetallesRuta = cadete.id === focoRuta
+      const proxima = proximaParada(listaPedidos)
       const pedidosConCoords = mostrarDetallesRuta ? todosLosPedidosConCoords : []
 
       pedidosConCoords.forEach((pedido, idx) => {
@@ -742,30 +721,18 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
           pedido.total ?? '',
           pedido.parada_num ?? idx + 1,
           totalParadas,
+          proxima?.id,
           cadete.id,
           bajoConsumo,
         ].join('|')
 
-        const paradaBadge = totalParadas > 1
-          ? `<span style="background:#f59e0b;color:#ffffff;font-size:9px;font-weight:900;padding:0px 4px;border-radius:4px;margin-right:3px;">#${numParada}</span>`
-          : ''
-
-        const clienteIcon = L.divIcon({
-          html: `
-            <div style="width:110px;display:flex;flex-direction:column;align-items:center;cursor:pointer;user-select:none;">
-              <div style="position:relative;display:flex;align-items:center;justify-content:center;width:38px;height:38px;background:${totalParadas > 1 && numParada === 1 ? '#059669' : '#2563EB'};border:2.5px solid #fff;border-radius:50%;${bajoConsumo ? '' : 'box-shadow:0 4px 10px rgba(37,99,235,0.4);'}">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
-                ${totalParadas > 1 ? `<div style="position:absolute;top:-5px;right:-5px;background:#f59e0b;color:#fff;font-size:10px;font-weight:900;width:18px;height:18px;border-radius:50%;border:1.5px solid #fff;display:flex;align-items:center;justify-content:center;${bajoConsumo ? '' : 'box-shadow:0 2px 4px rgba(0,0,0,0.3);'}">${numParada}</div>` : ''}
-              </div>
-              <div class="cliente-name-label" style="margin-top:2px;background:#1e40af;color:#ffffff;font-size:10px;font-weight:900;padding:1px 6px;border-radius:8px;${bajoConsumo ? '' : 'box-shadow:0 2px 6px rgba(0,0,0,0.3);'}white-space:nowrap;max-width:110px;overflow:hidden;text-overflow:ellipsis;border:1px solid #ffffff;letter-spacing:0.2px;display:flex;align-items:center;">
-                ${paradaBadge}${pedido.cliente}
-              </div>
-            </div>
-          `,
-          className: 'custom-cliente-icon',
-          iconSize: [110, 64],
-          iconAnchor: [55, 19],
-          popupAnchor: [0, -22],
+        const activa=pedido.id===proxima?.id
+        const color=colorFlota(cadete.id)
+        const lado=activa?34:25
+        const clienteIcon=L.divIcon({
+          className:'custom-cliente-icon',
+          html:'<span style="display:grid;place-items:center;box-sizing:border-box;border-radius:50%;font:bold 14px system-ui;width:100%;height:100%;box-shadow:0 2px 5px #0003;background:'+(activa?color:'#fff')+';color:'+(activa?'#fff':color)+';border:2px solid '+(activa?'white':color)+'">'+numParada+'</span>',
+          iconSize:[lado,lado], iconAnchor:[lado/2,lado/2], popupAnchor:[0,-lado/2]
         })
 
         const clientPopup = `
@@ -798,9 +765,9 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
         }
       })
 
-      // C) PolilÃ­nea DinÃ¡mica Dual (Multi-Parada con trazado real por calles OSRM)
+      // Solo se solicita el próximo tramo del cadete enfocado.
       const rutaKey = `ruta_${cadete.id}`
-      if (!mostrarDetallesRuta) {
+      if (!mostrarDetallesRuta || !proxima) {
         abortControllersRef.current[cadete.id]?.abort()
         delete abortControllersRef.current[cadete.id]
         delete rutasGeometriaRef.current[cadete.id]
@@ -817,10 +784,12 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
         // Firma única del itinerario de paradas para detectar altas, bajas o reordenamiento.
         // El origen no forma parte de esta firma: pequeñas variaciones del GPS no
         // deben pedir otra ruta por calles.
-        const paradasSig = pedidosConCoords
-          .map((p, idx) => `${p.id || idx}_${p.coordenadas!.latitud.toFixed(4)}_${p.coordenadas!.longitud.toFixed(4)}`)
-          .join('|')
-        const firmaNueva = `${cadete.id}:${paradasSig}`
+        const firmaNueva = [cadete.id,proxima.id,proxima.coordenadas!.latitud,proxima.coordenadas!.longitud].join(':')
+        if(rutasFirmaRef.current[cadete.id]!==firmaNueva){
+          delete rutasGeometriaRef.current[cadete.id]
+          indicesRutaRef.current[cadete.id]=0
+          conteoDesviosRef.current[cadete.id]=0
+        }
         const solicitudAnterior = ultimasSolicitudesRutaRef.current[cadete.id]
         const puntoActual: Coordenadas = {
           latitud: estadoActual?.latActual || targetLat,
@@ -860,7 +829,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
         // 3. Desvío real confirmado por 2 lecturas consecutivas fuera de la ruta con enfriamiento
         if (
           rutasFirmaRef.current[cadete.id] !== firmaNueva ||
-          (!hayGeometria && !haySolicitudEnCurso) ||
+          (!hayGeometria && !haySolicitudEnCurso && tiempoDesdeUltimaSolicitud>=30000) ||
           (puedeRecalcularPorDesvio && !haySolicitudEnCurso)
         ) {
           if (puedeRecalcularPorDesvio) {
@@ -883,22 +852,10 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
           abortControllersRef.current[cadete.id] = abortCtrl
 
            const cadeteCoord = puntoActual
-          const paradasCoords: Coordenadas[] = pedidosConCoords.map((p) => ({
-            latitud: p.coordenadas!.latitud,
-            longitud: p.coordenadas!.longitud,
-          }))
-
           const cadeteId = cadete.id
           const ejecutarCalculoOSRM = async () => {
             try {
-              let resultado: { puntos: [number, number][]; distanciaKm?: number } | null = null
-
-              if (paradasCoords.length === 1) {
-                resultado = await obtenerRutaConduccion(cadeteCoord, paradasCoords[0], abortCtrl.signal)
-              } else {
-                resultado = await obtenerRutaMultiParada([cadeteCoord, ...paradasCoords], abortCtrl.signal)
-              }
-
+              const resultado = await obtenerRutaConduccion(cadeteCoord, proxima.coordenadas!, abortCtrl.signal)
               if (abortCtrl.signal.aborted) return
 
               if (resultado && resultado.puntos && resultado.puntos.length > 1) {
@@ -927,7 +884,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
            })
         }
 
-        // Trazado visible en Leaflet (geometrÃ­a OSRM si ya la tenemos, o lÃ­nea recta de contingencia)
+        // Nunca unir domicilios con una recta mientras esperamos las calles.
         let rutaCoords: [number, number][]
         const geometriaGuardada = rutasGeometriaRef.current[cadete.id]
         if (geometriaGuardada && geometriaGuardada.length > 1) {
@@ -938,31 +895,20 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
           const resto = geometriaGuardada.slice(nuevoIdx + 1)
           rutaCoords = resto.length > 0 ? [startPoint, ...resto] : [startPoint, geometriaGuardada[geometriaGuardada.length - 1]]
         } else {
-          rutaCoords = [
-            startPoint,
-            ...pedidosConCoords.map((p) => [p.coordenadas!.latitud, p.coordenadas!.longitud] as [number, number])
-          ]
+          rutaCoords = []
         }
 
         if (!markersRef.current.rutasBase[rutaKey]) {
           markersRef.current.rutasBase[rutaKey] = L.polyline(rutaCoords, {
             color: colorFlota(cadete.id),
             weight: 5,
-            opacity: 0.45,
+            opacity: 0.9,
             lineCap: 'round',
             lineJoin: 'round',
             smoothFactor: 1.5,
           }).addTo(map)
 
-          if (!bajoConsumo) markersRef.current.rutasDash[rutaKey] = L.polyline(rutaCoords, {
-            color: colorFlota(cadete.id),
-            weight: 3,
-            dashArray: '8, 12',
-            className: 'animated-polyline-dash',
-            lineCap: 'round',
-            lineJoin: 'round',
-            smoothFactor: 1.5,
-          }).addTo(map)
+
         } else {
           markersRef.current.rutasBase[rutaKey].setLatLngs(rutaCoords)
           if (!bajoConsumo) markersRef.current.rutasDash[rutaKey]?.setLatLngs(rutaCoords)
@@ -997,7 +943,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
         delete firmasMarcadorClienteRef.current[key]
       }
     })
-  }, [cadetes, bajoConsumo, focusedId])
+  }, [cadetes, bajoConsumo, focusedId, preview?.length])
 
   // â”€â”€ 4. Control de Enfoque desde la barra lateral â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   useEffect(() => {
@@ -1045,7 +991,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
       L.marker(par,{icon:L.divIcon({className:'',html:'<b style="display:grid;place-items:center;background:#fbbf24;color:#172033;border:2px solid white;border-radius:50%;width:32px;height:32px">'+puntos.length+'</b>',iconSize:[32,32]})}).addTo(grupo)
       puntos.push(par)
     }
-    L.polyline(puntos,{color:'#d97706',weight:4,dashArray:'6 7'}).addTo(grupo)
+    // La secuencia de preparación se indica con números, sin diagonales entre domicilios.
     map.fitBounds(puntos,{padding:[50,65],maxZoom:16,animate:!bajoConsumo})
     return ()=>{grupo.remove()}
   },[firmaPreview,bajoConsumo])
@@ -1053,20 +999,14 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
     if (!mapInstanceRef.current) return
     const L = require('leaflet')
     setModoCamara('todo')
+    onSelectCadete?.(null)
     const bounds = L.latLngBounds([[LOCAL_LAT, LOCAL_LNG]])
 
     cadetes.forEach((c) => {
       if (c.lat != null && c.lng != null && c.gps_activo) {
         bounds.extend([c.lat, c.lng])
       }
-      const lista = (c.pedidosActivos && c.pedidosActivos.length > 0)
-        ? c.pedidosActivos
-        : (c.pedidoActivo ? [c.pedidoActivo] : [])
-      lista.forEach((p) => {
-        if (p.coordenadas?.latitud && p.coordenadas?.longitud) {
-          bounds.extend([p.coordenadas.latitud, p.coordenadas.longitud])
-        }
-      })
+      // La vista general encuadra motos, no destinos de pedidos futuros.
     })
 
     mapInstanceRef.current.fitBounds(bounds, { padding: [50, 50], maxZoom: 16, animate: true, duration: 0.8 })
@@ -1129,11 +1069,16 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
           inset: 4px;
           border-radius: 50%;
           border: 2px solid rgba(225, 29, 72, 0.6);
-          animation: cadete-pulse 1.8s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+          opacity: 0;
           pointer-events: none;
           z-index: 0;
           will-change: transform, opacity;
           transform: translateZ(0);
+        }
+        @media (prefers-reduced-motion:no-preference) {
+          .en-movimiento .cadete-radar-pulse {
+            animation: cadete-pulse 1.8s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+          }
         }
         @keyframes cadete-pulse {
           0% { transform: scale(0.7); opacity: 0.9; }
@@ -1173,6 +1118,8 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
       />
 
       {/* HUD de Botones de CÃ¡mara Inteligente en Torre de Control */}
+      {!preview?.length && !focusedId && cadetes.filter(c=>c.gps_activo&&c.pedidosActivos?.some(p=>p.estado==='en_camino')).length>1&&
+        <div className="pointer-events-none absolute top-16 md:top-4 left-3 z-[400] rounded-full bg-slate-950/90 text-white px-3 py-2 shadow-md text-xs font-semibold">Tocá una moto para ver su próxima parada</div>}
       <div className="absolute top-3.5 right-3.5 z-[400] flex flex-col gap-1.5 bg-white/95 dark:bg-slate-900/95 p-1 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800">
         {/* Ver toda la flota */}
         <button

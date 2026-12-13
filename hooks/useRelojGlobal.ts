@@ -20,23 +20,30 @@ function notificarSuscriptores() {
   suscriptores.forEach((fn) => fn())
 }
 
+function tick() {
+  timestampActual = Date.now()
+  notificarSuscriptores()
+}
+
+function sincronizarReloj() {
+  if (intervaloId !== null) clearInterval(intervaloId)
+  intervaloId = null
+  if (document.hidden || !suscriptores.size) return
+  tick()
+  intervaloId = setInterval(tick, 1000)
+}
+
 function suscribir(fn: () => void): () => void {
   suscriptores.add(fn)
-
-  // Arrancar el reloj global la primera vez que hay un suscriptor
-  if (intervaloId === null) {
-    intervaloId = setInterval(() => {
-      timestampActual = Date.now()
-      notificarSuscriptores()
-    }, 1000)
+  if (suscriptores.size === 1) {
+    document.addEventListener('visibilitychange', sincronizarReloj)
+    sincronizarReloj()
   }
-
   return () => {
     suscriptores.delete(fn)
-    // Detener el reloj cuando no hay más suscriptores activos
-    if (suscriptores.size === 0 && intervaloId !== null) {
-      clearInterval(intervaloId)
-      intervaloId = null
+    if (!suscriptores.size) {
+      document.removeEventListener('visibilitychange', sincronizarReloj)
+      sincronizarReloj()
     }
   }
 }

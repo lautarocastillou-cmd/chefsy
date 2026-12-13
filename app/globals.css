@@ -663,3 +663,30 @@ dialog.chefsy-modal-dialog::backdrop {
   box-shadow: 0 0 0 3px #171717;
 }
 .chefsy-tienda :is(p, input, textarea, select) { font-family: var(--font-plus-jakarta), sans-serif; }
+
+/* Solo el panel autenticado instala este atributo. Se conservan los anillos de foco. */
+html:is([data-calidad-panel="ligera"],[data-calidad-panel="extrema"]) {
+  & :is([class*="backdrop-blur"], .leaflet-popup-content-wrapper) {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  & [class*="backdrop-blur"][class*="bg-white/"] {
+    background-color: #fff;
+  }
+  & :is(.dark [class*="dark:bg-slate-9"][class*="backdrop-blur"], [class*="backdrop-blur"][class*="bg-slate-950/"]) {
+    background-color: #0f172a;
+  }
+  & :is(.shadow-xl,.shadow-2xl,.shadow-lg,[data-conservar],.leaflet-popup-content-wrapper):not(:focus-visible) {
+    box-shadow: 0 1px 4px rgb(0 0 0 / .14) !important;
+  }
+  & :is(.animate-bounce,.animate-ping,.cadete-radar-pulse,.animated-polyline-dash) {
+    animation: none !important;
+    will-change: auto !important;
+  }
+  & .cadete-headlight-cone { filter: none !important; }
+  & .transition-all { transition-property: color, background-color, border-color, opacity; }
+}
+html[data-calidad-panel="extrema"] :is(.animate-pulse,.animate-in,.animate-out) {
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
+}

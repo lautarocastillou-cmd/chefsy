@@ -23,6 +23,7 @@ import React, {
   createContext,
   useContext,
   useReducer,
+  useLayoutEffect,
   useEffect,
   useRef,
   useState,
@@ -91,10 +92,27 @@ const estadoInicial: EstadoGlobal = {
   pedidos: [],
 }
 
+// Filas JSON del servidor, incluidos productos y montos mixtos.
+function mismosDatos(a:unknown,b:unknown):boolean {
+  if(a===b)return true
+  if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false
+  const claves=Object.keys(a)
+  return claves.length===Object.keys(b).length && claves.every(k=>
+    Object.prototype.hasOwnProperty.call(b,k) && mismosDatos(a[k as keyof typeof a],b[k as keyof typeof b]))
+}
+
 function reducerPedidos(estado: EstadoGlobal, accion: AccionPedidos): EstadoGlobal {
   switch (accion.tipo) {
-    case 'CARGAR_PEDIDOS':
-      return { pedidos: accion.pedidos }
+    case 'CARGAR_PEDIDOS': {
+      // La respuesta de red trae objetos nuevos incluso para las tarjetas intactas.
+      const anteriores=new Map(estado.pedidos.map(p=>[p.id,p]))
+      const pedidos=accion.pedidos.map(p=>{
+        const previo=anteriores.get(p.id)
+        return previo && (previo===p || mismosDatos(previo,p)) ? previo : p
+      })
+      return pedidos.length===estado.pedidos.length && pedidos.every((p,i)=>estado.pedidos[i]===p)
+        ? estado : {pedidos}
+    }
 
     case 'AGREGAR_PEDIDO':
       if (estado.pedidos.some((p) => p.id === accion.pedido.id)) return estado
@@ -181,6 +199,30 @@ interface ValorContextoPedidosInterno {
   modalNuevoPedidoAbierto: boolean
   abrirModalNuevoPedido: () => void
   cerrarModalNuevoPedido: () => void
+}
+
+type AccionesTarjeta=Pick<ValorContextoPedidosInterno,
+  'cambiarEstado'|'editarPedido'|'eliminarPedido'|'marcarPagoConfirmado'|'asignarCadete'|'cambiarMetodoPago'|'revertirEstado'|'cadetes'>
+type PanelPedido=Pick<ValorContextoPedidosInterno,
+  'modalNuevoPedidoAbierto'|'abrirModalNuevoPedido'|'cerrarModalNuevoPedido'|'estadoTurno'>
+type ListaPedidos=Pick<ValorContextoPedidosInterno,'pedidos'|'obtenerPedidosPorFecha'>
+const ContextoLista=createContext<ListaPedidos|null>(null)
+export function usarListaPedidos(){
+  const lista=useContext(ContextoLista)
+  if(!lista)throw Error('Falta el proveedor de pedidos')
+  return lista
+}
+const ContextoTarjetas=createContext<AccionesTarjeta|null>(null)
+const ContextoPanel=createContext<PanelPedido|null>(null)
+export function usarAccionesTarjeta(){
+  const acciones=useContext(ContextoTarjetas)
+  if(!acciones)throw Error('Falta el proveedor de pedidos')
+  return acciones
+}
+export function usarPanelPedido(){
+  const panel=useContext(ContextoPanel)
+  if(!panel)throw Error('Falta el proveedor de pedidos')
+  return panel
 }
 
 const ContextoPedidosInterno = createContext<ValorContextoPedidosInterno | undefined>(undefined)
@@ -997,7 +1039,7 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
 
   // ── Pedidos históricos ────────────────────────────────
 
-  const obtenerPedidosPorFecha = async (fecha: string): Promise<Pedido[]> => {
+  const obtenerPedidosPorFecha = useCallback(async (fecha: string): Promise<Pedido[]> => {
     try {
       return await obtenerPedidosHistoricos(fecha)
     } catch (err) {
@@ -1011,7 +1053,7 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
       }
       return []
     }
-  }
+  },[])
 
   // ── Render ────────────────────────────────────────────
 
@@ -1079,9 +1121,29 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
     ]
   )
 
+  // Las acciones conservan identidad pero leen la última versión confirmada.
+  const vigente=useRef(valor)
+  useLayoutEffect(()=>{vigente.current=valor},[valor])
+  const acciones=useMemo<AccionesTarjeta>(()=>({
+    cadetes,
+    cambiarEstado:(...args)=>vigente.current.cambiarEstado(...args),
+    editarPedido:(...args)=>vigente.current.editarPedido(...args),
+    eliminarPedido:(...args)=>vigente.current.eliminarPedido(...args),
+    marcarPagoConfirmado:(...args)=>vigente.current.marcarPagoConfirmado(...args),
+    asignarCadete:(...args)=>vigente.current.asignarCadete(...args),
+    cambiarMetodoPago:(...args)=>vigente.current.cambiarMetodoPago(...args),
+    revertirEstado:(...args)=>vigente.current.revertirEstado(...args),
+  }),[cadetes])
+  const lista=useMemo(()=>({pedidos:estado.pedidos,obtenerPedidosPorFecha}),[estado.pedidos,obtenerPedidosPorFecha])
+  const panel=useMemo(()=>({estadoTurno,modalNuevoPedidoAbierto,abrirModalNuevoPedido,cerrarModalNuevoPedido}),
+    [estadoTurno,modalNuevoPedidoAbierto,abrirModalNuevoPedido,cerrarModalNuevoPedido])
   return (
     <ContextoPedidosInterno.Provider value={valor}>
-      {children}
+      <ContextoPanel.Provider value={panel}>
+        <ContextoLista.Provider value={lista}>
+          <ContextoTarjetas.Provider value={acciones}>{children}</ContextoTarjetas.Provider>
+        </ContextoLista.Provider>
+      </ContextoPanel.Provider>
     </ContextoPedidosInterno.Provider>
   )
 }

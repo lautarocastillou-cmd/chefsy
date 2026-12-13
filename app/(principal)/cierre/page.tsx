@@ -43,7 +43,8 @@ import {
   type TipoMovimientoCaja,
 } from '@/lib/auditoria-noche'
 import { usarConsumosPersonal } from '@/contexto/ConsumosPersonalContexto'
-import MetricasHistoricas from '@/components/cierre/MetricasHistoricas'
+import dynamic from 'next/dynamic'
+const MetricasHistoricas=dynamic(()=>import('@/components/cierre/MetricasHistoricas'),{ssr:false,loading:()=> <div className="py-6 text-sm text-slate-500">Cargando gráficos…</div>})
 import ModalPagoExtraCadete from '@/components/cadeteria/ModalPagoExtraCadete'
 import ModalVerificacionCierre from '@/components/cierre/ModalVerificacionCierre'
 import ErrorBoundary from '@/components/ui/ErrorBoundary'

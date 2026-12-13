@@ -1,5 +1,6 @@
 'use client'
 
+import { compararParadas } from '@/lib/tramo-visible'
 import { useState, useEffect } from 'react'
 import { Pedido } from '@/tipos'
 import { usarPedidos } from '@/contexto/PedidosContexto'
@@ -15,28 +16,7 @@ interface PropsModalOrganizarRecorridoCadete {
 }
 
 export function ordenarPedidosPorCercaniaOManual(pedidos: Pedido[]): Pedido[] {
-  return [...pedidos].sort((a, b) => {
-    // 1. Si tienen orden_entrega manual, respetar ese orden
-    const ordA = a.orden_entrega != null ? Number(a.orden_entrega) : null
-    const ordB = b.orden_entrega != null ? Number(b.orden_entrega) : null
-    if (ordA !== null && ordB !== null) return ordA - ordB
-    if (ordA !== null) return -1
-    if (ordB !== null) return 1
-
-    // 2. Cercanía al local Chefsy
-    const distA = a.coordenadas?.latitud && a.coordenadas?.longitud
-      ? calcularDistanciaKm(UBICACION_LOCAL, a.coordenadas)
-      : 9999
-    const distB = b.coordenadas?.latitud && b.coordenadas?.longitud
-      ? calcularDistanciaKm(UBICACION_LOCAL, b.coordenadas)
-      : 9999
-
-    if (Math.abs(distA - distB) > 0.05) {
-      return distA - distB
-    }
-
-    return new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime()
-  })
+  return [...pedidos].sort((a,b)=>compararParadas(a,b,UBICACION_LOCAL))
 }
 
 export default function ModalOrganizarRecorridoCadete({

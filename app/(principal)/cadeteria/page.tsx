@@ -1,10 +1,12 @@
 'use client'
 
+import ListaPorVentana from '@/components/ui/ListaPorVentana'
+import {formatearSegundos} from '@/lib/tiempo'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import dynamic from 'next/dynamic'
 import { CadeteData } from '@/components/torre-control/MapaGlobal'
 import Despacho,{useOperaciones} from '@/components/cadeteria/Despacho'
-import Rendiciones from '@/components/cadeteria/Rendiciones'
+const Rendiciones=dynamic(()=>import('@/components/cadeteria/Rendiciones'),{ssr:false})
 import { Badge } from '@/components/ui/badge'
 import { Bike, Navigation, Radio, ClipboardList, Activity, ChevronDown } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -119,6 +121,7 @@ function firmarCadetes(cadetes: CadeteData[]) {
 export default function CadeteriaPage(){
   const {usuarioActivo,cerrarSesion}=usarAuth()
   const [gps,abrirGps]=useState(false)
+  const [gpsUsado,prepararGps]=useState(false)
   const {pedidos,cambiarEstado,dbEstado,refrescarPedidos}=usarPedidos()
   if(!usuarioActivo)return null
   if(usuarioActivo.rol==='admin')return <TorreControlPage/>
@@ -130,16 +133,16 @@ export default function CadeteriaPage(){
     <div className="sticky top-0 z-20 bg-slate-900 text-white p-4 flex justify-between items-center">
       <div><h1 className="text-2xl uppercase" style={{fontFamily:'var(--font-anton)'}}>{propio?'Mi recorrido':'Repartos'} · {ruta.length}</h1>
         <p className="text-sm">{usuarioActivo.nombre} · {dbEstado}</p></div>
-      {propio&&<button className="p-2 rounded-lg bg-emerald-700" onClick={()=>abrirGps(true)}>GPS</button>}
+      {propio&&<button className="p-2 rounded-lg bg-emerald-700" onClick={()=>{prepararGps(true);abrirGps(true)}}>GPS</button>}
       <button className="p-2" aria-label="Actualizar" onClick={refrescarPedidos}><Radio size={18}/></button>
       {propio&&<button onClick={()=>void cerrarSesion()}>Salir</button>}
     </div>
     <div className="max-w-xl mx-auto space-y-4 p-3">
       {dbEstado==='desconectado'&&<p role="status" className="p-3 bg-amber-100 text-amber-950 rounded-xl">Sin conexión. Revisá los cambios al recuperar la señal.</p>}
       {!ruta.length&&<p className="text-center py-8">Sin repartos pendientes</p>}
-      {ruta.map((p,i)=><TarjetaPedidoCadete key={p.id} pedido={p} cambiarEstado={cambiarEstado} posicionParada={propio?i+1:undefined} totalParadas={propio?ruta.length:undefined}/>)}
+      <ListaPorVentana datos={ruta} altura={390}>{(p,i)=><TarjetaPedidoCadete key={p.id} pedido={p} cambiarEstado={cambiarEstado} posicionParada={propio?i+1:undefined} totalParadas={propio?ruta.length:undefined}/>}</ListaPorVentana>
     </div>
-    {propio&&<ModalCompartirUbicacion abierto={gps} onClose={()=>abrirGps(false)}/>}
+    {propio&&gpsUsado&&<ModalCompartirUbicacion abierto={gps} onClose={()=>abrirGps(false)}/>}
   </main>
 }
 
@@ -152,6 +155,7 @@ function TorreControlPage() {
   const [pedidoParaBreadcrumb, setPedidoParaBreadcrumb] = useState<any | null>(null)
   const [modalPagoExtraAbierto, setModalPagoExtraAbierto] = useState(false)
   const [cadeteParaPagoExtra, setCadeteParaPagoExtra] = useState<string | null>(null)
+  const [compartirUsado,prepararCompartir]=useState(false)
   const [modalCompartirUbicacionAbierto, setModalCompartirUbicacionAbierto] = useState(false)
   const [vistaMobile, setVistaMobile] = useState<'mapa' | 'cadetes'>('mapa')
 
@@ -172,17 +176,17 @@ function TorreControlPage() {
   const preview=useMemo(()=>seleccion.map(id=>entregas.find(p=>p.id===id&&p.estado==='listo')?.coordenadas).filter((p):p is NonNullable<typeof p>=>!!p),[seleccion,entregas])
   // Estado GPS derivado de los datos que ya trae la torre (sin fetch extra)
   useEffect(() => {
-    const parametros = new URLSearchParams(window.location.search)
-    const lento = parametros.get('rendimiento') === 'extremo'
-    setModoBajoConsumo(lento)
+    const leer=()=>setModoBajoConsumo(document.documentElement.dataset.calidadPanel==='extrema')
+    leer()
+    window.addEventListener('chefsy-calidad',leer)
+    return ()=>window.removeEventListener('chefsy-calidad',leer)
   }, [])
 
   const estadoGps = useMemo(() => cadetes.map((c) => {
     const updatedAt = c.updated_at ? new Date(c.updated_at).getTime() : 0
-    const segundos = Math.floor((Date.now() - updatedAt) / 1000)
-    const hace = segundos < 60 ? `${segundos}s` : segundos < 3600 ? `${Math.floor(segundos / 60)}min` : '+1h'
+    const hace = updatedAt ? formatearSegundos((operaciones.ahora-updatedAt)/1000) : 'Sin datos'
     return { id: c.id, nombre: c.nombre, activo: c.gps_activo, hace }
-  }), [cadetes])
+  }), [cadetes,operaciones.ahora])
   const gpsActivosCount = useMemo(() => estadoGps.filter((e) => e.activo).length, [estadoGps])
   // Mismo formato que /cadeteria le pasaba al informe (sin fetch extra)
   const estadoGpsRecord: Record<string, { activo: boolean; hace: string }> = useMemo(
@@ -347,7 +351,7 @@ function TorreControlPage() {
     setCadeteParaPagoExtra(cadeteId)
     setModalPagoExtraAbierto(true)
   }, [])
-  const abrirCompartirUbicacion = useCallback(() => setModalCompartirUbicacionAbierto(true), [])
+  const abrirCompartirUbicacion = useCallback(() => {prepararCompartir(true);setModalCompartirUbicacionAbierto(true)}, [])
   const actualizarTorre = useCallback(() => void fetchTorreData(true), [fetchTorreData])
   const guardarOrdenDesdePanel = useCallback((cadeteId: string, pedidosOrdenados: typeof pedidosDeliveryActivos) => {
     void guardarOrden(cadeteId, pedidosOrdenados)
@@ -549,7 +553,7 @@ function TorreControlPage() {
                 No hay pedidos delivery para repartir en este momento.
               </div>
             ) : (
-              pedidosDeliveryActivos.map((pedido) => {
+              <ListaPorVentana datos={pedidosDeliveryActivos} altura={390}>{(pedido) => {
                 const infoCadete = pedido.cadete_id
                   ? pedidosPorCadete.find(c => c.id.toLowerCase() === pedido.cadete_id?.toLowerCase())
                   : null
@@ -568,7 +572,7 @@ function TorreControlPage() {
                     distanciaLocalTexto={distTxt}
                   />
                 )
-              })
+              }}</ListaPorVentana>
             )}
           </div>
         </div>
@@ -587,10 +591,10 @@ function TorreControlPage() {
       )}
 
       {/* Modal Compartir Ubicación en Vivo (migrado desde /cadeteria) */}
-      <ModalCompartirUbicacion
+      {compartirUsado&&<ModalCompartirUbicacion
         abierto={modalCompartirUbicacionAbierto}
         onClose={() => setModalCompartirUbicacionAbierto(false)}
-      />
+      />}
 
       {/* Modal Interactivo de Repetición de Ruta (Breadcrumb Trail) */}
       {pedidoParaBreadcrumb && (
@@ -601,7 +605,7 @@ function TorreControlPage() {
       )}
 
       {/* Modal Sumar Dinero / Viaje Extra al Cadete */}
-      <ModalPagoExtraCadete
+      {modalPagoExtraAbierto&&<ModalPagoExtraCadete
         abierto={modalPagoExtraAbierto}
         onCerrar={() => {
           setModalPagoExtraAbierto(false)
@@ -612,7 +616,7 @@ function TorreControlPage() {
         onGuardado={() => {
           fetchTorreData()
         }}
-      />
+      />}
     </div>
   )
 }

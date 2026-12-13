@@ -5,8 +5,9 @@
 // Lista completa de pedidos con filtros por estado y fecha.
 // ─────────────────────────────────────────────────────
 
+import ListaPorVentana from '@/components/ui/ListaPorVentana'
 import { useState, useEffect, useMemo } from 'react'
-import { usarPedidos } from '@/contexto/PedidosContexto'
+import { usarPanelPedido, usarListaPedidos } from '@/contexto/PedidosContexto'
 import TarjetaPedido from '@/components/pedidos/TarjetaPedido'
 import TarjetaPedidoErrorBoundary from '@/components/pedidos/TarjetaPedidoErrorBoundary'
 import { EstadoPedido, TipoEntrega, Pedido } from '@/tipos'
@@ -14,8 +15,8 @@ import { opcionesTipoEntrega } from '@/lib/entrega'
 import { cn } from '@/lib/utils'
 import { obtenerFechaNegocio } from '@/lib/tiempo'
 import { Plus, X, Calendar, LayoutGrid, List, Grid, Zap } from 'lucide-react'
-import FormularioPedido from '@/components/pedidos/FormularioPedido'
-import { usarTemaNotificacion } from '@/contexto/TemaNotificacionContexto'
+import dynamic from 'next/dynamic'
+const FormularioPedido=dynamic(()=>import('@/components/pedidos/FormularioPedido'),{ssr:false})
 import IconoTipoEntrega from '@/components/ui/IconoTipoEntrega'
 import { Button } from '@/components/ui/button'
 
@@ -30,8 +31,8 @@ const opcionesFiltro: { valor: EstadoPedido | 'todos'; etiqueta: string }[] = [
 ]
 
 export default function PaginaPedidos() {
-  const { pedidos, obtenerPedidosPorFecha, estadoTurno, abrirModalNuevoPedido } = usarPedidos()
-  const { agregarNotificacion } = usarTemaNotificacion()
+  const {pedidos,obtenerPedidosPorFecha}=usarListaPedidos()
+  const {abrirModalNuevoPedido}=usarPanelPedido()
   
   // Vistas: activos (no archivados, tiempo real) o historial (por fecha, incluye archivados)
   const [vista, setVista] = useState<'activos' | 'historial'>('activos')
@@ -291,14 +292,14 @@ export default function PaginaPedidos() {
             ? "flex flex-col gap-3.5 max-w-3xl mx-auto w-full" 
             : "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5"
         )}>
-          {pedidosFiltrados.map((pedido) => (
+          <ListaPorVentana datos={pedidosFiltrados} altura={310}>{(pedido) => (
             <TarjetaPedidoErrorBoundary key={pedido.id} pedidoId={pedido.id} cliente={pedido.cliente}>
               <TarjetaPedido 
                 pedido={pedido} 
-                onEditarPedido={(p) => setPedidoAEditar(p)} 
+                onEditarPedido={setPedidoAEditar}
               />
             </TarjetaPedidoErrorBoundary>
-          ))}
+          )}</ListaPorVentana>
         </div>
       )}
 

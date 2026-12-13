@@ -1,5 +1,6 @@
 'use client'
 
+import {formatearSegundos} from '@/lib/tiempo'
 import { useState, useEffect } from 'react'
 import { Insumo, MovimientoStock, TipoMovimientoStock } from '@/tipos/stock'
 import { obtenerMovimientosPorInsumo } from '@/servicios/supabase/stock'
@@ -144,8 +145,7 @@ export function ModalKardexInsumo({
   const formatearRelativo = (fechaStr: string) => {
     const diff = (Date.now() - new Date(fechaStr).getTime()) / 1000
     if (diff < 60) return 'Hace instantes'
-    if (diff < 3600) return `Hace ${Math.floor(diff / 60)} min`
-    if (diff < 86400) return `Hace ${Math.floor(diff / 3600)} h`
+    if (diff < 86400) return 'Hace '+formatearSegundos(diff)
     if (diff < 604800) return `Hace ${Math.floor(diff / 86400)} días`
     return 'Hace más de una semana'
   }

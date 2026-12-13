@@ -29,6 +29,9 @@ function leerCatalogoCache<T>(clave: string, fallback: T): T {
   return getCache<T>(clave, TTL_CATALOGO_HS) ?? fallback
 }
 
+const ContextoModificadores=createContext<ModificadorCatalogo[]>([])
+export function usarModificadores(){return useContext(ContextoModificadores)}
+
 export function ProveedorCatalogo({ children }: { children: ReactNode }) {
   const [categorias, setCategorias] = useState<CategoriaCatalogo[]>([])
   const [productos, setProductos] = useState<ProductoCatalogo[]>([])
@@ -244,7 +247,7 @@ export function ProveedorCatalogo({ children }: { children: ReactNode }) {
 
   return (
     <ContextoCatalogo.Provider value={valor}>
-      {children}
+      <ContextoModificadores.Provider value={modificadores}>{children}</ContextoModificadores.Provider>
     </ContextoCatalogo.Provider>
   )
 }
