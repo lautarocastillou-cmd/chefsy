@@ -95,7 +95,7 @@ function ContenidoPrincipal({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main className="flex-1 p-3 md:p-6 max-w-7xl w-full mx-auto">
+        <main className="chefsy-panel flex-1 p-3 md:p-6 max-w-7xl w-full mx-auto">
           {children}
         </main>
       </div>
@@ -177,7 +177,7 @@ function ContenidoPrincipal({ children }: { children: React.ReactNode }) {
             >
               <Menu size={24} />
             </button>
-            <span className="font-bold text-base tracking-wider uppercase">Chefsy</span>
+            <span className="chefsy-titulo text-xl">Chefsy</span>
           </div>
           <img
             src="/logo.jpg"
@@ -209,7 +209,7 @@ function ContenidoPrincipal({ children }: { children: React.ReactNode }) {
         )}
 
         {/* Contenedor de Contenido Principal con padding inferior para BottomNav */}
-        <main className="flex-1 p-3 md:p-6 pb-28 md:pb-6">
+        <main className="chefsy-panel flex-1 p-3 md:p-6 pb-28 md:pb-6">
           {tienePermiso ? children : <AccesoRestringido />}
         </main>
       </div>

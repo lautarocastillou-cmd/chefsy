@@ -487,7 +487,7 @@ export default function CartDrawer() {
             >
               <ShoppingCart className="text-chefsy-500" size={20} />
             </motion.div>
-            <h2 id="carrito-titulo" className="font-extrabold text-white text-sm">Tu Carrito</h2>
+            <h2 id="carrito-titulo" className="chefsy-titulo text-white text-xl">Tu carrito</h2>
             <motion.span 
               initial={{ scale: 0.75, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
@@ -584,7 +584,7 @@ export default function CartDrawer() {
                 <div className="relative flex-1 min-h-[350px]">
                   {/* PASO 1: DATOS PERSONALES */}
                   <div className={`absolute inset-0 overflow-y-auto scrollbar-hide transition-[opacity,transform] duration-250 ease-out will-change-[opacity,transform] ${checkoutStep === 1 ? 'opacity-100 translate-x-0 pointer-events-auto z-10' : 'opacity-0 -translate-x-8 pointer-events-none z-0'}`}>
-                    <h3 className="text-xl font-black text-white mb-6 text-left tracking-wide">TUS DATOS</h3>
+                    <h3 className="chefsy-titulo text-xl text-white mb-6 text-left tracking-wide">TUS DATOS</h3>
                     
                     <div className="space-y-5">
                       {/* Floating Label Input: Nombre */}
@@ -646,7 +646,7 @@ export default function CartDrawer() {
 
                   {/* PASO 2: ENTREGA */}
                   <div className={`absolute inset-0 overflow-y-auto scrollbar-hide transition-[opacity,transform] duration-250 ease-out will-change-[opacity,transform] ${checkoutStep === 2 ? 'opacity-100 translate-x-0 pointer-events-auto z-10' : checkoutStep < 2 ? 'opacity-0 translate-x-8 pointer-events-none z-0' : 'opacity-0 -translate-x-8 pointer-events-none z-0'}`}>
-                    <h3 className="text-xl font-black text-white mb-3 text-left">¿Cómo te lo entregamos?</h3>
+                    <h3 className="chefsy-titulo text-xl text-white mb-3 text-left">¿Cómo te lo entregamos?</h3>
                     
                     <div className="space-y-3">
                       <div className="grid grid-cols-2 gap-3">
@@ -889,7 +889,7 @@ export default function CartDrawer() {
 
                   {/* PASO 3: PAGO */}
                   <div className={`absolute inset-0 overflow-y-auto scrollbar-hide transition-[opacity,transform] duration-250 ease-out will-change-[opacity,transform] ${checkoutStep === 3 ? 'opacity-100 translate-x-0 pointer-events-auto z-10' : 'opacity-0 translate-x-8 pointer-events-none z-0'}`}>
-                    <h3 className="text-xl font-black text-white mb-6 text-left">Pago y Detalles</h3>
+                    <h3 className="chefsy-titulo text-xl text-white mb-6 text-left">Pago y Detalles</h3>
                     
                     <div className="space-y-5">
                       {/* Método de Pago */}
@@ -973,7 +973,7 @@ export default function CartDrawer() {
                             })
                           }}
                           disabled={procesandoCompra}
-                          className="w-full bg-emerald-500 hover:bg-emerald-600 active:scale-[0.98] text-white font-black py-4 px-6 rounded-2xl text-base flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 transition-[background-color,transform] duration-150 cursor-pointer disabled:opacity-50"
+                          className="w-full bg-[var(--chefsy-cheddar)] hover:bg-amber-300 active:scale-[0.98] text-zinc-950 font-black py-4 px-6 rounded-2xl text-base flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20 transition-[background-color,transform] duration-150 cursor-pointer disabled:opacity-50"
                         >
                           {procesandoCompra ? (
                             <>

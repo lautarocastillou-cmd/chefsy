@@ -36,7 +36,7 @@ export default function HeroManager(props: HeroManagerProps) {
     syne: 'font-syne',
     permanent_marker: 'font-permanent-marker',
     cinzel: 'font-cinzel',
-  }[configuracion?.fuente_hero || 'bebas'] || 'font-bebas'
+  }[configuracion?.fuente_hero || 'anton'] || 'font-anton'
 
   const layout = configuracion?.hero_layout || 'parallax_doble'
 

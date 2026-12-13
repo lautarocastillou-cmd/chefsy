@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import Image from 'next/image'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { ArrowLeft, Gift, Settings } from 'lucide-react'
+import { ArrowLeft, Settings } from 'lucide-react'
 import FlujoChefsitos from '@/components/chefsitos/FlujoChefsitos'
 import { obtenerSesion } from '@/lib/auth-server'
 import './chefsitos.css'
@@ -23,13 +23,13 @@ export default async function PaginaChefsitos() {
 
   return (
     <main className="chefsitos-root">
-      <div className="mx-auto w-full max-w-md px-4 py-6 sm:py-10">
-        <div className="mb-6 flex items-center justify-between gap-3">
+      <div className="mx-auto w-full max-w-lg px-4 py-5 sm:py-8">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
           <Link
             href="/"
             className="cf-cuerpo inline-flex items-center gap-1.5 text-xs font-bold text-[var(--cf-texto-3)] transition-colors hover:text-white"
           >
-            <ArrowLeft size={14} /> Volver al inicio
+            <ArrowLeft size={14} /> Tienda
           </Link>
           <div className="flex items-center gap-2">
             <Link
@@ -38,19 +38,20 @@ export default async function PaginaChefsitos() {
             >
               <Settings size={12} /> Configurar
             </Link>
-            <span className="cf-chip cf-chip-verde">Acceso admin</span>
+            <span className="cf-chip cf-chip-verde">Admin</span>
           </div>
         </div>
 
-        <header className="mb-7 text-center">
+        <header className="mb-5 flex items-center gap-3">
           <Image
             src="/logo.jpg"
             alt="Chefsy"
             width={64}
             height={64}
             priority
-            className="mx-auto h-16 w-16 rounded-2xl object-cover shadow-lg ring-1 ring-white/10"
+            className="h-10 w-10 rounded-xl object-cover shadow-lg ring-1 ring-white/10"
           />
+          <span className="cf-titulo text-xl">Chefsy <span className="text-[var(--cf-cheddar)]">Club</span></span>
         </header>
 
         <FlujoChefsitos />

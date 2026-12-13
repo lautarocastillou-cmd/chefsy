@@ -2,9 +2,8 @@
 // app/api/puntos/canje/route.ts
 // POST → canjea Chefsitos por un premio.
 //
-// Todo lo decide la base en una sola transacción (canjear_premio): PIN,
-// saldo y stock, con la cuenta bloqueada. Este endpoint arma el id del
-// pedido de canje, inserta el pedido con ese id y avisa al panel.
+// La RPC de la migración 017 confirma juntos el débito, stock y pedido.
+// Sólo después del commit se envía la señal al panel.
 //
 // EL PEDIDO DE CANJE ENTRA A /pedidos COMO UNO MÁS: total $0, método
 // "puntos" y el nombre del premio, para que cocina lo prepare y el cajero
@@ -104,7 +103,6 @@ export async function POST(request: Request) {
       )
     }
 
-    const nombre = typeof body?.nombre === 'string' ? body.nombre.trim().slice(0, 60) : ''
     const tipoEntrega = body?.tipoEntrega === 'delivery' ? 'delivery' : 'retiro'
 
     // El id del pedido sale de la clave estable: el mismo canje reintentado
@@ -113,43 +111,17 @@ export async function POST(request: Request) {
 
     const supabase = obtenerSupabaseAdmin()
 
-    // Si el pedido ya existe, este canje ya se procesó. Se devuelve el
-    // resultado guardado en lugar de cobrar otra vez. Esto cubre el caso
-    // en que el insert entró pero la respuesta se perdió.
-    const { data: pedidoExistente } = await supabase
-      .from('pedidos')
-      .select('id, cliente, puntos_gastados, productos')
-      .eq('id', pedidoId)
-      .maybeSingle()
-
-    if (pedidoExistente) {
-      const { data: movimiento } = await supabase
-        .from('puntos_movimientos')
-        .select('puntos, saldo_resultante')
-        .eq('pedido_id', pedidoId)
-        .eq('concepto', 'canje')
-        .maybeSingle()
-
-      const producto = Array.isArray(pedidoExistente.productos) ? pedidoExistente.productos[0] : null
-
-      return NextResponse.json(
-        {
-          ok: true,
-          yaProcesado: true,
-          pedidoId,
-          puntosGastados: Number(pedidoExistente.puntos_gastados) || Math.abs(Number(movimiento?.puntos) || 0),
-          saldoNuevo: Number(movimiento?.saldo_resultante) || 0,
-          premio: producto?.nombre ?? 'Canje de Chefsitos',
-        },
-        { headers: NO_CACHE }
-      )
-    }
-
-    const { data, error } = await supabase.rpc('canjear_premio', {
+    const ahora = new Date()
+    const { data, error } = await supabase.rpc('canjear_con_pedido', {
       p_telefono: telefono,
       p_pin: pin,
       p_premio_id: premioId,
       p_pedido_id: pedidoId,
+      p_entrega: tipoEntrega,
+      p_fecha: obtenerFechaNegocio(ahora),
+      p_hora: ahora.toLocaleTimeString('es-AR', {
+        timeZone: 'America/Argentina/Buenos_Aires', hour: '2-digit', minute: '2-digit',
+      }),
     })
 
     if (error) {
@@ -172,63 +144,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'No pudimos procesar el canje.' }, { status: 500, headers: NO_CACHE })
     }
 
-    // Puntos ya debitados: ahora sí, el pedido que cocina va a preparar.
-    const pedidoCanje = {
-      id: pedidoId,
-      cliente: nombre || 'Canje de Chefsitos',
-      telefono,
-      tipoEntrega,
-      direccion: tipoEntrega === 'delivery' ? 'A coordinar con el cliente' : 'Retiro por el local',
-      productos: [
-        {
-          id: `${canje.producto_id}-${pedidoId}`,
-          nombre: canje.producto_nombre,
-          cantidad: 1,
-          precio: 0,
-          idCatalogo: canje.producto_id,
-        },
-      ],
-      total: 0,
-      costoEnvio: 0,
-      estado: 'nuevo',
-      metodoPago: 'puntos',
-      observaciones: `CANJE DE CHEFSITOS: -${canje.puntos_gastados} pts. No cobrar.`,
-      hora: new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }),
-      fecha: obtenerFechaNegocio(new Date()),
-      created_at: new Date().toISOString(),
-      puntos_gastados: canje.puntos_gastados,
-      puntos_ganados: 0,
-      archivado: false,
-    }
-
-    const { error: errorPedido } = await supabase.from('pedidos').insert(pedidoCanje)
-    if (errorPedido) {
-      // Los puntos ya se debitaron. Se devuelve el dinero del cliente antes de
-      // avisar: lo contrario sería cobrarle puntos por un premio que no llega.
-      console.error(`[Puntos Canje] El pedido ${pedidoId} no se insertó; se revierten los puntos:`, errorPedido.message)
-
-      // Si el insert falló porque el pedido YA existía (carrera con un
-      // reintento simultáneo), no hay que revertir: el canje está bien.
-      const { data: pedidoYaInsertado } = await supabase
-        .from('pedidos')
-        .select('id')
-        .eq('id', pedidoId)
-        .maybeSingle()
-
-      if (!pedidoYaInsertado) {
-        const { error: errorReversion } = await supabase.rpc('revertir_canje_fallido', {
-          p_telefono: telefono,
-          p_pedido_id: pedidoId,
-        })
-        if (errorReversion) {
-          console.error(`[Puntos Canje] FALLÓ la reversión de ${pedidoId}:`, errorReversion.message)
-        }
-        return NextResponse.json({ error: 'No pudimos registrar tu canje. Tus Chefsitos no cambiaron.' }, { status: 500, headers: NO_CACHE })
-      }
-    }
-
     try {
-      await notificarCambioPedido(pedidoId, 'insert')
+      if (!canje.repetido) await notificarCambioPedido(pedidoId, 'insert')
     } catch {
       // el panel refetchea solo; el canje ya está hecho
     }
@@ -236,6 +153,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         ok: true,
+        yaProcesado: Boolean(canje.repetido),
         pedidoId,
         puntosGastados: canje.puntos_gastados,
         saldoAnterior: canje.saldo_anterior,
@@ -244,8 +162,8 @@ export async function POST(request: Request) {
       },
       { headers: NO_CACHE }
     )
-  } catch (err) {
-    console.error('[Puntos Canje] Error POST:', err)
+  } catch {
+    console.error('[Puntos Canje] Error al procesar el pedido')
     return NextResponse.json({ error: 'No pudimos procesar el canje.' }, { status: 500, headers: NO_CACHE })
   }
 }

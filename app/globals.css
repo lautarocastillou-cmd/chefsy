@@ -8,7 +8,7 @@ html {
   overflow-x: clip !important;
   max-width: 100vw !important;
   width: 100% !important;
-  touch-action: pan-y;
+  touch-action: pan-y pinch-zoom;
   overscroll-behavior-x: none !important;
 }
 
@@ -20,6 +20,8 @@ html {
 
 /* ─── Variables de Marca ───────────────────────────── */
 :root {
+  --chefsy-cheddar: #ffb81c;
+  --chefsy-crema: #fff6e5;
   --chefsy-main: #2A6348;
   --color-chefsy-50: color-mix(in srgb, var(--chefsy-main) 10%, white);
   --color-chefsy-100: color-mix(in srgb, var(--chefsy-main) 20%, white);
@@ -635,3 +637,29 @@ dialog.chefsy-modal-dialog::backdrop {
 }
 
 
+
+.chefsy-titulo, .chefsy-panel h1 {
+  font-family: var(--font-anton), sans-serif;
+  font-weight: 400;
+  text-transform: uppercase;
+  letter-spacing: .012em;
+  line-height: 1.14;
+  text-wrap: balance;
+}
+.chefsy-panel h1 { font-size: clamp(1.45rem, 2.4vw, 2rem); }
+.chefsy-panel h1.chefsy-resumen { font-size: clamp(1.9rem, 4vw, 3.25rem); }
+.chefsy-panel h1::before {
+  content: "";
+  display: inline-block;
+  width: .17em;
+  height: .86em;
+  margin-right: .34em;
+  border-radius: .08em;
+  background: var(--chefsy-cheddar);
+}
+.chefsy-tienda :is(button, a):focus-visible, .chefsy-panel :is(button, a):focus-visible {
+  outline: 3px solid var(--chefsy-cheddar);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 3px #171717;
+}
+.chefsy-tienda :is(p, input, textarea, select) { font-family: var(--font-plus-jakarta), sans-serif; }

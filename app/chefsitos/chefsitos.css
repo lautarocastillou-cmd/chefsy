@@ -1,15 +1,3 @@
-/* ─────────────────────────────────────────────────────
-   app/chefsitos/chefsitos.css
-   Sistema visual de la tienda de Chefsitos.
-
-   Chefsitos es parte de la misma marca que /tienda, asi que usa el
-   mismo ADN: fondo casi negro, tipografia condensada (Bebas/Anton),
-   verde Chefsy como color de marca y cheddar como acento.
-
-   Los tokens se_scopean a .chefsitos-root para no tocar el resto de
-   la app.
-   ───────────────────────────────────────────────────── */
-
 .chefsitos-root {
   /* Superficies: del fondo profundo a la tarjeta */
   --cf-negro: #0b0b0b;
@@ -22,7 +10,6 @@
   /* Texto */
   --cf-texto: #f5f5f4;
   --cf-texto-2: #a8a8a8;
-  --cf-texto-3: #6b6b6b;
 
   /* Marca */
   --cf-verde: #2fd07a;
@@ -31,7 +18,7 @@
   --cf-verde-tenue: rgba(47, 208, 122, 0.12);
 
   /* Acento */
-  --cf-cheddar: #ffb81c;
+  --cf-cheddar: var(--chefsy-cheddar);
   --cf-cheddar-tenue: rgba(255, 184, 28, 0.14);
 
   /* Peligro / error */
@@ -40,6 +27,7 @@
 
   background-color: var(--cf-negro);
   color: var(--cf-texto);
+  --cf-texto-3: #adaaa4;
   min-height: 100dvh;
   overflow-x: clip;
   position: relative;
@@ -56,7 +44,7 @@ body:has(.chefsitos-root) {
    ───────────────────────────────────────────────────── */
 
 .cf-display {
-  font-family: var(--font-bebas), 'Bebas Neue', sans-serif;
+  font-family: var(--font-anton), 'Anton', sans-serif;
   letter-spacing: 0.02em;
   line-height: 0.9;
   text-transform: uppercase;
@@ -111,7 +99,7 @@ body:has(.chefsitos-root) {
   gap: 0.35rem;
   border-radius: 9999px;
   padding: 0.3rem 0.7rem;
-  font-family: var(--font-bebas), 'Bebas Neue', sans-serif;
+  font-family: var(--font-anton), 'Anton', sans-serif;
   font-size: 0.95rem;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -143,7 +131,7 @@ body:has(.chefsitos-root) {
 .cf-progreso-relleno {
   height: 100%;
   border-radius: 9999px;
-  background: linear-gradient(90deg, var(--cf-verde-fuerte), var(--cf-verde));
+  background: linear-gradient(90deg, #ff962b, var(--cf-cheddar));
   transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -225,9 +213,10 @@ body:has(.chefsitos-root) {
   overflow: hidden;
   isolation: isolate;
   border-radius: 0.75rem;
-  font-family: var(--font-bebas), 'Bebas Neue', sans-serif;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-family: var(--font-plus-jakarta), sans-serif;
+  font-weight: 800;
+  min-height: 44px;
+  letter-spacing: -0.01em;
   transition: transform 0.15s ease;
 }
 
@@ -266,7 +255,7 @@ body:has(.chefsitos-root) {
 }
 
 .cf-boton:disabled {
-  opacity: 0.45;
+  opacity: 0.8;
   cursor: not-allowed;
 }
 
@@ -320,8 +309,8 @@ body:has(.chefsitos-root) {
 }
 
 .cf-input:focus {
-  border-color: var(--cf-verde);
-  box-shadow: 0 0 0 3px rgba(47, 208, 122, 0.16);
+  border-color: var(--cf-cheddar);
+  box-shadow: 0 0 0 3px var(--cf-cheddar-tenue);
 }
 
 /* ─────────────────────────────────────────────────────
@@ -391,7 +380,7 @@ body:has(.chefsitos-root) {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  font-family: var(--font-bebas), 'Bebas Neue', sans-serif;
+  font-family: var(--font-anton), 'Anton', sans-serif;
   font-size: 0.95rem;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -435,3 +424,49 @@ body:has(.chefsitos-root) {
     transform: none;
   }
 }
+
+/* Tarjeta de socio y portada comparten la misma composición. */
+.cf-pase {
+  container-type: inline-size;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 1.4rem;
+  background: var(--cf-cheddar);
+  color: #191308;
+  padding: clamp(1rem, 5vw, 1.6rem);
+}
+.cf-pase::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  background: radial-gradient(#67380055 1px, transparent 1.3px) 0 0 / 7px 7px;
+  mask-image: linear-gradient(105deg,transparent 42%,black);
+}
+.cf-pase img {
+  position: absolute;
+  width: 46%;
+  right: -9%;
+  bottom: -5%;
+  z-index: -1;
+  transform: rotate(-14deg);
+  filter: drop-shadow(0 8px 5px #5d260042);
+}
+.cf-kicker, .cf-pie {
+  font: 800 .68rem/1.4 var(--font-plus-jakarta), sans-serif;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+}
+.cf-portada h1 { font-size: 16cqi; line-height: 1.02; margin-block: .85rem; letter-spacing: -.015em; }
+.cf-bajada { font-weight: 700; font-size: clamp(.72rem, 4cqi, .9rem); line-height: 1.45; }
+.cf-socio img { width: 35%; right: -4%; bottom: 29%; }
+.cf-saldo { font-size: 17cqi; line-height: 1.2; margin: .55rem 0 1rem; overflow-wrap: anywhere; max-width: 76%; }
+.cf-pie { display: flex; gap: .75rem; justify-content: space-between; padding-top: .85rem; border-top: 1px dashed #43290788; letter-spacing: .025em; }
+.cf-premio .cf-boton { font-size: .72rem; line-height: 1.25; }
+.cf-premio:focus-within { border-color: var(--cf-cheddar); }
+@media (prefers-reduced-motion: no-preference) {
+  .cf-saldo { animation: cf-entrada .32s ease-out; }
+  .cf-progreso-relleno { animation: cf-llenar .55s ease-out; transform-origin: left; }
+}
+@keyframes cf-llenar { from { transform: scaleX(0); } }

@@ -1,10 +1,10 @@
 'use client'
 
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowLeft,
   Check,
-  Gift,
+  ArrowRight,
   KeyRound,
   Loader2,
   Lock,
@@ -12,13 +12,11 @@ import {
   Store,
   Truck,
 } from 'lucide-react'
+import Image from 'next/image'
 import PantallaCuentaChefsitos from '@/components/chefsitos/PantallaCuentaChefsitos'
 import {
-  MENSAJE_PIN_ACTIVO,
   MENSAJE_PIN_PEDIDO_AL_LOCAL,
-  etiquetaAccionPin,
   esPinValido,
-  obtenerEstadoPin,
 } from '@/lib/puntos-pin'
 import { construirEnlaceWhatsAppPin } from '@/lib/whatsapp-pin'
 
@@ -127,7 +125,17 @@ function generarClaveCanje(): string {
   return Date.now().toString(36) + aleatorio
 }
 
+function solicitarSaldo(telefono: string) {
+  return fetch('/api/puntos/cuenta', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ accion: 'consultar', telefono }),
+    cache: 'no-store',
+  })
+}
+
 export default function FlujoChefsitos() {
+  const revisionCuenta = useRef(0)
   const [paso, setPaso] = useState<Paso>('telefono')
   const [telefono, setTelefono] = useState('')
   const [cuenta, setCuenta] = useState<Cuenta | null>(null)
@@ -155,8 +163,8 @@ export default function FlujoChefsitos() {
   const [codigoActivacion, setCodigoActivacion] = useState('')
   const [enviandoSolicitud, setEnviandoSolicitud] = useState(false)
 
-  // Los premios se cargan al entrar a la página: si el local los cambia,
-  // la próxima visita ya los muestra actualizados.
+  // Actualizar existencias después de cada canje.
+  const [revisionPremios, actualizarPremios] = useState(0)
   useEffect(() => {
     let vigente = true
     fetch('/api/puntos/premios', { cache: 'no-store' })
@@ -176,7 +184,7 @@ export default function FlujoChefsitos() {
     return () => {
       vigente = false
     }
-  }, [])
+  }, [revisionPremios])
 
   const limpiarMensajes = () => {
     setError('')
@@ -184,6 +192,7 @@ export default function FlujoChefsitos() {
   }
 
   const irACuenta = (datos: Cuenta) => {
+    revisionCuenta.current++
     setCuenta(datos)
     setPaso('cuenta')
   }
@@ -198,7 +207,7 @@ export default function FlujoChefsitos() {
     }
     setConsultando(true)
     try {
-      const res = await fetch(`/api/puntos/cuenta?telefono=${encodeURIComponent(tel)}`, { cache: 'no-store' })
+      const res = await solicitarSaldo(tel)
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data?.error || 'No pudimos consultar tus Chefsitos.')
       irACuenta({
@@ -331,7 +340,6 @@ export default function FlujoChefsitos() {
           telefono,
           premioId: premioElegido.id,
           pin: pinCanje,
-          nombre: cuenta?.nombre ?? '',
           tipoEntrega,
           idempotencyKey: claveCanje,
         }),
@@ -345,6 +353,11 @@ export default function FlujoChefsitos() {
         }
         // El canje ya se había cobrado antes (reintento): no es un error
         // para el cliente, ya tiene su premio.
+        if (data?.codigo === 'CANJE_CANCELADO') {
+          setError('Este canje se canceló. Volvé a consultar tu saldo.')
+          setPaso('cuenta')
+          return
+        }
         if (data?.codigo === 'CANJE_YA_PROCESADO') {
           setError('Este canje ya estaba registrado. Revisá tus Chefsitos.')
           setPaso('cuenta')
@@ -352,19 +365,27 @@ export default function FlujoChefsitos() {
         }
         throw new Error(data?.error || 'No pudimos procesar el canje.')
       }
+      if (!Number.isSafeInteger(data?.saldoNuevo)) {
+        throw new Error('No pudimos confirmar el saldo. Reintentá sin salir de esta pantalla.')
+      }
       setResultado({
         premio: String(data?.premio ?? premioElegido.nombre),
         puntosGastados: Number(data?.puntosGastados) || premioElegido.precioPuntos,
-        saldoNuevo: Number(data?.saldoNuevo) || 0,
+        saldoNuevo: data.saldoNuevo,
         pedidoId: String(data?.pedidoId ?? ''),
       })
       setPinCanje('')
       setPaso('listo')
+      setCargandoPremios(true)
+      setPremios([])
+      actualizarPremios(n => n + 1)
+      const revision = ++revisionCuenta.current
+      setCuenta(actual => actual ? { ...actual, saldo: data.saldoNuevo } : actual)
       // Refresco silencioso del saldo y los movimientos.
-      fetch(`/api/puntos/cuenta?telefono=${encodeURIComponent(telefono)}`, { cache: 'no-store' })
+      solicitarSaldo(telefono)
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
-          if (!d) return
+          if (!d || revision !== revisionCuenta.current) return
           setCuenta({
             saldo: Number(d?.saldo) || 0,
             tienePin: Boolean(d?.tienePin),
@@ -383,6 +404,15 @@ export default function FlujoChefsitos() {
 
   const volverATelefono = () => {
     limpiarMensajes()
+    revisionCuenta.current++
+    setTelefono('')
+    setPinActual('')
+    setPinNuevo('')
+    setPinPropuesto('')
+    setPinRepetir('')
+    setPinCanje('')
+    setCodigoActivacion('')
+    setClaveCanje('')
     setCuenta(null)
     setPremioElegido(null)
     setResultado(null)
@@ -396,11 +426,13 @@ export default function FlujoChefsitos() {
           type="button"
           onClick={() => {
             limpiarMensajes()
-            if (paso === 'canje') setPaso('cuenta')
+            if (paso === 'cuenta') volverATelefono()
+            else if (paso === 'canje') setPaso('cuenta')
             else if (paso === 'pin' && premioElegido && cuenta?.tienePin) setPaso('canje')
             else if (paso === 'pin' && premioElegido) { setPremioElegido(null); setPaso('cuenta') }
             else setPaso('cuenta')
           }}
+          disabled={canjeando || enviandoSolicitud || guardandoPin}
           className="cf-boton cf-boton-fantasma mb-4 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
         >
           <ArrowLeft size={13} /> Volver
@@ -409,22 +441,14 @@ export default function FlujoChefsitos() {
 
       {paso === 'telefono' && (
         <div className="cf-entra">
-          <div className="text-center">
-            <span
-              aria-hidden="true"
-              className="mx-auto grid h-16 w-16 place-items-center rounded-2xl bg-[var(--cf-verde-tenue)] text-[var(--cf-verde)]"
-            >
-              <Gift size={30} />
-            </span>
-            <p className="cf-display mt-5 text-5xl leading-none text-white sm:text-6xl">
-              Mis Chefsitos
-            </p>
-            <p className="cf-cuerpo mx-auto mt-3 max-w-sm text-sm leading-relaxed text-[var(--cf-texto-2)]">
-              Sumá Chefsitos con cada compra y canjealos por premios.
-            </p>
+          <div className="cf-pase cf-portada">
+            <p className="cf-kicker">Programa de fidelidad</p>
+            <h1 id="chefsitos-titulo" className="cf-display">Mis<br />Chefsitos</h1>
+            <Image src="/burger-loca.webp" alt="" width={280} height={280} priority />
+            <p className="cf-bajada">Sumá con cada pedido.<br />Canjeá por tus favoritos.</p>
           </div>
 
-          <form onSubmit={consultarCuenta} className="cf-tarjeta mt-7 space-y-4 p-5">
+          <form onSubmit={consultarCuenta} className="cf-tarjeta mt-4 space-y-4 p-5">
             <div>
               <label
                 htmlFor="chefsitos-telefono"
@@ -437,9 +461,10 @@ export default function FlujoChefsitos() {
                 type="tel"
                 inputMode="tel"
                 autoComplete="tel"
+                disabled={consultando}
                 value={telefono}
                 onChange={(e) => setTelefono(e.target.value)}
-                placeholder="381 555 4444"
+                placeholder="383 555 4444"
                 className="cf-input"
               />
               <p className="cf-cuerpo mt-2 text-[11px] text-[var(--cf-texto-3)]">
@@ -448,7 +473,7 @@ export default function FlujoChefsitos() {
             </div>
 
             {error && (
-              <div className="rounded-xl border border-red-500/30 bg-[var(--cf-rojo-tenue)] px-3 py-2.5 text-xs font-semibold text-[var(--cf-rojo)]">
+              <div role="alert" className="rounded-xl border border-red-500/30 bg-[var(--cf-rojo-tenue)] px-3 py-2.5 text-xs font-semibold text-[var(--cf-rojo)]">
                 {error}
               </div>
             )}
@@ -456,20 +481,20 @@ export default function FlujoChefsitos() {
             <button
               type="submit"
               disabled={consultando}
-              className="cf-boton cf-boton-verde w-full px-4 py-3 text-sm"
+              className="cf-boton cf-boton-cheddar w-full px-4 py-3 text-sm"
             >
               {consultando ? (
                 <span className="inline-flex items-center gap-2">
                   <Loader2 size={15} className="animate-spin" /> Buscando...
                 </span>
               ) : (
-                'Ver mis Chefsitos'
+                <span className="inline-flex items-center gap-2">Ver mis Chefsitos <ArrowRight size={18} /></span>
               )}
             </button>
 
             <p className="cf-cuerpo flex items-start gap-1.5 text-[11px] leading-relaxed text-[var(--cf-texto-3)]">
               <Lock size={12} className="mt-0.5 shrink-0" />
-              Para gastar Chefsitos vas a necesitar un PIN de 4 dígitos.
+              Para canjear premios necesitás un PIN de 4 dígitos.
             </p>
           </form>
         </div>
@@ -519,7 +544,7 @@ export default function FlujoChefsitos() {
 
       {paso === 'movimientos' && cuenta && (
         <div className="cf-entra">
-          <div className="cf-etiqueta-seccion mb-3">Historial completo</div>
+          <h2 id="chefsitos-titulo" className="cf-titulo mb-3 text-2xl">Actividad reciente</h2>
           <ul className="cf-tarjeta divide-y divide-[var(--cf-borde)] overflow-hidden">
             {cuenta.movimientos.map((mov, indice) => (
               <li
@@ -587,7 +612,7 @@ export default function FlujoChefsitos() {
                 value={pinPropuesto}
                 onChange={(e) => setPinPropuesto(e.target.value.replace(/\D/g, '').slice(0, 4))}
                 placeholder="0000"
-                className="cf-input text-center font-bebas text-2xl tracking-[0.5em]"
+                className="cf-input text-center font-plus-jakarta text-2xl tracking-[0.5em]"
               />
             </div>
 
@@ -603,12 +628,12 @@ export default function FlujoChefsitos() {
                 value={pinRepetir}
                 onChange={(e) => setPinRepetir(e.target.value.replace(/\D/g, '').slice(0, 4))}
                 placeholder="0000"
-                className="cf-input text-center font-bebas text-2xl tracking-[0.5em]"
+                className="cf-input text-center font-plus-jakarta text-2xl tracking-[0.5em]"
               />
             </div>
 
             {error && (
-              <div className="rounded-xl border border-red-500/30 bg-[var(--cf-rojo-tenue)] px-3 py-2.5 text-xs font-semibold text-[var(--cf-rojo)]">
+              <div role="alert" className="rounded-xl border border-red-500/30 bg-[var(--cf-rojo-tenue)] px-3 py-2.5 text-xs font-semibold text-[var(--cf-rojo)]">
                 {error}
               </div>
             )}
@@ -716,7 +741,7 @@ export default function FlujoChefsitos() {
                 value={pinActual}
                 onChange={(e) => setPinActual(e.target.value.replace(/\D/g, '').slice(0, 4))}
                 placeholder="0000"
-                className="cf-input text-center font-bebas text-2xl tracking-[0.5em]"
+                className="cf-input text-center font-plus-jakarta text-2xl tracking-[0.5em]"
               />
             </div>
 
@@ -732,7 +757,7 @@ export default function FlujoChefsitos() {
                 value={pinNuevo}
                 onChange={(e) => setPinNuevo(e.target.value.replace(/\D/g, '').slice(0, 4))}
                 placeholder="••••"
-                className="cf-input text-center font-bebas text-2xl tracking-[0.5em]"
+                className="cf-input text-center font-plus-jakarta text-2xl tracking-[0.5em]"
               />
             </div>
 
@@ -748,12 +773,12 @@ export default function FlujoChefsitos() {
                 value={pinRepetir}
                 onChange={(e) => setPinRepetir(e.target.value.replace(/\D/g, '').slice(0, 4))}
                 placeholder="••••"
-                className="cf-input text-center font-bebas text-2xl tracking-[0.5em]"
+                className="cf-input text-center font-plus-jakarta text-2xl tracking-[0.5em]"
               />
             </div>
 
             {error && (
-              <div className="rounded-xl border border-red-500/30 bg-[var(--cf-rojo-tenue)] px-3 py-2.5 text-xs font-semibold text-[var(--cf-rojo)]">
+              <div role="alert" className="rounded-xl border border-red-500/30 bg-[var(--cf-rojo-tenue)] px-3 py-2.5 text-xs font-semibold text-[var(--cf-rojo)]">
                 {error}
               </div>
             )}
@@ -786,11 +811,23 @@ export default function FlujoChefsitos() {
             {premioElegido.nombre}
           </h2>
 
-          <div className="cf-tarjeta-brillo mt-4 flex items-center justify-between gap-3 p-4">
-            <span className="cf-cuerpo text-sm text-[var(--cf-texto-2)]">Te quedan</span>
-            <span className="cf-display text-2xl leading-none text-[var(--cf-verde)] tabular-nums">
-              {formatearChefsitos(cuenta.saldo)}
-            </span>
+          <div className="cf-tarjeta-brillante mt-4 flex items-center gap-4 p-4">
+            {premioElegido.imagen && (
+              <Image src={premioElegido.imagen} width={84} height={84} alt=""
+                className="h-20 w-20 shrink-0 rounded-xl object-cover" />
+            )}
+            <dl className="min-w-0 flex-1 space-y-2 text-xs">
+              <div className="flex flex-wrap justify-between gap-1">
+                <dt>Saldo actual</dt><dd>{formatearChefsitos(cuenta.saldo)}</dd>
+              </div>
+              <div className="flex flex-wrap justify-between gap-1 text-[var(--cf-cheddar)]">
+                <dt>Canje</dt><dd>−{formatearChefsitos(premioElegido.precioPuntos)}</dd>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-1 border-t border-white/15 pt-2">
+                <dt>Te quedan</dt>
+                <dd className="cf-display text-xl">{formatearChefsitos(cuenta.saldo - premioElegido.precioPuntos)}</dd>
+              </div>
+            </dl>
           </div>
 
           <form onSubmit={canjear} className="cf-tarjeta mt-4 space-y-5 p-5">
@@ -801,11 +838,13 @@ export default function FlujoChefsitos() {
               <div className="mt-3 grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
+                  disabled={canjeando}
+                  aria-pressed={tipoEntrega === 'retiro'}
                   onClick={() => setTipoEntrega('retiro')}
                   className={
                     'cf-boton flex items-center justify-center gap-1.5 px-3 py-3 text-xs ' +
                     (tipoEntrega === 'retiro'
-                      ? 'cf-boton-verde'
+                      ? 'cf-boton-cheddar'
                       : 'cf-boton-fantasma')
                   }
                 >
@@ -813,11 +852,13 @@ export default function FlujoChefsitos() {
                 </button>
                 <button
                   type="button"
+                  disabled={canjeando}
+                  aria-pressed={tipoEntrega === 'delivery'}
                   onClick={() => setTipoEntrega('delivery')}
                   className={
                     'cf-boton flex items-center justify-center gap-1.5 px-3 py-3 text-xs ' +
                     (tipoEntrega === 'delivery'
-                      ? 'cf-boton-verde'
+                      ? 'cf-boton-cheddar'
                       : 'cf-boton-fantasma')
                   }
                 >
@@ -844,12 +885,12 @@ export default function FlujoChefsitos() {
                 value={pinCanje}
                 onChange={(e) => setPinCanje(e.target.value.replace(/\D/g, '').slice(0, 4))}
                 placeholder="••••"
-                className="cf-input text-center font-bebas text-2xl tracking-[0.5em]"
+                className="cf-input text-center font-plus-jakarta text-2xl tracking-[0.5em]"
               />
             </div>
 
             {error && (
-              <div className="rounded-xl border border-red-500/30 bg-[var(--cf-rojo-tenue)] px-3 py-2.5 text-xs font-semibold text-[var(--cf-rojo)]">
+              <div role="alert" className="rounded-xl border border-red-500/30 bg-[var(--cf-rojo-tenue)] px-3 py-2.5 text-xs font-semibold text-[var(--cf-rojo)]">
                 {error}
               </div>
             )}
@@ -857,7 +898,7 @@ export default function FlujoChefsitos() {
             <button
               type="submit"
               disabled={canjeando}
-              className="cf-boton cf-boton-verde w-full px-4 py-3 text-sm"
+              className="cf-boton cf-boton-cheddar w-full px-4 py-3 text-sm"
             >
               {canjeando ? (
                 <span className="inline-flex items-center gap-2">
@@ -936,7 +977,7 @@ export default function FlujoChefsitos() {
             <button
               type="button"
               onClick={volverATelefono}
-              className="cf-boton cf-boton-verde flex-1 px-3 py-3 text-xs"
+              className="cf-boton cf-boton-cheddar flex-1 px-3 py-3 text-xs"
             >
               Listo
             </button>

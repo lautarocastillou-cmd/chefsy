@@ -245,11 +245,12 @@ export default function TiendaDesktop() {
   }
 
   const fuenteClase = {
+    plus_jakarta: 'font-plus-jakarta',
     bebas: 'font-bebas',
     montserrat: 'font-montserrat',
     inter: 'font-inter',
     anton: 'font-anton'
-  }[configuracion?.fuente_principal || 'inter'] || 'font-inter'
+  }[configuracion?.fuente_principal || 'plus_jakarta'] || 'font-sans'
 
   const estiloBordes = configuracion?.estilo_bordes || 'suaves'
   const borderRadiusVars = 
@@ -275,7 +276,7 @@ export default function TiendaDesktop() {
 
   return (
     <div 
-      className={`bg-tienda-premium text-slate-200 ${fuenteClase} pb-32 min-h-screen relative`}
+      className={`bg-tienda-premium text-slate-200 chefsy-tienda ${fuenteClase} pb-32 min-h-screen relative`}
       style={{ 
         ...borderRadiusVars as React.CSSProperties
       }}

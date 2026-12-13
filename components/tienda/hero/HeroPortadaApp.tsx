@@ -80,7 +80,7 @@ export default function HeroPortadaApp({
 
           <h1 className={cn('max-w-xl text-5xl uppercase leading-[0.88] tracking-tight text-white sm:text-6xl lg:text-8xl', fuenteHeroClase)}>
             {configuracion?.hero_linea_1 || 'HOY SE COME'}
-            <span className="block text-emerald-300">{configuracion?.hero_linea_2 || 'RICO.'}</span>
+            <span className="block text-[var(--chefsy-cheddar)]">{configuracion?.hero_linea_2 || 'RICO.'}</span>
           </h1>
 
           {configuracion?.titulo_principal && (
@@ -108,7 +108,7 @@ export default function HeroPortadaApp({
           <button
             type="button"
             onClick={ejecutarAccionSlide}
-            className="mt-5 hidden items-center gap-2 rounded-full bg-emerald-700 px-5 py-3 text-sm font-extrabold text-white transition-colors hover:bg-emerald-600 lg:inline-flex"
+            className="mt-5 hidden items-center gap-2 rounded-full bg-[var(--chefsy-cheddar)] px-5 py-3 text-sm font-extrabold text-zinc-950 transition-colors hover:bg-amber-300 lg:inline-flex"
           >
             {slide.boton_texto || 'Ver el menú'}
             <ArrowRight size={16} />
@@ -122,7 +122,7 @@ export default function HeroPortadaApp({
                 {slide.badge && (
                   <span className="text-[9px] font-black uppercase tracking-[0.16em] text-[#2A6348]">{slide.badge}</span>
                 )}
-                <h2 className="mt-2 whitespace-pre-line font-bebas text-4xl uppercase leading-[0.86] tracking-wide sm:text-5xl lg:text-6xl">
+                <h2 className="mt-2 whitespace-pre-line chefsy-titulo text-4xl uppercase leading-[0.86] tracking-wide sm:text-5xl lg:text-6xl">
                   {slide.titulo || 'Elegí tu próximo pedido'}
                 </h2>
                 {slide.subtitulo && (

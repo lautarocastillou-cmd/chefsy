@@ -51,7 +51,7 @@ export default function SelectorCategorias({
                 <span className="inline-block w-2 h-2 rounded-full bg-chefsy-400 animate-pulse"></span>
                 CATEGORÍAS
               </span>
-              <span className="font-bebas text-2xl sm:text-3xl text-white tracking-wide truncate leading-none mt-1">
+              <span className="chefsy-titulo text-2xl sm:text-3xl text-white tracking-wide truncate leading-none mt-1">
                 {(() => {
                   if (!categoriaSeleccionada || categoriaSeleccionada === 'todos') return 'MENÚ COMPLETO'
                   const cat = categoriasActivas.find(c => c.id === categoriaSeleccionada)
@@ -97,7 +97,7 @@ export default function SelectorCategorias({
               } transition-transform duration-200`}
             >
               <div className="px-5 py-4 border-b border-white/10 flex justify-between items-center bg-[#181818]">
-                <h3 className="text-emerald-400 font-bebas tracking-wide text-2xl">¿QUÉ VAS A PEDIR?</h3>
+                <h3 className="text-[var(--chefsy-cheddar)] chefsy-titulo tracking-wide text-2xl">¿QUÉ VAS A PEDIR?</h3>
                 <button
                   type="button"
                   onClick={onToggleSelector}

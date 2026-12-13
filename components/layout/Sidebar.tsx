@@ -240,6 +240,8 @@ export default function Sidebar({ className, onCloseMobile }: PropsSidebar) {
             <Link
               key={item.href}
               href={item.href}
+              aria-current={estaActivo ? 'page' : undefined}
+              aria-label={item.etiqueta}
               onClick={() => onCloseMobile?.()}
               className={cn(
                 "flex items-center rounded-xl font-medium transition-[width,height,padding,gap,background-color,border-color] duration-700 group relative cursor-pointer text-xs overflow-hidden",
@@ -248,7 +250,7 @@ export default function Sidebar({ className, onCloseMobile }: PropsSidebar) {
                   : "w-full items-center h-11 px-3 gap-3",
                 "justify-start",
                 estaActivo
-                  ? "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200/70 dark:border-emerald-800/50 shadow-sm font-semibold"
+                  ? "bg-[var(--chefsy-cheddar)] text-zinc-950 border border-amber-400 shadow-sm font-bold"
                   : "text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-800 dark:hover:text-slate-100"
               )}
             >

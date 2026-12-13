@@ -88,7 +88,7 @@ export default function HeroSection(props: HeroSectionProps) {
                 className="object-cover"
               />
             </div>
-            <span className="font-bebas text-2xl md:text-3xl text-white tracking-wider">CHEFSY</span>
+            <span className="chefsy-titulo text-2xl md:text-3xl text-white tracking-wider">CHEFSY</span>
           </div>
 
           <div className="flex items-center gap-2.5">

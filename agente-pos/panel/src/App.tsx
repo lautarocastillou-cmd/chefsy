@@ -608,7 +608,7 @@ export default function App() {
             <CardContent className="space-y-2">
               {checks === null && (
                 <p className="text-sm text-muted-foreground">
-                  Tocá "Ejecutar" para correr los chequeos.
+                  Tocá &quot;Ejecutar&quot; para correr los chequeos.
                 </p>
               )}
               {checks?.map((c) => (

@@ -134,6 +134,8 @@ export const MENSAJES_PUNTOS: Record<string, string> = {
   SOLICITUD_YA_RESUELTA: 'Esa solicitud ya se resolvio antes.',
   SOLICITUD_VENCIDA: 'Esa solicitud vencio. Proponá un PIN nuevo.',
   SALDO_INSUFICIENTE: 'No tenés Chefsitos suficientes para este premio.',
+  CANJE_CANCELADO: 'Este canje se canceló. Volvé a consultar tu saldo.',
+  CANJES_PAUSADOS: 'Los canjes están en pausa. Tu saldo sigue guardado.',
   SIN_STOCK: 'Este premio no tiene stock por ahora.',
   PREMIO_NO_DISPONIBLE: 'Este premio no está disponible.',
   CANJE_YA_PROCESADO: 'Este canje ya fue realizado.',
@@ -146,7 +148,7 @@ export function traducirErrorPuntos(error: { message: string } | null) {
     const estado = clave === 'PIN_INCORRECTO' ? 401 : clave === 'SALDO_INSUFICIENTE' ? 402 : 400
     return { mensaje: MENSAJES_PUNTOS[clave], codigo: clave, estado }
   }
-  console.error('[Puntos] error no reconocido de la base:', clave || error)
+  console.error('[Puntos] Error de base de datos sin clasificar')
   return { mensaje: 'No pudimos procesar los Chefsitos. Intentá de nuevo.', codigo: 'ERROR', estado: 500 }
 }
 

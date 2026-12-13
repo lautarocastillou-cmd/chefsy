@@ -1,0 +1,30 @@
+# Chefsitos · entrega del 12 de diciembre de 2026
+
+## Estado
+
+El programa sigue restringido a administradores. La portada y la cuenta usan Anton y Plus Jakarta Sans. Las fuentes alternativas de la tienda siguen disponibles en configuración. El saldo proviene del libro de movimientos. La actividad muestra hasta 20 registros.
+
+La consulta de cuenta ahora usa POST en `/api/puntos/cuenta` con acción `consultar` y teléfono en el cuerpo. La operación de PIN conserva su contrato POST anterior. Actualizar la interfaz y el servidor juntos. Recargar las pestañas antiguas.
+
+## Orden de puesta en marcha
+
+1. Confirmar la fecha del último respaldo y restaurar una copia en un entorno aislado con impresión, pagos y notificaciones desconectados. Comparar los agregados de [conciliación](../supabase/operaciones/conciliar_chefsitos.sql) en ambos entornos al mismo corte. Registrar diferencias, hora y responsable. Los importes por fecha son totales de pedidos, no arqueos de caja.
+2. Revisar si existe la columna antigua. La instantánea versionada ya la omite. Si existe, detener las escrituras antiguas y ejecutar [resguardo previo](../supabase/operaciones/resguardar_saldos_legacy.sql) antes de considerar la 016. El corte guarda identificadores y saldos sin nombres ni teléfonos. Conservar también una copia cifrada externa con acceso restringido. Si la columna ya se borró, buscarla en una restauración anterior. El comentario de 016 menciona cuatro cuentas sin teléfono y detalla tres importes. Conciliar antes de decidir sobre esos puntos. La 017 no requiere borrar esa columna.
+3. Instalar [017](../supabase/migrations/017_canje_atomico.sql) primero en pruebas. Ejecutar [la prueba transaccional](../supabase/tests/canje_atomico.sql) con el programa activo en la copia aislada. Verificar además dos confirmaciones simultáneas con la misma clave, una sola unidad de stock y dos pedidos distintos. El resultado esperado es un único débito y un único pedido por canje confirmado. Una cancelación debe devolver los puntos una vez.
+4. Con esas verificaciones aprobadas, instalar 017 antes de desplegar el nuevo servidor. La API requiere la función nueva. Si falta, no se completan los canjes. Para volver a la versión previa, pausar canjes, restaurar conjuntamente interfaz y servidor y conservar el libro y la función nueva. Conciliar antes de reabrir.
+5. Antes de habilitar clientes, vincular cada cuenta a una identidad comprobada. El teléfono solo identifica la cuenta. Mantener separados los permisos de cliente, cadete, jefe y administrador. Verificar roles, retención de datos y restauración con el responsable del entorno.
+
+## Validación
+
+El flujo de GitHub Actions Chefsitos levanta PostgreSQL descartable con datos sintéticos y ejecuta pruebas de canje, reintento simultáneo, fallo al insertar, reversión y resguardo. Se activa en solicitudes de cambios relevantes o de forma manual. No usa credenciales de producción. El esquema mínimo prueba el contrato SQL y no sustituye la validación con el esquema desplegado.
+
+Para validar la aplicación con Node 24, ejecutar desde la raíz:
+
+```sh
+npm run typecheck
+npm run lint
+npm run verificar:esquema
+node --experimental-strip-types --test tests/*.test.mjs
+```
+
+El verificador compara nombres de columnas con la instantánea local. No comprueba permisos, tipos de columnas ni disponibilidad de funciones remotas.

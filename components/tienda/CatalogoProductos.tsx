@@ -67,7 +67,7 @@ function CatalogoProductosComponente({
       {categoriaSeleccionada && !busqueda && (
         <div className="text-left border-b border-white/10 pb-4 flex items-center justify-between">
           <div>
-            <h3 className="text-5xl md:text-6xl font-bebas tracking-wide text-white flex items-center gap-3.5 leading-none">
+            <h3 className="text-4xl md:text-5xl chefsy-titulo tracking-wide text-[var(--chefsy-crema)] flex items-center gap-3.5 leading-none">
               {catDetalles.icono?.toLowerCase().includes('burger') ? (
                 <img src="/burger-icon.png" alt="Burger" loading="lazy" decoding="async" width={96} height={96} className="w-20 h-20 md:w-24 md:h-24 object-contain drop-shadow-md -translate-y-[2px]" />
               ) : catDetalles.icono && catDetalles.icono.startsWith('/') ? (
@@ -114,7 +114,7 @@ function CatalogoProductosComponente({
                   <div key={cat.id} id={cat.id} className={`categoria-seccion flex flex-col gap-4 scroll-mt-36 ${portadaAppActiva ? 'md:grid md:grid-cols-2 md:gap-x-5 md:gap-y-4' : ''}`}>
                     {/* Título de Categoría en la lista */}
                     {(!categoriaSeleccionada || categoriaSeleccionada === 'todos' || busqueda || esCategoriaCombinada) && (
-                      <h3 className={`font-bebas text-4xl text-chefsy-300 tracking-wide border-b border-white/10 pb-2 mb-2 ${portadaAppActiva ? 'md:col-span-2' : ''}`}>
+                      <h3 className={`chefsy-titulo text-3xl text-[var(--chefsy-cheddar)] tracking-wide border-b border-white/10 pb-2 mb-2 ${portadaAppActiva ? 'md:col-span-2' : ''}`}>
                         {cat.nombre}
                       </h3>
                     )}
@@ -135,7 +135,7 @@ function CatalogoProductosComponente({
                     {/* Medias Pizzas */}
                     {cat.id === 'pizzas' && productosDeCat.some(p => p.nombre.toLowerCase().includes('media') && !p.esCombo) && (
                       <div className={`mt-4 mb-2 ${portadaAppActiva ? 'md:col-span-2' : ''}`}>
-                        <h4 className="font-bebas text-3xl text-white tracking-wide border-b border-white/10 pb-2">
+                        <h4 className="chefsy-titulo text-3xl text-white tracking-wide border-b border-white/10 pb-2">
                           MEDIAS PIZZAS
                         </h4>
                       </div>
@@ -150,7 +150,7 @@ function CatalogoProductosComponente({
 
                     {productosDeCat.some(p => p.esCombo) && (
                       <div className={`mt-4 mb-2 ${portadaAppActiva ? 'md:col-span-2' : ''}`}>
-                        <h4 className="font-bebas text-3xl text-white tracking-wide border-b border-white/10 pb-2">
+                        <h4 className="chefsy-titulo text-3xl text-white tracking-wide border-b border-white/10 pb-2">
                           PROMOS {cat.nombre.toUpperCase()}
                         </h4>
                       </div>

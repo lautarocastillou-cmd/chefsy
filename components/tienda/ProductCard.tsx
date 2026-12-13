@@ -137,7 +137,7 @@ function ProductCard({
   // Estilos de Tarjeta Dinámicos (Sin backdrop-blur para 60 FPS fluidos)
   const contenedorEstilos = {
     glassmorphism:
-      'bg-white/[0.05] hover:bg-white/[0.09] border border-white/10 hover:border-white/20 p-3.5 rounded-2xl shadow-xl',
+      'bg-zinc-900/90 hover:bg-zinc-900 border border-white/10 hover:border-amber-400/60 p-3.5 rounded-2xl shadow-xl',
     neon_glow:
       'bg-zinc-950/90 border border-emerald-500/25 hover:border-emerald-400 p-3.5 rounded-2xl shadow-[0_0_15px_-4px_rgba(42,99,72,0.4)] hover:shadow-[0_0_25px_0px_rgba(42,99,72,0.6)]',
     minimalista_clean:
@@ -267,7 +267,7 @@ function ProductCard({
         )}
 
         <div className="flex justify-between items-start gap-2">
-          <h4 className="font-bebas text-lg sm:text-xl md:text-3xl text-white leading-none tracking-wide truncate">
+          <h4 className="chefsy-titulo text-base sm:text-xl md:text-2xl text-[var(--chefsy-crema)] line-clamp-2 break-words">
             {nombreVisible}
           </h4>
           <div className="flex flex-col items-end shrink-0">
@@ -333,7 +333,9 @@ function ProductCard({
             e.stopPropagation()
             onAbrirModal(prod)
           }}
-          className="p-2 bg-emerald-600 text-white rounded-lg shadow-md hover:bg-emerald-500 transition-colors shrink-0"
+          aria-label={'Personalizar ' + prod.nombre}
+          disabled={estaCerrado}
+          className="grid h-11 w-11 place-items-center bg-[var(--chefsy-cheddar)] text-zinc-950 rounded-xl shadow-md hover:bg-amber-300 transition-colors shrink-0 disabled:opacity-50"
         >
           <Plus size={14} className="stroke-[3]" />
         </button>

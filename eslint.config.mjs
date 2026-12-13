@@ -6,6 +6,9 @@ const eslintConfig = [
     ignores: [
       '.next/**',
       'node_modules/**',
+      // Distribuciones externas de Tesseract y PDF.js.
+      'public/ocr/**/*.js',
+      'public/pdf/pdf.worker.min.mjs',
       'out/**',
       'build/**',
       'next-env.d.ts',

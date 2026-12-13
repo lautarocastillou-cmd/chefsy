@@ -4,8 +4,7 @@
 //
 // Mientras el programa está en pruebas, el botón de la carta, sus APIs y la
 // acreditación automática de puntos quedan reservados a sesiones ADMIN.
-// Para abrirlo al público, esta es la única función que hay que cambiar
-// (devolver true) o eliminar las comprobaciones que la usan.
+// Antes de habilitar clientes, vincular cada consulta a una identidad verificada.
 // ─────────────────────────────────────────────────────
 
 import { obtenerSesion } from '@/lib/auth-server'

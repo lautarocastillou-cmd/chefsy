@@ -1,0 +1,70 @@
+name: Chefsitos
+on:
+  pull_request:
+    paths:
+      - 'app/api/puntos/**'
+      - 'components/chefsitos/**'
+      - 'lib/**'
+      - 'supabase/**'
+      - 'tests/**'
+      - '.github/workflows/chefsitos.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  canje:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: solo_pruebas
+          POSTGRES_DB: chefsy_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d chefsy_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node --experimental-strip-types --test tests/puntos-*.test.mjs tests/whatsapp-pin.test.mjs tests/premios-chefsitos.test.mjs
+      - name: Validar la transacción en PostgreSQL descartable
+        env:
+          PGPASSWORD: solo_pruebas
+        run: |
+          psql -X -h 127.0.0.1 -U postgres -d chefsy_test -v ON_ERROR_STOP=1 \
+            -f supabase/tests/base_aislada.sql \
+            -f supabase/migrations/012_puntos_fidelizacion.sql \
+            -f supabase/migrations/017_canje_atomico.sql \
+            -f supabase/tests/canje_atomico.sql \
+            -f supabase/operaciones/resguardar_saldos_legacy.sql \
+            -f supabase/operaciones/conciliar_chefsitos.sql
+      - name: Comprobar dos confirmaciones simultáneas de un único premio
+        env:
+          PGPASSWORD: solo_pruebas
+        shell: bash
+        run: |
+          set -euo pipefail
+          sql() { psql -X -h 127.0.0.1 -U postgres -d chefsy_test -v ON_ERROR_STOP=1 -Atc "$1"; }
+          sql "INSERT INTO puntos_cuentas(telefono,pin_hash) VALUES ('1100000001',hash_pin_puntos('1234'));
+               INSERT INTO puntos_movimientos(telefono,tipo,concepto,puntos) VALUES ('1100000001','credito','prueba',1000);
+               INSERT INTO premios(id,producto_id,producto_nombre,precio_puntos,stock) VALUES ('test','test','Test',300,1);"
+          canje="SELECT repetido FROM canjear_con_pedido('1100000001','1234','test','canje-paralelo','retiro','2026-12-12','20:30');"
+          sql "$canje" > primero.txt &
+          primero=$!
+          sql "$canje" > segundo.txt &
+          segundo=$!
+          wait "$primero"
+          wait "$segundo"
+          test "$(sort primero.txt segundo.txt | tr -d '\n')" = ft
+          test "$(sql "SELECT saldo_puntos('1100000001')")" = 700
+          test "$(sql "SELECT count(*) FROM pedidos WHERE id='canje-paralelo'")" = 1
+          test "$(sql "SELECT stock FROM premios WHERE id='test'")" = 0

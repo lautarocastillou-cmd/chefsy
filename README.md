@@ -159,7 +159,7 @@ Consulta [docs/seguridad.md](docs/seguridad.md) y [supabase/migrations/README.md
 
 ## Limitaciones conocidas
 
-- No hay tests automatizados ni CI versionado.
+- Las pruebas locales de Node se ejecutan con `node --experimental-strip-types --test tests/*.test.mjs`. Ver [Chefsitos](docs/handoff-chefsitos.md) para las pruebas de integración.
 - La snapshot del esquema debe regenerarse después de cambios en Supabase.
 - El catálogo tiene una ruta estática de respaldo en `datos/productos.ts`; confirmar la fuente de verdad antes de modificar productos.
 - Los endpoints de tracking público tienen requisitos de privacidad propios; revisar su flujo antes de endurecerlos.

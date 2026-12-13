@@ -277,12 +277,13 @@ export default function TiendaMobile() {
   }
 
   const fuenteClase = {
+    plus_jakarta: 'font-plus-jakarta',
     bebas: 'font-bebas',
     montserrat: 'font-montserrat',
     inter: 'font-inter',
     playfair: 'font-playfair',
     anton: 'font-anton',
-  }[configuracion?.fuente_principal || 'bebas'] || 'font-bebas'
+  }[configuracion?.fuente_principal || 'plus_jakarta'] || 'font-sans'
 
   const isVideoBg = Boolean(configuracion?.textura_fondo_url?.match(/\.(mp4|webm)(\?.*)?$/i))
   const bgImage = (!isVideoBg && configuracion?.textura_fondo_url) ? `url(${configuracion.textura_fondo_url})` : undefined
@@ -294,7 +295,7 @@ export default function TiendaMobile() {
       onConsultaChange={setBusqueda}
       onAbrirProducto={abrirModalPersonalizacion}
     >
-    <div className={`${(isVideoBg || bgImage) ? 'bg-transparent' : 'bg-[#0c0c0c]'} text-slate-200 ${fuenteClase} min-h-screen pb-24 relative`}>
+    <div className={`${(isVideoBg || bgImage) ? 'bg-transparent' : 'bg-[#0c0c0c]'} text-slate-200 chefsy-tienda ${fuenteClase} min-h-screen pb-24 relative`}>
       {/* CAPA DE FONDO FIJA (Optimización de rendimiento para Mobile) */}
       {(isVideoBg || bgImage) && (
         <div className="fixed inset-0 w-full h-full -z-20 pointer-events-none">
@@ -330,7 +331,7 @@ export default function TiendaMobile() {
             <div className="w-8 h-8 rounded-lg overflow-hidden relative shadow-sm border border-white/10 shrink-0">
               <Image src={configuracion?.logo_url || "/logo.jpg"} alt="Logo" fill sizes="32px" className="object-cover" />
             </div>
-            <span className="font-bebas text-xl text-white tracking-wider">CHEFSY</span>
+            <span className="chefsy-titulo text-xl text-white tracking-wider">CHEFSY</span>
           </div>
 
           <div className="flex items-center gap-2">

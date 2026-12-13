@@ -1,6 +1,7 @@
 'use client'
 
 import { useMemo } from 'react'
+import { organizarPremios } from '@/lib/premios-chefsitos'
 import Image from 'next/image'
 import { Check, Gift, Loader2, Lock } from 'lucide-react'
 
@@ -73,7 +74,7 @@ interface Props {
  *
  * El saldo manda: es lo único que el cliente viene a ver. Debajo, una barra
  * muestra cuánto falta para el premio más barato que todavía puede
- * الوصول, y los premios se muestran como tarjetas con la foto real del
+ * alcanzar, y los premios se muestran como tarjetas con la foto real del
  * producto del catálogo.
  */
 export default function PantallaCuentaChefsitos({
@@ -86,19 +87,10 @@ export default function PantallaCuentaChefsitos({
   onConsultarOtro,
   onVerMovimientos,
 }: Props) {
-  // El premio más barato que todavía NO puede canjear: es el que marca la
-  // barra de progreso. Si ya puede todos, se muestra el más caro.
-  const alcanzables = premios.filter((p) => p.disponible && p.precioPuntos <= cuenta.saldo)
-  const pendientes = premios
-    .filter((p) => p.disponible && p.precioPuntos > cuenta.saldo)
-    .sort((a, b) => a.precioPuntos - b.precioPuntos)
-  const proximo = pendientes[0] ?? null
-  const progreso = proximo
-    ? Math.min(100, Math.round((cuenta.saldo / proximo.precioPuntos) * 100))
-    : 100
+  const { ordenados, proximo, progreso, listos } = organizarPremios(
+    premios, cuenta.saldo, premiosActivos && !cargandoPremios
+  )
 
-  // Estado de la solicitud de PIN, para que el cliente sepa si el local ya
-  // la activo sin tener que pedirle que le avise.
   const estadoSolicitud = useMemo(() => {
     const solicitud = cuenta.solicitud
     if (!solicitud) return null
@@ -113,29 +105,15 @@ export default function PantallaCuentaChefsitos({
 
   return (
     <div className="cf-entra space-y-6">
-      {/* Saldo: la protagonista */}
-      <section
-        className="cf-tarjeta-brillante relative overflow-hidden p-5 sm:p-6"
-        aria-label="Saldo disponible"
-      >
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -right-10 -top-14 h-44 w-44 rounded-full bg-[var(--cf-verde)] opacity-[0.13] blur-2xl"
-        />
-        <div className="relative">
-          <p className="cf-etiqueta-seccion">Saldo disponible</p>
-          <p className="cf-display mt-2 text-6xl leading-none text-white tabular-nums sm:text-7xl">
-            {formatearChefsitos(cuenta.saldo)}
-          </p>
-          <p className="cf-cuerpo mt-1 text-sm font-bold uppercase tracking-[0.18em] text-[var(--cf-verde)]">
-            Chefsitos
-          </p>
-
-          {cuenta.nombre && (
-            <p className="cf-cuerpo mt-3 text-sm text-[var(--cf-texto-2)]">
-              Hola, <span className="font-bold text-white">{cuenta.nombre}</span>
-            </p>
-          )}
+      <section className="cf-pase cf-socio" aria-label="Saldo disponible">
+        <h1 id="chefsitos-titulo" className="cf-kicker">Tus Chefsitos</h1>
+        <p className="cf-display cf-saldo" style={{ fontSize: Math.min(17, 117 / formatearChefsitos(cuenta.saldo).length) + 'cqi' }} key={cuenta.saldo}>
+          {formatearChefsitos(cuenta.saldo)}
+        </p>
+        <Image src="/burger-loca.webp" alt="" width={200} height={200} />
+        <div className="cf-pie">
+          <span className="truncate">{cuenta.nombre || 'Chefsy Club'}</span>
+          <span className="shrink-0">{listos ? (listos === 1 ? '1 premio listo' : listos + ' premios listos') : 'Tarjeta de socio'}</span>
         </div>
       </section>
 
@@ -147,8 +125,8 @@ export default function PantallaCuentaChefsitos({
         >
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <p className="cf-etiqueta-seccion">Tu próximo premio</p>
-              <p className="cf-titulo mt-2 truncate text-lg text-white">
+              <p className="cf-etiqueta-seccion">{progreso >= 80 ? '¡Ya casi es tuyo!' : 'Tu próximo premio'}</p>
+              <p className="cf-titulo mt-2 break-words text-lg text-white">
                 {proximo.nombre}
               </p>
               <p className="cf-cuerpo mt-1 text-xs text-[var(--cf-texto-2)]">
@@ -159,9 +137,11 @@ export default function PantallaCuentaChefsitos({
                 Chefsitos
               </p>
             </div>
-            <span className="cf-chip cf-chip-cheddar shrink-0">
+            {proximo.imagen ? (
+              <Image src={proximo.imagen} alt="" width={88} height={88} className="h-20 w-20 shrink-0 rounded-2xl object-cover" />
+            ) : <span className="cf-chip cf-chip-cheddar shrink-0">
               {formatearChefsitos(proximo.precioPuntos)} pts
-            </span>
+            </span>}
           </div>
 
           <div
@@ -199,7 +179,7 @@ export default function PantallaCuentaChefsitos({
             </p>
             <p className="cf-cuerpo text-[11px] text-[var(--cf-texto-3)]">
               {cuenta.tienePin
-                ? 'Pedilo para canjear tus Chefsitos.'
+                ? 'Ya podés usarlo para canjear premios.'
                 : 'Elegí tu PIN y mandá el código al local por WhatsApp para poder canjear.'}
             </p>
             {estadoSolicitud && (
@@ -229,9 +209,9 @@ export default function PantallaCuentaChefsitos({
 
       {/* Premios */}
       <section aria-label="Premios para canjear">
-        <div className="cf-etiqueta-seccion mb-3">
-          {alcanzables.length > 0
-            ? 'Podés canjear ahora'
+        <div className="cf-titulo mb-3 text-2xl">
+          {listos > 0
+            ? 'Tus premios'
             : 'Premios para canjear'}
         </div>
 
@@ -248,8 +228,8 @@ export default function PantallaCuentaChefsitos({
             Todavía no hay premios publicados.
           </p>
         ) : (
-          <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            {premios.map((premio, indice) => {
+          <ul className="grid grid-cols-2 gap-3">
+            {ordenados.map((premio, indice) => {
               const faltan = premio.precioPuntos - cuenta.saldo
               const puede = premio.disponible && faltan <= 0
               return (
@@ -310,10 +290,10 @@ export default function PantallaCuentaChefsitos({
                       onClick={() => onElegirPremio(premio)}
                       className={
                         'cf-boton mt-3 w-full px-2 py-2 text-xs ' +
-                        (puede ? 'cf-boton-verde' : 'cf-boton-fantasma')
+                        (puede ? 'cf-boton-cheddar' : 'cf-boton-fantasma')
                       }
                     >
-                      {puede ? 'Canjear' : 'Faltan ' + formatearChefsitos(faltan)}
+                      {!premio.disponible ? 'Sin stock' : puede ? 'Quiero mi premio' : 'Faltan ' + formatearChefsitos(faltan)}
                     </button>
                   </div>
                 </li>
@@ -326,7 +306,7 @@ export default function PantallaCuentaChefsitos({
       {/* Movimientos */}
       {cuenta.movimientos.length > 0 && (
         <section aria-label="Últimos movimientos">
-          <div className="cf-etiqueta-seccion mb-3">Últimos movimientos</div>
+          <div className="cf-etiqueta-seccion mb-3">Tu actividad</div>
           <ul className="cf-tarjeta divide-y divide-[var(--cf-borde)] overflow-hidden">
             {cuenta.movimientos.slice(0, 5).map((mov, indice) => (
               <li
@@ -360,7 +340,7 @@ export default function PantallaCuentaChefsitos({
               onClick={onVerMovimientos}
               className="cf-boton cf-boton-fantasma mt-3 w-full px-3 py-2 text-xs"
             >
-              Ver todos los movimientos
+              Ver actividad reciente
             </button>
           )}
         </section>

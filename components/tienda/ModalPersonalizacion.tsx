@@ -449,7 +449,7 @@ export default function ModalPersonalizacion({
                     <p className="text-[10px] font-semibold text-chefsy-400 uppercase tracking-[0.2em] mb-1">
                       Estás pidiendo
                     </p>
-                    <h3 id="modal-producto-nombre" className="font-bebas text-2xl sm:text-3xl lg:text-4xl text-white leading-none tracking-wide">
+                    <h3 id="modal-producto-nombre" className="chefsy-titulo text-2xl sm:text-3xl lg:text-4xl text-white leading-none tracking-wide">
                       {producto.nombre}
                     </h3>
                   </div>
@@ -482,7 +482,7 @@ export default function ModalPersonalizacion({
                       <div className="w-2 h-2 rounded-full bg-chefsy-400 animate-pulse" />
                       <span className="text-xs font-semibold text-slate-300">Precio base</span>
                     </div>
-                    <span className="font-bebas text-lg sm:text-xl text-white tracking-wider">
+                    <span className="chefsy-titulo text-lg sm:text-xl text-white tracking-wider">
                       {formatearPrecio(producto.precio)}
                     </span>
                   </div>
@@ -664,7 +664,7 @@ export default function ModalPersonalizacion({
                         onAgregar()
                       }}
                       disabled={estaCerrado}
-                      className={`w-full font-bebas text-lg tracking-wider py-2.5 px-3 rounded-xl transition-all text-center leading-none ${
+                      className={`w-full chefsy-titulo text-lg tracking-wider py-2.5 px-3 rounded-xl transition-all text-center leading-none ${
                         estaCerrado
                           ? 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700'
                           : 'bg-gradient-to-r from-chefsy-500 to-chefsy-600 hover:from-chefsy-400 hover:to-chefsy-500 text-white shadow-lg shadow-chefsy-500/20 active:scale-[0.98] cursor-pointer'
@@ -690,7 +690,7 @@ export default function ModalPersonalizacion({
               <div className="px-5 pt-5 sm:pt-4 pb-3 border-b border-[#3d3d3d] flex items-start justify-between gap-3 text-left relative overflow-hidden shrink-0 mt-4 sm:mt-0">
                 <div className="relative z-10 flex-1">
                   <p className="text-[9px] font-semibold text-chefsy-400 uppercase tracking-[0.2em] mb-0.5">Estás pidiendo</p>
-                  <h3 id="modal-producto-nombre" className="font-bebas text-2xl sm:text-3xl text-white leading-none tracking-wide">
+                  <h3 id="modal-producto-nombre" className="chefsy-titulo text-2xl sm:text-3xl text-white leading-none tracking-wide">
                     {producto.nombre}
                   </h3>
                 </div>
@@ -723,7 +723,7 @@ export default function ModalPersonalizacion({
                     <div className="w-2 h-2 rounded-full bg-chefsy-400 animate-pulse" />
                     <span className="text-xs font-semibold text-slate-300">Precio base</span>
                   </div>
-                  <span className="font-bebas text-lg sm:text-xl text-white tracking-wider">
+                  <span className="chefsy-titulo text-lg sm:text-xl text-white tracking-wider">
                     {formatearPrecio(producto.precio)}
                   </span>
                 </div>
@@ -903,7 +903,7 @@ export default function ModalPersonalizacion({
                       onAgregar()
                     }}
                     disabled={estaCerrado}
-                    className={`w-full font-bebas text-lg tracking-wider py-2.5 px-3 rounded-xl transition-all text-center leading-none ${
+                    className={`w-full chefsy-titulo text-lg tracking-wider py-2.5 px-3 rounded-xl transition-all text-center leading-none ${
                       estaCerrado
                         ? 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700'
                         : 'bg-gradient-to-r from-chefsy-500 to-chefsy-600 hover:from-chefsy-400 hover:to-chefsy-500 text-white shadow-lg shadow-chefsy-500/20 active:scale-[0.98] cursor-pointer'

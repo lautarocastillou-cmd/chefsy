@@ -83,10 +83,10 @@ export default function PaginaDashboard() {
   return (
     <div className="space-y-8 pb-12">
       {/* ── Banner de Bienvenida Chefsy Modern ── */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#122e21] via-[#1d4633] to-[#0f241a] dark:from-[#0d1f16] dark:via-[#153426] dark:to-[#09150f] text-white p-7 sm:p-9 shadow-xl border border-emerald-500/20">
+      <div className="relative overflow-hidden rounded-3xl bg-zinc-950 text-white p-5 sm:p-8 shadow-lg border border-white/10">
         {/* Texturas de fondo */}
-        <div className="absolute top-0 right-0 w-96 h-96 bg-emerald-500/5 rounded-full pointer-events-none" />
-        <div className="absolute -bottom-10 -left-10 w-72 h-72 bg-emerald-600/5 rounded-full pointer-events-none" />
+        <div className="absolute top-0 right-0 w-96 h-96 bg-amber-500/5 rounded-full pointer-events-none" />
+        <div className="absolute -bottom-10 -left-10 w-72 h-72 bg-amber-600/5 rounded-full pointer-events-none" />
         
         {/* Watermark sutil */}
         <div className="absolute top-1/2 -translate-y-1/2 -right-8 opacity-10 pointer-events-none rotate-12">
@@ -96,8 +96,8 @@ export default function PaginaDashboard() {
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-3 max-w-2xl">
             <div className="flex flex-wrap items-center gap-2.5">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 dark:bg-black/30 border border-white/15 text-emerald-100 text-xs font-semibold tracking-wide">
-                <Calendar size={13} className="text-emerald-300" />
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 dark:bg-black/30 border border-white/15 text-zinc-100 text-xs font-semibold tracking-wide">
+                <Calendar size={13} className="text-amber-300" />
                 <span className="capitalize">{fechaActual}</span>
               </div>
               
@@ -106,20 +106,18 @@ export default function PaginaDashboard() {
                   <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${estadoTurno.activo ? 'bg-emerald-400' : 'bg-amber-400'}`} />
                   <span className={`relative inline-flex rounded-full h-2 w-2 ${estadoTurno.activo ? 'bg-emerald-400' : 'bg-amber-400'}`} />
                 </span>
-                <span>{estadoTurno.activo ? 'Turno Noche Activo' : 'Turno Cerrado'}</span>
+                <span>{estadoTurno.activo ? 'Turno activo' : 'Turno cerrado'}</span>
               </div>
             </div>
 
-            <h1 className="text-3xl sm:text-4xl lg:text-5xl font-black tracking-tight text-white">
-              ¡Hola Lauta! <span className="text-emerald-300 font-medium text-2xl sm:text-3xl block sm:inline">¿Listo para el servicio?</span>
-            </h1>
+            <h1 className="chefsy-resumen text-[var(--chefsy-crema)]">Resumen del turno</h1>
           </div>
 
           <div className="shrink-0 flex flex-wrap items-center gap-3">
             <ImpresorTicketsPromocionales botonVariante="banner" />
             <Button
               onClick={handleAbrirNuevoPedido}
-              className="w-full sm:w-auto h-auto gap-2.5 bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-500 text-white font-black px-6 py-3.5 rounded-2xl text-sm shadow-lg shadow-emerald-950/40 hover:scale-[1.02] active:scale-[0.98] border border-emerald-400/30"
+              className="w-full sm:w-auto h-auto gap-2.5 bg-[var(--chefsy-cheddar)] hover:bg-amber-300 text-zinc-950 font-black px-6 py-3.5 rounded-2xl text-sm shadow-lg shadow-black/40 hover:scale-[1.02] active:scale-[0.98] border border-amber-300/30"
             >
               <Plus size={18} strokeWidth={3} />
               Nuevo Pedido

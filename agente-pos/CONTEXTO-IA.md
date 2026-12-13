@@ -255,3 +255,7 @@ Start-Process "$sandbox\AgentePOS.exe" -WorkingDirectory $sandbox
 Contacto/dominio: el proyecto vive junto a Chefsy (chefsy.xyz). El dueño
 habla en español rioplatense ("comandera", "sanar"). Commits en español con
 prefijo convencional (`feat(agente-pos): ...`).
+
+### Mantenimiento del panel · 12 de diciembre de 2026
+
+Comillas escapadas en el texto de chequeos e InputProps como alias de tipo. Sin cambios funcionales ni de versión. No se publicó una distribución.

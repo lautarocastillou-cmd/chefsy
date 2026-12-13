@@ -25,18 +25,21 @@ import SeoFallbackContent from '@/components/seo/SeoFallbackContent'
 const bebas = Bebas_Neue({
   weight: '400',
   subsets: ['latin'],
+  preload: false,
   variable: '--font-bebas',
   display: 'swap',
 })
 
 const montserrat = Montserrat({
   subsets: ['latin'],
+  preload: false,
   variable: '--font-montserrat',
   display: 'swap',
 })
 
 const inter = Inter({
   subsets: ['latin'],
+  preload: false,
   variable: '--font-inter',
   display: 'swap',
 })
@@ -50,12 +53,14 @@ const anton = Anton({
 
 const playfair = Playfair_Display({
   subsets: ['latin'],
+  preload: false,
   variable: '--font-playfair',
   display: 'swap',
 })
 
 const outfit = Outfit({
   subsets: ['latin'],
+  preload: false,
   variable: '--font-outfit',
   display: 'swap',
 })
@@ -68,6 +73,7 @@ const plusJakarta = Plus_Jakarta_Sans({
 
 const syne = Syne({
   subsets: ['latin'],
+  preload: false,
   variable: '--font-syne',
   display: 'swap',
 })
@@ -75,12 +81,14 @@ const syne = Syne({
 const permanentMarker = Permanent_Marker({
   weight: '400',
   subsets: ['latin'],
+  preload: false,
   variable: '--font-permanent-marker',
   display: 'swap',
 })
 
 const cinzel = Cinzel({
   subsets: ['latin'],
+  preload: false,
   variable: '--font-cinzel',
   display: 'swap',
 })
@@ -88,8 +96,6 @@ const cinzel = Cinzel({
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
 }
 
 export const metadata: Metadata = {
