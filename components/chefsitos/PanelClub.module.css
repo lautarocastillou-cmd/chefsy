@@ -70,3 +70,11 @@ button.linea:hover {background:var(--tono)}
  .guardar button {font-size:12px;padding:8px 12px}
 }
 @media(prefers-reduced-motion:reduce){.toggle span::before{transition:none}}
+
+.atajos {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:10px}
+.atajos button {background:var(--tono);color:var(--texto);font-weight:800;display:flex;align-items:center;justify-content:space-between;padding:18px;border:1px solid var(--borde);border-radius:16px;transition:background .2s}
+.atajos button:hover {background:#ffbf32;color:#201706}
+.pase {display:grid;gap:12px;padding:clamp(20px,4vw,36px);background:radial-gradient(ellipse at 100% 0%,#92622555,transparent 64%),repeating-radial-gradient(circle at 110% 135%,transparent 0 9px,#ffda970d 10px 11px),#191714;color:#ffeed6;border:1px solid #74532b;border-radius:22px;overflow-wrap:anywhere}
+.pase strong {font:400 clamp(2rem,5vw,4rem)/1.15 var(--font-anton),sans-serif;color:#ffc554}
+.panel .pase small {color:#ebc895;font-weight:750;letter-spacing:.05em}
+.pase h2 {color:white}

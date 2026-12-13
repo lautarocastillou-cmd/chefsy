@@ -112,7 +112,11 @@ export async function POST(request: Request) {
     const supabase = obtenerSupabaseAdmin()
 
     const ahora = new Date()
-    const { data, error } = await supabase.rpc('canjear_con_pedido', {
+    const destino = typeof body.destino === 'string' ? body.destino.trim() : ''
+    if (destino.length>160) return NextResponse.json({error:'Pedido inválido.'},{status:400,headers:NO_CACHE})
+    const { data, error } = destino ? await supabase.rpc('club_adjuntar',{
+      p_telefono:telefono,p_pin:pin,p_premio_id:premioId,p_pedido_id:pedidoId,destino,
+    }) : await supabase.rpc('canjear_con_pedido', {
       p_telefono: telefono,
       p_pin: pin,
       p_premio_id: premioId,
@@ -135,6 +139,7 @@ export async function POST(request: Request) {
         )
       }
 
+      if (destino && error.message==='PEDIDO_INVALIDO') return NextResponse.json({error:'El pedido ya no admite premios. Actualizá tu cuenta.'},{status:409,headers:NO_CACHE})
       const traducido = traducirErrorPuntos(error)
       return NextResponse.json({ error: traducido.mensaje, codigo: traducido.codigo }, { status: traducido.estado, headers: NO_CACHE })
     }
@@ -145,7 +150,7 @@ export async function POST(request: Request) {
     }
 
     try {
-      if (!canje.repetido) await notificarCambioPedido(pedidoId, 'insert')
+      if (!canje.repetido) await notificarCambioPedido(destino||pedidoId, destino?'update':'insert')
     } catch {
       // el panel refetchea solo; el canje ya está hecho
     }
@@ -154,7 +159,7 @@ export async function POST(request: Request) {
       {
         ok: true,
         yaProcesado: Boolean(canje.repetido),
-        pedidoId,
+        pedidoId:destino||pedidoId,
         puntosGastados: canje.puntos_gastados,
         saldoAnterior: canje.saldo_anterior,
         saldoNuevo: canje.saldo_nuevo,

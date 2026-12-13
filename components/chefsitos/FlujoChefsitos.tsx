@@ -155,6 +155,7 @@ export default function FlujoChefsitos() {
   const [guardandoPin, setGuardandoPin] = useState(false)
   const [premioElegido, setPremioElegido] = useState<Premio | null>(null)
   const [pinCanje, setPinCanje] = useState('')
+  const [destino, setDestino] = useState('')
   const [tipoEntrega, setTipoEntrega] = useState<'retiro' | 'delivery'>('retiro')
   const [canjeando, setCanjeando] = useState(false)
   const [resultado, setResultado] = useState<ResultadoCanje | null>(null)
@@ -230,6 +231,7 @@ export default function FlujoChefsitos() {
 
   const abrirCanje = (premio: Premio) => {
     limpiarMensajes()
+    setDestino('')
     setPremioElegido(premio)
     // La clave se genera al abrir el canje, no al confirmar: así un doble
     // toque o un reintento por timeout reutilizan la misma clave y el
@@ -344,7 +346,7 @@ export default function FlujoChefsitos() {
           telefono,
           premioId: premioElegido.id,
           pin: pinCanje,
-          tipoEntrega,
+          tipoEntrega, destino,
           idempotencyKey: claveCanje,
         }),
       })
@@ -850,7 +852,16 @@ export default function FlujoChefsitos() {
               <span className="cf-etiqueta-seccion mb-2 !text-[var(--cf-texto-2)]">
                 ¿Cómo lo querés recibir?
               </span>
-              <div className="mt-3 grid grid-cols-2 gap-2.5">
+              {!!cuenta.club?.pedidos?.length && <label className="block py-3">Sumar a un pedido reciente
+                <select className="block w-full rounded-xl bg-neutral-900 p-3" value={destino} disabled={canjeando} onChange={e=>setDestino(e.target.value)}>
+                  <option value="">Crear un canje separado</option>
+                  {cuenta.club.pedidos.map(p=>{
+                    const min=cuenta.club?.reglasPremios?cuenta.club.premios[premioElegido.id]?.compraMinima??0:0
+                    return <option key={p.id} disabled={p.total<min} value={p.id}>{p.hora} · ${p.total} · {p.id.slice(-6)}{p.total<min?' · Mínimo $'+min:''}</option>
+                  })}
+                </select>
+              </label>}
+              {!destino && <><div className="mt-3 grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
                   disabled={canjeando}
@@ -884,7 +895,7 @@ export default function FlujoChefsitos() {
                 <p className="cf-cuerpo mt-2 text-[11px] text-[var(--cf-texto-3)]">
                   El local coordina la entrega del premio con vos.
                 </p>
-              )}
+              )}</>}
             </div>
 
             <div>

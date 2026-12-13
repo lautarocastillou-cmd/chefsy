@@ -48,6 +48,8 @@ jobs:
             -f supabase/migrations/013_ajuste_manual_puntos.sql \
             -f supabase/migrations/017_canje_atomico.sql \
             -f supabase/migrations/018_club_chefsitos.sql \
+            -f supabase/migrations/019_campanas.sql \
+            -f supabase/tests/campanas.sql \
             -f supabase/tests/club_chefsitos.sql \
             -f supabase/tests/canje_atomico.sql \
             -f supabase/operaciones/resguardar_saldos_legacy.sql \

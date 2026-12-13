@@ -11,9 +11,10 @@ import PanelPremios from './PanelPremios'
 import PanelSolicitudesPin from './PanelSolicitudesPin'
 import AjusteManualPuntos from './AjusteManualPuntos'
 import { TarjetaClub } from './TarjetaClub'
+import EstudioClub from './EstudioClub'
 import css from './PanelClub.module.css'
 
-const secciones = ['Resumen','Socios','Premios','Misiones','Niveles','Movimientos','Solicitudes','Auditoría','Configuración']
+const secciones = ['Resumen','Socios','Públicos','Solicitudes','Premios','Misiones','Temporadas','Niveles','Simulador','Movimientos','Auditoría','Versiones','Configuración']
 const fmt = (v:number) => v.toLocaleString('es-AR',{maximumFractionDigits:2})
 const pesos = (v:number) => '$'+fmt(v)
 const fecha = (s:string) => new Date(s).toLocaleString('es-AR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Argentina/Buenos_Aires'})
@@ -51,6 +52,7 @@ function Ficha({socio,recargar}:{socio:Socio;recargar:()=>void}) {
   const [mensaje,informar] = useState('')
   const [ocupado,bloquear] = useState(false)
   return <Caja titulo={socio.nombre||'Socio '+socio.numero}>
+    {socio.consumo!=null && <div className={css.campos}><b>Consumo {pesos(socio.consumo)}</b><b>Ticket medio {pesos(socio.ticket??0)}</b><b>{socio.invitados} invitados</b><b>{fmt(socio.ganados??0)} pts acreditados</b><b>{fmt(socio.canjeados??0)} pts canjeados</b><b>{socio.logros} misiones completadas</b><b>Favorito · {socio.favorito||'Sin datos'}</b></div>}
     <p>Socio {socio.numero} · {socio.compras} compras · {fmt(socio.saldo)} Chefsitos</p>
     <form className={css.form} onSubmit={async e=>{
       e.preventDefault()
@@ -106,7 +108,7 @@ function Resumen({datos:d}:{datos:Datos}) {
       </Caja>
       <Caja titulo="Resultados por campaña">
         {d.gastos.length===0 && <p>Aún no hay beneficios acreditados.</p>}
-        {d.gastos.map(g=><div key={g.tipo} className={css.linea}><div><b>{retos[g.tipo]||'Bonos por nivel'}</b><small>{g.cantidad} bonos · {fmt(g.puntos)} pts</small></div>
+        {d.gastos.map(g=><div key={g.tipo} className={css.linea}><div><b>{retos[g.tipo as keyof typeof retos]||d.config.retos.find(t=>'reto_'+t.id===g.tipo)?.nombre||(g.tipo==='nivel'?'Bonos por nivel':'Misión retirada')}</b><small>{g.cantidad} bonos · {fmt(g.puntos)} pts</small></div>
           <div>Ventas {pesos(g.ventas)}<small>{valor ? 'Costo estimado '+pesos(g.puntos*valor) : 'Sin costo estimado'}</small>{valor>0 && d.config.margen>0 && <small>Margen estimado tras el bono {pesos(g.ventas*d.config.margen/100-g.puntos*valor)}</small>}</div></div>)}
         <small>Un pedido puede participar en más de una campaña. Las ventas asociadas no miden ganancia incremental.</small>
       </Caja>
@@ -115,7 +117,7 @@ function Resumen({datos:d}:{datos:Datos}) {
 }
 
 export default function PanelClub() {
-  const {productos} = usarCatalogo()
+  const {productos,categorias} = usarCatalogo()
   const [tab,abrir] = useState('Resumen')
   const [datos,recibir] = useState<Datos|null>(null)
   const [config,editar] = useState<Club>(inicial)
@@ -134,6 +136,12 @@ export default function PanelClub() {
   const consultar=(q:typeof consulta)=>{cargar(true);setConsulta(q)}
   const actualizar=()=>{cargar(true);refrescar(x=>x+1)}
   const borrador = useRef(false)
+  const [pendiente,recuperar]=useState<Club|null>(null)
+  const claveBorrador=(v:number)=>'chefsy:club:borrador:'+v
+  function limpiarBorrador(){
+    try {sessionStorage.removeItem(claveBorrador(revision.current))} catch {}
+    recuperar(null)
+  }
   useEffect(()=>{
     const ctrl = new AbortController()
     solicitar({accion:'panel',...consulta},ctrl.signal).then((respuesta:Datos)=>{
@@ -144,6 +152,10 @@ export default function PanelClub() {
       if (!borrador.current) {
         editar(d.config)
         revision.current=d.version
+        try {
+          const texto=sessionStorage.getItem(claveBorrador(d.version))
+          recuperar(texto?completarClub(JSON.parse(texto)):null)
+        } catch {recuperar(null)}
       }
     }).catch(err=>{if(!ctrl.signal.aborted) registrarError(err.message)})
       .finally(()=>{if(!ctrl.signal.aborted)cargar(false)})
@@ -154,6 +166,11 @@ export default function PanelClub() {
     const copia=structuredClone(config)
     fn(copia)
     editar(copia)
+    recuperar(null)
+    if(datos) {
+      try {sessionStorage.setItem(claveBorrador(revision.current),JSON.stringify(copia))}
+      catch {fallo('El borrador solo estará disponible mientras no salgas del panel.')}
+    }
     borrador.current=true
     modificar(true)
     avisar('')
@@ -165,6 +182,7 @@ export default function PanelClub() {
     fallo('')
     try{
       await solicitar({accion:'guardar',config,version:revision.current})
+      limpiarBorrador()
       modificar(false)
       borrador.current=false
       avisar('Configuración guardada. El acceso sigue limitado a administradores.')
@@ -185,6 +203,7 @@ export default function PanelClub() {
       {secciones.map(t=><button key={t} aria-current={tab===t?'page':undefined} onClick={()=>{abrir(t);avisar('')}}>{t}</button>)}
       <button onClick={actualizar} aria-label="Actualizar datos" disabled={cargando}><RefreshCw size={16} className={cargando?'animate-spin':''}/></button>
     </nav>
+    {pendiente && <div className={css.linea}>Borrador de esta pestaña<Button onClick={()=>cambiar(x=>Object.assign(x,pendiente))}>Recuperar</Button><Button variant="ghost" onClick={limpiarBorrador}>Eliminar borrador</Button></div>}
     {errorCarga && tab!=='Solicitudes' && <div role="alert" className={css.error}>
       {errorCarga} {datos && 'Se muestran los últimos datos disponibles.'}
       <Button variant="outline" disabled={cargando} onClick={actualizar}>Reintentar</Button>
@@ -192,7 +211,13 @@ export default function PanelClub() {
     {error && !cambios && <div role="alert" className={css.error}>{error}</div>}
     {aviso && <p role="status" className={css.info}>{aviso}</p>}
     {cargando && !datos && <p role="status">Cargando el club…</p>}
-    {tab==='Resumen' && datos && <Resumen datos={datos}/>}
+    {tab==='Resumen' && datos && <>
+      <div className={css.atajos}>{[['Misiones','Crear una campaña'],['Simulador','Probar un pedido'],['Públicos','Elegir clientes']].map(([t,label])=><button key={t} onClick={()=>abrir(t)}>{label}<ChevronRight size={16}/></button>)}</div>
+      <Resumen datos={datos}/>
+      {!!datos.stockBajo && <button className={css.info} onClick={()=>abrir('Premios')}>{datos.stockBajo} premios activos con 3 unidades o menos · Revisar stock</button>}
+      {datos.publicos && <button className={css.info} onClick={()=>abrir('Públicos')}>{datos.publicos.cumple} cumpleaños hoy · {datos.publicos.regreso} socios llevan 30 días sin comprar</button>}
+      {datos.config.retos.filter(r=>r.activa && (datos.gastos.find(g=>g.tipo==='reto_'+r.id)?.puntos??0)>=r.presupuesto*.8).map(r=><button key={r.id} onClick={()=>abrir(r.temporada?'Temporadas':'Misiones')}>{r.nombre} · Queda 20% del presupuesto o menos</button>)}
+    </>}
     {tab==='Resumen' && !datos && !cargando && <Caja titulo="Prepará tu club"><p>Podés probar las tarjetas y diseñar las reglas sin afectar los saldos. Para guardarlas necesitás la base del club disponible.</p><Button onClick={()=>abrir('Niveles')}>Ver tarjetas</Button></Caja>}
     {tab==='Solicitudes' && <PanelSolicitudesPin/>}
     {tab==='Socios' && <>
@@ -225,6 +250,8 @@ export default function PanelClub() {
     </>}
 
     <fieldset disabled={guardando || (cargando && !datos)} className={css.editor}>
+      {datos && !datos.motor && ['Públicos','Temporadas','Versiones','Premios','Misiones','Configuración'].includes(tab) && <p className={css.info}>Modo diseño · Para activar campañas nuevas, consultar públicos y recuperar versiones hace falta la migración 019.</p>}
+      <EstudioClub tab={tab} c={config} d={datos} cambiar={cambiar} productos={productos} categorias={categorias} abrir={abrir}/>
       {tab==='Configuración' && <>
         <Caja titulo="Funciones del club">
           <Switch nombre="Activar beneficios en modo privado" valor={config.activo} cambiar={v=>cambiar(c=>c.activo=v)}/>
@@ -236,6 +263,7 @@ export default function PanelClub() {
             if (k==='exclusivos' && v) c.opciones.niveles=true
             if (k==='niveles' && !v) c.opciones.exclusivos=false
           })}/>)}</div>
+          <div className={css.dos}>{([['adjuntar','Sumar un premio a un pedido nuevo'],['avanzados','Misiones personalizadas'],['temporadas','Temporadas'],['reglasPremios','Condiciones avanzadas de canje']] as const).map(([k,n])=><Switch key={k} nombre={n} valor={config[k]} cambiar={v=>cambiar(c=>c[k]=v)}/>)}</div>
           <small>El QR requiere tarjeta. Los exclusivos requieren niveles. Al apagar una restricción de premios, esos premios vuelven al catálogo general.</small>
           <Campo nombre="Margen bruto estimado % (0 sin estimar)" valor={config.margen} max={100} cambiar={v=>cambiar(c=>c.margen=v)}/>
           <Campo nombre="Costo estimado por Chefsito en pesos (0 sin estimar)" valor={config.valor} max={100000} cambiar={v=>cambiar(c=>c.valor=v)}/>
@@ -285,6 +313,8 @@ export default function PanelClub() {
       </>}
       {tab==='Premios' && <>
         {datos && datos.premios.length>0 && <Caja titulo="Condiciones y costos">
+          <Switch nombre="Aplicar condiciones avanzadas" valor={config.reglasPremios} cambiar={v=>cambiar(c=>c.reglasPremios=v)}/>
+          <small>El inicio, los límites, el orden y los textos requieren condiciones avanzadas. El vencimiento usa Ediciones limitadas. El nivel mínimo usa Premios exclusivos.</small>
           <p>Usá Bronce para todos los niveles. Una fecha vacía deja el premio sin vencimiento. El costo se registra en cada nuevo canje.</p>
           {datos.premios.map(p=>{
             const r=config.premios[p.id]??reglaBase
@@ -293,6 +323,10 @@ export default function PanelClub() {
               <div className={css.campos}>
                 <label>Nivel mínimo<select value={r.minimo} onChange={e=>cambiar(c=>c.premios[p.id]={...r,minimo:Number(e.target.value)})}>{metales.map((n,i)=><option value={i} key={n}>{n}</option>)}</select></label>
                 <label>Último día<input type="date" value={r.hasta} onChange={e=>cambiar(c=>c.premios[p.id]={...r,hasta:e.target.value})}/></label>
+                <label>Disponible desde<input type="date" value={r.desde??''} onChange={e=>cambiar(c=>c.premios[p.id]={...r,desde:e.target.value})}/></label>
+                <label>Etiqueta<input value={r.etiqueta??''} maxLength={50} onChange={e=>cambiar(c=>c.premios[p.id]={...r,etiqueta:e.target.value})}/></label>
+                <label>Descripción<input value={r.descripcion??''} maxLength={200} onChange={e=>cambiar(c=>c.premios[p.id]={...r,descripcion:e.target.value})}/></label>
+                {([['compraMinima','Mínimo solo para adjuntar ($)'],['limite','Canjes por socio (0 libre)'],['espera','Días entre canjes'],['orden','Posición (0 al final)']] as const).map(([k,n])=><Campo key={k} nombre={n} valor={r[k]??0} cambiar={v=>cambiar(c=>c.premios[p.id]={...r,[k]:v})}/>)}
                 <Campo nombre="Costo unitario ($)" valor={r.costo} cambiar={v=>cambiar(c=>c.premios[p.id]={...r,costo:v})}/>
               </div>
             </div>
@@ -302,8 +336,8 @@ export default function PanelClub() {
       </>}
     </fieldset>
     {cambios && <div className={css.guardar}>
-      <span>{datos?'Cambios sin guardar':'Vista previa sin conexión'}</span>
-      <Button variant="ghost" disabled={guardando} onClick={()=>{editar(datos?.config??inicial());revision.current=datos?.version??0;modificar(false);borrador.current=false;fallo('')}}>Descartar</Button>
+      <span>{datos?'Cambios sin guardar · '+Object.keys(config).filter(k=>JSON.stringify(config[k as keyof Club])!==JSON.stringify(datos.config[k as keyof Club])).join(', '):'Vista previa sin conexión'}</span>
+      <Button variant="ghost" disabled={guardando} onClick={()=>{limpiarBorrador();editar(datos?.config??inicial());revision.current=datos?.version??0;modificar(false);borrador.current=false;fallo('')}}>Descartar</Button>
       <Button className="bg-amber-400 text-black hover:bg-amber-300" disabled={guardando||!datos||cargando} onClick={guardar}><Save size={15}/> {guardando?'Guardando…':'Guardar club'}</Button>
       {error && <small role="alert">{error}</small>}
     </div>}

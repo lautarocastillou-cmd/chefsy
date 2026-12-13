@@ -27,6 +27,10 @@ export async function POST(request: Request) {
     if (b.accion === 'guardar') {
       const mensaje = validarClub(b.config)
       if (mensaje || !Number.isSafeInteger(b.version)) return fallo(mensaje || 'Revisión inválida.')
+      if (b.config.adjuntar || b.config.avanzados || b.config.temporadas || b.config.reglasPremios) {
+        const motor=await db.rpc('club_panel',{buscar:'',pagina:0})
+        if (!motor.data?.motor) return fallo('Instalá la migración 019 antes de activar las reglas nuevas.',409)
+      }
       const {error} = await db.rpc('club_guardar',{datos:b.config,revision:b.version,actor})
       if (error?.message === 'REVISION') return fallo('Otro administrador guardó cambios. Actualizá el panel antes de editar.',409)
       if (error) throw error
@@ -58,7 +62,7 @@ export async function POST(request: Request) {
       return fallo('No se pudo consultar el club ('+codigo+').',503)
     }
     if (!data || !Number.isSafeInteger(data.version)) return fallo('La base no devolvió una versión de las reglas del club.',503)
-    return responder({...data,config:completarClub(data.config)})
+    return responder({...data,cadaPesos:(await obtenerConfigPuntos()).cadaPesos,config:completarClub(data.config)})
   } catch {
     return fallo('No pudimos completar la operación del club. Volvé a intentar.',500)
   }

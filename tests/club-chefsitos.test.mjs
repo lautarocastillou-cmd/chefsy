@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { completarClub,inicial,validarClub,detallePremio,objetivoVisible,conceptoClub,fechaValida } from '../lib/club-chefsitos.ts'
+import { nuevoReto,completarClub,inicial,validarClub,detallePremio,objetivoVisible,conceptoClub,fechaValida } from '../lib/club-chefsitos.ts'
 
 test('Premios, Configuración, Niveles y Misiones con reglas vacías o parciales',()=>{
   for (const reglas of [null, {}, {activo:false}, {premios:null,opciones:null,niveles:null,misiones:null}]) {
@@ -82,4 +82,25 @@ test('el historial distingue la acreditación de su reversión',()=>{
   assert.equal(conceptoClub('club_nivel'),'Beneficio de nivel')
   assert.equal(conceptoClub('reversa_club_mes'),'Reversión · Compras este mes')
   assert.equal(conceptoClub('pedido'),'pedido')
+})
+
+test('las campañas arrancan pausadas y no pueden duplicar identidad ni exceder el presupuesto',()=>{
+ const c=inicial()
+ const r=nuevoReto('10000000-0000-4000-8000-000000000000')
+ assert.equal(c.avanzados||c.temporadas||c.reglasPremios||r.activa,false)
+ c.retos=[r]
+ assert.equal(validarClub(c),'')
+ for (const cambio of [{activa:true},{presupuesto:1},{dia:8},{inicio:'24:00'},{temporada:'Verano'},{condicion:'producto'},{publico:'otro'},{meta:-1},{multiplicador:6}]) {
+   assert.ok(validarClub({...c,retos:[{...r,...cambio}]}))
+ }
+ assert.ok(validarClub({...c,retos:[r,r]}))
+ assert.equal(validarClub({...c,retos:[{...r,activa:true,desde:'2026-12-01',hasta:'2027-01-01',temporada:'Verano'}]}),'')
+})
+test('los premios conservan sus límites y rechazan fechas invertidas',()=>{
+ const c=inicial()
+ const p={desde:'2026-12-01',hasta:'2026-12-20',espera:3,limite:1,minimo:1,costo:500}
+ c.premios={p}
+ assert.deepEqual(completarClub(c).premios.p,p)
+ assert.equal(validarClub(c),'')
+ for (const cambio of [{espera:-1},{limite:1.5},{desde:'2027-01-01'}]) assert.ok(validarClub({...c,premios:{p:{...p,...cambio}}}))
 })

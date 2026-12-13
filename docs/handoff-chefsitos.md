@@ -45,3 +45,13 @@ node --experimental-strip-types --test tests/*.test.mjs
 ```
 
 El verificador compara nombres de columnas con la instantánea local. No comprueba permisos, tipos de columnas ni disponibilidad de funciones remotas.
+
+## Campañas y premios de la migración 019
+
+Aplicar una sola vez 019_campanas.sql después de 018 en una base aislada. No volver a ejecutar 018 encima de 019. El workflow Chefsitos incluye campanas.sql, que usa pedidos ficticios y termina en rollback. Comprobar las pruebas y el respaldo antes de migrar una base real. No hay publicación de la cuenta del cliente.
+
+En Misiones se pueden crear reglas independientes o duplicar plantillas. El módulo, la campaña y el club deben estar activos. Para temporadas se agrupan las etapas por nombre. Usar fechas comunes y metas crecientes para un recorrido progresivo. Duplicar para cambiar criterios sin reutilizar el gasto de la misión anterior. Un cupo limita acreditaciones, no personas distintas. El grupo se evalúa al completar la meta. Los intervalos horarios son de un día de Argentina, incluidos los extremos. Las fechas usan creación del pedido y la acreditación exige entrega y crédito base. Las distintas campañas suman bonos calculados sobre la base. Un cambio de período reinicia la meta, no el presupuesto. La simulación es manual y no aplica los límites.
+
+El historial muestra hasta diez configuraciones y restaurar requiere guardar. Los borradores se conservan por versión en la pestaña. Los públicos son segmentos dinámicos predefinidos. Las cifras de compra toman pedidos computables del club.
+
+El interruptor para adjuntar premios permite sumar un producto a un pedido en estado nuevo durante dos horas, desde la cuenta privada. El mínimo opcional solo afecta a esa modalidad. No cambia el importe cobrado. Se admite un premio por pedido, se devuelve al cancelar y un pedido cancelado con premio devuelto no se puede reabrir. Validar en caja y cocina antes de activar. Mantener apagado mientras se prueba. Los cargos, las devoluciones y el stock se escriben dentro de la transacción SQL.

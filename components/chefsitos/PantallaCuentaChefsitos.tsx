@@ -101,9 +101,10 @@ export default function PantallaCuentaChefsitos({
   const catalogo = premios.map(p => {
     const regla = detallePremio(club,p.id)
     return {...p,...regla,disponible:p.disponible && !regla.bloqueado}
-  }).filter(p=>!p.vencido)
+  }).filter(p=>!p.vencido && !(club?.reglasPremios && club.premios[p.id]?.agotado))
   const activo = premiosActivos && !cargandoPremios
   const { ordenados, proximo: sugerencia, progreso: avance, listos } = organizarPremios(catalogo, cuenta.saldo, activo)
+  if(club?.reglasPremios) ordenados.sort((a,b)=>(club.premios[a.id]?.orden||10000)-(club.premios[b.id]?.orden||10000))
   const objetivo = objetivoVisible(club,catalogo,cuenta.saldo,activo)
   const proximo = objetivo?.premio ?? sugerencia
   const progreso = objetivo?.porcentaje ?? avance
@@ -323,9 +324,11 @@ export default function PantallaCuentaChefsitos({
 
                   <div className="p-3">
                     <p className="cf-cuerpo line-clamp-2 min-h-[2.25rem] text-[13px] font-bold leading-tight text-white">
+                      {club?.reglasPremios && club.premios[premio.id]?.etiqueta && <span className="block text-amber-300">{club.premios[premio.id].etiqueta}</span>}
                       {premio.nombre}
                     </p>
 
+                    {club?.reglasPremios && <small>{club.premios[premio.id]?.descripcion}</small>}
                     <p className="cf-display mt-1.5 text-2xl leading-none text-[var(--cf-cheddar)] tabular-nums">
                       {formatearChefsitos(premio.precioPuntos)}
                       <span className="ml-1 text-xs text-[var(--cf-texto-3)]">PTS</span>

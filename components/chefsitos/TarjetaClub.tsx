@@ -67,6 +67,15 @@ export function VidaClub({perfil}: {perfil: PerfilClub}) {
     {perfil.opciones.niveles && <p><b>{metales[perfil.nivel]}</b> · {extra ? extra+'% extra en tu próxima compra entregada' : 'Acumulación base'}
       {proximo && !perfil.opciones.tarjeta && ' · Faltan '+(proximo.desde-perfil.compras)+' compras para subir'}</p>}
     {perfil.opciones.referido && <p>Tu código de invitación <strong>{perfil.numero}</strong></p>}
+    {!!perfil.insignias?.length && <section><h2 className="cf-titulo text-xl">Mi colección</h2><div className="mt-3 flex flex-wrap gap-2">{perfil.insignias.map(i=><b key={i} className="rounded-full border border-amber-400/40 bg-amber-400/10 px-4 py-2 text-amber-200">{i}</b>)}</div></section>}
+    {Array.from(new Set(perfil.desafios?.map(r=>r.temporada))).map(t=><section key={t}>
+      <h2 className="cf-titulo text-xl">{t||'Desafíos del club'}</h2>
+      {perfil.desafios?.filter(r=>r.temporada===t).map((r,i)=><div key={i} className={css.mision}>
+        <div className="flex justify-between gap-2"><b>{r.nombre}</b><strong>{r.hecha?'Completada':r.beneficio}</strong></div>
+        <p>{r.detalle} · {r.avance} de {r.meta}{r.hasta && ' · Hasta el '+r.hasta.split('-').reverse().join('/')}</p>
+        <progress aria-label={r.nombre} value={Math.min(r.meta,r.avance)} max={r.meta}/>
+      </div>)}
+    </section>)}
     {perfil.misiones.length>0 && <section>
       <h2 className="cf-titulo text-xl">Misiones</h2>
       {perfil.misiones.map(m=><div key={m.tipo} className={css.mision}>
