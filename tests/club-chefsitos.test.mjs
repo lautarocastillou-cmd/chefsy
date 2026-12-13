@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { nuevoReto,completarClub,inicial,validarClub,detallePremio,objetivoVisible,conceptoClub,fechaValida } from '../lib/club-chefsitos.ts'
+import { cambiosClub,simularClub,nuevoReto,completarClub,inicial,validarClub,detallePremio,objetivoVisible,conceptoClub,fechaValida } from '../lib/club-chefsitos.ts'
 
 test('Premios, Configuración, Niveles y Misiones con reglas vacías o parciales',()=>{
   for (const reglas of [null, {}, {activo:false}, {premios:null,opciones:null,niveles:null,misiones:null}]) {
@@ -103,4 +103,25 @@ test('los premios conservan sus límites y rechazan fechas invertidas',()=>{
  assert.deepEqual(completarClub(c).premios.p,p)
  assert.equal(validarClub(c),'')
  for (const cambio of [{espera:-1},{limite:1.5},{desde:'2027-01-01'}]) assert.ok(validarClub({...c,premios:{p:{...p,...cambio}}}))
+})
+
+test('el simulador excluye bonos agotados y admite el último cupo exacto',()=>{
+ const c=inicial()
+ const r={...nuevoReto('ejemplo'),cupo:2,minimo:100,presupuesto:600}
+ c.retos=[r]
+ const sim=(total,cantidad,puntos)=>simularClub(c,total,20,1,['reto_ejemplo'],[{tipo:'reto_ejemplo',cantidad,puntos}])
+ assert.equal(sim(200,1,300).suma,311)
+ assert.equal(sim(200,1,301).suma,11)
+ assert.equal(sim(200,2,200).suma,11)
+ assert.equal(sim(80,0,0).suma,4)
+ assert.equal(sim(19,0,0).suma,0)
+ assert.equal(simularClub(c,200,20,1,['martes'],[]).suma,21)
+})
+test('los cambios se resumen por área y se limpian al deshacer',()=>{
+ const c=inicial(),d=completarClub(c)
+ assert.deepEqual(cambiosClub(c,d),[])
+ d.niveles[1].extra++
+ assert.deepEqual(cambiosClub(c,d),['Niveles'])
+ d.niveles[1].extra--
+ assert.deepEqual(cambiosClub(c,d),[])
 })

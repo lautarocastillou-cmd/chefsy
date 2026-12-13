@@ -21,7 +21,14 @@ BEGIN
    PERFORM public.canjear_con_pedido(tel,'1234','limite','canje-test2','retiro','2026-12-12','21:00');
    RAISE EXCEPTION 'Faltó límite';
  EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'PREMIO_NO_DISPONIBLE' THEN RAISE; END IF; END;
+ IF NOT public.club_motor_disponible() THEN RAISE EXCEPTION 'Motor no disponible'; END IF;
+ UPDATE chefsy_club.reglas SET config=config||'{"activo":false}'::jsonb;
+ UPDATE public.pedidos SET estado='cancelado' WHERE id='camp-1';
+ IF public.saldo_puntos(tel)<>350 THEN RAISE EXCEPTION 'La tercera compra todavía sostiene la meta'; END IF;
+ UPDATE public.pedidos SET estado='cancelado' WHERE id='camp-3';
+ IF public.saldo_puntos(tel)<>200 THEN RAISE EXCEPTION 'Meta sin compras suficientes'; END IF;
  UPDATE public.pedidos SET estado='cancelado' WHERE id='camp-2';
+ UPDATE chefsy_club.reglas SET config=config||'{"activo":true}'::jsonb;
  IF public.saldo_puntos(tel)<>200 THEN RAISE EXCEPTION 'Reversión'; END IF;
  UPDATE chefsy_club.reglas SET config=config||'{"adjuntar":true}'::jsonb;
  INSERT INTO public.premios(id,producto_id,producto_nombre,precio_puntos,stock) VALUES('extra','extra','Papas',100,1);

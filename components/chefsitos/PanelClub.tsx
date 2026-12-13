@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { ArrowUpRight, ChevronLeft, ChevronRight, LockKeyhole, RefreshCw, Save, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { usarCatalogo } from '@/contexto/CatalogoContexto'
-import { completarClub, conceptoClub, claves, funciones, metales, tipos, retos, inicial, reglaBase, validarClub, type Club, type Socio, type PanelClub as Datos, type Fila } from '@/lib/club-chefsitos'
+import { cambiosClub, completarClub, conceptoClub, claves, funciones, metales, tipos, retos, inicial, reglaBase, validarClub, type Club, type Socio, type PanelClub as Datos, type Fila } from '@/lib/club-chefsitos'
 import PanelChefsitosConfig from '@/components/configuracion/PanelChefsitosConfig'
 import PanelPremios from './PanelPremios'
 import PanelSolicitudesPin from './PanelSolicitudesPin'
@@ -14,7 +14,11 @@ import { TarjetaClub } from './TarjetaClub'
 import EstudioClub from './EstudioClub'
 import css from './PanelClub.module.css'
 
-const secciones = ['Resumen','Socios','Públicos','Solicitudes','Premios','Misiones','Temporadas','Niveles','Simulador','Movimientos','Auditoría','Versiones','Configuración']
+const gruposPanel = {
+  Inicio:['Resumen','Socios','Públicos','Solicitudes'],
+  Beneficios:['Premios','Misiones','Temporadas','Niveles','Simulador'],
+  Gestión:['Movimientos','Auditoría','Versiones','Configuración'],
+}
 const fmt = (v:number) => v.toLocaleString('es-AR',{maximumFractionDigits:2})
 const pesos = (v:number) => '$'+fmt(v)
 const fecha = (s:string) => new Date(s).toLocaleString('es-AR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Argentina/Buenos_Aires'})
@@ -122,6 +126,9 @@ export default function PanelClub() {
   const [datos,recibir] = useState<Datos|null>(null)
   const [config,editar] = useState<Club>(inicial)
   const [cambios,modificar] = useState(false)
+  const [conflicto,marcarConflicto]=useState(false)
+  const [avisoBorrador,advertir]=useState('')
+  const [resumenCambios,resumir]=useState<string[]>([])
   const [error,fallo] = useState('')
   const [aviso,avisar] = useState('')
   const [busqueda,buscar] = useState('')
@@ -133,7 +140,7 @@ export default function PanelClub() {
   const [cargando,cargar] = useState(true)
   const [errorCarga,registrarError] = useState('')
   const [guardando,grabar] = useState(false)
-  const consultar=(q:typeof consulta)=>{cargar(true);setConsulta(q)}
+  const consultar=(q:typeof consulta)=>{if(!guardando){cargar(true);setConsulta(q)}}
   const actualizar=()=>{cargar(true);refrescar(x=>x+1)}
   const borrador = useRef(false)
   const [pendiente,recuperar]=useState<Club|null>(null)
@@ -149,7 +156,9 @@ export default function PanelClub() {
       const d = {...respuesta,config:completarClub(respuesta.config)}
       registrarError('')
       recibir(d)
-      if (!borrador.current) {
+      if (borrador.current) marcarConflicto(revision.current!==d.version)
+      else {
+        marcarConflicto(false)
         editar(d.config)
         revision.current=d.version
         try {
@@ -165,17 +174,30 @@ export default function PanelClub() {
   function cambiar(fn:(c:Club)=>void) {
     const copia=structuredClone(config)
     fn(copia)
+    const distintas=cambiosClub(datos?.config??inicial(),copia)
     editar(copia)
+    resumir(distintas)
+    fallo('')
+    advertir('')
+    if(!distintas.length){
+      limpiarBorrador()
+      if(datos) revision.current=datos.version
+      marcarConflicto(false)
+      modificar(false)
+      borrador.current=false
+      return
+    }
     recuperar(null)
     if(datos) {
       try {sessionStorage.setItem(claveBorrador(revision.current),JSON.stringify(copia))}
-      catch {fallo('El borrador solo estará disponible mientras no salgas del panel.')}
+      catch {advertir('El borrador solo estará disponible mientras no salgas del panel.')}
     }
     borrador.current=true
     modificar(true)
     avisar('')
   }
   async function guardar(){
+    if (guardando || cargando || conflicto || !datos) return
     const problema=validarClub(config)
     if(problema) {fallo(problema);return}
     grabar(true)
@@ -183,25 +205,48 @@ export default function PanelClub() {
     try{
       await solicitar({accion:'guardar',config,version:revision.current})
       limpiarBorrador()
+      revision.current+=1
+      recibir({...datos,config,version:revision.current})
       modificar(false)
       borrador.current=false
       avisar('Configuración guardada. El acceso sigue limitado a administradores.')
       actualizar()
-    } catch(err){fallo(err instanceof Error?err.message:'No se pudo guardar.')}
+    } catch(err){
+      if (err instanceof Error && err.message.includes('Otro administrador')) actualizar()
+      fallo(err instanceof Error?err.message:'No se pudo guardar.')
+    }
     finally{grabar(false)}
+  }
+  function descartar(){
+    limpiarBorrador()
+    editar(datos?.config??inicial())
+    revision.current=datos?.version??0
+    modificar(false)
+    borrador.current=false
+    marcarConflicto(false)
+    fallo('')
+    advertir('')
   }
   const opciones = config.opciones
   return <div className={css.panel}>
     <header className={css.portada}>
       <div><span className={css.privado}><LockKeyhole size={13}/> Solo administradores</span>
         <h1>Chefsitos</h1>
-        <p>{datos?.config.activo?'Club activo en modo privado':'Beneficios adicionales en pausa'}</p>
+        <p>{!datos?(cargando?'Consultando estado…':'Estado sin confirmar'):datos.config.activo?'Club activo en modo privado':'Beneficios adicionales en pausa'}</p>
       </div>
       <Link href="/chefsitos">Ver mi tarjeta <ArrowUpRight size={16}/></Link>
     </header>
-    <nav aria-label="Administrar Chefsitos" className={css.nav}>
-      {secciones.map(t=><button key={t} aria-current={tab===t?'page':undefined} onClick={()=>{abrir(t);avisar('')}}>{t}</button>)}
-      <button onClick={actualizar} aria-label="Actualizar datos" disabled={cargando}><RefreshCw size={16} className={cargando?'animate-spin':''}/></button>
+    <nav aria-label="Administrar Chefsitos" className={css.menu}>
+      <select aria-label="Sección del club" value={tab} onChange={e=>{abrir(e.target.value);avisar('')}}>
+        {Object.entries(gruposPanel).map(([titulo,items])=><optgroup key={titulo} label={titulo}>
+          {items.map(t=><option key={t}>{t}</option>)}
+        </optgroup>)}
+      </select>
+      {Object.entries(gruposPanel).map(([titulo,items])=><div key={titulo} className={css.nav}>
+        <small>{titulo}</small>
+        {items.map(t=><button key={t} aria-current={tab===t?'page':undefined} onClick={()=>{abrir(t);avisar('')}}>{t}</button>)}
+      </div>)}
+      <button onClick={actualizar} aria-label="Actualizar datos" disabled={cargando||guardando}><RefreshCw size={16} className={cargando?'animate-spin':''}/></button>
     </nav>
     {pendiente && <div className={css.linea}>Borrador de esta pestaña<Button onClick={()=>cambiar(x=>Object.assign(x,pendiente))}>Recuperar</Button><Button variant="ghost" onClick={limpiarBorrador}>Eliminar borrador</Button></div>}
     {errorCarga && tab!=='Solicitudes' && <div role="alert" className={css.error}>
@@ -226,7 +271,9 @@ export default function PanelClub() {
           <input aria-label="Buscar por nombre, teléfono o código" placeholder="Nombre, teléfono, número o lector QR" value={busqueda} onChange={e=>buscar(e.target.value)}/>
           <Button type="submit" variant="outline"><Search size={16}/> Buscar</Button>
         </form>
-        {datos && <><small>{datos.total} socios · El QR sirve para identificar al titular. El canje requiere PIN.</small>
+        {cargando && <p role="status">Buscando socios…</p>}
+        {!cargando && !errorCarga && datos && <><small>{datos.total} socios · El QR sirve para identificar al titular. El canje requiere PIN.</small>
+          {!datos.socios.length && <p role="status">No encontramos socios. Revisá el dato o buscá con el campo vacío para ver todos.</p>}
           {socio && <Button variant="outline" onClick={()=>seleccionar(null)}>Volver a la lista</Button>}
           {!socio && datos.socios.map(s=><button key={s.numero} className={css.linea} onClick={()=>seleccionar(s)}>
             <span><b>{s.nombre||s.numero}</b><small>{s.telefono} · {s.verificado?'Verificado':'Pendiente de verificación'}</small></span>
@@ -238,7 +285,7 @@ export default function PanelClub() {
             <Button variant="outline" aria-label="Siguiente página" disabled={(consulta.pagina+1)*40>=datos.total} onClick={()=>consultar({...consulta,pagina:consulta.pagina+1})}><ChevronRight/></Button>
           </div>}</>}
       </Caja>
-      {socio ? <Ficha key={socio.numero} socio={datos?.socios.find(s=>s.numero===socio.numero)??socio} recargar={actualizar}/> : <AjusteManualPuntos onCambio={actualizar}/>}
+      {socio ? <fieldset disabled={cargando||!!errorCarga||!datos?.socios.some(s=>s.numero===socio.numero)}><Ficha key={socio.numero} socio={datos?.socios.find(s=>s.numero===socio.numero)??socio} recargar={actualizar}/></fieldset> : <AjusteManualPuntos onCambio={actualizar}/>}
     </>}
     {tab==='Movimientos' && datos && <Caja titulo="Últimos 100 movimientos"><Registros filas={datos.movimientos}/></Caja>}
     {tab==='Auditoría' && datos && <>
@@ -249,7 +296,7 @@ export default function PanelClub() {
       <Caja titulo="Cambios del club"><Registros filas={datos.eventos}/></Caja>
     </>}
 
-    <fieldset disabled={guardando || (cargando && !datos)} className={css.editor}>
+    <fieldset disabled={guardando || !!pendiente || (cargando && !datos)} className={css.editor}>
       {datos && !datos.motor && ['Públicos','Temporadas','Versiones','Premios','Misiones','Configuración'].includes(tab) && <p className={css.info}>Modo diseño · Para activar campañas nuevas, consultar públicos y recuperar versiones hace falta la migración 019.</p>}
       <EstudioClub tab={tab} c={config} d={datos} cambiar={cambiar} productos={productos} categorias={categorias} abrir={abrir}/>
       {tab==='Configuración' && <>
@@ -336,10 +383,11 @@ export default function PanelClub() {
       </>}
     </fieldset>
     {cambios && <div className={css.guardar}>
-      <span>{datos?'Cambios sin guardar · '+Object.keys(config).filter(k=>JSON.stringify(config[k as keyof Club])!==JSON.stringify(datos.config[k as keyof Club])).join(', '):'Vista previa sin conexión'}</span>
-      <Button variant="ghost" disabled={guardando} onClick={()=>{limpiarBorrador();editar(datos?.config??inicial());revision.current=datos?.version??0;modificar(false);borrador.current=false;fallo('')}}>Descartar</Button>
-      <Button className="bg-amber-400 text-black hover:bg-amber-300" disabled={guardando||!datos||cargando} onClick={guardar}><Save size={15}/> {guardando?'Guardando…':'Guardar club'}</Button>
-      {error && <small role="alert">{error}</small>}
+      <span>{conflicto?'Otra caja guardó una versión más reciente. Descartá el borrador para cargarla.':datos?'Sin guardar · '+resumenCambios.join(', '):'Vista previa sin conexión'}</span>
+      <Button variant="ghost" disabled={guardando||cargando} onClick={descartar}>Descartar</Button>
+      {avisoBorrador && <small role="status">{avisoBorrador}</small>}
+      <Button className="bg-amber-400 text-black hover:bg-amber-300" disabled={guardando||!datos||cargando||conflicto} onClick={guardar}><Save size={15}/> {guardando?'Guardando…':'Guardar club'}</Button>
+      {error && !conflicto && <small role="alert">{error}</small>}
     </div>}
   </div>
 }

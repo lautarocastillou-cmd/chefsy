@@ -38,7 +38,7 @@ export function validarRetos(lista:Reto[]) {
       !entero(r.meta,1,100000000)||!entero(r.puntos,1,100000)||!entero(r.multiplicador,1,5)||!entero(r.presupuesto,r.multiplicador===1?r.puntos:1,100000000)||
       !entero(r.cupo,0,100000)||!entero(r.minimo,0,100000000)||!entero(r.dia,0,7)||
       !fechaValida(r.desde)||!fechaValida(r.hasta)||(r.desde&&r.hasta&&r.desde>r.hasta)||
-      (r.activa&&!r.desde)||(r.temporada&&(!r.desde||!r.hasta))||(r.condicion==='producto'&&!r.producto)||
+      (r.activa&&!r.desde)||(r.temporada&&(!r.temporada.trim()||!r.desde||!r.hasta))||(r.condicion==='producto'&&!r.producto)||
       [r.inicio,r.fin].some(h=>typeof h!=='string'||!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(h))||r.fin<r.inicio)
       return 'Revisá el nombre, las fechas, el horario, la meta y el presupuesto de '+(r.nombre||'la misión')+'.'
   }
@@ -76,6 +76,34 @@ export function fechaValida(v: string) {
   return typeof v === 'string' && (v === '' || (/^20\d\d-\d\d-\d\d$/.test(v) &&
     Number.isFinite(Date.parse(v)) && new Date(v).toISOString().startsWith(v)))
 }
+const etiquetas: Record<keyof Club,string> = {
+  activo:'Estado del club', opciones:'Funciones', retos:'Campañas', misiones:'Misiones', niveles:'Niveles',
+  premios:'Premios', valor:'Costo por punto', margen:'Margen', temporadas:'Temporadas', avanzados:'Misiones personalizadas',
+  reglasPremios:'Condiciones de canje', adjuntar:'Premios en pedidos'
+}
+export function cambiosClub(antes:Club,despues:Club) {
+  return (Object.keys(etiquetas) as (keyof Club)[]).filter(k=>
+    JSON.stringify(antes[k])!==JSON.stringify(despues[k])).map(k=>etiquetas[k])
+}
+
+export function simularClub(c:Club, total:number, cada:number, nivel:number, extras:string[], gastos:PanelClub['gastos']) {
+  const base=Math.floor(Math.max(0,total)/Math.max(1,Math.floor(cada)))
+  const bono=Math.floor(base*c.niveles[nivel].extra/100)
+  const usados=new Map(gastos.map(g=>[g.tipo,g]))
+  const opciones=[
+    ...tipos.map(id=>({id,nombre:retos[id],puntos:id==='martes'?base:c.misiones[id].puntos,tope:c.misiones[id].tope,cupo:0,minimo:0})),
+    ...c.retos.map(r=>({id:'reto_'+r.id,nombre:r.nombre,puntos:r.multiplicador>1?base*(r.multiplicador-1):r.puntos,tope:r.presupuesto,cupo:r.cupo,minimo:r.minimo}))
+  ].map(o=>{
+    const g=usados.get(o.id)
+    const motivo=!base?'Sin puntos base':total<o.minimo?'No llega al mínimo':o.cupo && (g?.cantidad??0)>=o.cupo?'Sin cupo':
+      (g?.puntos??0)+o.puntos>o.tope?'Supera el presupuesto':''
+    return {...o,motivo}
+  })
+  const validas=opciones.filter(o=>!o.motivo && extras.includes(o.id))
+  const suma=base+bono+validas.reduce((s,o)=>s+o.puntos,0)
+  return {base,bono,opciones,suma,acumuladas:validas.length}
+}
+
 export function completarClub(datos: Partial<Club> | null): Club {
   const base = inicial()
   if (!datos) return base
@@ -84,7 +112,7 @@ export function completarClub(datos: Partial<Club> | null): Club {
   }
   return {
     ...base, ...datos,
-    retos: Array.isArray(datos.retos)?datos.retos:[],
+    retos: Array.isArray(datos.retos)?datos.retos.filter(r=>r && typeof r.id==='string').map(r=>({...nuevoReto(r.id),...r})):[],
     opciones: {...base.opciones, ...datos.opciones},
     misiones: base.misiones,
     niveles: base.niveles.map((n,i)=>({...n,...datos.niveles?.[i]})),

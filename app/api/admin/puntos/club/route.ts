@@ -28,8 +28,12 @@ export async function POST(request: Request) {
       const mensaje = validarClub(b.config)
       if (mensaje || !Number.isSafeInteger(b.version)) return fallo(mensaje || 'Revisión inválida.')
       if (b.config.adjuntar || b.config.avanzados || b.config.temporadas || b.config.reglasPremios) {
-        const motor=await db.rpc('club_panel',{buscar:'',pagina:0})
-        if (!motor.data?.motor) return fallo('Instalá la migración 019 antes de activar las reglas nuevas.',409)
+        const estado=await db.rpc('club_motor_disponible')
+        const motor=['PGRST202','42883'].includes(estado.error?.code??'')
+          ? await db.rpc('club_panel',{buscar:'',pagina:0})
+          : estado
+        if (motor.error) return fallo('No se pudo verificar la versión del club. Reintentá sin descartar los cambios.',503)
+        if (motor.data!==true && !motor.data?.motor) return fallo('Instalá la migración 019 antes de activar las reglas nuevas.',409)
       }
       const {error} = await db.rpc('club_guardar',{datos:b.config,revision:b.version,actor})
       if (error?.message === 'REVISION') return fallo('Otro administrador guardó cambios. Actualizá el panel antes de editar.',409)
@@ -53,7 +57,9 @@ export async function POST(request: Request) {
     const buscar = String(b.buscar ?? '').trim().slice(0,80)
     const pagina = Number(b.pagina ?? 0)
     if (!Number.isInteger(pagina) || pagina<0 || pagina>100000) return fallo('Página inválida.')
-    const {data,error} = await db.rpc('club_panel',{buscar,pagina})
+    const [{data,error},puntos] = await Promise.all([
+      db.rpc('club_panel',{buscar,pagina}),obtenerConfigPuntos()
+    ])
     if (error) {
       const codigo = error.code || 'CONEXION'
       console.error('[club_panel]', codigo)
@@ -62,7 +68,7 @@ export async function POST(request: Request) {
       return fallo('No se pudo consultar el club ('+codigo+').',503)
     }
     if (!data || !Number.isSafeInteger(data.version)) return fallo('La base no devolvió una versión de las reglas del club.',503)
-    return responder({...data,cadaPesos:(await obtenerConfigPuntos()).cadaPesos,config:completarClub(data.config)})
+    return responder({...data,cadaPesos:puntos.cadaPesos,config:completarClub(data.config)})
   } catch {
     return fallo('No pudimos completar la operación del club. Volvé a intentar.',500)
   }

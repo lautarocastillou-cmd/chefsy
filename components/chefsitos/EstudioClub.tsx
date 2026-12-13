@@ -2,7 +2,7 @@
 import {useState} from 'react'
 import {Copy, Plus, ChevronRight, Calculator} from 'lucide-react'
 import {Button} from '@/components/ui/button'
-import {retos,nuevoReto,condiciones,publicos,metales,completarClub,type Reto,type Club,type PanelClub} from '@/lib/club-chefsitos'
+import {simularClub,nuevoReto,condiciones,publicos,metales,completarClub,type Reto,type Club,type PanelClub} from '@/lib/club-chefsitos'
 import css from './PanelClub.module.css'
 
 const dias=['Todos los días','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado','Domingo']
@@ -24,7 +24,7 @@ function Selector({titulo,valores,v,set}:{titulo:string;valores:Record<string,st
 }
 function Editor({r,set,productos,categorias}:{categorias:Props['categorias'];r:Reto;set:(v:Partial<Reto>)=>void;productos:Props['productos']}){
  const [paso,ir]=useState(0)
- const campo=(k:keyof Reto,label:string,t='number')=><label>{label}<input type={t} min={t==='number'?0:undefined} value={String(r[k]??'')} onChange={e=>set({[k]:t==='number'?Number(e.target.value):e.target.value})}/></label>
+ const campo=(k:keyof Reto,label:string,t='number')=><label>{label}<input type={t} min={t==='number'?0:undefined} value={k==='temporada'&&r.temporada===' '?'':String(r[k]??'')} onChange={e=>set({[k]:k==='temporada'&&!e.target.value?' ':t==='number'?Number(e.target.value):e.target.value})}/></label>
  return <>
  <div className={css.nav}>{['Objetivo','Recompensa','Público','Calendario'].map((n,i)=><button key={n} aria-current={paso===i?'step':undefined} onClick={()=>ir(i)}>{i+1}. {n}</button>)}</div>
  <div className={css.campos}>
@@ -78,7 +78,7 @@ export default function EstudioClub({tab,c,d,cambiar,productos,categorias,abrir}
  }
  if(tab==='Públicos')return <section className={css.caja}><h2>Públicos dinámicos</h2><p>Se actualizan con las compras entregadas. Un socio puede estar en varios grupos.</p>
  {Object.entries(publicos).map(([k,n])=><div className={css.linea} key={k}><b>{n} · {d?.publicos?.[k]??'—'}</b><Button variant="outline" onClick={()=>{crear({nombre:'Beneficio especial',publico:k as Reto['publico'],meta:1});abrir('Misiones')}}>Crear misión</Button></div>)}</section>
- if(tab==='Simulador')return <Simulador c={c} d={d}/>
+ if(tab==='Simulador')return <Simulador key={d?.cadaPesos??'sin-regla'} c={c} d={d}/>
  if(tab==='Versiones')return <section className={css.caja}><h2>Historial de configuración</h2><p>Restaurar carga un borrador. Solo se aplica al guardar. Los puntos y canjes anteriores se conservan.</p>
  <Button variant="outline" onClick={()=>cambiar(x=>Object.assign(x,completarClub(null)))}>Preparar valores iniciales</Button>
  {!d?.versiones?.length&&<p>Sin versiones disponibles.</p>}
@@ -103,16 +103,14 @@ export default function EstudioClub({tab,c,d,cambiar,productos,categorias,abrir}
 
 function Simulador({c,d}:{c:Club;d:PanelClub|null}){
  const [total,monto]=useState(25000),[cada,regla]=useState(d?.cadaPesos??20),[nivel,n]=useState(0),[extras,set]=useState<string[]>([])
- const base=Math.floor(total/Math.max(1,cada)),bono=Math.floor(base*c.niveles[nivel].extra/100)
- const opciones=[...Object.entries(c.misiones).map(([id,m])=>({id,nombre:retos[id as keyof typeof retos],puntos:id==='martes'?base:m.puntos,tope:m.tope})),...c.retos.map(r=>({id:'reto_'+r.id,nombre:r.nombre,puntos:r.multiplicador>1?base*(r.multiplicador-1):r.puntos,tope:r.presupuesto}))]
- const suma=base+bono+opciones.reduce((s,o)=>s+(extras.includes(o.id)?o.puntos:0),0)
+ const {base,bono,opciones,suma,acumuladas}=simularClub(c,total,cada,nivel,extras,d?.gastos??[])
  return <div className={css.dos}><section className={css.caja}><h2>Pedido de prueba</h2>
- <p>Simulación manual. Marcá los beneficios que querés combinar, incluso si están en pausa. No modifica saldos.</p>
- <div className={css.campos}><label>Importe ($)<input type="number" value={total} onChange={e=>monto(Math.max(0,Number(e.target.value)))}/></label><label>Pesos por punto<input type="number" value={cada} onChange={e=>regla(Math.max(1,Number(e.target.value)))}/></label></div>
+ <p>Simulación manual. Marcá los beneficios que querés combinar, incluso si están en pausa. Se asume que el socio cumple la meta, el horario y el público elegido. No modifica saldos.</p>
+ <div className={css.campos}><label>Importe ($)<input type="number" value={total} onChange={e=>monto(Math.max(0,Number(e.target.value)))}/></label><label>Pesos por punto<input type="number" step={1} min={1} value={cada} onChange={e=>regla(Math.max(1,Math.floor(Number(e.target.value))))}/></label></div>
  <Selector titulo="Nivel antes de comprar" valores={Object.fromEntries(metales.map((m,i)=>[i,m]))} v={String(nivel)} set={v=>n(Number(v))}/>
- {opciones.map(o=><label key={o.id}><input type="checkbox" checked={extras.includes(o.id)} onChange={e=>set(e.target.checked?[...extras,o.id]:extras.filter(k=>k!==o.id))}/> {o.nombre} · +{fmt(o.puntos)} {(d?.gastos.find(g=>g.tipo===o.id)?.puntos??0)+o.puntos>o.tope?' · Supera presupuesto':''}</label>)}
- </section><div className={css.pase}><Calculator/><small>Proyección sin aplicar límites</small><strong>{fmt(suma)} pts</strong><span>Base {base} · Nivel +{bono} · Misiones +{suma-base-bono}</span>
+ {opciones.map(o=><label key={o.id}><input type="checkbox" checked={extras.includes(o.id)} onChange={e=>set(e.target.checked?[...extras,o.id]:extras.filter(k=>k!==o.id))}/> {o.nombre} · +{fmt(o.puntos)} {o.motivo && <small>{o.motivo} · Excluido del total</small>}</label>)}
+ </section><div className={css.pase}><Calculator/><small>Proyección con topes y cupos</small><strong>{fmt(suma)} pts</strong><span>Base {base} · Nivel +{bono} · Misiones +{suma-base-bono}</span>
  {c.valor>0?<span>Costo estimado $ {fmt(suma*c.valor)}</span>:<small>Configurá el costo por punto para estimar el margen.</small>}
  {c.margen>0&&c.valor>0&&<b>Margen tras puntos $ {fmt(total*c.margen/100-suma*c.valor)}</b>}
- {extras.length>1&&<span>Revisá la acumulación de {extras.length} campañas.</span>}</div></div>
+ {acumuladas>1&&<span>Revisá la acumulación de {acumuladas} campañas.</span>}</div></div>
 }
