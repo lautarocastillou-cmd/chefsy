@@ -42,6 +42,7 @@ export const ConfiguracionTiendaProvider = ({ children }: { children: React.Reac
           setConfiguracion(configDB)
           if (typeof window !== 'undefined') {
             setCache('chefsy_configuracion_cache', configDB)
+            setCache('chefsy:apariencia:reciente',true)
           }
         }
       } catch (error) {
@@ -50,7 +51,10 @@ export const ConfiguracionTiendaProvider = ({ children }: { children: React.Reac
         setCargando(false)
       }
     }
-    cargarConfiguracion()
+    // El reloj de comprobación sólo avanza al leer del servidor, nunca al hidratar la caché.
+    const verificada=getCache<boolean>('chefsy:apariencia:reciente',5/60)
+    if(cacheLocal && verificada) setCargando(false)
+    else void cargarConfiguracion()
 
     // 2. Sincronizar en tiempo real si el editor guarda cambios
     const handleCambio = (e: any) => {

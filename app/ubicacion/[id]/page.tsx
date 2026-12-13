@@ -160,13 +160,14 @@ export default function PaginaUbicacionPublica({ params }: { params: Promise<{ i
     // Realtime entrega los cambios al instante. Este polling solo es respaldo
     // ante una reconexión o una señal perdida, por eso no necesita competir
     // con el heartbeat del GPS.
-    const intervalPolling = setInterval(() => {
-      cargarDatos(true)
-    }, 10000)
+    const revisar=()=>{if(!document.hidden && navigator.onLine) void cargarDatos(true)}
+    const intervalPolling=setInterval(revisar,30000)
+    document.addEventListener('visibilitychange',revisar)
 
     return () => {
       supabaseAnon.removeChannel(canal)
       clearInterval(intervalPolling)
+      document.removeEventListener('visibilitychange',revisar)
     }
   }, [cadete?.id])
 

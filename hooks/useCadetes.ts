@@ -13,6 +13,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Cadete } from '@/lib/entrega'
 import { crearClienteEscucha } from '@/lib/realtime-senal'
+import { compartirSenal } from '@/lib/senal-compartida'
 import { CANAL_CADETES } from '@/lib/cadetes-broadcast'
 
 // Respaldo por si se cae el websocket. Antes sonaba cada 12s ENCIMA del
@@ -76,16 +77,20 @@ export function useCadetes({ isAdmin = false }: UseCadetesProps = {}) {
 
     // Senal de cambio: el servidor avisa QUE algo cambio (sin decir QUE), y
     // nosotros volvemos a pedir los datos por la API con sesion validada.
-    const cliente = crearClienteEscucha()
-    const canal = cliente?.channel(CANAL_CADETES).on(
-      'broadcast',
-      { event: 'cambio' },
-      () => { refrescarCadetes() }
-    )
-
-    if (canal) {
-      canal.subscribe()
-    }
+    let ultima=Date.now()
+    let pendiente:ReturnType<typeof setTimeout>|undefined
+    const cerrar=compartirSenal('chefsy:cadetes:aviso',avisar=>{
+      const cliente=crearClienteEscucha()
+      const canal=cliente?.channel(CANAL_CADETES).on('broadcast',{event:'cambio'},avisar).subscribe()
+      return ()=>{if(canal)void cliente?.removeChannel(canal)}
+    },()=>{
+      if(document.hidden||pendiente)return
+      pendiente=setTimeout(()=>{
+        pendiente=undefined
+        ultima=Date.now()
+        void refrescarCadetes()
+      },Math.max(100,20_000-(Date.now()-ultima)))
+    })
 
     const intervalo = setInterval(refrescarCadetes, INTERVALO_RESPALDO_MS)
 
@@ -97,7 +102,8 @@ export function useCadetes({ isAdmin = false }: UseCadetesProps = {}) {
     return () => {
       clearInterval(intervalo)
       document.removeEventListener('visibilitychange', handleVisibility)
-      if (canal && cliente) cliente.removeChannel(canal)
+      clearTimeout(pendiente)
+      cerrar()
     }
   }, [isAdmin, refrescarCadetes])
 

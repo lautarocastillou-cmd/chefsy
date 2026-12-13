@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useEffect, useRef, useMemo } from 'react'
+import { enviarPosicion } from '@/lib/consumo'
 import { createPortal } from 'react-dom'
 import { QRCodeSVG } from 'qrcode.react'
 import { usarPedidos } from '@/contexto/PedidosContexto'
@@ -116,6 +117,9 @@ export default function ModalCompartirUbicacion({ abierto, onClose }: ModalCompa
 
       toast.loading('Obteniendo señal GPS...', { id: 'gps-init' })
 
+      let ultimo:{lat:number;lng:number;cuando:number}|null=null
+      let intervalo=5000
+      let enviando=false
       const watchId = navigator.geolocation.watchPosition(
         async (position) => {
           toast.dismiss('gps-init')
@@ -126,9 +130,11 @@ export default function ModalCompartirUbicacion({ abierto, onClose }: ModalCompa
           setCoordsGps({ lat, lng })
           setPrecisiónGps(Math.round(accuracy))
           setTransmitiendoGps(true)
-
+          const cuando=Date.now()
+          if(enviando || !enviarPosicion(ultimo,lat,lng,cuando,intervalo))return
+          enviando=true
           try {
-            await fetch('/api/admin/cadetes', {
+            const respuesta=await fetch('/api/admin/cadetes', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -138,11 +144,16 @@ export default function ModalCompartirUbicacion({ abierto, onClose }: ModalCompa
                 speed: position.coords.speed,
                 heading: position.coords.heading,
                 accuracy: accuracy
-              })
+              }), signal:AbortSignal.timeout(12000)
             })
+            if(respuesta.ok) {
+              ultimo={lat,lng,cuando}
+              const { intervaloMs } = await respuesta.json()
+              intervalo = [2000,3000,5000,45000].includes(intervaloMs) ? intervaloMs : 5000
+            }
           } catch (err) {
             console.error('Error al enviar ping GPS:', err)
-          }
+          } finally {enviando=false}
         },
         (error) => {
           toast.dismiss('gps-init')

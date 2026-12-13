@@ -3,7 +3,8 @@
 import { use, useEffect, useState, useRef } from 'react'
 import dynamic from 'next/dynamic'
 import { Pedido } from '@/tipos'
-import { CANAL_PEDIDOS, crearClienteEscucha } from '@/lib/pedidos-broadcast'
+import { esperaRastreo } from '@/lib/consumo'
+import { canalRastreo, crearClienteEscucha } from '@/lib/pedidos-broadcast'
 import { debeMostrarDestinoDirecto } from '@/lib/rastreo-estado'
 import { formatearPrecio, extraerIdPedido } from '@/lib/utils'
 import { resolverDireccionHumana, esEnlaceOCoordenadas } from '@/lib/ubicacion'
@@ -150,8 +151,6 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
   const [arranqueAbierto, setArranqueAbierto] = useState(false)
 
   const [direccionLegible, setDireccionLegible] = useState<string>('')
-  const fetchPrincipalRef = useRef<(() => void) | null>(null)
-  const intervaloRef = useRef<NodeJS.Timeout | null>(null)
 
   // ── Resolver dirección legible humana si es un enlace o coordenadas ─────────
   useEffect(() => {
@@ -196,12 +195,62 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
   useEffect(() => {
     if (!pedidoId) return
 
-    const fetchPrincipal = async () => {
-      try {
-        const res  = await fetch(`/api/public/rastreo?id=${pedidoId}&_t=${Date.now()}`, { cache: 'no-store' })
-        const data = await res.json()
-        if (!res.ok) throw new Error(data.error || 'Error al obtener el pedido')
 
+    let activo=true, ocupado=false, pendiente=false, conectado=false
+    let estado='', proxima=false, fallos=0, ultimo=0
+    let leyendoGps=false, ultimoAviso=0, ultimoPunto=0
+    let asignado:string|null=null
+    async function actualizarGps(){
+      if(!activo || document.hidden || ocupado || leyendoGps || estado!=='en_camino' || fallos || Date.now()-ultimoAviso<1600) return
+      leyendoGps=true
+      ultimoAviso=Date.now()
+      const consulta=ultimo
+      try {
+        const res=await fetch('/api/public/rastreo?id='+encodeURIComponent(pedidoId)+'&vista=gps',{
+          cache:'no-store',signal:AbortSignal.timeout(4000)
+        })
+        if(!res.ok) return
+        const punto=await res.json()
+        if(!activo || document.hidden || consulta!==ultimo || !punto || punto.cadete_id!==asignado ||
+          !Number.isFinite(punto.t) || punto.t<=ultimoPunto ||
+          !Number.isFinite(punto.latitud) || !Number.isFinite(punto.longitud)) return
+        ultimoPunto=punto.t
+        setPedido(prev=>prev && prev.estado==='en_camino' && prev.cadete_id===punto.cadete_id
+          ? {...prev,cadete_coordenadas:{latitud:punto.latitud,longitud:punto.longitud}} : prev)
+        if(conectado && !pendiente) programar(Math.max(250,Math.min(7000,15000-(Date.now()-ultimo))))
+      } catch {
+        // Sigue vigente el reloj de recuperación del pedido completo.
+      } finally { leyendoGps=false }
+    }
+    let reloj:ReturnType<typeof setTimeout>|undefined
+    const cliente=crearClienteEscucha()
+    let canal:ReturnType<NonNullable<typeof cliente>['channel']>|undefined
+    const detener=()=>{
+      clearTimeout(reloj)
+      if(canal) void cliente?.removeChannel(canal)
+      canal=undefined
+      conectado=false
+    }
+    const programar=(ms:number)=>{
+      clearTimeout(reloj)
+      if(activo && !document.hidden && ms>0) reloj=setTimeout(consultar,ms)
+    }
+    async function consultar(){
+      if(!activo || document.hidden || ocupado || !esperaRastreo(estado,proxima,conectado)) return
+      ocupado=true
+      ultimo=Date.now()
+      try {
+        const res=await fetch('/api/public/rastreo?id='+encodeURIComponent(pedidoId)+'&vista=seguimiento',{cache:'no-store',signal:AbortSignal.timeout(15000)})
+        const data=await res.json()
+        if(!activo) return
+        if(!res.ok) throw new Error(data.error||'Error al obtener el pedido')
+        estado=data.estado
+        if(asignado!==data.cadete_id) ultimoPunto=0
+        asignado=data.cadete_id
+        if(Number.isFinite(data.gps_t)) ultimoPunto=Math.max(ultimoPunto,data.gps_t)
+        proxima=!!data.es_proxima_entrega
+        fallos=0
+        setError(null)
         setPedido({
           id: data.id,
           cliente: data.cliente,
@@ -245,94 +294,66 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
         // Sincronizar localStorage y suspender polling si el pedido finalizó
         if (data.estado === 'entregado' || data.estado === 'cancelado') {
           limpiarPedidoActivo(pedidoId)
-          if (intervaloRef.current) {
-            clearInterval(intervaloRef.current)
-            intervaloRef.current = null
-          }
+          detener()
         } else {
-          guardarPedidoActivo({
-            id: data.id,
-            clienteNombre: data.cliente,
-            tipoEntrega: data.tipoEntrega ?? 'delivery',
-            estado: data.estado,
-          })
+          guardarPedidoActivo({id:data.id,clienteNombre:data.cliente,tipoEntrega:data.tipoEntrega??'delivery',estado:data.estado})
         }
-      } catch (err: any) {
-        setError(err.message)
+      } catch(err){
+        fallos++
+        if(activo) setError(err instanceof Error?err.message:'No se pudo actualizar el seguimiento.')
       } finally {
-        setCargando(false)
+        ocupado=false
+        if(activo) setCargando(false)
+        const espera=esperaRastreo(estado,proxima,conectado,fallos)
+        programar(pendiente && espera?Math.max(200,3200-(Date.now()-ultimo)):espera)
+        pendiente=false
       }
     }
-
-    fetchPrincipalRef.current = fetchPrincipal
-    fetchPrincipal()
-
-    // Señal de cambio. Antes era `postgres_changes` sobre `pedidos`, que
-    // entrega la fila completa al navegador — imposible ahora que la tabla
-    // está cerrada a `anon` (contiene PII del cliente). El broadcast solo
-    // dice "algo cambió"; los datos siguen viniendo por fetchPrincipal(), que
-    // pega al route handler público /api/public/rastreo y ya filtra por
-    // pedido. La latencia es la misma; lo que viaja por el cable, no.
-    // Cada listener usa su propia instancia de cliente: `removeChannel`
-    // que se suscribió.
-    // Un solo canal para los dos casos que cubrían los listeners anteriores:
-    // el cambio del pedido propio y el de los demás pedidos del mismo cadete
-    // (reordenamiento de la ruta). Dos canales serían dos WebSockets para
-    // recibir la misma señal.
-    const clienteEscucha = crearClienteEscucha()
-    const canal = clienteEscucha?.channel(CANAL_PEDIDOS)
-      .on('broadcast', { event: 'cambio' }, (mensaje) => {
-        const payload = mensaje.payload as { id?: unknown } | undefined
-        if (typeof payload?.id !== 'string') return
-        // El canal es compartido con el panel admin, así que llegan señales
-        // de todos los pedidos del local. No se puede filtrar por pedido acá
-        // porque el payload mínimo no trae cadete_id, pero el refetch sale
-        // barato: la respuesta ya viene filtrada por el route handler.
-        fetchPrincipal()
-      })
-      .subscribe()
-
-    // El broadcast despierta la vista ante cambios de pedidos. El polling es
-    // solo respaldo para la posición GPS y no debe consultar Supabase cada 4s.
-    const intervalo = setInterval(fetchPrincipal, 3500)
-    intervaloRef.current = intervalo
-
-    const onReconectar = () => fetchPrincipal()
-    window.addEventListener('online', onReconectar)
-    window.addEventListener('focus', onReconectar)
-
-    return () => {
-      if (intervaloRef.current) {
-        clearInterval(intervaloRef.current)
-        intervaloRef.current = null
+    function reanudar(){
+      if(document.hidden){detener();return}
+      if(!esperaRastreo(estado,proxima,conectado)) return
+      if(!canal && cliente){
+        const nuevo=cliente.channel(canalRastreo(pedidoId))
+        canal=nuevo
+        nuevo.on('broadcast',{event:'posicion'},()=>{
+          if(canal===nuevo) void actualizarGps()
+        }).on('broadcast',{event:'cambio'},()=>{
+          if(canal!==nuevo) return
+          if(ocupado) pendiente=true
+          else if(leyendoGps) void consultar()
+          else programar(Math.max(150,3200-(Date.now()-ultimo)))
+        }).subscribe(evento=>{
+          if(canal!==nuevo) return
+          conectado=evento==='SUBSCRIBED'
+          if(!conectado && !ocupado) programar(esperaRastreo(estado,proxima,false,fallos))
+        })
       }
-      clearInterval(intervalo)
-      window.removeEventListener('online', onReconectar)
-      window.removeEventListener('focus', onReconectar)
-      if (canal) clienteEscucha?.removeChannel(canal)
+      if(!ocupado) void consultar()
     }
-  }, [pedidoId])
+    reanudar()
+    window.addEventListener('online',reanudar)
+    document.addEventListener('visibilitychange',reanudar)
+    return ()=>{
+      activo=false
+      detener()
+      window.removeEventListener('online',reanudar)
+      document.removeEventListener('visibilitychange',reanudar)
+    }
+  },[pedidoId])
 
-  // ── Lote de pedidos del cadete ─────────────────────────────────────────────
-  // Antes esto era un listener propio que comparaba cadete_id/cadete_nombre
-  // contra la fila completa que le llegaba por postgres_changes, para
-  // recalcular la ruta cuando en /cadeteria se reordenaba el orden de entrega.
-  // Ya no hace falta: el canal de arriba dispara el refetch ante CUALQUIER
-  // cambio de pedido, y fetchPrincipal() ya devuelve el lote del cadete con la
-  // ruta recalculada por el servidor. Un solo canal, menos código, misma
-  // cobertura.
-
-  // ── Fetch de los pedidos adicionales (desde localStorage) ───────────────────
   useEffect(() => {
+    let ocupado=false
     const cargarExtras = async () => {
+      if(document.hidden||ocupado)return
       const todos = leerTodosPedidosActivos()
       const otros = todos.filter(p => p.id !== pedidoId)
       if (otros.length === 0) { setPedidosExtra([]); return }
 
+      ocupado=true
       const resultados = await Promise.all(
         otros.map(async (p) => {
           try {
-            const res  = await fetch(`/api/public/rastreo?id=${p.id}`)
+            const res  = await fetch(`/api/public/rastreo?id=${encodeURIComponent(p.id)}&vista=resumen`,{signal:AbortSignal.timeout(15000)})
             if (!res.ok) return null
             const data = await res.json()
             if (data.estado === 'entregado' || data.estado === 'cancelado') {
@@ -343,12 +364,14 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
           } catch { return null }
         })
       )
+      ocupado=false
       setPedidosExtra(resultados.filter(Boolean) as PedidoExtra[])
     }
 
     cargarExtras()
-    const t = setInterval(cargarExtras, 20000)
-    return () => clearInterval(t)
+    const t = setInterval(cargarExtras, 60000)
+    document.addEventListener('visibilitychange',cargarExtras)
+    return () => {clearInterval(t);document.removeEventListener('visibilitychange',cargarExtras)}
   }, [pedidoId])
 
   // ── Loading / Error ─────────────────────────────────────────────────────────

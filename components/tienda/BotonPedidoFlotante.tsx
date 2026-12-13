@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { MapPin, X } from 'lucide-react'
 import { PedidoActivo } from '@/tipos'
@@ -34,19 +34,24 @@ export default function BotonPedidoFlotante() {
   }
 
   // Verifica el estado real de cada pedido contra la API y limpia los terminados
+  const enCurso=useRef(false)
   const verificarContraAPI = async () => {
     const todos = leerTodosPedidosActivos()
-    if (todos.length === 0) return
+    if (!todos.length || enCurso.current || document.hidden || !navigator.onLine) return
+    enCurso.current=true
     await Promise.all(
       todos.map(async (p) => {
         try {
-          const res  = await fetch(`/api/public/rastreo?id=${p.id}`)
+          const clave='chefsy:estado:'+p.id
+          try { if(Date.now()-Number(localStorage.getItem(clave))<55_000)return } catch {}
+          const res=await fetch('/api/public/rastreo?vista=estado&id='+encodeURIComponent(p.id),{signal:AbortSignal.timeout(12000)})
           if (!res.ok) {
-            // 404 u otro error → el pedido no existe o fue eliminado
-            limpiarPedidoActivo(p.id)
+            if(res.status===404) limpiarPedidoActivo(p.id)
             return
           }
           const data = await res.json()
+          if (!leerTodosPedidosActivos().some(actual=>actual.id===p.id)) return
+          try {localStorage.setItem(clave,String(Date.now()))} catch {}
           if (data.estado === 'entregado' || data.estado === 'cancelado') {
             limpiarPedidoActivo(p.id)
           } else {
@@ -58,20 +63,27 @@ export default function BotonPedidoFlotante() {
         }
       })
     )
+    enCurso.current=false
     sincronizar()
   }
 
   useEffect(() => {
     sincronizar()
 
-    // Verificar contra la API al montar y cada 30 segundos
-    verificarContraAPI()
-    const intervalo = setInterval(verificarContraAPI, 30_000)
+    const revisar=()=>{
+      if(document.hidden||!leerTodosPedidosActivos().length)return
+      if(navigator.locks) void navigator.locks.request('chefsy:estado-activos',verificarContraAPI).catch(()=>verificarContraAPI())
+      else void verificarContraAPI()
+    }
+    revisar()
+    const intervalo = setInterval(revisar, 60_000)
+    document.addEventListener('visibilitychange',revisar)
 
     window.addEventListener('pedidoActivo:cambio', sincronizar)
     window.addEventListener('storage', sincronizar)
     return () => {
       clearInterval(intervalo)
+      document.removeEventListener('visibilitychange',revisar)
       window.removeEventListener('pedidoActivo:cambio', sincronizar)
       window.removeEventListener('storage', sincronizar)
     }

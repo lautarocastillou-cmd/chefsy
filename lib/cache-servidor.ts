@@ -30,7 +30,7 @@ export function obtenerDeCache<T>(clave: string): T | null {
  */
 export function guardarEnCache<T>(clave: string, data: T, ttlSegundos: number): void {
   // Housekeeping: prevent memory leaks if map grows large
-  if (cacheGlobal.size > 1000) {
+  if (cacheGlobal.size >= 1000) {
     const ahora = Date.now()
     for (const [k, v] of cacheGlobal.entries()) {
       if (ahora > v.expiraEn) {
@@ -39,6 +39,10 @@ export function guardarEnCache<T>(clave: string, data: T, ttlSegundos: number): 
     }
   }
 
+  if (cacheGlobal.size>=1000 && !cacheGlobal.has(clave)) {
+    const primera=cacheGlobal.keys().next().value
+    if (primera!==undefined) cacheGlobal.delete(primera)
+  }
   cacheGlobal.set(clave, {
     data,
     expiraEn: Date.now() + ttlSegundos * 1000,

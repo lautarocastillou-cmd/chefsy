@@ -1,3 +1,5 @@
+import { leerGps, recienteGps } from '@/lib/gps-viaje'
+import { unirConsultas } from '@/lib/consumo'
 import { NextResponse } from 'next/server'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { calcularDistanciaKm, resolverDireccionHumana, esEnlaceOCoordenadas } from '@/lib/ubicacion'
@@ -9,6 +11,7 @@ import { obtenerDeCache, guardarEnCache } from '@/lib/cache-servidor'
 // pedido (o el botón flotante + la página de seguimiento) comparten una sola
 // tanda de consultas en lugar de una cada uno.
 const TTL_RASTREO_SEG = 3
+const compartir = unirConsultas<NextResponse>()
 
 // Coordenadas del local Chefsy (San Fernando del Valle de Catamarca)
 const LOCAL_LAT = -28.462809031658047
@@ -46,11 +49,49 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: 'Formato de ID de pedido inválido' }, { status: 400 })
     }
 
+
+    const vista=searchParams.get('vista')
+    if(vista==='gps'){
+      const respuesta=await compartir('gps:'+idReal,async()=>NextResponse.json(
+        await leerGps(obtenerSupabaseAdmin(),idReal),{headers:{'Cache-Control':'private, no-store'}}
+      ))
+      return respuesta.clone()
+    }
+    const modo=vista==='estado'||vista==='resumen'||vista==='seguimiento'?vista:'completo'
+    const clave='rastreo:'+idReal+':'+modo+':'+pedidoIdRaw
+    const respuesta=await compartir(clave,()=>cargarRastreo(idReal,pedidoIdRaw,modo))
+    return respuesta.clone()
+  } catch {
+    return NextResponse.json({error:'Error interno'},{status:500})
+  }
+}
+
+async function cargarRastreo(idReal:string,pedidoIdRaw:string,modo:string) {
+  try {
+    const claveRastreo='rastreo:'+idReal+':'+modo
+    const reciente=(modo==='estado'||modo==='resumen')?null:obtenerDeCache<{cuerpo:{id:string;estado:string;productos:unknown};headers:Record<string,string>}>(claveRastreo)
+    if (reciente) return NextResponse.json(reciente.cuerpo,{headers:reciente.headers})
+    if(modo==='estado'||modo==='resumen') {
+      let fila=obtenerDeCache<{id:string;estado:string;productos?:unknown}>(claveRastreo)
+      if(!fila){
+        const db=obtenerSupabaseAdmin()
+        const buscar=(id:string)=>modo==='estado'
+          ? db.from('pedidos').select('id, estado').eq('id',id).maybeSingle()
+          : db.from('pedidos').select('id, estado, productos').eq('id',id).maybeSingle()
+        let resultado=await buscar(idReal)
+        if(!resultado.error&&!resultado.data&&idReal!==pedidoIdRaw&&/^[a-zA-Z0-9_-]+$/.test(pedidoIdRaw)) resultado=await buscar(pedidoIdRaw)
+        if(resultado.error) throw resultado.error
+        if(!resultado.data) return NextResponse.json({error:'Pedido no encontrado'},{status:404})
+        fila=resultado.data
+        guardarEnCache('rastreo:'+fila.id+':'+modo,fila,TTL_RASTREO_SEG)
+      }
+      return NextResponse.json({id:fila.id,estado:fila.estado,...(modo==='resumen'?{productos:fila.productos}: {})},{headers:{'Cache-Control':'private, no-store'}})
+    }
     const supabase = obtenerSupabaseAdmin()
 
     let { data, error } = await supabase
       .from('pedidos')
-      .select('id, cliente, telefono, estado, coordenadas, cadete_id, cadete_nombre, cadete_coordenadas, productos, tipoEntrega, total, metodoPago, direccion, observaciones, hora, fecha, created_at, en_camino_at, orden_entrega, costoEnvio')
+      .select('id, cliente, telefono, estado, coordenadas, cadete_id, cadete_nombre, cadete_coordenadas, productos, tipoEntrega, total, metodoPago, direccion, observaciones, hora, created_at, orden_entrega, costoEnvio')
       .eq('id', idReal)
       .maybeSingle()
 
@@ -58,7 +99,7 @@ export async function GET(request: Request) {
     if (!data && idReal !== pedidoIdRaw && /^[a-zA-Z0-9_\-]+$/.test(pedidoIdRaw)) {
       const reintento = await supabase
         .from('pedidos')
-        .select('id, cliente, telefono, estado, coordenadas, cadete_id, cadete_nombre, cadete_coordenadas, productos, tipoEntrega, total, metodoPago, direccion, observaciones, hora, fecha, created_at, en_camino_at, orden_entrega, costoEnvio')
+        .select('id, cliente, telefono, estado, coordenadas, cadete_id, cadete_nombre, cadete_coordenadas, productos, tipoEntrega, total, metodoPago, direccion, observaciones, hora, created_at, orden_entrega, costoEnvio')
         .eq('id', pedidoIdRaw)
         .maybeSingle()
       if (reintento.data) {
@@ -79,17 +120,9 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: 'Pedido no encontrado' }, { status: 404 })
     }
 
-    // Respuesta reciente para el mismo pedido: se devuelve sin volver a
-    // consultar. Es más corta que el poll de seguimiento (3,5 s), así que un
-    // cliente que sigue su pedido sigue recibiendo datos nuevos en cada vuelta.
-    const claveRastreo = 'rastreo:' + data.id
-    const cacheado = obtenerDeCache<{ cuerpo: unknown; headers: Record<string, string> }>(claveRastreo)
-    if (cacheado) {
-      return NextResponse.json(cacheado.cuerpo, { headers: cacheado.headers })
-    }
-
     const pedidoId = data.id
 
+    let gpsT=0
     let gpsActivo = true
     let cadeteCoordsFallback: { latitud: number; longitud: number } | null = null
     let cadeteNombreFallback: string | null = null
@@ -99,7 +132,7 @@ export async function GET(request: Request) {
     if (data.cadete_id && !esPedidoFinalizado) {
       const { data: cadeteData } = await supabase
         .from('cadetes')
-        .select('gps_activo, lat, lng, nombre')
+        .select('gps_activo, lat, lng, nombre, updated_at')
         .or(`id.ilike.${data.cadete_id},nombre.ilike.${data.cadete_id}`)
         .maybeSingle()
       
@@ -113,6 +146,13 @@ export async function GET(request: Request) {
           if (Number.isFinite(latNum) && Number.isFinite(lngNum)) {
             cadeteCoordsFallback = { latitud: latNum, longitud: lngNum }
           }
+        }
+        gpsT=Date.parse(cadeteData.updated_at)||0
+        const vivo = gpsActivo && data.estado==='en_camino' && modo==='seguimiento'
+          ? recienteGps(String(data.cadete_id).trim().toLowerCase()) : null
+        if(vivo && vivo.t>gpsT){
+          gpsT=vivo.t
+          cadeteCoordsFallback={latitud:vivo.latitud,longitud:vivo.longitud}
         }
         if (cadeteData.nombre) {
           cadeteNombreFallback = cadeteData.nombre
@@ -149,7 +189,7 @@ export async function GET(request: Request) {
 
     // Buscar otros pedidos activos del mismo cliente (por teléfono)
     let pedidosRelacionados: any[] = []
-    if (data.telefono) {
+    if (modo==='completo' && data.telefono) {
       const estadosNoTerminados = ['nuevo', 'en_cocina', 'listo', 'en_camino']
       const { data: otrosPedidos } = await supabase
         .from('pedidos')
@@ -191,15 +231,13 @@ export async function GET(request: Request) {
     if (data.cadete_id && data.estado !== 'entregado' && data.estado !== 'cancelado') {
       const { data: pedidosCadete } = await supabase
         .from('pedidos')
-        .select('id, estado, hora, created_at, coordenadas, orden_entrega, cliente, entregado_at, en_camino_at, fecha')
+        .select('id, estado, hora, created_at, coordenadas, orden_entrega, cliente')
         .eq('tipoEntrega', 'delivery')
         .eq('archivado', false)
-        .in('estado', ['en_cocina', 'listo', 'en_camino', 'entregado'])
+        .in('estado', ['en_cocina', 'listo', 'en_camino'])
         .ilike('cadete_id', data.cadete_id)
 
       if (pedidosCadete && pedidosCadete.length > 0) {
-        const ahora = Date.now()
-        const fechaHoy = data.fecha || new Date().toISOString().slice(0, 10)
 
         // Pedidos activos del cadete
         // Solo los pedidos pendientes forman el recorrido actual. Una entrega
@@ -343,6 +381,7 @@ export async function GET(request: Request) {
       cadete_volviendo_al_local: false,
       destino_coordenadas: data.coordenadas ?? null,
       cadete_gps_activo: gpsActivo,
+      gps_t:gpsT,
       cadete_ocupado_en_otro_viaje: cadeteOcupadoEnOtroViaje,
       paradas_previas: paradasPrevias,
       total_paradas: totalParadas,
@@ -363,7 +402,9 @@ export async function GET(request: Request) {
       pedidos_relacionados: pedidosRelacionados,
     }
     if (!esPedidoFinalizado) {
-      guardarEnCache(claveRastreo, { cuerpo: respuestaRastreo, headers }, TTL_RASTREO_SEG)
+      guardarEnCache('rastreo:'+data.id+':estado',{id:data.id,estado:data.estado},TTL_RASTREO_SEG)
+      guardarEnCache('rastreo:'+data.id+':resumen',{id:data.id,estado:data.estado,productos:data.productos},TTL_RASTREO_SEG)
+      guardarEnCache('rastreo:'+data.id+':'+modo, { cuerpo: respuestaRastreo, headers }, TTL_RASTREO_SEG)
     }
     return NextResponse.json(respuestaRastreo, { headers })
   } catch (error) {

@@ -1,3 +1,4 @@
+import { invalidarCache } from './cache-servidor'
 // ─────────────────────────────────────────────────────────────────────────────
 // lib/cadetes-broadcast.ts
 // Señal de "cambió algo en cadetes" (turno, GPS, batería) para el panel en vivo.
@@ -22,10 +23,18 @@ export type TipoCambioCadete = 'gps' | 'turno' | 'bateria'
  * PII, pero sigue sin ser necesario para funcionar: el panel ignora el
  * contenido y vuelve a pedir la lista al servidor.
  */
+let ultimoAvisoFlota=0
+
 export async function notificarCambioCadete(
   id: string,
   tipo: TipoCambioCadete
 ): Promise<void> {
+  // El selector lee la flota entera. La torre y el mapa tienen su propio reloj.
+  const ahora=Date.now()
+  if(tipo==='gps' && ahora-ultimoAvisoFlota<15_000)return
+  ultimoAvisoFlota=ahora
+  invalidarCache('cadetes:lista')
+  if(tipo==='turno')invalidarCache('torre_control')
   await emitirSenal(CANAL, 'cambio', { id, tipo })
 }
 

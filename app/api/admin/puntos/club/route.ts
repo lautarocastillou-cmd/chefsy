@@ -4,6 +4,17 @@ import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { fechaValida, completarClub, validarClub } from '@/lib/club-chefsitos'
 import { normalizarTelefono, obtenerConfigPuntos } from '@/lib/puntos-servidor'
 
+let compatibilidadHasta=0
+async function consultarClub(buscar:string,pagina:number,seccion:string) {
+  const db=obtenerSupabaseAdmin()
+  if(Date.now()>=compatibilidadHasta){
+    const resultado=await db.rpc('club_consulta',{buscar,pagina,seccion})
+    if(!['PGRST202','42883'].includes(resultado.error?.code??'')) return resultado
+    compatibilidadHasta=Date.now()+600_000
+  }
+  return db.rpc('club_panel',{buscar,pagina})
+}
+
 const responder = (data: unknown, status = 200) =>
   NextResponse.json(data, { status, headers: { 'Cache-Control': 'private, no-store' } })
 const fallo = (error:string, status = 400) => responder({error},status)
@@ -57,9 +68,8 @@ export async function POST(request: Request) {
     const buscar = String(b.buscar ?? '').trim().slice(0,80)
     const pagina = Number(b.pagina ?? 0)
     if (!Number.isInteger(pagina) || pagina<0 || pagina>100000) return fallo('Página inválida.')
-    const [{data,error},puntos] = await Promise.all([
-      db.rpc('club_panel',{buscar,pagina}),obtenerConfigPuntos()
-    ])
+    const seccion=b.seccion==='socios'||b.seccion==='versiones'?b.seccion:'panel'
+    const {data,error}=await consultarClub(buscar,pagina,seccion)
     if (error) {
       const codigo = error.code || 'CONEXION'
       console.error('[club_panel]', codigo)
@@ -67,6 +77,9 @@ export async function POST(request: Request) {
       if (codigo==='57014') return fallo('La consulta del club superó el tiempo de espera. Reintentá en unos segundos.',504)
       return fallo('No se pudo consultar el club ('+codigo+').',503)
     }
+    if (seccion==='socios' && data) return responder({socios:data.socios,total:data.total})
+    if (seccion==='versiones' && data) return responder({versiones:data.versiones??[]})
+    const puntos=await obtenerConfigPuntos()
     if (!data || !Number.isSafeInteger(data.version)) return fallo('La base no devolvió una versión de las reglas del club.',503)
     return responder({...data,cadaPesos:puntos.cadaPesos,config:completarClub(data.config)})
   } catch {

@@ -40,6 +40,8 @@ export function guardarPedidoActivo(data: Omit<PedidoActivo, 'timestamp'>) {
     const idx = arr.findIndex(p => p.id === data.id)
     const payload: PedidoActivo = { ...data, timestamp: idx >= 0 ? arr[idx].timestamp : Date.now() }
     if (idx >= 0) {
+      const previo=arr[idx]
+      if(previo.estado===payload.estado && previo.clienteNombre===payload.clienteNombre && previo.tipoEntrega===payload.tipoEntrega) return
       arr[idx] = payload
     } else {
       arr.unshift(payload)
@@ -66,6 +68,7 @@ export function limpiarPedidoActivo(id?: string) {
     if (!id) {
       localStorage.removeItem(STORAGE_KEY)
     } else {
+      localStorage.removeItem('chefsy:estado:'+id)
       const arr = leerArray().filter(p => p.id !== id)
       escribirArray(arr)
     }

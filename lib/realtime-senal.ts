@@ -36,7 +36,8 @@ function obtenerUrlYClave(): { url: string; clave: string } | null {
 export async function emitirSenal(
   canal: string,
   evento: string,
-  payload: Record<string, unknown>
+  payload: Record<string, unknown>,
+  adicional?: string | string[]
 ): Promise<void> {
   const config = obtenerUrlYClave()
   if (!config) return
@@ -50,7 +51,7 @@ export async function emitirSenal(
         Authorization: `Bearer ${config.clave}`,
       },
       body: JSON.stringify({
-        messages: [{ topic: canal, event: evento, payload }],
+        messages: [canal,...(Array.isArray(adicional)?adicional:adicional?[adicional]:[])].map(topic=>({topic,event:evento,payload})),
       }),
     })
   } catch (error) {

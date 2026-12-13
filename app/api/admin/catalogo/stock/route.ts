@@ -1,3 +1,4 @@
+import { invalidarCache } from '@/lib/cache-servidor'
 // ─────────────────────────────────────────────────────
 // app/api/admin/catalogo/stock/route.ts
 // Endpoint PATCH para actualizar el stock de un producto individual.
@@ -37,6 +38,7 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: 'Error al actualizar el stock.' }, { status: 500 })
     }
 
+    invalidarCache('tienda:catalogo')
     return NextResponse.json({ ok: true })
   } catch (err: unknown) {
     console.error('[API Catalogo/Stock] Error inesperado:', err)

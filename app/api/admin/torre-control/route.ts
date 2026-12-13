@@ -1,3 +1,4 @@
+import { notificarCambioCadete } from '@/lib/cadetes-broadcast'
 // ─────────────────────────────────────────────────────
 // app/api/admin/torre-control/route.ts
 // Obtiene la ubicación en vivo de todos los cadetes y sus pedidos activos.
@@ -14,7 +15,7 @@ import { obtenerDeCache, guardarEnCache, invalidarCache } from '@/lib/cache-serv
 // Varias pestañas de /cadeteria abiertas comparten una sola tanda de
 // consultas. Más corta que el poll (8 s): una sola pestaña no pierde frescura.
 const CACHE_KEY_TORRE = 'torre_control'
-const TTL_TORRE_SEG = 4
+const TTL_TORRE_SEG = 8
 
 function crearEtag(torreData: unknown[]) {
   // segundos_offline cambia aunque la base no haya cambiado. Se excluye del
@@ -247,6 +248,7 @@ export async function POST(request: Request) {
 
     // El kill switch tiene que verse en el panel sin esperar a que venza la caché.
     invalidarCache(CACHE_KEY_TORRE)
+    await notificarCambioCadete(idNormalizado,'turno')
 
     return NextResponse.json({
       ok: true,

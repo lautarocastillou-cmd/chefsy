@@ -1,3 +1,4 @@
+import { invalidarCache } from './cache-servidor'
 // ─────────────────────────────────────────────────────────────────────────────
 // lib/pedidos-broadcast.ts
 // Señal de "cambió algo en pedidos" para el panel en vivo.
@@ -9,6 +10,7 @@
 import { emitirSenal, crearClienteEscucha } from './realtime-senal'
 
 const CANAL = 'chefsy-pedidos'
+export const canalRastreo = (id:string) => 'chefsy-rastreo-'+id
 
 export type TipoCambioPedido = 'insert' | 'update' | 'delete' | 'archive'
 
@@ -17,8 +19,10 @@ export async function notificarCambioPedido(
   id: string,
   tipo: TipoCambioPedido
 ): Promise<void> {
+  invalidarCache('gps:viajes:')
+  invalidarCache('rastreo:'+id+':')
   // Payload mínimo a propósito: ver nota de arriba.
-  await emitirSenal(CANAL, 'cambio', { id, tipo })
+  await emitirSenal(CANAL, 'cambio', { id, tipo }, canalRastreo(id))
 }
 
 /** Canal que escucha el navegador. Exportado para no duplicar el string. */

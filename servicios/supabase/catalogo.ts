@@ -1,3 +1,4 @@
+import { unirConsultas } from '@/lib/consumo'
 import { supabase, supabaseAnon } from '@/lib/supabase'
 import { CategoriaCatalogo, ModificadorCatalogo, ProductoCatalogo } from '@/tipos/catalogo'
 import { RealtimeChannel } from '@supabase/supabase-js'
@@ -54,7 +55,20 @@ function mapModificador(row: any): ModificadorCatalogo {
 /**
  * Obtiene el catálogo principal exclusivamente desde las tablas normalizadas.
  */
-export async function obtenerCatalogoPrincipal(): Promise<CatalogoGuardado | null> {
+const juntar=unirConsultas<CatalogoGuardado|null>()
+export async function obtenerCatalogoPrincipal(cambio=false): Promise<CatalogoGuardado | null> {
+  if(typeof window==='undefined') return leerTablas()
+  return juntar(cambio?'cambio':'inicio',async()=>{
+    try {
+      const respuesta=await fetch('/api/public/catalogo'+(cambio?'?cambio=1':''),{signal:AbortSignal.timeout(10000)})
+      if(respuesta.ok) return await respuesta.json()
+      if(respuesta.status===503) return null
+    } catch { /* Compatibilidad con versiones previas del servidor. */ }
+    return leerTablas()
+  })
+}
+
+async function leerTablas(): Promise<CatalogoGuardado|null> {
   const [catRes, prodRes, modRes] = await Promise.all([
     supabaseAnon.from('categorias').select('id, nombre, orden, activa').order('orden'),
     supabaseAnon.from('productos').select('id, categoria_id, nombre, precio, precio_puntos, activo, stock, es_combo, modificadores_ids'),
@@ -71,7 +85,7 @@ export async function obtenerCatalogoPrincipal(): Promise<CatalogoGuardado | nul
     try {
       const { data: legacyData, error: legacyError } = await supabaseAnon
         .from('catalogo')
-        .select('*')
+        .select('categorias,productos,modificadores')
         .eq('id', 'principal')
         .single()
 
@@ -162,7 +176,7 @@ export function suscribirACatalogo(
     if (timeoutId) clearTimeout(timeoutId)
     timeoutId = setTimeout(async () => {
       try {
-        const catalogo = await obtenerCatalogoPrincipal()
+        const catalogo = await obtenerCatalogoPrincipal(true)
         // Proteger: nunca emitir un catálogo con listas vacías si fue un glitch temporal
         if (
           catalogo &&

@@ -218,14 +218,15 @@ export default function TorreControlPage() {
     }
   }, [])
 
-  // Polling cada 6 segundos con suspensión inteligente en segundo plano
+  const enRuta=cadetes.some(c=>c.pedidoActivo || c.pedidosActivos?.length)
+  const frecuencia=tabSuperior!=='mapa'?60_000:enRuta?(modoBajoConsumo?20_000:12_000):45_000
   useEffect(() => {
     let intervalId: NodeJS.Timeout | null = null
 
       const iniciarPolling = () => {
         if (intervalId) clearInterval(intervalId)
         void fetchTorreData()
-        intervalId = setInterval(() => void fetchTorreData(), modoBajoConsumo ? 15000 : 8000)
+        intervalId = setInterval(() => void fetchTorreData(), frecuencia)
     }
 
     const detenerPolling = () => {
@@ -256,7 +257,7 @@ export default function TorreControlPage() {
         document.removeEventListener('visibilitychange', handleVisibilidad)
       }
     }
-  }, [fetchTorreData, modoBajoConsumo])
+  }, [fetchTorreData, frecuencia])
 
   const handleApagarGps = useCallback(async (e: React.MouseEvent, cadeteId: string, cadeteNombre: string) => {
     e.stopPropagation()

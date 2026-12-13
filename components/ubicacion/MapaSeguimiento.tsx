@@ -597,11 +597,12 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
     const targetLng = rawLng
     const ahora = performance.now()
 
-    // Medir dinámicamente el intervalo entre reportes GPS para sincronizar la duración con solapamiento continuo (1.20x)
+    // Medir dinámicamente el intervalo entre reportes GPS para sincronizar la duración con solapamiento continuo según la cadencia real
     if (tiempoUltimoUpdateRef.current > 0) {
       const lapsoReal = ahora - tiempoUltimoUpdateRef.current
-      duracionAnimacionRef.current = Math.min(Math.max(lapsoReal * 1.10, 2200), 4500)
+      duracionAnimacionRef.current = lapsoReal>12000 ? 300 : Math.min(Math.max(lapsoReal * 0.95, 400), 4800)
     }
+    if(window.matchMedia('(prefers-reduced-motion: reduce)').matches) duracionAnimacionRef.current=1
     tiempoUltimoUpdateRef.current = ahora
 
     // ── Map Matching Eficiente con Regla de 2 Strikes:

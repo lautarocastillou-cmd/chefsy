@@ -1,3 +1,6 @@
+import { guardarEnCache, obtenerDeCache, invalidarCache } from '@/lib/cache-servidor'
+import { prepararGps, avisarGps } from '@/lib/gps-viaje'
+import { registrarTramo } from '@/lib/tramo-cadete'
 import { NextResponse } from 'next/server'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { obtenerSesion } from '@/lib/auth-server'
@@ -11,6 +14,8 @@ export async function GET() {
       return NextResponse.json({ error: 'No autenticado' }, { status: 401 })
     }
 
+    const lista=obtenerDeCache<unknown[]>('cadetes:lista')
+    if(lista) return NextResponse.json(lista,{headers:{'Cache-Control':'private, no-store'}})
     const supabase = obtenerSupabaseAdmin()
 
     // 1. Obtener usuarios con rol cadete
@@ -65,7 +70,8 @@ export async function GET() {
       }
     })
 
-    return NextResponse.json(cadetes)
+    if(cadetesGPS) guardarEnCache('cadetes:lista',cadetes,10)
+    return NextResponse.json(cadetes,{headers:{'Cache-Control':'private, no-store'}})
   } catch (error) {
     console.error('[API Cadetes] Error GET:', error)
     return NextResponse.json({ error: 'Error interno del servidor' }, { status: 500 })
@@ -111,92 +117,75 @@ export async function POST(request: Request) {
       camposActualizar.gps_activo = Boolean(gps_activo)
     }
 
+    const plan = gps_activo===true && coordenadasValidas
+      ? await prepararGps(supabase,cadeteId,Number(lat),Number(lng)) : null
+    const clave='gps:guardado:'+cadeteId
+    if(gps_activo===false) {
+      invalidarCache(clave)
+      invalidarCache('gps:punto:'+cadeteId)
+    }
+    if(plan?.viajes.length && obtenerDeCache(clave) && !body.bufferPuntos?.length){
+      await avisarGps(cadeteId,Number(lat),Number(lng),plan)
+      return NextResponse.json({ok:true,intervaloMs:plan.intervaloMs})
+    }
     const { error } = await supabase
       .from('cadetes')
       .upsert(camposActualizar, { onConflict: 'id' })
 
     if (error) throw error
 
+    if(plan){
+      guardarEnCache(clave,true,8)
+      await avisarGps(cadeteId,Number(lat),Number(lng),plan)
+    }
     // Avisar al panel que este cadete se movió. Fire-and-forget: si falla, el
     // poll de respaldo de useCadetes lo recupera igual.
-    await notificarCambioCadete(cadeteId, 'gps')
+    invalidarCache('cadetes:lista')
+    await notificarCambioCadete(cadeteId, gps_activo===false?'turno':'gps')
 
     // Grabar Breadcrumb Trail en pedidos en camino si el GPS está activo y las coordenadas son válidas
-    if (Boolean(camposActualizar.gps_activo) && coordenadasValidas) {
+    if (Boolean(camposActualizar.gps_activo) && coordenadasValidas && (plan?.viajes.length || body.bufferPuntos?.length || plan?.intervaloMs!==45000)) {
       try {
-        const { data: pedidosEnCamino } = await supabase
-          .from('pedidos')
-          .select('id, ruta_historial')
-          .ilike('cadete_id', cadeteId)
-          .eq('estado', 'en_camino')
-          .eq('archivado', false)
+        const ahoraIso = new Date().toISOString()
+        const puntosAProcesar: Array<{ lat: number; lng: number; t: string; speed?: number | null }> = []
 
-        if (pedidosEnCamino && pedidosEnCamino.length > 0) {
-          const ahoraIso = new Date().toISOString()
-          const puntosAProcesar: Array<{ lat: number; lng: number; t: string; speed?: number | null }> = []
-
-          if (Array.isArray(body.bufferPuntos) && body.bufferPuntos.length > 0) {
-            const bufferSeguro = body.bufferPuntos.slice(-100)
-            for (const p of bufferSeguro) {
-              if (esCoordenadaValida(p?.lat, p?.lng)) {
-                puntosAProcesar.push({
-                  lat: Number(p.lat),
-                  lng: Number(p.lng),
-                  t: typeof p.t === 'string' && p.t ? p.t : ahoraIso,
-                  speed: p.speed != null && p.speed !== '' && typeof p.speed !== 'boolean' && Number.isFinite(Number(p.speed)) ? Number(p.speed) : null,
-                })
-              }
-            }
-          }
-
-          const ultimoEnBuffer = puntosAProcesar[puntosAProcesar.length - 1]
-          const puntoActual = {
-            lat: Number(lat),
-            lng: Number(lng),
-            t: ahoraIso,
-            speed: null,
-          }
-
-          if (
-            !ultimoEnBuffer ||
-            Math.abs(ultimoEnBuffer.lat - puntoActual.lat) > 0.00001 ||
-            Math.abs(ultimoEnBuffer.lng - puntoActual.lng) > 0.00001
-          ) {
-            puntosAProcesar.push(puntoActual)
-          }
-
-          for (const p of pedidosEnCamino) {
-            const historial = Array.isArray(p.ruta_historial) ? [...p.ruta_historial] : []
-            let huboCambios = false
-
-            for (const punto of puntosAProcesar) {
-              const ultimoPunto = historial[historial.length - 1]
-
-              if (
-                !ultimoPunto ||
-                Math.abs(ultimoPunto.lat - punto.lat) > 0.00003 ||
-                Math.abs(ultimoPunto.lng - punto.lng) > 0.00003
-              ) {
-                historial.push(punto)
-                huboCambios = true
-              }
-            }
-
-            if (huboCambios) {
-              const historialActualizado = historial.slice(-500)
-              await supabase
-                .from('pedidos')
-                .update({ ruta_historial: historialActualizado })
-                .eq('id', p.id)
+        if (Array.isArray(body.bufferPuntos) && body.bufferPuntos.length > 0) {
+          const bufferSeguro = body.bufferPuntos.slice(-100)
+          for (const p of bufferSeguro) {
+            if (esCoordenadaValida(p?.lat, p?.lng)) {
+              puntosAProcesar.push({
+                lat: Number(p.lat),
+                lng: Number(p.lng),
+                t: typeof p.t === 'string' && p.t ? p.t : ahoraIso,
+                speed: p.speed != null && p.speed !== '' && typeof p.speed !== 'boolean' && Number.isFinite(Number(p.speed)) ? Number(p.speed) : null,
+              })
             }
           }
         }
+
+        const ultimoEnBuffer = puntosAProcesar[puntosAProcesar.length - 1]
+        const puntoActual = {
+          lat: Number(lat),
+          lng: Number(lng),
+          t: ahoraIso,
+          speed: null,
+        }
+
+        if (
+          !ultimoEnBuffer ||
+          Math.abs(ultimoEnBuffer.lat - puntoActual.lat) > 0.00001 ||
+          Math.abs(ultimoEnBuffer.lng - puntoActual.lng) > 0.00001
+        ) {
+          puntosAProcesar.push(puntoActual)
+        }
+
+        await registrarTramo(supabase,cadeteId,puntosAProcesar)
       } catch (errBreadcrumb) {
         console.error('[API Cadetes] Error registrando breadcrumb:', errBreadcrumb)
       }
     }
 
-    return NextResponse.json({ ok: true })
+    return NextResponse.json({ ok: true, intervaloMs:plan?.intervaloMs })
   } catch (error: any) {
     console.error('[API Cadetes] Error POST:', error)
     return NextResponse.json({ error: error?.message || 'Error interno' }, { status: 500 })

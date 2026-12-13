@@ -1,3 +1,4 @@
+import { invalidarCache } from '@/lib/cache-servidor'
 // ─────────────────────────────────────────────────────
 // app/api/admin/catalogo/route.ts
 // Endpoint seguro para sincronizar el catálogo.
@@ -120,6 +121,7 @@ export async function POST(request: Request) {
       }, { onConflict: 'id' })
     if (errLegacy) console.warn('[API Catalogo] No se pudo actualizar el catálogo legacy de respaldo:', errLegacy.message)
 
+    invalidarCache('tienda:catalogo')
     return NextResponse.json({ ok: true })
   } catch (error: any) {
     console.error('[API Catalogo] Error al sincronizar:', error)

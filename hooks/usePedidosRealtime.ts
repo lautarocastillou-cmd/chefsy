@@ -4,6 +4,7 @@
 'use client'
 
 import { useState, useEffect, useRef, MutableRefObject } from 'react'
+import { compartirSenal } from '@/lib/senal-compartida'
 import useSWR from 'swr'
 import { Pedido } from '@/tipos'
 import { obtenerPedidosActivos, suscribirAPedidos } from '@/servicios/supabase/pedidos'
@@ -112,12 +113,11 @@ export function usePedidosRealtime({
     {
       revalidateOnFocus: true,
       revalidateOnReconnect: true,
-      // Red de contención: la señal en vivo llega por broadcast. El poll es
-      // solo respaldo (30 s, y se pausa con la pestaña oculta) para no quemar
-      // la cuota Fluid de Vercel con paneles abiertos todo el turno.
-      refreshInterval: (datos) =>
-        typeof document !== 'undefined' && document.hidden ? 0 : datos ? 30000 : 10000,
-      dedupingInterval: 1000,
+      // SWR retoma el reloj al volver al primer plano.
+      refreshWhenHidden:false,
+      refreshWhenOffline:false,
+      refreshInterval: (datos) => datos?.length ? 45_000 : 90_000,
+      dedupingInterval: 2000,
       fallbackData: [],
     }
   )
@@ -170,15 +170,19 @@ export function usePedidosRealtime({
   useEffect(() => {
     if (!estaListo || !habilitado) return
 
-    const channel = suscribirAPedidos(() => {
-      // Refetch en lugar de aplicar el payload. El canal no trae datos
-      // (solo {id, tipo}), y SWR descarta respuestas idénticas por el
-      // `sonIguales` del efecto 1, así que no hay riesgo de bucle.
-      mutate()
+    let timer: ReturnType<typeof setTimeout>|undefined
+    const cerrar=compartirSenal('chefsy:pedidos:aviso',avisar=>{
+      const channel=suscribirAPedidos(avisar)
+      return ()=>{void channel?.unsubscribe()}
+    },() => {
+      // Agrupar cambios simultáneos de caja sin demorar avisos indefinidamente.
+      if(timer) return
+      timer=setTimeout(()=>{timer=undefined;void mutate()},250)
     })
 
     return () => {
-      channel?.unsubscribe()
+      clearTimeout(timer)
+      cerrar()
     }
    
   }, [estaListo, habilitado, mutate])

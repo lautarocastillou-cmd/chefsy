@@ -14,6 +14,8 @@ BEGIN
    UPDATE public.pedidos SET estado='entregado' WHERE id='camp-'||i;
  END LOOP;
  IF public.saldo_puntos(tel)<>450 THEN RAISE EXCEPTION 'Presupuesto o repetición'; END IF;
+ IF (public.club_consulta('socios',tel,0)->'socios'->0->>'consumo')::numeric IS DISTINCT FROM 6000 THEN RAISE EXCEPTION 'Consumo socio'; END IF;
+ IF public.club_consulta('panel','',0) ? 'versiones' OR public.club_consulta('versiones','',0) ? 'socios' THEN RAISE EXCEPTION 'Proyección del panel'; END IF;
  IF (public.club_panel('',0)->>'motor') IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Panel'; END IF;
  INSERT INTO public.premios(id,producto_id,producto_nombre,precio_puntos,stock) VALUES('limite','a','Doble',100,3);
  PERFORM public.canjear_con_pedido(tel,'1234','limite','canje-test1','retiro','2026-12-12','21:00');

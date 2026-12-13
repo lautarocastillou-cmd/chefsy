@@ -1,3 +1,4 @@
+import { unirConsultas } from '@/lib/consumo'
 // ─────────────────────────────────────────────────────
 // app/api/admin/pedidos/route.ts
 // Endpoint seguro para operaciones administrativas en pedidos.
@@ -178,6 +179,8 @@ const COLUMNAS_LISTA =
  *   ?fecha=YYYY-MM-DD      → pedidos de una fecha, para el histórico
  *   (sin params)            → histórico completo, para la agenda de clientes
  */
+const consultasLista=unirConsultas<{pedidos:unknown[];etag:string}>()
+
 export async function GET(request: Request) {
   try {
     const sesion = await obtenerSesion()
@@ -205,29 +208,33 @@ export async function GET(request: Request) {
       ? Math.min(Number.isFinite(limiteParam) && limiteParam > 0 ? limiteParam : 100, 200)
       : 2000
 
-    const supabase = obtenerSupabaseAdmin()
+    const clave=JSON.stringify([soloActivos,fecha,limite])
+    const {pedidos,etag}=await consultasLista(clave,async()=>{
+      const supabase = obtenerSupabaseAdmin()
 
-    let query = supabase
-      .from('pedidos')
-      .select(COLUMNAS_LISTA)
-      .not('es_prueba', 'is', true)
-      .or('turno_tipo.is.null,turno_tipo.neq.prueba')
+      let query = supabase
+        .from('pedidos')
+        .select(COLUMNAS_LISTA)
+        .not('es_prueba', 'is', true)
+        .or('turno_tipo.is.null,turno_tipo.neq.prueba')
 
-    if (soloActivos) {
-      query = query.eq('archivado', false)
-    }
-    if (fecha) {
-      query = query.eq('fecha', fecha)
-    }
+      if (soloActivos) {
+        query = query.eq('archivado', false)
+      }
+      if (fecha) {
+        query = query.eq('fecha', fecha)
+      }
 
-    const { data, error } = await query
-      .order('created_at', { ascending: false })
-      .limit(limite)
+      const { data, error } = await query
+        .order('created_at', { ascending: false })
+        .limit(limite)
 
-    if (error) throw error
+      if (error) throw error
 
-    const pedidos = data || []
-    const etag = crearEtag(pedidos)
+      const pedidos = data || []
+      const etag = crearEtag(pedidos)
+      return {pedidos,etag}
+    })
     const headersEtag = {
       ETag: etag,
       'Cache-Control': 'private, no-cache, max-age=0',

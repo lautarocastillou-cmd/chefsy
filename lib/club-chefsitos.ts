@@ -176,7 +176,7 @@ export function objetivoVisible<T extends {id:string;disponible:boolean;precioPu
 export type Socio = { ganados?:number; canjeados?:number; logros?:number; consumo?:number; ticket?:number; favorito?:string; invitados?:number; numero:string; nombre:string|null; telefono:string; compras:number; saldo:number; nivel:number; ultima:string|null; cumple:string|null; invitadoPor:string|null; verificado:boolean }
 export type Fila = { fecha:string; nombre:string; concepto:string; puntos:number; actor:string; nota:string }
 export type PanelClub = {
-  stockBajo?:number; publicos?:Record<string,number>; motor?:boolean; cadaPesos?:number; versiones?:{fecha:string;actor:string;nota:string;detalle:Club}[]
+  liviano?:boolean; stockBajo?:number; publicos?:Record<string,number>; motor?:boolean; cadaPesos?:number; versiones?:{fecha:string;actor:string;nota:string;detalle:Club}[]
   config:Club; version:number; socios:Socio[]; total:number
   premios:{id:string;nombre:string;producto:string;canjes:number;objetivos:number}[]
   movimientos:Fila[]; eventos:Fila[]

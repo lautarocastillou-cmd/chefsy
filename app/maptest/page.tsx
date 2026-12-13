@@ -88,6 +88,7 @@ function MapTestContent() {
 
   // ── 1. Cargar lista de pedidos y cadetes activos para el selector ─────────────
   const recargarActivos = async () => {
+    if(document.hidden)return
     try {
       const res = await fetch('/api/public/maptest/activos')
       if (res.ok) {
@@ -116,7 +117,7 @@ function MapTestContent() {
 
   useEffect(() => {
     recargarActivos()
-    const timer = setInterval(recargarActivos, 4000)
+    const timer = setInterval(recargarActivos, 60000)
     return () => clearInterval(timer)
   }, [initialPedidoId])
 
@@ -125,6 +126,7 @@ function MapTestContent() {
     if (!pedidoSeleccionado?.id) return
 
     const actualizarDetallePedido = async () => {
+      if(document.hidden)return
       try {
         const res = await fetch(`/api/public/rastreo?id=${pedidoSeleccionado.id}`)
         if (res.ok) {
@@ -151,7 +153,7 @@ function MapTestContent() {
     // Se guarda en un ref para que el listener de broadcast (efecto 3) pueda
     // disparar el refetch sin recrearse en cada cambio del pedido.
     actualizarDetallePedidoRef.current = actualizarDetallePedido
-    const interval = setInterval(actualizarDetallePedido, 3000)
+    const interval = setInterval(actualizarDetallePedido, 15000)
     return () => clearInterval(interval)
   }, [pedidoSeleccionado?.id])
 

@@ -116,6 +116,7 @@ export async function POST(request: Request) {
       .from('images')
       .upload(fileName, buffer, {
         contentType: mimeType,
+        cacheControl: '31536000',
         upsert: true
       })
 
@@ -141,6 +142,7 @@ export async function POST(request: Request) {
           .from('images')
           .upload(fileNameJpg, fallbackJpg.buffer, {
             contentType: fallbackJpg.contentType,
+            cacheControl: '31536000',
             upsert: true,
           })
         if (!errJpg) {

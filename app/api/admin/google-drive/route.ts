@@ -147,6 +147,7 @@ export async function POST(req: Request) {
           .from('images')
           .upload(fileName, optimizada.buffer, {
             contentType: optimizada.contentType,
+            cacheControl: '31536000',
             upsert: true,
           })
 

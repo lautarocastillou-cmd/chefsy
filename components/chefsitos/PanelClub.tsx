@@ -140,7 +140,28 @@ export default function PanelClub() {
   const [cargando,cargar] = useState(true)
   const [errorCarga,registrarError] = useState('')
   const [guardando,grabar] = useState(false)
-  const consultar=(q:typeof consulta)=>{if(!guardando){cargar(true);setConsulta(q)}}
+  const [cargandoDetalle,esperarDetalle]=useState(false)
+  const [errorDetalle,falloDetalle]=useState('')
+  const consultar=(q:typeof consulta)=>{if(!guardando){if(!datos?.liviano)cargar(true);setConsulta(q)}}
+  const liviano=!!datos?.liviano
+  const consultaCompleta=liviano?null:consulta
+  useEffect(()=>{
+    if(!liviano || (tab!=='Socios' && tab!=='Versiones'))return
+    const ctrl=new AbortController()
+    const seccion=tab==='Socios'?'socios':'versiones'
+    async function cargarParte(){
+      esperarDetalle(true)
+      falloDetalle('')
+      try{
+        const parcial=await solicitar({accion:'panel',seccion,...consulta},ctrl.signal)
+        if(!ctrl.signal.aborted) recibir(actual=>actual?{...actual,...parcial}:actual)
+      } catch(e){
+        if(!ctrl.signal.aborted) falloDetalle(e instanceof Error?e.message:'Reintentá la consulta.')
+      } finally {if(!ctrl.signal.aborted) esperarDetalle(false)}
+    }
+    void cargarParte()
+    return ()=>ctrl.abort()
+  },[tab,liviano,consulta,recarga])
   const actualizar=()=>{cargar(true);refrescar(x=>x+1)}
   const borrador = useRef(false)
   const [pendiente,recuperar]=useState<Club|null>(null)
@@ -151,11 +172,12 @@ export default function PanelClub() {
   }
   useEffect(()=>{
     const ctrl = new AbortController()
-    solicitar({accion:'panel',...consulta},ctrl.signal).then((respuesta:Datos)=>{
+    if(!cargando) return
+    solicitar({accion:'panel',...consultaCompleta},ctrl.signal).then((respuesta:Datos)=>{
       if(ctrl.signal.aborted) return
       const d = {...respuesta,config:completarClub(respuesta.config)}
       registrarError('')
-      recibir(d)
+      recibir(actual=>d.liviano && actual ? {...d,socios:actual.socios,total:actual.total,versiones:actual.versiones}:d)
       if (borrador.current) marcarConflicto(revision.current!==d.version)
       else {
         marcarConflicto(false)
@@ -169,7 +191,7 @@ export default function PanelClub() {
     }).catch(err=>{if(!ctrl.signal.aborted) registrarError(err.message)})
       .finally(()=>{if(!ctrl.signal.aborted)cargar(false)})
     return ()=>ctrl.abort()
-  },[consulta,recarga])
+  },[consultaCompleta,recarga,cargando])
 
   function cambiar(fn:(c:Club)=>void) {
     const copia=structuredClone(config)
@@ -249,6 +271,7 @@ export default function PanelClub() {
       <button onClick={actualizar} aria-label="Actualizar datos" disabled={cargando||guardando}><RefreshCw size={16} className={cargando?'animate-spin':''}/></button>
     </nav>
     {pendiente && <div className={css.linea}>Borrador de esta pestaña<Button onClick={()=>cambiar(x=>Object.assign(x,pendiente))}>Recuperar</Button><Button variant="ghost" onClick={limpiarBorrador}>Eliminar borrador</Button></div>}
+    {(tab==='Socios'||tab==='Versiones') && errorDetalle && <div role="alert" className={css.error}>{errorDetalle} <Button onClick={actualizar}>Reintentar</Button></div>}
     {errorCarga && tab!=='Solicitudes' && <div role="alert" className={css.error}>
       {errorCarga} {datos && 'Se muestran los últimos datos disponibles.'}
       <Button variant="outline" disabled={cargando} onClick={actualizar}>Reintentar</Button>
@@ -271,8 +294,8 @@ export default function PanelClub() {
           <input aria-label="Buscar por nombre, teléfono o código" placeholder="Nombre, teléfono, número o lector QR" value={busqueda} onChange={e=>buscar(e.target.value)}/>
           <Button type="submit" variant="outline"><Search size={16}/> Buscar</Button>
         </form>
-        {cargando && <p role="status">Buscando socios…</p>}
-        {!cargando && !errorCarga && datos && <><small>{datos.total} socios · El QR sirve para identificar al titular. El canje requiere PIN.</small>
+        {(cargando||cargandoDetalle) && <p role="status">Buscando socios…</p>}
+        {!cargando && !cargandoDetalle && !errorDetalle && !errorCarga && datos && <><small>{datos.total} socios · El QR sirve para identificar al titular. El canje requiere PIN.</small>
           {!datos.socios.length && <p role="status">No encontramos socios. Revisá el dato o buscá con el campo vacío para ver todos.</p>}
           {socio && <Button variant="outline" onClick={()=>seleccionar(null)}>Volver a la lista</Button>}
           {!socio && datos.socios.map(s=><button key={s.numero} className={css.linea} onClick={()=>seleccionar(s)}>
@@ -285,7 +308,7 @@ export default function PanelClub() {
             <Button variant="outline" aria-label="Siguiente página" disabled={(consulta.pagina+1)*40>=datos.total} onClick={()=>consultar({...consulta,pagina:consulta.pagina+1})}><ChevronRight/></Button>
           </div>}</>}
       </Caja>
-      {socio ? <fieldset disabled={cargando||!!errorCarga||!datos?.socios.some(s=>s.numero===socio.numero)}><Ficha key={socio.numero} socio={datos?.socios.find(s=>s.numero===socio.numero)??socio} recargar={actualizar}/></fieldset> : <AjusteManualPuntos onCambio={actualizar}/>}
+      {socio ? <fieldset disabled={cargando||cargandoDetalle||!!errorDetalle||!!errorCarga||!datos?.socios.some(s=>s.numero===socio.numero)}><Ficha key={socio.numero} socio={datos?.socios.find(s=>s.numero===socio.numero)??socio} recargar={actualizar}/></fieldset> : <AjusteManualPuntos onCambio={actualizar}/>}
     </>}
     {tab==='Movimientos' && datos && <Caja titulo="Últimos 100 movimientos"><Registros filas={datos.movimientos}/></Caja>}
     {tab==='Auditoría' && datos && <>
@@ -298,7 +321,7 @@ export default function PanelClub() {
 
     <fieldset disabled={guardando || !!pendiente || (cargando && !datos)} className={css.editor}>
       {datos && !datos.motor && ['Públicos','Temporadas','Versiones','Premios','Misiones','Configuración'].includes(tab) && <p className={css.info}>Modo diseño · Para activar campañas nuevas, consultar públicos y recuperar versiones hace falta la migración 019.</p>}
-      <EstudioClub tab={tab} c={config} d={datos} cambiar={cambiar} productos={productos} categorias={categorias} abrir={abrir}/>
+      {tab==='Versiones' && (cargandoDetalle||errorDetalle)?<p role="status">{cargandoDetalle?'Cargando versiones…':''}</p>:<EstudioClub tab={tab} c={config} d={datos} cambiar={cambiar} productos={productos} categorias={categorias} abrir={abrir}/>}
       {tab==='Configuración' && <>
         <Caja titulo="Funciones del club">
           <Switch nombre="Activar beneficios en modo privado" valor={config.activo} cambiar={v=>cambiar(c=>c.activo=v)}/>
