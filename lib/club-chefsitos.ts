@@ -42,6 +42,20 @@ export function fechaValida(v: string) {
   return typeof v === 'string' && (v === '' || (/^20\d\d-\d\d-\d\d$/.test(v) &&
     Number.isFinite(Date.parse(v)) && new Date(v).toISOString().startsWith(v)))
 }
+export function completarClub(datos: Partial<Club> | null): Club {
+  const base = inicial()
+  if (!datos) return base
+  for (const k of tipos) {
+    base.misiones[k] = {...base.misiones[k], ...datos.misiones?.[k]}
+  }
+  return {
+    ...base, ...datos,
+    opciones: {...base.opciones, ...datos.opciones},
+    misiones: base.misiones,
+    niveles: base.niveles.map((n,i)=>({...n,...datos.niveles?.[i]})),
+    premios: Object.fromEntries(Object.entries(datos.premios ?? {}).map(([id,r])=>[id,{...reglaBase,...r}])),
+  }
+}
 export function validarClub(c: Club): string {
   if (!c || typeof c.activo !== 'boolean' || !entero(c.margen,0,100) || !entero(c.valor,0,100000) ||
     claves.some(k => typeof c.opciones?.[k] !== 'boolean')) return 'Revisá las opciones y el valor de cada punto.'

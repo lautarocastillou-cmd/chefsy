@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { obtenerSesion } from '@/lib/auth-server'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
-import { fechaValida, inicial, validarClub } from '@/lib/club-chefsitos'
+import { fechaValida, completarClub, validarClub } from '@/lib/club-chefsitos'
 import { normalizarTelefono, obtenerConfigPuntos } from '@/lib/puntos-servidor'
 
 const responder = (data: unknown, status = 200) =>
@@ -50,9 +50,15 @@ export async function POST(request: Request) {
     const pagina = Number(b.pagina ?? 0)
     if (!Number.isInteger(pagina) || pagina<0 || pagina>100000) return fallo('Página inválida.')
     const {data,error} = await db.rpc('club_panel',{buscar,pagina})
-    if (error?.code==='PGRST202' || error?.code==='42883') return fallo('Club pendiente de instalación. Falta la migración 018. Las herramientas actuales siguen disponibles.',503)
-    if (error) throw error
-    return responder({...data,config:data.version===0 ? inicial() : data.config})
+    if (error) {
+      const codigo = error.code || 'CONEXION'
+      console.error('[club_panel]', codigo)
+      if (codigo==='PGRST202') return fallo('Supabase no encuentra la función club_panel. Revisá la instalación del club y la caché del esquema.',503)
+      if (codigo==='57014') return fallo('La consulta del club superó el tiempo de espera. Reintentá en unos segundos.',504)
+      return fallo('No se pudo consultar el club ('+codigo+').',503)
+    }
+    if (!data || !Number.isSafeInteger(data.version)) return fallo('La base no devolvió una versión de las reglas del club.',503)
+    return responder({...data,config:completarClub(data.config)})
   } catch {
     return fallo('No pudimos completar la operación del club. Volvé a intentar.',500)
   }

@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { ArrowUpRight, ChevronLeft, ChevronRight, LockKeyhole, RefreshCw, Save, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { usarCatalogo } from '@/contexto/CatalogoContexto'
-import { conceptoClub, claves, funciones, metales, tipos, retos, inicial, reglaBase, validarClub, type Club, type Socio, type PanelClub as Datos, type Fila } from '@/lib/club-chefsitos'
+import { completarClub, conceptoClub, claves, funciones, metales, tipos, retos, inicial, reglaBase, validarClub, type Club, type Socio, type PanelClub as Datos, type Fila } from '@/lib/club-chefsitos'
 import PanelChefsitosConfig from '@/components/configuracion/PanelChefsitosConfig'
 import PanelPremios from './PanelPremios'
 import PanelSolicitudesPin from './PanelSolicitudesPin'
@@ -19,7 +19,9 @@ const pesos = (v:number) => '$'+fmt(v)
 const fecha = (s:string) => new Date(s).toLocaleString('es-AR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Argentina/Buenos_Aires'})
 async function solicitar(datos:object, signal?: AbortSignal) {
   const r = await fetch('/api/admin/puntos/club',{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',signal,body:JSON.stringify(datos)})
-  const data = await r.json()
+  if (r.status===401 || r.status===403 || r.redirected) throw new Error('Volvé a iniciar sesión como administrador.')
+  const data = await r.json().catch(()=>null)
+  if (!data) throw new Error('Respuesta inválida del servidor ('+r.status+').')
   if (!r.ok) throw new Error(data.error || 'No pudimos actualizar el club.')
   return data
 }
@@ -127,21 +129,23 @@ export default function PanelClub() {
   const revision=useRef(0)
   const [recarga,refrescar] = useState(0)
   const [cargando,cargar] = useState(true)
+  const [errorCarga,registrarError] = useState('')
   const [guardando,grabar] = useState(false)
   const consultar=(q:typeof consulta)=>{cargar(true);setConsulta(q)}
   const actualizar=()=>{cargar(true);refrescar(x=>x+1)}
   const borrador = useRef(false)
   useEffect(()=>{
     const ctrl = new AbortController()
-    solicitar({accion:'panel',...consulta},ctrl.signal).then((d:Datos)=>{
+    solicitar({accion:'panel',...consulta},ctrl.signal).then((respuesta:Datos)=>{
       if(ctrl.signal.aborted) return
-      fallo('')
+      const d = {...respuesta,config:completarClub(respuesta.config)}
+      registrarError('')
       recibir(d)
       if (!borrador.current) {
         editar(d.config)
         revision.current=d.version
       }
-    }).catch(err=>{if(!ctrl.signal.aborted) fallo(err.message)})
+    }).catch(err=>{if(!ctrl.signal.aborted) registrarError(err.message)})
       .finally(()=>{if(!ctrl.signal.aborted)cargar(false)})
     return ()=>ctrl.abort()
   },[consulta,recarga])
@@ -181,7 +185,11 @@ export default function PanelClub() {
       {secciones.map(t=><button key={t} aria-current={tab===t?'page':undefined} onClick={()=>{abrir(t);avisar('')}}>{t}</button>)}
       <button onClick={actualizar} aria-label="Actualizar datos" disabled={cargando}><RefreshCw size={16} className={cargando?'animate-spin':''}/></button>
     </nav>
-    {error && <div role="alert" className={css.error}>{error}</div>}
+    {errorCarga && tab!=='Solicitudes' && <div role="alert" className={css.error}>
+      {errorCarga} {datos && 'Se muestran los últimos datos disponibles.'}
+      <Button variant="outline" disabled={cargando} onClick={actualizar}>Reintentar</Button>
+    </div>}
+    {error && !cambios && <div role="alert" className={css.error}>{error}</div>}
     {aviso && <p role="status" className={css.info}>{aviso}</p>}
     {cargando && !datos && <p role="status">Cargando el club…</p>}
     {tab==='Resumen' && datos && <Resumen datos={datos}/>}

@@ -1,6 +1,27 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { inicial,validarClub,detallePremio,objetivoVisible,conceptoClub,fechaValida } from '../lib/club-chefsitos.ts'
+import { completarClub,inicial,validarClub,detallePremio,objetivoVisible,conceptoClub,fechaValida } from '../lib/club-chefsitos.ts'
+
+test('Premios, Configuración, Niveles y Misiones con reglas vacías o parciales',()=>{
+  for (const reglas of [null, {}, {activo:false}, {premios:null,opciones:null,niveles:null,misiones:null}]) {
+    const c=completarClub(reglas)
+    assert.equal(c.premios['prod-1779846391047-631'],undefined)
+    assert.equal(c.opciones.tarjeta,false)
+    assert.deepEqual(c.niveles.map(n=>n.desde),[0,5,15,30,50])
+    assert.equal(c.misiones.producto.activa,false)
+    assert.deepEqual(completarClub(c),c)
+  }
+})
+
+test('una configuración parcial permite abrir las pestañas sin perder los ajustes existentes',()=>{
+  assert.deepEqual(completarClub({}),inicial())
+  const c=completarClub({opciones:{tarjeta:true},misiones:{retiro:{puntos:85}},niveles:[{desde:0,extra:3}]})
+  assert.equal(c.opciones.tarjeta,true)
+  assert.equal(c.misiones.retiro.puntos,85)
+  assert.equal(c.niveles[0].extra,3)
+  assert.equal(c.niveles.length,5)
+  assert.equal(validarClub(c),'')
+})
 
 test('el club y cada módulo empiezan apagados y las configuraciones son independientes',()=>{
   const c=inicial()
