@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { Check, Gift, Loader2 } from 'lucide-react'
 import AjusteManualPuntos from '@/components/chefsitos/AjusteManualPuntos'
+import PanelSolicitudesPin from '@/components/chefsitos/PanelSolicitudesPin'
 
 interface RespuestaConfig {
   limites?: unknown
@@ -184,6 +185,10 @@ export default function PanelChefsitosConfig() {
           </button>
         </>
       )}
+
+      <div className="border-t border-slate-100 dark:border-slate-800/60 pt-4">
+        <PanelSolicitudesPin />
+      </div>
 
       <div className="border-t border-slate-100 dark:border-slate-800/60 pt-4">
         <AjusteManualPuntos />

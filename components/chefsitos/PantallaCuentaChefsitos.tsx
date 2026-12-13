@@ -177,7 +177,7 @@ export default function PantallaCuentaChefsitos({
             <p className="cf-cuerpo text-[11px] text-[var(--cf-texto-3)]">
               {cuenta.tienePin
                 ? 'Pedilo para canjear tus Chefsitos.'
-                : 'Pedile al local que te fije un PIN para poder canjear.'}
+                : 'Elegí tu PIN y mandá el código al local por WhatsApp para poder canjear.'}
             </p>
           </div>
         </div>
@@ -186,7 +186,7 @@ export default function PantallaCuentaChefsitos({
           onClick={onGestionarPin}
           className="cf-boton cf-boton-fantasma shrink-0 px-3 py-2 text-xs"
         >
-          {cuenta.tienePin ? 'Cambiar' : 'Pedir al local'}
+          {cuenta.tienePin ? 'Cambiar' : 'Elegir mi PIN'}
         </button>
       </section>
 

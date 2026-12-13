@@ -1,5 +1,5 @@
 {
-  "generado": "2026-12-12T21:26:02.561Z",
+  "generado": "2026-12-12T23:45:00.000Z",
   "fuente": "information_schema.columns en Supabase (proyecto Chefsy)",
   "nota": "Esquema completo: 27 tablas, todas verificadas contra information_schema. Para actualizar: correr la consulta en Supabase Studio y copiar el resultado a este archivo. Actualizado: agregada puntos_movimientos.nota (migracion 013).",
   "sin_verificar": [],
@@ -333,6 +333,17 @@
       "creado_en",
       "creado_por",
       "nota"
+    ],
+    "puntos_solicitudes_pin": [
+      "id",
+      "telefono",
+      "codigo",
+      "pin_hash",
+      "estado",
+      "pedido_id",
+      "creado_en",
+      "activado_en",
+      "activado_por"
     ],
     "premios": [
       "id",

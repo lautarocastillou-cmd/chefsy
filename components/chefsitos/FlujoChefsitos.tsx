@@ -5,8 +5,10 @@ import {
   ArrowLeft,
   Check,
   Gift,
+  KeyRound,
   Loader2,
   Lock,
+  MessageCircle,
   Store,
   Truck,
 } from 'lucide-react'
@@ -15,8 +17,10 @@ import {
   MENSAJE_PIN_ACTIVO,
   MENSAJE_PIN_PEDIDO_AL_LOCAL,
   etiquetaAccionPin,
+  esPinValido,
   obtenerEstadoPin,
 } from '@/lib/puntos-pin'
+import { construirEnlaceWhatsAppPin } from '@/lib/whatsapp-pin'
 
 interface Premio {
   id: string
@@ -48,7 +52,7 @@ interface ResultadoCanje {
   pedidoId: string
 }
 
-type Paso = 'telefono' | 'cuenta' | 'movimientos' | 'pin' | 'canje' | 'listo'
+type Paso = 'telefono' | 'cuenta' | 'movimientos' | 'pin' | 'proponer' | 'codigo' | 'canje' | 'listo'
 // El cliente solo puede CAMBIAR un PIN que ya existe: el inicial lo fija
 // el local (migracion 014). Queda un solo modo.
 type ModoPin = 'cambiar'
@@ -114,6 +118,10 @@ export default function FlujoChefsitos() {
   // Clave de idempotencia del canje en curso. Se genera al ELEGIR el premio
   // y se mantiene en todos los intentos hasta que el canje termina.
   const [claveCanje, setClaveCanje] = useState<string>('')
+  // Opción D: el cliente propone su PIN y recibe un código de activación.
+  const [pinPropuesto, setPinPropuesto] = useState('')
+  const [codigoActivacion, setCodigoActivacion] = useState('')
+  const [enviandoSolicitud, setEnviandoSolicitud] = useState(false)
 
   // Los premios se cargan al entrar a la página: si el local los cambia,
   // la próxima visita ya los muestra actualizados.
@@ -182,15 +190,52 @@ export default function FlujoChefsitos() {
     // servidor no cobra dos veces.
     setClaveCanje(generarClaveCanje())
     if (!cuenta?.tienePin) {
-      // El PIN inicial lo fija el local, no el cliente (migracion 014).
-      // Antes el cliente lo creaba con solo su telefono, y eso permitia que
+      // El PIN inicial lo propone el cliente y lo activa el local.
+      // Antes el cliente lo creaba solo con su telefono, y eso permitia que
       // alguien que conociera el numero se quedara con la cuenta.
-      setAviso(MENSAJE_PIN_PEDIDO_AL_LOCAL)
-      setPaso('cuenta')
+      setPinPropuesto('')
+      setPinRepetir('')
+      setPaso('proponer')
       return
     }
     setPinCanje('')
     setPaso('canje')
+  }
+
+  // Opción D: el cliente propone su PIN y la app le da un código para
+  // mandarle al local por WhatsApp. El local lo activa desde el panel.
+  const proponerPin = async (evento: FormEvent) => {
+    evento.preventDefault()
+    limpiarMensajes()
+
+    if (!esPinValido(pinPropuesto)) {
+      setError('El PIN tiene que tener 4 dígitos.')
+      return
+    }
+    if (pinPropuesto !== pinRepetir) {
+      setError('Los dos PIN no coinciden.')
+      return
+    }
+
+    setEnviandoSolicitud(true)
+    try {
+      const res = await fetch('/api/puntos/solicitar-pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ telefono, pin: pinPropuesto }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data?.error || 'No pudimos registrar tu PIN.')
+
+      setCodigoActivacion(String(data?.codigo ?? ''))
+      setPinPropuesto('')
+      setPinRepetir('')
+      setPaso('codigo')
+    } catch (err: any) {
+      setError(err?.message || 'No pudimos registrar tu PIN.')
+    } finally {
+      setEnviandoSolicitud(false)
+    }
   }
 
   const guardarPin = async (evento: FormEvent) => {
@@ -418,9 +463,12 @@ export default function FlujoChefsitos() {
             onGestionarPin={() => {
               limpiarMensajes()
               if (!cuenta.tienePin) {
-                // El PIN inicial lo fija el local. El cliente solo puede
-                // cambiar uno que ya existe.
-                setAviso(MENSAJE_PIN_PEDIDO_AL_LOCAL)
+                // El PIN inicial lo propone el cliente y lo activa el local
+                // (opción D). El cliente elige el PIN y manda el código por
+                // WhatsApp; el local lo aprueba desde el panel.
+                setPinPropuesto('')
+                setPinRepetir('')
+                setPaso('proponer')
                 return
               }
               setModoPin('cambiar')
@@ -471,6 +519,136 @@ export default function FlujoChefsitos() {
           >
             Volver a mis Chefsitos
           </button>
+        </div>
+      )}
+
+      {paso === 'proponer' && (
+        <div className="cf-entra">
+          <div className="text-center">
+            <span
+              aria-hidden="true"
+              className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-[var(--cf-cheddar-tenue)] text-[var(--cf-cheddar)]"
+            >
+              <KeyRound size={24} />
+            </span>
+            <h2 id="chefsitos-titulo" className="cf-display mt-4 text-4xl leading-none text-white">
+              Elegí tu PIN
+            </h2>
+            <p className="cf-cuerpo mx-auto mt-2 max-w-xs text-sm leading-relaxed text-[var(--cf-texto-2)]">
+              Son 4 dígitos. Después te damos un código para mandarle al local por WhatsApp
+              y que lo active.
+            </p>
+          </div>
+
+          <form onSubmit={proponerPin} className="cf-tarjeta mt-6 space-y-4 p-5">
+            <div>
+              <label htmlFor="pin-propuesto" className="cf-etiqueta-seccion mb-2 !text-[var(--cf-texto-2)]">
+                Tu PIN de 4 dígitos
+              </label>
+              <input
+                id="pin-propuesto"
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                value={pinPropuesto}
+                onChange={(e) => setPinPropuesto(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                placeholder="0000"
+                className="cf-input text-center font-bebas text-2xl tracking-[0.5em]"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="pin-propuesto-repetir" className="cf-etiqueta-seccion mb-2 !text-[var(--cf-texto-2)]">
+                Repetí el PIN
+              </label>
+              <input
+                id="pin-propuesto-repetir"
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                value={pinRepetir}
+                onChange={(e) => setPinRepetir(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                placeholder="0000"
+                className="cf-input text-center font-bebas text-2xl tracking-[0.5em]"
+              />
+            </div>
+
+            {error && (
+              <div className="rounded-xl border border-red-500/30 bg-[var(--cf-rojo-tenue)] px-3 py-2.5 text-xs font-semibold text-[var(--cf-rojo)]">
+                {error}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={enviandoSolicitud}
+              className="cf-boton cf-boton-cheddar w-full px-4 py-3 text-sm"
+            >
+              {enviandoSolicitud ? (
+                <span className="inline-flex items-center gap-2">
+                  <Loader2 size={15} className="animate-spin" /> Enviando...
+                </span>
+              ) : (
+                'Pedir mi código'
+              )}
+            </button>
+
+            <p className="cf-cuerpo text-[11px] leading-relaxed text-[var(--cf-texto-3)]">
+              Tu PIN queda guardado hasheado. Nadie más lo ve.
+            </p>
+          </form>
+        </div>
+      )}
+
+      {paso === 'codigo' && (
+        <div className="cf-entra">
+          <div className="text-center">
+            <span
+              aria-hidden="true"
+              className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-[var(--cf-verde-tenue)] text-[var(--cf-verde)]"
+            >
+              <Check size={24} />
+            </span>
+            <h2 id="chefsitos-titulo" className="cf-display mt-4 text-4xl leading-none text-white">
+              Mandá tu código
+            </h2>
+            <p className="cf-cuerpo mx-auto mt-2 max-w-xs text-sm leading-relaxed text-[var(--cf-texto-2)]">
+              Tocá el botón, mandá el mensaje al local y te activan el PIN.
+            </p>
+          </div>
+
+          <div className="cf-tarjeta mt-6 p-5 text-center">
+            <p className="cf-etiqueta-seccion">Tu código de activación</p>
+            <p className="cf-display mt-1 text-5xl leading-none tracking-widest text-white tabular-nums">
+              {codigoActivacion}
+            </p>
+          </div>
+
+          <a
+            href={construirEnlaceWhatsAppPin(process.env.NEXT_PUBLIC_WHATSAPP_NEGOCIO, {
+              codigo: codigoActivacion,
+              telefono,
+              nombre: cuenta?.nombre,
+            })}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="cf-boton cf-boton-cheddar mt-4 flex w-full items-center justify-center gap-2 px-4 py-3 text-sm"
+          >
+            <MessageCircle size={16} /> Mandar por WhatsApp
+          </a>
+
+          <button
+            type="button"
+            onClick={() => setPaso('cuenta')}
+            className="cf-boton cf-boton-fantasma mt-3 w-full px-3 py-2.5 text-xs"
+          >
+            Volver a mis Chefsitos
+          </button>
+
+          <p className="cf-cuerpo mt-4 text-[11px] leading-relaxed text-[var(--cf-texto-3)]">
+            Mientras el local no lo active, tu PIN no sirve para canjear. Tus Chefsitos se siguen
+            acumulando.
+          </p>
         </div>
       )}
 

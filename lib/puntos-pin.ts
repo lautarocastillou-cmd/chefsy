@@ -45,7 +45,7 @@ export function obtenerEstadoPin(tienePin: boolean): EstadoPin {
 /**
  * Qué tiene que hacer el cliente cuando todavía no hay PIN.
  *
- * Antes: "creá tu PIN". Ahora: "pedile al local que te fije uno".
+ * Antes: "creá tu PIN". Ahora: "pedile al local que te lo fije".
  * El saldo no depende del PIN: se sigue acumulando igual.
  */
 export const MENSAJE_PIN_PEDIDO_AL_LOCAL =
@@ -78,5 +78,114 @@ export function etiquetaAccionPin(estado: EstadoPin): string {
  * Se usa en el input para que no haya que validar en cada tecla.
  */
 export function limpiarPin(valor: string): string {
+  // Primero se filtran los no-digitos y despues se recorta: al reves, "12a34"
+  // se cortaria en "12a3" y el 4 se perderia.
   return String(valor ?? '').replace(/\D/g, '').slice(0, LONGITUD_PIN)
+}
+
+// ─────────────────────────────────────────────────────
+// OPCIÓN D: el cliente elige su PIN y lo activa con un código
+// ─────────────────────────────────────────────────────
+//
+// El local ya no tiene que escribir el PIN a mano. El cliente propone uno y
+// se lo manda al local por WhatsApp (wa.me, que ya se usa para los pedidos
+// y no necesita cuenta de Meta). El local lo activa desde el panel.
+//
+// El código de activación es lo que ata la solicitud al pedido: el local
+// lo ve en pantalla junto con el pedido y confirma que el PIN es de esa
+// persona. Un atacante puede proponer un PIN, pero NO puede activarlo.
+//
+// El PIN nunca viaja solo: viaja con el código. Si alguien ve el PIN en el
+// chat de WhatsApp del local, ya tiene el código, y el código solo sirve si
+// el local lo activa.
+
+/** Formato del código: 4 caracteres + guion + 2 (ej: "A7K-42"). */
+export const FORMATO_CODIGO = /^[A-Z0-9]{4}-\d{2}$/
+
+/** Cantidad de caracteres del código antes del guion. */
+export const LONGITUD_CODIGO = 4
+
+/**
+ * Normaliza un código de activación: mayúsculas, sin espacios, con el guion
+ * en el medio. "a7k42" -> "A7K-42".
+ */
+export function normalizarCodigo(valor: unknown): string {
+  const crudo = String(valor ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+  if (crudo.length !== LONGITUD_CODIGO + 2) return ''
+  return crudo.slice(0, LONGITUD_CODIGO) + '-' + crudo.slice(LONGITUD_CODIGO)
+}
+
+/**
+ * Un código de activación bien formado.
+ */
+export function esCodigoValido(valor: unknown): boolean {
+  return typeof valor === 'string' && FORMATO_CODIGO.test(valor)
+}
+
+/**
+ * Genera un código de activación.
+ *
+ * No usa caracteres que se confundan al dictar por WhatsApp: sin O/0 ni
+ * I/1.
+ */
+export function generarCodigoActivacion(azar: () => number = Math.random): string {
+  // Sin O/0 ni I/1: son los que mas se confunden dictando por WhatsApp.
+  const alfabeto = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+  // Los ultimos dos son DIGITOS: es lo que exige el patron de la base
+  // (AAAA-99). Con el alfabeto entero, el codigo generado no pasaria la
+  // validacion de la RPC.
+  const digitos = '23456789'
+  let base = ''
+  for (let i = 0; i < LONGITUD_CODIGO; i++) {
+    base += alfabeto[Math.floor(azar() * alfabeto.length)]
+  }
+  let numero = ''
+  for (let i = 0; i < 2; i++) {
+    numero += digitos[Math.floor(azar() * digitos.length)]
+  }
+  return base + '-' + numero
+}
+
+/**
+ * Estado de una solicitud de activación de PIN.
+ *
+ * - 'pendiente' -> el cliente propuso su PIN y espera que el local active.
+ * - 'aprobada'  -> el local la activó: el PIN ya sirve para canjear.
+ * - 'rechazada' -> el local la rechazó (o se venció).
+ */
+export type EstadoSolicitudPin = 'pendiente' | 'aprobada' | 'rechazada'
+
+/**
+ * Cuánto tiempo tiene el local para activar la solicitud.
+ *
+ * El PIN no es urgente: el cliente puede proponer uno nuevo cuando quiera. Pero
+ * una solicitud vieja sin activar es ruido en el panel, y acorta la ventana
+ * para que alguien con un pedido viejo intente activar un PIN.
+ */
+export const VIGENCIA_SOLICITUD_HORAS = 24
+
+/**
+ * Si una solicitud todavía se puede activar.
+ */
+export function solicitudVigente(creadaEn: string | null | undefined, ahora: number = Date.now()): boolean {
+  if (!creadaEn) return false
+  const t = new Date(creadaEn).getTime()
+  if (!Number.isFinite(t)) return false
+  return ahora - t < VIGENCIA_SOLICITUD_HORAS * 60 * 60 * 1000
+}
+
+/**
+ * Mensaje para el cliente según el estado de su solicitud.
+ */
+export function mensajeSolicitud(estado: EstadoSolicitudPin): string {
+  switch (estado) {
+    case 'pendiente':
+      return 'Mandanos el código por WhatsApp y el local lo activa. Te avisamos por WhatsApp.'
+    case 'aprobada':
+      return 'Tu PIN ya está activo. Ya podés canjear tus Chefsitos.'
+    case 'rechazada':
+      return 'No pudimos activar tu PIN. Pedile al local que te fije uno.'
+    default:
+      return ''
+  }
 }
