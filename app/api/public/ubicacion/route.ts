@@ -82,6 +82,7 @@ export async function POST(request: Request) {
 
     // Si el Administrador ejecutó un Kill Switch desde Torre de Control:
     if (cadeteExistente?.apagado_por_admin && !iniciar_gps_manual) {
+      invalidarCache('gps:punto:'+idNormalizado)
       // Limpiar la orden pendiente para que el cadete pueda volver a encenderlo cuando quiera
       await adminClient
         .from('cadetes')
@@ -206,7 +207,7 @@ export async function POST(request: Request) {
     }
 
     // 2. Grabar Breadcrumb Trail en pedidos activos en viaje (en_camino) solo si GPS está activo
-    if (estadoGpsFinal && hayMovimientoSignificativo) {
+    if (estadoGpsFinal && hayMovimientoSignificativo && (plan.intervaloMs!==45000 || bufferPuntos?.length)) {
       try {
         const ahoraIso = new Date().toISOString()
 

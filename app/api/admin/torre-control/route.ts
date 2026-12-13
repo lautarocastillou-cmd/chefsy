@@ -248,6 +248,8 @@ export async function POST(request: Request) {
 
     // El kill switch tiene que verse en el panel sin esperar a que venza la caché.
     invalidarCache(CACHE_KEY_TORRE)
+    invalidarCache('gps:punto:'+idNormalizado)
+    invalidarCache('gps:guardado:'+idNormalizado)
     await notificarCambioCadete(idNormalizado,'turno')
 
     return NextResponse.json({

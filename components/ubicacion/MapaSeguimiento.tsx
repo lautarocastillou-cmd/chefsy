@@ -777,7 +777,7 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
       const tiempoTranscurrido = timestamp - animStartTimeRef.current
       const progresoCrudo = Math.min(Math.max(tiempoTranscurrido / duracionAnimacionRef.current, 0), 1)
       // Desplazamiento sinusoidal suave para eliminar saltos y tirones
-      const progreso = easeInOutSine(progresoCrudo)
+      const progreso = progresoCrudo * 0.85 + easeInOutSine(progresoCrudo) * 0.15
 
       // 1. Interpolación de Latitud y Longitud (conversión explícita a número para evitar concatenación de cadenas)
       const inicioLat = Number(inicio.latitud)

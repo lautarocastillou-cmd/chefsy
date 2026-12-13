@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {esperaRastreo,enviarPosicion,unirConsultas} from '../lib/consumo.ts'
+import {esperaRastreo,enviarPosicion,unirConsultas,intervaloViaje} from '../lib/consumo.ts'
 import {registrarTramo} from '../lib/tramo-cadete.ts'
 import {guardarEnCache,obtenerDeCache,invalidarCache} from '../lib/cache-servidor.ts'
 
@@ -56,4 +56,18 @@ test('GPS conserva compatibilidad antes de instalar la migración',async()=>{
  await registrarTramo(db,'a',[])
  await registrarTramo(db,'a',[])
  assert.equal(consultas,1)
+})
+test('la entrega más cercana acelera el GPS sin enviar ruido ni repetir puntos quietos',()=>{
+  const destino=m=>({latitud:-28+m/111320,longitud:-65})
+  const espera=(...metros)=>intervaloViaje(-28,-65,metros.map(destino))
+  assert.deepEqual([espera(),espera(501),espera(499),espera(151),espera(600,149)],[45000,5000,3000,3000,2000])
+  assert.equal(intervaloViaje(-28,-65,[null]),5000)
+  const p={lat:-28,lng:-65,cuando:0}
+  for(const ms of [2000,3000,5000]){
+    assert.equal(enviarPosicion(p,destino(8).latitud,-65,ms-1,ms),false)
+    assert.equal(enviarPosicion(p,destino(8).latitud,-65,ms,ms),true)
+    assert.equal(enviarPosicion(p,destino(2).latitud,-65,44000,ms),false)
+    assert.equal(enviarPosicion(p,p.lat,p.lng,45000,ms),true)
+  }
+  assert.equal(enviarPosicion(p,destino(300).latitud,-65,30000,espera()),false)
 })

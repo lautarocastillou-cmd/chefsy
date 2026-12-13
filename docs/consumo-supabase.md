@@ -9,6 +9,14 @@ La captura inicial mostraba 1,621 GB de ingestión de registros, 2,151 GB de egr
 3. En Vercel comparar invocaciones por ruta, latencia y errores. Verificar que bajan las llamadas de rastreo, torre y cadetes, que no crecen los errores y que los cambios de estado llegan a caja y cliente.
 4. Si Storage sigue dominando el egreso cacheado, identificar archivos grandes y frecuencia de descarga antes de mover contenido. No hay cambio de proveedor. El año de caché se aplica solo a nuevas imágenes con nombre versionado.
 
+## Seguimiento durante el reparto
+
+El navegador toma la entrega activa más cercana y filtra desplazamientos inferiores a 5 m. En movimiento intenta enviar cada 5 s, cada 3 s dentro de 500 m y cada 2 s dentro de 150 m. Quieto o sin entregas, la transmisión manual conserva presencia como máximo una vez cada 45 s si el dispositivo aporta lecturas. El GPS externo recibe intervaloMs durante el viaje y mantiene su propia cadencia hasta que su app lo use.
+
+El aviso posicion viaja sin coordenadas. La vista gps comprueba el pedido en camino y lee la muestra de la instancia o la última persistida. Las muestras intermedias son efímeras. Con varias instancias el mapa puede recibir solo los puntos guardados. La escritura en marcha se espacia unos 8 s salvo inicios, cambios de estado o batería y lotes pendientes. La recuperación del pedido completo sigue funcionando sin Broadcast.
+
+Para probar en un turno controlado, usar dos pedidos de distintos cadetes. Mover uno, comprobar que el segundo no recibe avisos, cambiar la asignación, desconectar Realtime y finalizar. Verificar que la vista gps devuelve null tras la entrega. Comparar también llamadas de lectura y mensajes por minuto en la aproximación final.
+
 ## Despliegue y compatibilidad
 
 Ejecutar el workflow Chefsitos con PostgreSQL aislado. Incluye pruebas sintéticas de rutas y club. Aplicar 021_consumo_rutas.sql donde pedidos tenga cadete_id y ruta_historial JSONB, y 022_consultas_club.sql después de 020. Revisar respaldo y verificar con una entrega privada antes de habilitar cambios operativos. No modifica la visibilidad de Chefsitos.

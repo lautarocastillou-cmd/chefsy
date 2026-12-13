@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useState, useEffect, useRef, useMemo } from 'react'
-import { enviarPosicion } from '@/lib/consumo'
+import { enviarPosicion, intervaloViaje } from '@/lib/consumo'
 import { createPortal } from 'react-dom'
 import { QRCodeSVG } from 'qrcode.react'
 import { usarPedidos } from '@/contexto/PedidosContexto'
@@ -31,8 +31,14 @@ interface ModalCompartirUbicacionProps {
 }
 
 export default function ModalCompartirUbicacion({ abierto, onClose }: ModalCompartirUbicacionProps) {
-  const { cadetes } = usarPedidos()
+  const { cadetes, pedidos } = usarPedidos()
   const { usuarioActivo } = usarAuth()
+  const destinosRef=useRef<Array<{latitud:number;longitud:number}|null>>([])
+  useEffect(()=>{
+    destinosRef.current=pedidos.filter(p=>p.estado==='en_camino' && p.tipoEntrega==='delivery' &&
+      p.cadete_id && p.cadete_id.toLowerCase()===usuarioActivo?.usuario.toLowerCase())
+      .map(p=>p.coordenadas??null)
+  },[pedidos,usuarioActivo])
   const [montado, setMontado] = useState(false)
 
   // Cadete seleccionado (por defecto 'lauta' o el usuario actual si es cadete)
@@ -131,7 +137,8 @@ export default function ModalCompartirUbicacion({ abierto, onClose }: ModalCompa
           setPrecisiónGps(Math.round(accuracy))
           setTransmitiendoGps(true)
           const cuando=Date.now()
-          if(enviando || !enviarPosicion(ultimo,lat,lng,cuando,intervalo))return
+          const espera=destinosRef.current.length ? intervaloViaje(lat,lng,destinosRef.current) : intervalo
+          if(enviando || !enviarPosicion(ultimo,lat,lng,cuando,espera))return
           enviando=true
           try {
             const respuesta=await fetch('/api/admin/cadetes', {

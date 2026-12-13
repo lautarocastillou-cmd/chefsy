@@ -201,7 +201,7 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
     let leyendoGps=false, ultimoAviso=0, ultimoPunto=0
     let asignado:string|null=null
     async function actualizarGps(){
-      if(!activo || document.hidden || ocupado || leyendoGps || estado!=='en_camino' || fallos || Date.now()-ultimoAviso<1600) return
+      if(!activo || document.hidden || ocupado || pendiente || leyendoGps || estado!=='en_camino' || fallos || Date.now()-ultimoAviso<1600) return
       leyendoGps=true
       ultimoAviso=Date.now()
       const consulta=ultimo
@@ -211,12 +211,12 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
         })
         if(!res.ok) return
         const punto=await res.json()
-        if(!activo || document.hidden || consulta!==ultimo || !punto || punto.cadete_id!==asignado ||
+        if(!activo || document.hidden || pendiente || consulta!==ultimo || !punto || punto.cadete_id!==asignado ||
           !Number.isFinite(punto.t) || punto.t<=ultimoPunto ||
           !Number.isFinite(punto.latitud) || !Number.isFinite(punto.longitud)) return
         ultimoPunto=punto.t
         setPedido(prev=>prev && prev.estado==='en_camino' && prev.cadete_id===punto.cadete_id
-          ? {...prev,cadete_coordenadas:{latitud:punto.latitud,longitud:punto.longitud}} : prev)
+          ? {...prev,cadete_gps_activo:true,cadete_coordenadas:{latitud:punto.latitud,longitud:punto.longitud}} : prev)
         if(conectado && !pendiente) programar(Math.max(250,Math.min(7000,15000-(Date.now()-ultimo))))
       } catch {
         // Sigue vigente el reloj de recuperación del pedido completo.
@@ -237,6 +237,7 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
     }
     async function consultar(){
       if(!activo || document.hidden || ocupado || !esperaRastreo(estado,proxima,conectado)) return
+      pendiente=false
       ocupado=true
       ultimo=Date.now()
       try {
@@ -245,20 +246,22 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
         if(!activo) return
         if(!res.ok) throw new Error(data.error||'Error al obtener el pedido')
         estado=data.estado
+        const conservarPunto=estado==='en_camino' && data.cadete_gps_activo && asignado===data.cadete_id && ultimoPunto>data.gps_t
         if(asignado!==data.cadete_id) ultimoPunto=0
         asignado=data.cadete_id
         if(Number.isFinite(data.gps_t)) ultimoPunto=Math.max(ultimoPunto,data.gps_t)
         proxima=!!data.es_proxima_entrega
         fallos=0
         setError(null)
-        setPedido({
+        setPedido(prev=>({
+          cadete_gps_activo:data.cadete_gps_activo,
           id: data.id,
           cliente: data.cliente,
           telefono: data.telefono ?? '',
           estado: data.estado,
           cadete_id: data.cadete_id ?? null,
           cadete_nombre: data.cadete_nombre ?? null,
-          cadete_coordenadas: (data.estado === 'entregado' || data.estado === 'cancelado')
+          cadete_coordenadas: conservarPunto && prev ? prev.cadete_coordenadas : (data.estado === 'entregado' || data.estado === 'cancelado')
             ? null
             : (data.cadete_coordenadas && Number.isFinite(Number(data.cadete_coordenadas.latitud)) && Number.isFinite(Number(data.cadete_coordenadas.longitud))
                 ? { latitud: Number(data.cadete_coordenadas.latitud), longitud: Number(data.cadete_coordenadas.longitud) }
@@ -281,7 +284,7 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
           previos_entregados: (data.estado === 'entregado' || data.estado === 'cancelado') ? 0 : (data.previos_entregados ?? 0),
           es_proxima_entrega: (data.estado === 'entregado' || data.estado === 'cancelado') ? true : (data.es_proxima_entrega ?? true),
           itinerario_paradas: (data.estado === 'entregado' || data.estado === 'cancelado') ? [] : (data.itinerario_paradas ?? []),
-        } as unknown as Pedido)
+        } as unknown as Pedido))
         setProductos(data.productos || [])
         setCadeteOcupadoEnOtroViaje(Boolean(data.cadete_ocupado_en_otro_viaje))
         setParadasPrevias(Number(data.paradas_previas ?? 0))
@@ -304,9 +307,8 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
       } finally {
         ocupado=false
         if(activo) setCargando(false)
-        const espera=esperaRastreo(estado,proxima,conectado,fallos)
+        const espera=estado==='en_camino' && conectado && !fallos && proxima ? 7000 : esperaRastreo(estado,proxima,conectado,fallos)
         programar(pendiente && espera?Math.max(200,3200-(Date.now()-ultimo)):espera)
-        pendiente=false
       }
     }
     function reanudar(){
@@ -319,9 +321,8 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
           if(canal===nuevo) void actualizarGps()
         }).on('broadcast',{event:'cambio'},()=>{
           if(canal!==nuevo) return
-          if(ocupado) pendiente=true
-          else if(leyendoGps) void consultar()
-          else programar(Math.max(150,3200-(Date.now()-ultimo)))
+          pendiente=true
+          if(!ocupado) programar(Math.max(150,3200-(Date.now()-ultimo)))
         }).subscribe(evento=>{
           if(canal!==nuevo) return
           conectado=evento==='SUBSCRIBED'
