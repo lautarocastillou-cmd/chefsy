@@ -10,6 +10,7 @@ import RendimientoPanel from '@/components/layout/RendimientoPanel'
 import { Suspense, useState } from 'react'
 import dynamic from 'next/dynamic'
 import Sidebar from '@/components/layout/Sidebar'
+import CentroAvisos, { Campana } from '@/components/layout/CentroAvisos'
 import BottomNavMobile from '@/components/layout/BottomNavMobile'
 import { Menu, X, FlaskConical, ShieldCheck, LogOut } from 'lucide-react'
 import { usarAuth } from '@/contexto/AuthContexto'
@@ -180,11 +181,14 @@ function ContenidoPrincipal({ children }: { children: React.ReactNode }) {
             </button>
             <span className="chefsy-titulo text-xl">Chefsy</span>
           </div>
+          <div className="flex items-center gap-3">
+          <Campana compacta />
           <img
             src="/logo.jpg"
             alt="Chefsy Logo"
             className="w-8 h-8 rounded-lg bg-white p-0.5 object-contain"
           />
+          </div>
         </header>
 
         {/* Banner Global de Turno de Prueba */}
@@ -317,7 +321,11 @@ export default function LayoutPrincipal({ children }: { children: React.ReactNod
       {esOperativoImpresion && <AutoImpresionPedidos />}
       <RendimientoPanel admin={usuarioActivo.rol==='admin'}>
       <ProveedorConsumosPersonal>
-        <ContenidoPrincipal>{children}</ContenidoPrincipal>
+        {usuarioActivo.rol === 'admin' ? (
+          <CentroAvisos key={usuarioActivo.usuario} usuario={usuarioActivo.usuario}>
+            <ContenidoPrincipal>{children}</ContenidoPrincipal>
+          </CentroAvisos>
+        ) : <ContenidoPrincipal>{children}</ContenidoPrincipal>}
       </ProveedorConsumosPersonal>
       </RendimientoPanel>
     </>

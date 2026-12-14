@@ -81,7 +81,7 @@ export async function POST(request: Request) {
     if (seccion==='versiones' && data) return responder({versiones:data.versiones??[]})
     const puntos=await obtenerConfigPuntos()
     if (!data || !Number.isSafeInteger(data.version)) return fallo('La base no devolvió una versión de las reglas del club.',503)
-    return responder({...data,cadaPesos:puntos.cadaPesos,config:completarClub(data.config)})
+    return responder({...data,cadaPesos:puntos.cadaPesos,puntosActivos:puntos.activo,config:completarClub(data.config)})
   } catch {
     return fallo('No pudimos completar la operación del club. Volvé a intentar.',500)
   }

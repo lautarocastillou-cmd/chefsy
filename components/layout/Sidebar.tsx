@@ -14,6 +14,7 @@ import { usarPedidos } from '@/contexto/PedidosContexto'
 import { usarAuth } from '@/contexto/AuthContexto'
 import { setCache, getCache } from '@/lib/localCache'
 import { ThemeToggle } from '@/components/ui/theme-toggle'
+import { Campana } from './CentroAvisos'
 import {
   LogOut, Settings,
   LayoutDashboard, ClipboardList, Wallet, UtensilsCrossed, Users, Store, Paintbrush,
@@ -434,6 +435,7 @@ export default function Sidebar({ className, onCloseMobile }: PropsSidebar) {
 
         {/* Acciones: Configuración y Cerrar Sesión */}
         <div className="flex flex-col gap-1 w-full items-center pt-0.5">
+          {!isMobile && <Campana compacta={esDock} />}
           {/* Configuración */}
           <Link
             href="/configuracion"

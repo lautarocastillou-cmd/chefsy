@@ -164,7 +164,7 @@ export async function POST(request: Request) {
         .from('premios')
         .update({
           precio_puntos: precioPuntos,
-          stock: stock.stock,
+          ...(body.stock !== undefined ? { stock: stock.stock } : {}),
           activo: body?.activo === undefined ? true : Boolean(body.activo),
           actualizado_en: new Date().toISOString(),
         })

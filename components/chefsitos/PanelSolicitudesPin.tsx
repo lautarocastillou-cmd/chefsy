@@ -93,6 +93,7 @@ export default function PanelSolicitudesPin() {
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data?.error || 'No pudimos procesar la solicitud.')
 
+      window.dispatchEvent(new Event('chefsy:solicitudes'))
       setVerificar('')
       setCodigoChat('')
       setAviso(

@@ -9,6 +9,7 @@ import { cambiosClub, completarClub, conceptoClub, claves, funciones, metales, t
 import PanelChefsitosConfig from '@/components/configuracion/PanelChefsitosConfig'
 import PanelPremios from './PanelPremios'
 import PanelSolicitudesPin from './PanelSolicitudesPin'
+import { useSearchParams } from 'next/navigation'
 import AjusteManualPuntos from './AjusteManualPuntos'
 import { TarjetaClub } from './TarjetaClub'
 import EstudioClub from './EstudioClub'
@@ -122,7 +123,13 @@ function Resumen({datos:d}:{datos:Datos}) {
 
 export default function PanelClub() {
   const {productos,categorias} = usarCatalogo()
-  const [tab,abrir] = useState('Resumen')
+  const parametros = useSearchParams()
+  const origen = parametros.toString()
+  const seccion = parametros.get('seccion') ?? ''
+  const [manual, elegir] = useState<{origen:string, tab:string} | null>(null)
+  const tab = manual?.origen === origen ? manual.tab
+    : Object.values(gruposPanel).flat().includes(seccion) ? seccion : 'Resumen'
+  const abrir = (tab:string) => elegir({origen, tab})
   const [datos,recibir] = useState<Datos|null>(null)
   const [config,editar] = useState<Club>(inicial)
   const [cambios,modificar] = useState(false)
@@ -287,7 +294,7 @@ export default function PanelClub() {
       {datos.config.retos.filter(r=>r.activa && (datos.gastos.find(g=>g.tipo==='reto_'+r.id)?.puntos??0)>=r.presupuesto*.8).map(r=><button key={r.id} onClick={()=>abrir(r.temporada?'Temporadas':'Misiones')}>{r.nombre} · Queda 20% del presupuesto o menos</button>)}
     </>}
     {tab==='Resumen' && !datos && !cargando && <Caja titulo="Prepará tu club"><p>Podés probar las tarjetas y diseñar las reglas sin afectar los saldos. Para guardarlas necesitás la base del club disponible.</p><Button onClick={()=>abrir('Niveles')}>Ver tarjetas</Button></Caja>}
-    {tab==='Solicitudes' && <PanelSolicitudesPin/>}
+    {tab==='Solicitudes' && <PanelSolicitudesPin key={origen}/>}
     {tab==='Socios' && <>
       <Caja titulo="Buscar socio">
         <form className={css.buscar} onSubmit={e=>{e.preventDefault();seleccionar(null);consultar({buscar:busqueda,pagina:0})}}>
@@ -382,10 +389,11 @@ export default function PanelClub() {
         })}</div>
       </>}
       {tab==='Premios' && <>
-        {datos && datos.premios.length>0 && <Caja titulo="Condiciones y costos">
+        {datos && <PanelPremios club={datos} bloqueado={cambios || cargando} onCambio={actualizar}/>}
+        {datos && datos.premios.length>0 && <details><summary className="cursor-pointer py-3 font-bold">Condiciones avanzadas por premio</summary><Caja titulo="Fechas, niveles y límites">
           <Switch nombre="Aplicar condiciones avanzadas" valor={config.reglasPremios} cambiar={v=>cambiar(c=>c.reglasPremios=v)}/>
           <small>El inicio, los límites, el orden y los textos requieren condiciones avanzadas. El vencimiento usa Ediciones limitadas. El nivel mínimo usa Premios exclusivos.</small>
-          <p>Usá Bronce para todos los niveles. Una fecha vacía deja el premio sin vencimiento. El costo se registra en cada nuevo canje.</p>
+          <p>Usá Bronce para todos los niveles. Una fecha vacía deja el premio sin vencimiento. Con los beneficios del club activos, cada nuevo canje registra el costo vigente.</p>
           {datos.premios.map(p=>{
             const r=config.premios[p.id]??reglaBase
             return <div key={p.id} className={css.condicion}>
@@ -397,12 +405,10 @@ export default function PanelClub() {
                 <label>Etiqueta<input value={r.etiqueta??''} maxLength={50} onChange={e=>cambiar(c=>c.premios[p.id]={...r,etiqueta:e.target.value})}/></label>
                 <label>Descripción<input value={r.descripcion??''} maxLength={200} onChange={e=>cambiar(c=>c.premios[p.id]={...r,descripcion:e.target.value})}/></label>
                 {([['compraMinima','Mínimo solo para adjuntar ($)'],['limite','Canjes por socio (0 libre)'],['espera','Días entre canjes'],['orden','Posición (0 al final)']] as const).map(([k,n])=><Campo key={k} nombre={n} valor={r[k]??0} cambiar={v=>cambiar(c=>c.premios[p.id]={...r,[k]:v})}/>)}
-                <Campo nombre="Costo unitario ($)" valor={r.costo} cambiar={v=>cambiar(c=>c.premios[p.id]={...r,costo:v})}/>
               </div>
             </div>
           })}
-        </Caja>}
-        <PanelPremios onCambio={actualizar}/>
+        </Caja></details>}
       </>}
     </fieldset>
     {cambios && <div className={css.guardar}>
