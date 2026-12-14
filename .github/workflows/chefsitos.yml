@@ -58,6 +58,8 @@ jobs:
             -f supabase/migrations/023_despacho.sql \
             -f supabase/migrations/024_acceso_chefsitos.sql \
             -f supabase/migrations/025_chefsitos_entrega.sql \
+            -f supabase/migrations/026_socios.sql \
+            -f supabase/tests/socios.sql \
             -f supabase/tests/acceso_chefsitos.sql \
             -f supabase/tests/despacho.sql \
             -f supabase/tests/consumo_rutas.sql \

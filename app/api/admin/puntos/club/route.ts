@@ -27,6 +27,39 @@ export async function POST(request: Request) {
     if (!b || typeof b.accion !== 'string') return fallo('Solicitud incompleta.')
     const db = obtenerSupabaseAdmin()
     const actor = sesion.usuario
+    if (b.accion === 'altaSocio' || b.accion === 'buscarSocios' || b.accion === 'detalleSocio') {
+      const faltaMigracion = () => fallo('Falta aplicar la migración 026 de Socios en Supabase.',503)
+      if (b.accion === 'altaSocio') {
+        const tel = typeof b.telefono==='string' && /^[+0-9 ().-]{10,30}$/.test(b.telefono) ? normalizarTelefono(b.telefono) : null
+        const cliente = typeof b.nombre==='string' ? b.nombre.trim().replace(/\s+/g,' ') : ''
+        if (!tel || cliente.length<2 || cliente.length>60) return fallo('Revisá el nombre y el WhatsApp con código de área.')
+        const {data,error} = await db.rpc('club_alta_manual',{tel,cliente,actor})
+        if (error?.message==='SOCIO_EXISTENTE') return responder({existente:true,telefono:tel},409)
+        if (error?.code==='PGRST202') return faltaMigracion()
+        if (error) throw error
+        return responder({numero:data},201)
+      }
+      const detalle = b.accion==='detalleSocio'
+      const buscar = String(b.buscar??'').trim().slice(0,80)
+      const pagina = b.pagina??0
+      const filtro = b.filtro??'todos'
+      if (detalle && !/^[A-F0-9]{12}$/.test(b.numero)) return fallo('Número de socio inválido.')
+      if (!Number.isInteger(pagina) || pagina<0 || pagina>100000 ||
+        !['todos','manual','pendiente','sinPin'].includes(filtro)) return fallo('Revisá los filtros.')
+      const {data,error} = await (detalle
+        ? db.rpc('club_detalle_socio',{num:b.numero})
+        : db.rpc('club_buscar_socios',{buscar,pagina,filtro})).abortSignal(request.signal)
+      if (error?.code==='PGRST202') {
+        // Durante el despliegue se puede seguir consultando la ficha anterior.
+        const previo=await consultarClub(detalle?b.numero:buscar,pagina,'socios')
+        if (previo.error) return faltaMigracion()
+        if (!detalle) return responder({socios:previo.data.socios,total:previo.data.total,anterior:true})
+        const socio=previo.data.socios.find((s:{numero:string})=>s.numero===b.numero)
+        return socio ? responder(socio) : fallo('No encontramos ese socio.',404)
+      }
+      if (error) throw error
+      return data ? responder(data) : fallo('No encontramos ese socio.',404)
+    }
     if (b.accion === 'objetivo') {
       const tel = normalizarTelefono(b.telefono)
       if (!tel || (b.premio !== null && (typeof b.premio !== 'string' || !b.premio || b.premio.length>160)))

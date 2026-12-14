@@ -105,3 +105,17 @@ button.linea:hover {background:var(--tono)}
  .panel .linea>* {max-width:100%}
  .guardar {max-height:40dvh;overflow:auto;bottom:calc(76px + env(safe-area-inset-bottom))}
 }
+
+.filaSocio {
+  display:grid; grid-template-columns:minmax(0,1fr) minmax(0,auto);
+  align-items:center; width:100%; padding:14px 10px; gap:10px; text-align:left;
+  border-top:1px solid var(--borde); overflow-wrap:anywhere;
+}
+.filaSocio:hover {background:var(--tono)}
+.filaSocio>span:last-child {text-align:right}
+.filaSocio b {font-size:14px}
+.filaSocio small {margin-top:3px}
+@media(max-width:650px) {
+  .filaSocio {grid-template-columns:minmax(0,1fr);gap:6px;padding:14px 0}
+  .filaSocio>span:last-child {display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;text-align:left}
+}

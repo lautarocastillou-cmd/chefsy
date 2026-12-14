@@ -2,11 +2,12 @@
 
 import { useEffect, useState, useRef, type ReactNode } from 'react'
 import Link from 'next/link'
-import { ArrowUpRight, ChevronLeft, ChevronRight, LockKeyhole, RefreshCw, Save, Search } from 'lucide-react'
+import { ArrowUpRight, ChevronRight, LockKeyhole, RefreshCw, Save } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { usarCatalogo } from '@/contexto/CatalogoContexto'
 import { cambiosClub, completarClub, conceptoClub, claves, funciones, metales, tipos, retos, inicial, reglaBase, validarClub, type Club, type Socio, type PanelClub as Datos, type Fila } from '@/lib/club-chefsitos'
 import PanelChefsitosConfig from '@/components/configuracion/PanelChefsitosConfig'
+import PanelSocios from './PanelSocios'
 import PanelPremios from './PanelPremios'
 import PanelSolicitudesPin from './PanelSolicitudesPin'
 import { useSearchParams } from 'next/navigation'
@@ -28,6 +29,7 @@ async function solicitar(datos:object, signal?: AbortSignal) {
   if (r.status===401 || r.status===403 || r.redirected) throw new Error('Volvé a iniciar sesión como administrador.')
   const data = await r.json().catch(()=>null)
   if (!data) throw new Error('Respuesta inválida del servidor ('+r.status+').')
+  if (r.status===409 && data.existente) return data
   if (!r.ok) throw new Error(data.error || 'No pudimos actualizar el club.')
   return data
 }
@@ -58,7 +60,7 @@ function Ficha({socio,recargar}:{socio:Socio;recargar:()=>void}) {
   const [ocupado,bloquear] = useState(false)
   return <Caja titulo={socio.nombre||'Socio '+socio.numero}>
     {socio.consumo!=null && <div className={css.campos}><b>Consumo {pesos(socio.consumo)}</b><b>Ticket medio {pesos(socio.ticket??0)}</b><b>{socio.invitados} invitados</b><b>{fmt(socio.ganados??0)} pts acreditados</b><b>{fmt(socio.canjeados??0)} pts canjeados</b><b>{socio.logros} misiones completadas</b><b>Favorito · {socio.favorito||'Sin datos'}</b></div>}
-    <p>Socio {socio.numero} · {socio.compras} compras · {fmt(socio.saldo)} Chefsitos</p>
+    <p>{metales[socio.nivel]} · {socio.compras} compras · {fmt(socio.saldo)} Chefsitos{socio.ultima && ' · Última compra '+socio.ultima.split('-').reverse().join('/')}</p>
     <form className={css.form} onSubmit={async e=>{
       e.preventDefault()
       const f = new FormData(e.currentTarget)
@@ -138,9 +140,6 @@ export default function PanelClub() {
   const [resumenCambios,resumir]=useState<string[]>([])
   const [error,fallo] = useState('')
   const [aviso,avisar] = useState('')
-  const [busqueda,buscar] = useState('')
-  const [consulta,setConsulta] = useState({buscar:'',pagina:0})
-  const [socio,seleccionar] = useState<Socio|null>(null)
   const [metal,ver] = useState(3)
   const revision=useRef(0)
   const [recarga,refrescar] = useState(0)
@@ -149,18 +148,15 @@ export default function PanelClub() {
   const [guardando,grabar] = useState(false)
   const [cargandoDetalle,esperarDetalle]=useState(false)
   const [errorDetalle,falloDetalle]=useState('')
-  const consultar=(q:typeof consulta)=>{if(!guardando){if(!datos?.liviano)cargar(true);setConsulta(q)}}
   const liviano=!!datos?.liviano
-  const consultaCompleta=liviano?null:consulta
   useEffect(()=>{
-    if(!liviano || (tab!=='Socios' && tab!=='Versiones'))return
+    if(!liviano || tab!=='Versiones')return
     const ctrl=new AbortController()
-    const seccion=tab==='Socios'?'socios':'versiones'
     async function cargarParte(){
       esperarDetalle(true)
       falloDetalle('')
       try{
-        const parcial=await solicitar({accion:'panel',seccion,...consulta},ctrl.signal)
+        const parcial=await solicitar({accion:'panel',seccion:'versiones'},ctrl.signal)
         if(!ctrl.signal.aborted) recibir(actual=>actual?{...actual,...parcial}:actual)
       } catch(e){
         if(!ctrl.signal.aborted) falloDetalle(e instanceof Error?e.message:'Reintentá la consulta.')
@@ -168,7 +164,7 @@ export default function PanelClub() {
     }
     void cargarParte()
     return ()=>ctrl.abort()
-  },[tab,liviano,consulta,recarga])
+  },[tab,liviano,recarga])
   const actualizar=()=>{cargar(true);refrescar(x=>x+1)}
   const borrador = useRef(false)
   const [pendiente,recuperar]=useState<Club|null>(null)
@@ -180,7 +176,7 @@ export default function PanelClub() {
   useEffect(()=>{
     const ctrl = new AbortController()
     if(!cargando) return
-    solicitar({accion:'panel',...consultaCompleta},ctrl.signal).then((respuesta:Datos)=>{
+    solicitar({accion:'panel'},ctrl.signal).then((respuesta:Datos)=>{
       if(ctrl.signal.aborted) return
       const d = {...respuesta,config:completarClub(respuesta.config)}
       registrarError('')
@@ -198,7 +194,7 @@ export default function PanelClub() {
     }).catch(err=>{if(!ctrl.signal.aborted) registrarError(err.message)})
       .finally(()=>{if(!ctrl.signal.aborted)cargar(false)})
     return ()=>ctrl.abort()
-  },[consultaCompleta,recarga,cargando])
+  },[recarga,cargando])
 
   function cambiar(fn:(c:Club)=>void) {
     const copia=structuredClone(config)
@@ -278,14 +274,14 @@ export default function PanelClub() {
       <button onClick={actualizar} aria-label="Actualizar datos" disabled={cargando||guardando}><RefreshCw size={16} className={cargando?'animate-spin':''}/></button>
     </nav>
     {pendiente && <div className={css.linea}>Borrador de esta pestaña<Button onClick={()=>cambiar(x=>Object.assign(x,pendiente))}>Recuperar</Button><Button variant="ghost" onClick={limpiarBorrador}>Eliminar borrador</Button></div>}
-    {(tab==='Socios'||tab==='Versiones') && errorDetalle && <div role="alert" className={css.error}>{errorDetalle} <Button onClick={actualizar}>Reintentar</Button></div>}
-    {errorCarga && tab!=='Solicitudes' && <div role="alert" className={css.error}>
+    {tab==='Versiones' && errorDetalle && <div role="alert" className={css.error}>{errorDetalle} <Button onClick={actualizar}>Reintentar</Button></div>}
+    {errorCarga && tab!=='Socios' && tab!=='Solicitudes' && <div role="alert" className={css.error}>
       {errorCarga} {datos && 'Se muestran los últimos datos disponibles.'}
       <Button variant="outline" disabled={cargando} onClick={actualizar}>Reintentar</Button>
     </div>}
     {error && !cambios && <div role="alert" className={css.error}>{error}</div>}
     {aviso && <p role="status" className={css.info}>{aviso}</p>}
-    {cargando && !datos && <p role="status">Cargando el club…</p>}
+    {tab!=='Socios' && cargando && !datos && <p role="status">Cargando el club…</p>}
     {tab==='Resumen' && datos && <>
       <div className={css.atajos}>{[['Misiones','Crear una campaña'],['Simulador','Probar un pedido'],['Públicos','Elegir clientes']].map(([t,label])=><button key={t} onClick={()=>abrir(t)}>{label}<ChevronRight size={16}/></button>)}</div>
       <Resumen datos={datos}/>
@@ -295,28 +291,8 @@ export default function PanelClub() {
     </>}
     {tab==='Resumen' && !datos && !cargando && <Caja titulo="Prepará tu club"><p>Podés probar las tarjetas y diseñar las reglas sin afectar los saldos. Para guardarlas necesitás la base del club disponible.</p><Button onClick={()=>abrir('Niveles')}>Ver tarjetas</Button></Caja>}
     {tab==='Solicitudes' && <PanelSolicitudesPin key={origen}/>}
-    {tab==='Socios' && <>
-      <Caja titulo="Buscar socio">
-        <form className={css.buscar} onSubmit={e=>{e.preventDefault();seleccionar(null);consultar({buscar:busqueda,pagina:0})}}>
-          <input aria-label="Buscar por nombre, teléfono o código" placeholder="Nombre, teléfono, número o lector QR" value={busqueda} onChange={e=>buscar(e.target.value)}/>
-          <Button type="submit" variant="outline"><Search size={16}/> Buscar</Button>
-        </form>
-        {(cargando||cargandoDetalle) && <p role="status">Buscando socios…</p>}
-        {!cargando && !cargandoDetalle && !errorDetalle && !errorCarga && datos && <><small>{datos.total} socios · El QR sirve para identificar al titular. El canje requiere PIN.</small>
-          {!datos.socios.length && <p role="status">No encontramos socios. Revisá el dato o buscá con el campo vacío para ver todos.</p>}
-          {socio && <Button variant="outline" onClick={()=>seleccionar(null)}>Volver a la lista</Button>}
-          {!socio && datos.socios.map(s=><button key={s.numero} className={css.linea} onClick={()=>seleccionar(s)}>
-            <span><b>{s.nombre||s.numero}</b><small>{s.telefono} · {s.verificado?'Verificado':'Pendiente de verificación'}</small></span>
-            <span>{metales[s.nivel]} · <b>{fmt(s.saldo)} pts</b></span>
-          </button>)}
-          {!socio && datos.total>40 && <div className="flex items-center justify-between">
-            <Button variant="outline" aria-label="Página anterior" disabled={!consulta.pagina} onClick={()=>consultar({...consulta,pagina:consulta.pagina-1})}><ChevronLeft/></Button>
-            {consulta.pagina+1} / {Math.ceil(datos.total/40)}
-            <Button variant="outline" aria-label="Siguiente página" disabled={(consulta.pagina+1)*40>=datos.total} onClick={()=>consultar({...consulta,pagina:consulta.pagina+1})}><ChevronRight/></Button>
-          </div>}</>}
-      </Caja>
-      {socio ? <fieldset disabled={cargando||cargandoDetalle||!!errorDetalle||!!errorCarga||!datos?.socios.some(s=>s.numero===socio.numero)}><Ficha key={socio.numero} socio={datos?.socios.find(s=>s.numero===socio.numero)??socio} recargar={actualizar}/></fieldset> : <AjusteManualPuntos onCambio={actualizar}/>}
-    </>}
+    {tab==='Socios' && <PanelSocios solicitar={solicitar} recarga={recarga} actualizar={actualizar}
+      solicitudes={()=>abrir('Solicitudes')} ficha={(s,recargar)=><Ficha key={s.numero} socio={s} recargar={recargar}/>}/>}
     {tab==='Movimientos' && datos && <Caja titulo="Últimos 100 movimientos"><Registros filas={datos.movimientos}/></Caja>}
     {tab==='Auditoría' && datos && <>
       <Caja titulo="Conciliación diaria">
