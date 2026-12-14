@@ -1,6 +1,7 @@
 'use client'
 
 import React from 'react'
+import Link from 'next/link'
 import { X, Receipt } from 'lucide-react'
 import { usarClienteAuth } from '@/contexto/ClienteAuthContexto'
 
@@ -47,6 +48,7 @@ export default function ModalPerfilCliente({ abierto, onCerrar, onAbrirHistorial
           Bienvenido a tu perfil de Chefsy.
         </p>
 
+        <Link href="/chefsitos" className="mb-3 w-full rounded-2xl bg-amber-400 py-3.5 font-bold text-black">Mis Chefsitos y premios</Link>
         {/* Botón Historial */}
         <div className="w-full">
           <button

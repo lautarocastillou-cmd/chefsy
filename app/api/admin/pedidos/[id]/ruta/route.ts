@@ -38,7 +38,7 @@ function perteneceAlCadete(
 
 export async function GET(
   request: Request,
-  { params }: { params: Promise<{ id: string }> | { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const sesion = await obtenerSesion()
@@ -46,7 +46,7 @@ export async function GET(
       return NextResponse.json({ error: 'Acceso denegado. No autenticado.' }, { status: 401 })
     }
 
-    const { id } = await Promise.resolve(params)
+    const { id } = await params
 
     // El id viene de la URL: sin esto, un cadete podría recorrer ids ajenos
     // leyendo el recorrido de la casa de otro cliente.

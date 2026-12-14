@@ -1,14 +1,13 @@
 // ─────────────────────────────────────────────────────
 // app/api/puntos/premios/route.ts
 // Catálogo de premios canjeables por Chefsitos.
-// Mientras el programa está en desarrollo responde solo a sesiones ADMIN.
 // Solo se publican los datos que el cliente necesita ver.
 // ─────────────────────────────────────────────────────
 
 import { NextResponse } from 'next/server'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { obtenerConfigPuntos } from '@/lib/puntos-servidor'
-import { chefsitosHabilitadoParaSesion } from '@/lib/chefsitos-acceso'
+import { localAbiertoParaCanjes, socioActual } from '@/lib/chefsitos-acceso'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,12 +15,8 @@ export const dynamic = 'force-dynamic'
 const NO_CACHE = { 'Cache-Control': 'private, no-store, max-age=0' }
 
 export async function GET() {
-  // Chefsitos está en desarrollo: solo la sesión admin puede verlo.
-  if (!(await chefsitosHabilitadoParaSesion())) {
-    return NextResponse.json({ error: 'No encontrado.' }, { status: 404, headers: NO_CACHE })
-  }
-
   try {
+    if (!(await socioActual())) return NextResponse.json({ error: 'Volvé a iniciar sesión.', codigo: 'SESION' }, { status: 401, headers: NO_CACHE })
     const { data, error } = await obtenerSupabaseAdmin()
       .from('premios')
       .select('id, producto_id, producto_nombre, precio_puntos, stock, activo')
@@ -30,7 +25,7 @@ export async function GET() {
 
     if (error) throw error
 
-    const config = await obtenerConfigPuntos()
+    const [config, abierto] = await Promise.all([obtenerConfigPuntos(), localAbiertoParaCanjes()])
 
     // La foto de cada premio sale de tienda_metadata, la misma tabla que
     // usa la tienda pública. Si no hay foto, el premio se muestra igual
@@ -44,7 +39,7 @@ export async function GET() {
         .in('producto_id', ids)
       for (const fila of metadata ?? []) {
         const url = typeof fila.imagen_url === 'string' ? fila.imagen_url.split('|')[0].trim() : ''
-        if (url) mapaImagenes.set(fila.producto_id, url)
+        if (/^(?:\/(?!\/)|https:\/\/(?:res\.cloudinary\.com|bdwgglizirgyuxfwssvc\.supabase\.co|images\.unsplash\.com|drive\.google\.com|lh3\.googleusercontent\.com)\/)/.test(url)) mapaImagenes.set(fila.producto_id, url)
       }
     }
 
@@ -58,7 +53,7 @@ export async function GET() {
       disponible: p.stock === null || p.stock > 0,
     }))
 
-    return NextResponse.json({ activo: config.activo, premios }, { headers: NO_CACHE })
+    return NextResponse.json({ activo: config.activo, abierto, premios }, { headers: NO_CACHE })
   } catch (err) {
     console.error('[Puntos Premios] Error GET:', err)
     return NextResponse.json({ error: 'No pudimos cargar los premios.' }, { status: 500 })

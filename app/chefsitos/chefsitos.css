@@ -35,8 +35,8 @@
 
 /* El fondo del body toma el tono de Chefsitos mientras la página está abierta */
 body:has(.chefsitos-root) {
-  background-color: var(--cf-negro) !important;
-  color: var(--cf-texto) !important;
+  background-color: #0b0b0b !important;
+  color: #f5f5f4 !important;
 }
 
 /* ─────────────────────────────────────────────────────
@@ -467,6 +467,61 @@ body:has(.chefsitos-root) {
 .cf-premio:focus-within { border-color: var(--cf-cheddar); }
 @media (prefers-reduced-motion: no-preference) {
   .cf-saldo { animation: cf-entrada .32s ease-out; }
-  .cf-progreso-relleno { animation: cf-llenar .55s ease-out; transform-origin: left; }
+
 }
-@keyframes cf-llenar { from { transform: scaleX(0); } }
+
+
+/* Acceso, tienda y perfil */
+.chefsitos-root {
+  background: radial-gradient(ellipse 70% 45% at 25% 0, #ffaf1510, transparent), var(--cf-negro);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.cf-acceso, .cf-cuenta { display:grid; gap:1.1rem; align-items:start; max-width:36rem; margin:auto; }
+.cf-centro { max-width:30rem; margin:clamp(1rem,5vh,4rem) auto; }
+.cf-portada { background:linear-gradient(112deg,#ffce54,#ffad0c 82%); }
+.cf-portada h1 { font-size:14cqi; line-height:1; margin-block:3.5cqi; font-weight:400; }
+.cf-portada img { width:44%; right:-5%; bottom:4%; }
+.cf-bajada { max-width:67%; font-size:clamp(.76rem,3.8cqi,1rem); }
+.cf-guia { display:none; }
+.cf-guia p { display:flex; align-items:center; gap:1rem; line-height:1.55; font-size:.88rem; color:#d1cec8; }
+.cf-guia svg { flex:none; color:var(--cf-cheddar); }
+.cf-accion, .cf-link, .cf-tabs button, .cf-mensaje, .cf-refrescar, .cf-entrega {
+  display:flex; align-items:center; justify-content:center; gap:.5rem; min-height:44px;
+}
+.cf-accion { width:100%; min-height:50px; padding:.7rem; font-size:.92rem; }
+.cf-link { width:100%; color:#ffcb54; font-size:.83rem; font-weight:700; }
+.cf-tabs { display:flex; align-items:center; gap:4px; padding:5px; border-radius:1rem; border:1px solid #ffffff12; background:#222; }
+.cf-tabs button { flex:1; border-radius:.75rem; font-weight:800; font-size:.82rem; color:#ccc; }
+.cf-tabs button[aria-pressed=true] { background:var(--cf-cheddar); color:#241804; }
+.cf-tabs button:hover:not([aria-pressed=true]) { background:#ffffff0e; }
+.cf-label { display:block; font-size:.83rem; font-weight:750; margin-bottom:.45rem; }
+.cf-ayuda { font-size:.83rem; line-height:1.6; color:#c1bdb7; }
+.cf-mensaje { padding:.75rem; border-radius:.75rem; background:#38e37a12; color:#8df7ba; font-size:.84rem; line-height:1.5; }
+.cf-error { background:#ff5a5a17; color:#ffb4ae; }
+.cf-refrescar { flex:none; width:44px; border:1px solid var(--cf-borde-fuerte); border-radius:50%; }
+.cf-filtros { display:flex; gap:.45rem; overflow-x:auto; padding:.3rem; margin:-.3rem -.3rem .75rem; }
+.cf-filtros button { flex:none; border-radius:2rem; min-height:40px; }
+.cf-resumen { background:#222; border-radius:1rem; padding:1rem; display:grid; gap:.65rem; font-size:.9rem; }
+.cf-resumen span { display:flex; justify-content:space-between; gap:.5rem; }
+.cf-resumen span:last-child { border-top:1px dashed #ffffff38; padding-top:.7rem; color:#ffcb54; }
+.cf-entrega { justify-content:flex-start; padding:.8rem; width:100%; text-align:left; border-radius:.8rem; border:1px solid #ffffff24; font-size:.85rem; font-weight:650; }
+.cf-entrega[aria-pressed=true] { background:#ffb81c12; color:#ffcc59; border-color:var(--cf-cheddar); }
+.cf-entrega:disabled:not([aria-pressed=true]) { opacity:.6; }
+@media(max-width:420px) {
+  .cf-tabs button { font-size:.76rem; gap:.3rem; }
+}
+@media(max-width:360px) { .cf-tabs svg { display:none; } }
+@media(min-width:1024px) {
+  .cf-acceso, .cf-cuenta { max-width:none; gap:clamp(2rem,4vw,4rem); grid-template-columns:36% minmax(0,1fr); }
+  .cf-acceso { grid-template-columns:1.1fr 1fr; max-width:63rem; padding-block:clamp(1rem,6vh,5rem); align-items:center; }
+  .cf-guia { display:grid; gap:1rem; padding:1.6rem .5rem 0; }
+  .cf-cuenta aside { position:sticky; top:1.5rem; }
+  .cf-portada h1 { margin-block:5cqi; }
+}
+
+.cf-foto-base {
+  position:absolute; inset:0; display:grid; place-items:center; color:#ffce6b;
+  background:radial-gradient(circle at center,#483017,#201b16 80%);
+}
+.cf-foto-base svg { transform:rotate(-10deg); }
+.cf-premio .cf-display span { display:block; margin:.28rem 0 0; }

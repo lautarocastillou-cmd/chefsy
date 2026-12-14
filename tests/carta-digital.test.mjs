@@ -7,6 +7,7 @@ import {
   crearHojaTituloDefault,
   detectarConexionLentaCarta,
   esUrlImagenCartaValida,
+  limitarRectanguloCarta,
   normalizarConfiguracionCarta,
   obtenerHojasVisibles,
   obtenerPrimeraImagenVisible,
@@ -14,7 +15,52 @@ import {
   obtenerUrlsEliminadasStorage,
   reordenarHojasCarta,
   sanitizarColorHex,
+  zonasConMargenTactil,
+  zonasSeSuperponen,
 } from '../lib/carta-digital.ts'
+
+test('corrige Burger Chefsy en la lámina original sin alterar variantes ni correcciones manuales', () => {
+  const imagenUrl = 'https://ejemplo.com/carta_1796774547948_lnyr5.webp'
+  const especial = { id: 'ia-1796774588805-3', nombre: 'Burger Especial', x: 6.7, y: 47.94, ancho: 87.7, alto: 6.4 }
+  const chefsy = {
+    id: 'ia-1796774588805-4', nombre: 'Burger Chefsy',
+    x: 4.494741306191683, y: 49.03371522339076, ancho: 87.7, alto: 7.17,
+    opciones: [{ id: 'doble', etiqueta: 'Doble', productoId: 'patys-chefsy', recargoPrecio: 3000 }],
+  }
+  const normalizar = (zona, url = imagenUrl) => normalizarConfiguracionCarta({
+    hojas: [{ id: 'hamburguesas', imagenUrl: url, zonasPedido: [especial, zona] }],
+  }).hojas[0].zonasPedido
+  assert.equal(zonasSeSuperponen(especial, chefsy), true)
+  const reparadas = normalizar(chefsy)
+  assert.deepEqual(reparadas, [especial, { ...chefsy, x: 6.7, y: 56.3 }])
+  assert.equal(zonasSeSuperponen(...reparadas), false)
+  assert.deepEqual(normalizar(reparadas[1]), reparadas)
+  assert.deepEqual(normalizar({ ...chefsy, y: 58 })[1], { ...chefsy, y: 58 })
+  assert.deepEqual(normalizar(chefsy, 'https://ejemplo.com/otra.webp')[1], chefsy)
+  assert.deepEqual(normalizar({ ...chefsy, id: 'otra' })[1], { ...chefsy, id: 'otra' })
+})
+
+test('el margen táctil conserva centros y deja espacio entre filas y columnas', () => {
+  const zonas = [
+    { id: 'a', nombre: 'A', x: 5, y: 20, ancho: 44, alto: 6 },
+    { id: 'b', nombre: 'B', x: 5, y: 27, ancho: 44, alto: 6 },
+    { id: 'c', nombre: 'C', x: 50, y: 20, ancho: 48, alto: 6 },
+  ]
+  const [a, b, c] = zonasConMargenTactil(zonas)
+  assert.ok(a.ancho > zonas[0].ancho && a.alto > zonas[0].alto)
+  assert.equal(a.x + a.ancho / 2, 27)
+  assert.equal(a.y + a.alto / 2, 23)
+  assert.ok(a.y + a.alto < b.y && a.x + a.ancho < c.x)
+  assert.equal(zonas[0].x, 5)
+})
+
+test('la edición queda dentro de la hoja y detecta zonas pequeñas cubiertas', () => {
+  const rect = limitarRectanguloCarta({ x: 95, y: -2, ancho: 30, alto: 8 })
+  assert.deepEqual(rect, { x: 70, y: 0, ancho: 30, alto: 8 })
+  assert.equal(zonasSeSuperponen(rect, { x: 75, y: 2, ancho: 5, alto: 3 }), true)
+  assert.equal(zonasSeSuperponen(rect, { ...rect, y: 7.9 }), false)
+  assert.equal(zonasSeSuperponen(rect, { ...rect, y: 8 }), false)
+})
 
 test('normaliza configuración de carta con defaults seguros y descarta URLs inválidas', () => {
   const config = normalizarConfiguracionCarta({

@@ -1,64 +1,39 @@
 import type { Metadata } from 'next'
 import Image from 'next/image'
 import Link from 'next/link'
-import { notFound } from 'next/navigation'
 import { ArrowLeft, Settings } from 'lucide-react'
 import FlujoChefsitos from '@/components/chefsitos/FlujoChefsitos'
-import { obtenerSesion } from '@/lib/auth-server'
+import { chefsitosHabilitadoParaSesion } from '@/lib/chefsitos-acceso'
 import './chefsitos.css'
 
 export const dynamic = 'force-dynamic'
-
 export const metadata: Metadata = {
   title: 'Mis Chefsitos',
-  description:
-    'Consultá tus Chefsitos y canjealos por premios en Chefsy Catamarca.',
+  description: 'Sumá Chefsitos con tus pedidos y canjealos por premios en Chefsy Catamarca.',
   robots: { index: false, follow: false },
 }
 
 export default async function PaginaChefsitos() {
-  const sesion = await obtenerSesion().catch(() => null)
-  // El programa sigue en pruebas: la página existe solo para administradores.
-  if (sesion?.rol !== 'admin') notFound()
-
+  const admin = await chefsitosHabilitadoParaSesion()
   return (
-    <main className="chefsitos-root">
-      <div className="mx-auto w-full max-w-lg px-4 py-5 sm:py-8">
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
-          <Link
-            href="/"
-            className="cf-cuerpo inline-flex items-center gap-1.5 text-xs font-bold text-[var(--cf-texto-3)] transition-colors hover:text-white"
-          >
-            <ArrowLeft size={14} /> Tienda
-          </Link>
-          <div className="flex items-center gap-2">
-            <Link
-              href="/chefsitos-admin"
-              className="cf-cuerpo inline-flex items-center gap-1 rounded-full border border-[var(--cf-borde-fuerte)] bg-white/[0.04] px-2.5 py-1 text-[10px] font-bold text-[var(--cf-texto-2)] transition-colors hover:border-[var(--cf-verde)] hover:text-[var(--cf-verde)]"
-            >
-              <Settings size={12} /> Configurar
-            </Link>
-            <span className="cf-chip cf-chip-verde">Admin</span>
+    <main className="chefsitos-root cf-cuerpo">
+      <div className="mx-auto w-full max-w-6xl px-4 pb-10 sm:px-7">
+        <header className="flex flex-wrap items-center justify-between gap-3 py-5 sm:py-7">
+          <div className="flex items-center gap-2.5">
+            <Image src="/logo.jpg" alt="" width={48} height={48} priority className="h-10 w-10 rounded-xl object-cover" />
+            <span className="cf-titulo text-xl">Chefsy <span className="text-[var(--cf-cheddar)]">Club</span></span>
           </div>
-        </div>
-
-        <header className="mb-5 flex items-center gap-3">
-          <Image
-            src="/logo.jpg"
-            alt="Chefsy"
-            width={64}
-            height={64}
-            priority
-            className="h-10 w-10 rounded-xl object-cover shadow-lg ring-1 ring-white/10"
-          />
-          <span className="cf-titulo text-xl">Chefsy <span className="text-[var(--cf-cheddar)]">Club</span></span>
+          <div className="flex items-center gap-4 text-xs font-bold">
+            {admin && <Link href="/chefsitos-admin" aria-label="Administrar Chefsitos"><Settings size={19}/></Link>}
+            <Link href="/carta" className="cf-boton cf-boton-fantasma inline-flex items-center gap-2 px-3">
+              <ArrowLeft size={15}/> Ver carta
+            </Link>
+          </div>
         </header>
-
         <FlujoChefsitos />
-
-        <p className="cf-cuerpo mt-8 text-center text-[11px] text-[var(--cf-texto-3)]">
-          Chefsy Catamarca · Programa de fidelidad
-        </p>
+        <footer className="mt-10 flex flex-wrap justify-center gap-x-4 gap-y-2 text-xs text-[var(--cf-texto-3)]">
+          <span>Chefsy Catamarca</span><Link href="/terminos">Términos</Link><Link href="/privacidad">Privacidad</Link>
+        </footer>
       </div>
     </main>
   )

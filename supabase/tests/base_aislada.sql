@@ -15,5 +15,6 @@ CREATE TABLE public.pedidos (
   id text PRIMARY KEY, cadete_id text, ruta_historial jsonb, cliente text, telefono text, "tipoEntrega" text, direccion text,
   productos jsonb, total integer, "costoEnvio" integer, estado text, "metodoPago" text,
   observaciones text, hora text, fecha text, created_at timestamptz,
-  puntos_gastados integer, puntos_ganados integer, archivado boolean, es_prueba boolean DEFAULT false
+  puntos_gastados integer, puntos_ganados integer, archivado boolean, es_prueba boolean DEFAULT false,
+  turno_tipo text DEFAULT 'noche'
 );

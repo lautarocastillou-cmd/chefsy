@@ -1,169 +1,121 @@
-// La consulta y la actualización del PIN usan cuerpos JSON para evitar datos personales en la URL.
 import { NextResponse } from 'next/server'
+import { inicial } from '@/lib/club-chefsitos'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { obtenerIpCliente, verificarRateLimit } from '@/lib/rate-limit'
-import {
-  obtenerConfigPuntos,
-  MENSAJES_PUNTOS,
-  normalizarTelefono,
-  traducirErrorPuntos,
-} from '@/lib/puntos-servidor'
-import { chefsitosHabilitadoParaSesion } from '@/lib/chefsitos-acceso'
+import { obtenerConfigPuntos, traducirErrorPuntos } from '@/lib/puntos-servidor'
+import { cerrarClub, iniciarClub, leerSolicitud, renovarClub, socioActual } from '@/lib/chefsitos-acceso'
+import { esPinValido, telefonoSocio, nombreSocio } from '@/lib/puntos-pin'
 
-export const dynamic = 'force-dynamic'
-
-const NO_CACHE = { 'Cache-Control': 'no-store' }
-
-const MAX_CONSULTAS = 60        // por IP cada 10 min: ver el saldo no cuesta nada
-const MAX_INTENTOS_PIN = 10     // por IP cada 10 min: crear/cambiar PIN
-// Por TELÉFONO cada 10 min. Ata los intentos a la cuenta que se quiere
-// atacar, para que rotar de IP no sirva para probar los 10.000 PINs.
-const MAX_INTENTOS_PIN_POR_TELEFONO = 10
-const VENTANA_SEG = 10 * 60
-
-async function consultarSaldo(request: Request, telefono: string) {
-  try {
-    const ip = obtenerIpCliente(request)
-    const limite = verificarRateLimit(`puntos-cuenta:${ip}`, MAX_CONSULTAS, VENTANA_SEG)
-    if (!limite.permitido) {
-      return NextResponse.json({ error: 'Demasiadas consultas. Esperá unos minutos.' }, { status: 429, headers: NO_CACHE })
-    }
-
-    const supabase = obtenerSupabaseAdmin()
-
-    // El saldo sale de la suma del libro, no del último saldo anotado: si
-    // dos operaciones se cruzan, el saldo anotado puede quedar viejo pero la
-    // suma de los movimientos siempre es la verdad.
-    const [{ data: movimientos, error }, { data: saldoReal, error: errorSaldo }] = await Promise.all([
-      supabase
-        .from('puntos_movimientos')
-        .select('tipo, concepto, puntos, creado_en')
-        .eq('telefono', telefono)
-        .order('creado_en', { ascending: false })
-        .limit(20),
-      supabase.rpc('saldo_puntos', { p_telefono: telefono }),
-    ])
-
-    if (error) throw error
-    // Sin saldo real no se inventa un 0: se avisa que no se pudo consultar.
-    if (errorSaldo) throw errorSaldo
-
-    const { data: cuenta, error: errorCuenta } = await supabase
-      .from('puntos_cuentas')
-      .select('nombre, pin_hash')
-      .eq('telefono', telefono)
-      .maybeSingle()
-
-    if (errorCuenta) throw errorCuenta
-
-    // La ultima solicitud de PIN: el cliente necesita saber si el local ya
-    // la activo, si sigue pendiente o si la rechazo.
-    const { data: solicitudes, error: errorSolicitudes } = await supabase
-      .from('puntos_solicitudes_pin')
-      .select('codigo, estado, creado_en, activado_en')
-      .eq('telefono', telefono)
-      .order('creado_en', { ascending: false })
-      .limit(1)
-
-    if (errorSolicitudes) throw errorSolicitudes
-    const solicitud = solicitudes?.[0] ?? null
-
-    // La cuenta base sigue operativa en instalaciones anteriores a 018.
-    const perfil = cuenta ? await supabase.rpc('club_perfil', {tel:telefono,elegir:false,premio:null}) : null
-    if (perfil?.error && !['PGRST202','42883'].includes(perfil.error.code)) throw perfil.error
-    const club = perfil?.data ? {...perfil.data, cadaPesos:(await obtenerConfigPuntos()).cadaPesos} : null
-    const lista = movimientos ?? []
-    const saldo = Number(saldoReal)
-    if (saldoReal == null || !Number.isSafeInteger(saldo)) throw new Error('Saldo inválido')
-
-    return NextResponse.json(
-      {
-        saldo,
-        club,
-        tienePin: Boolean(cuenta?.pin_hash),
-        nombre: cuenta?.nombre ?? null,
-        solicitud: solicitud
-          ? {
-              codigo: solicitud.codigo,
-              estado: solicitud.estado,
-              creadaEn: solicitud.creado_en,
-              activadaEn: solicitud.activado_en ?? null,
-            }
-          : null,
-        movimientos: lista.map((m) => ({
-          tipo: m.tipo,
-          concepto: m.concepto,
-          puntos: m.puntos,
-          fecha: m.creado_en,
-        })),
-      },
-      { headers: NO_CACHE }
-    )
-  } catch {
-    console.error('[Puntos Cuenta] Falló la consulta de saldo')
-    return NextResponse.json({ error: 'No pudimos consultar tus Chefsitos.' }, { status: 500, headers: NO_CACHE })
-  }
+const headers = { 'Cache-Control': 'private, no-store' }
+function respuesta(datos: object, status = 200) {
+  return NextResponse.json(datos, { status, headers })
+}
+function fallo(error: string, status = 400) {
+  return respuesta({ error }, status)
 }
 
 export async function POST(request: Request) {
-  // Chefsitos está en desarrollo: solo la sesión admin puede modificarlo.
-  if (!(await chefsitosHabilitadoParaSesion())) {
-    return NextResponse.json({ error: 'No encontrado.' }, { status: 404, headers: NO_CACHE })
-  }
-
   try {
-    const body = await request.json().catch(() => ({}))
-    const telefono = normalizarTelefono(body?.telefono)
-    if (!telefono) {
-      return NextResponse.json({ error: MENSAJES_PUNTOS.TELEFONO_INVALIDO }, { status: 400, headers: NO_CACHE })
+    if (!request.headers.get('content-type')?.startsWith('application/json')) return fallo('Solicitud inválida.')
+    const body = await request.json().catch(() => null)
+    const accion = body?.accion
+    if (accion === 'salir') {
+      await cerrarClub()
+      return respuesta({ ok: true })
     }
-
-    if (body.accion === 'consultar') return consultarSaldo(request, telefono)
-    if (body.accion != null) {
-      return NextResponse.json({ error: 'Acción desconocida.' }, { status: 400, headers: NO_CACHE })
-    }
-
     const ip = obtenerIpCliente(request)
-    const limite = verificarRateLimit(`puntos-pin:${ip}`, MAX_INTENTOS_PIN, VENTANA_SEG)
-    if (!limite.permitido) {
-      return NextResponse.json({ error: 'Demasiados intentos. Esperá unos minutos.' }, { status: 429, headers: NO_CACHE })
+    const db = obtenerSupabaseAdmin()
+    if (accion === 'ingresar') {
+      const tel = telefonoSocio(body.telefono)
+      if (!tel || !esPinValido(body.pin)) return fallo('Revisá tu teléfono con código de área y el PIN de 4 dígitos.')
+      if (!verificarRateLimit('club-login:' + ip, 25, 900).permitido) return fallo('Esperá 15 minutos e intentá nuevamente.', 429)
+      const { data, error } = await db.rpc('club_ingresar', { tel, pin: body.pin })
+      // PostgREST puede anteponer texto al mensaje de la excepcion: se
+      // compara solo el codigo, no el mensaje entero.
+      const codigoError = String(error?.message ?? '').trim().split('\n')[0].trim()
+      if (codigoError === 'LIMITE') return fallo('Demasiados intentos. Volvé a probar en 15 minutos.', 429)
+      if (error) throw error
+      if (!data) return fallo('Revisá el teléfono y el PIN. Si te registraste recién, esperá la activación del local.', 401)
+      await iniciarClub(tel, data)
+      return respuesta({ ok: true })
     }
 
-    // Límite POR TELÉFONO, además del límite por IP.
-    //
-    // Un PIN son 4 dígitos: 10.000 combinaciones. Con el límite solo por IP,
-    // un atacante que rote direcciones (VPN, proxy rotativo) puede probar los
-    // 10.000 PINs contra un número. El límite por teléfono ata los intentos a
-    // la cuenta que se quiere atacar: 10 intentos por número y por ventana.
-    const limitePorTelefono = verificarRateLimit(
-      `puntos-pin-tel:${telefono}`,
-      MAX_INTENTOS_PIN_POR_TELEFONO,
-      VENTANA_SEG
-    )
-    if (!limitePorTelefono.permitido) {
-      return NextResponse.json(
-        { error: 'Demasiados intentos para este número. Esperá unos minutos.' },
-        { status: 429, headers: { ...NO_CACHE, 'Retry-After': String(limitePorTelefono.segundosParaReset) } }
-      )
+    // La accion 'sesion' la usa el poll de la pantalla y el chequeo al
+    // volver de la pestana: va con su propio presupuesto. Las demas acciones
+    // comparten otro, para que el poll no consuma el del cliente.
+    const esPoll = accion === 'sesion'
+    const claveConsulta = esPoll ? 'club-sesion:' : 'club-consulta:'
+    if (!verificarRateLimit(claveConsulta + ip, esPoll ? 120 : 60, 600).permitido) return fallo('Esperá unos minutos para actualizar.', 429)
+    const socio = await socioActual()
+    if (!socio) {
+      if (accion === 'sesion') {
+        const [solicitud, regla] = await Promise.all([leerSolicitud(), obtenerConfigPuntos()])
+        return respuesta({ cuenta: null, solicitud, regla })
+      }
+      return respuesta({ error: 'Volvé a iniciar sesión.', codigo: 'SESION' }, 401)
     }
+    const telefono = socio.telefono
+    // El socio sigue usando el club: la sesion se renueva por si sola.
+    await renovarClub(telefono, socio.version)
 
-    const pinNuevo = String(body?.pin ?? '')
-    const pinActual = body?.pinActual !== undefined && body?.pinActual !== null ? String(body.pinActual) : null
+    if (accion === 'pin') {
+      if (!esPinValido(body.pin) || !esPinValido(body.pinActual)) return fallo('El PIN debe tener 4 dígitos.')
+      if (body.pin === body.pinActual) return fallo('Elegí un PIN distinto al actual.')
+      if (!verificarRateLimit('club-pin:' + telefono, 5, 900).permitido) return fallo('Volvé a probar en 15 minutos.', 429)
+      const { error } = await db.rpc('definir_pin_puntos', {
+        p_telefono: telefono, p_pin_nuevo: body.pin, p_pin_actual: body.pinActual,
+      })
+      if (error) {
+        const traducido = traducirErrorPuntos(error)
+        return fallo(traducido.mensaje, traducido.estado)
+      }
+      await cerrarClub()
+      return respuesta({ ok: true })
+    }
+    if (accion === 'perfil') {
+      const nombre = nombreSocio(body.nombre)
+      if (!nombre) return fallo('Ingresá tu nombre, de 2 a 60 caracteres.')
+      const { error } = await db.from('puntos_cuentas').update({ nombre, actualizado_en: new Date().toISOString() })
+        .eq('telefono', telefono).select('telefono').single()
+      if (error) throw error
+      return respuesta({ nombre })
+    }
+    const elegir = accion === 'objetivo'
+    if (!elegir && accion !== 'consultar' && accion !== 'sesion') return fallo('Acción desconocida.')
+    if (elegir && body.premio !== null &&
+        (typeof body.premio !== 'string' || !body.premio.trim() || body.premio.length > 160)) return fallo('Premio inválido.')
 
-    const { error } = await obtenerSupabaseAdmin().rpc('definir_pin_puntos', {
-      p_telefono: telefono,
-      p_pin_nuevo: pinNuevo,
-      p_pin_actual: pinActual,
+    const [movimientos, saldo, perfil, regla] = await Promise.all([
+      db.from('puntos_movimientos').select('concepto, puntos, creado_en')
+        .eq('telefono', telefono).order('creado_en', { ascending: false }).limit(20),
+      db.rpc('saldo_puntos', { p_telefono: telefono }),
+      db.rpc('club_perfil', { tel: telefono, elegir, premio: elegir ? body.premio : null }),
+      obtenerConfigPuntos(),
+    ])
+    if (elegir && (perfil.error?.message === 'OBJETIVO' || (!perfil.error && !perfil.data))) {
+      return fallo('Ese objetivo ya no está disponible. Actualizá la tienda.', 409)
+    }
+    if (movimientos.error || saldo.error || perfil.error || saldo.data == null || !Number.isSafeInteger(Number(saldo.data))) {
+      throw new Error('Cuenta no disponible')
+    }
+    return respuesta({
+      regla,
+      cuenta: {
+        telefono, nombre: socio.nombre, desde: socio.creado_en, saldo: Number(saldo.data),
+        club: perfil.data ? {
+          ...perfil.data,
+          niveles: perfil.data.niveles ?? inicial().niveles,
+          opciones: perfil.data.opciones ?? {},
+          premios: perfil.data.premios ?? {},
+          misiones: perfil.data.misiones ?? [],
+          avisos: perfil.data.avisos ?? [],
+          cadaPesos: regla.cadaPesos,
+        } : null,
+        movimientos: movimientos.data.map(m => ({ concepto: m.concepto, puntos: m.puntos, fecha: m.creado_en })),
+      },
     })
-
-    if (error) {
-      const traducido = traducirErrorPuntos(error)
-      return NextResponse.json({ error: traducido.mensaje, codigo: traducido.codigo }, { status: traducido.estado, headers: NO_CACHE })
-    }
-
-    return NextResponse.json({ ok: true }, { headers: NO_CACHE })
   } catch {
-    console.error('[Puntos Cuenta] Falló la operación POST')
-    return NextResponse.json({ error: 'No pudimos guardar tu PIN.' }, { status: 500, headers: NO_CACHE })
+    console.error('[Chefsitos] No se pudo completar la operación de cuenta')
+    return fallo('No pudimos conectar con Chefsitos. Volvé a intentar en unos minutos.', 503)
   }
 }

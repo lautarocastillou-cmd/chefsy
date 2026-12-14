@@ -386,7 +386,7 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
     caja: { id: string; x: number; y: number; ancho: number; alto: number },
     modo: ModoArrastreCaja
   ) => {
-    if (evento.pointerType === 'mouse' && evento.button !== 0) return
+    if (!evento.isPrimary || evento.button !== 0) return
     const inicio = punto(evento)
     if (!inicio) return
     evento.preventDefault()
@@ -406,7 +406,7 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
   }
 
   const iniciar = (evento: React.PointerEvent) => {
-    if (evento.pointerType === 'mouse' && evento.button !== 0) return
+    if (!evento.isPrimary || evento.button !== 0) return
     const inicio = punto(evento)
     if (!inicio) return
     evento.preventDefault()
@@ -419,6 +419,7 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
   }
 
   const mover = (evento: React.PointerEvent) => {
+    if (!evento.isPrimary) return
     if (arrastreCaja) {
       evento.preventDefault()
       evento.stopPropagation()
@@ -451,6 +452,7 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
   }
 
   const terminar = (evento: React.PointerEvent) => {
+    if (!evento.isPrimary) return
     if (arrastreCaja) {
       evento.preventDefault()
       evento.stopPropagation()
@@ -919,7 +921,11 @@ export default function EditorZonasPedidoCarta({ hoja, zonas, productos = [], on
         onPointerDown={iniciar}
         onPointerMove={mover}
         onPointerUp={terminar}
-        onPointerCancel={() => {
+        onPointerCancel={(evento) => {
+          if (!evento.isPrimary) return
+          if (arrastreCaja?.seMovio) {
+            actualizarRectanguloCaja(arrastreCaja.coleccion, arrastreCaja.id, arrastreCaja.cajaInicial)
+          }
           setDibujando(null)
           setPuntoActual(null)
           setArrastreCaja(null)

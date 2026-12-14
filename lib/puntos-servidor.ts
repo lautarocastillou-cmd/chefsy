@@ -123,12 +123,12 @@ export function calcularPuntosPedido(total: number, config: ConfigPuntos): numbe
 /** Mensajes de las excepciones de la base, para mostrar tal cual. */
 export const MENSAJES_PUNTOS: Record<string, string> = {
   TELEFONO_INVALIDO: 'Ingresá un número de teléfono válido.',
-  SIN_PIN: 'Todavía no tenés un PIN de Chefsitos. Pedíle al local que te lo fije para poder canjear. Tus Chefsitos se siguen acumulando.',
+  SIN_PIN: 'Todavía no tenés un PIN de Chefsitos. Creá tu cuenta y enviá el código al local por WhatsApp. Tus Chefsitos se siguen acumulando.',
   PIN_INCORRECTO: 'El PIN es incorrecto.',
   YA_TIENE_PIN: 'Esta cuenta ya tiene PIN. Para cambiarlo, el cliente tiene que saber el PIN actual.',
   PIN_INVALIDO: 'El PIN tiene que tener 4 dígitos.',
   SIN_PEDIDOS_ENTREGADOS: 'Para crear el PIN necesitás tener al menos un pedido entregado con este número.',
-  PIN_DEBE_FIJARLO_EL_LOCAL: 'Todavía no tenés un PIN. Pedile al local que te lo fije para poder canjear. Mientras tanto tus Chefsitos se siguen acumulando.',
+  PIN_DEBE_FIJARLO_EL_LOCAL: 'Todavía no tenés un PIN. Creá tu cuenta y enviá el código al local por WhatsApp. Mientras tanto tus Chefsitos se siguen acumulando.',
   CODIGO_INVALIDO: 'El codigo de activacion no tiene el formato correcto.',
   CODIGO_NO_ENCONTRADO: 'No hay ninguna solicitud con ese codigo.',
   SOLICITUD_YA_RESUELTA: 'Esa solicitud ya se resolvio antes.',

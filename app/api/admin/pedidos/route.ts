@@ -12,7 +12,6 @@ import { notificarCambioPedido, type TipoCambioPedido } from '@/lib/pedidos-broa
 import { enviarNotificacionCadete } from '@/lib/webpush'
 import { registrarVentaKardex, restituirVentaKardex } from '@/lib/stock-motor'
 import { obtenerFechaNegocio } from '@/lib/tiempo'
-import { ajustarPuntosPorEstado, acreditarPuntosDePedido, calcularPuntosPedido, obtenerConfigPuntos } from '@/lib/puntos-servidor'
 import { contarUnidadesPromoFlashEnItems } from '@/lib/promo-flash'
 import { verificarYAutoDesactivarPromoFlashServidor } from '@/lib/promo-flash-servidor'
 import { desglosarPagoPedido } from '@/lib/pagos-desglose'
@@ -405,20 +404,9 @@ async function procesarPOST(request: Request) {
           }
         }
 
-        // 1. Chefsitos que va a sumar (solo pedidos reales, nunca turnos de prueba).
-        // Se acreditan por teléfono DESPUÉS del insert, más abajo.
-        // Mientras Chefsitos está en desarrollo, solo se acredita con sesión ADMIN.
         const esPedidoPrueba = Boolean(payload.es_prueba) || payload.turno_tipo === 'prueba'
-        const chefsitosHabilitados = rol === 'admin'
-        const puntosChefsitos = chefsitosHabilitados && !esPedidoPrueba && payload.metodoPago !== 'puntos'
-          ? calcularPuntosPedido(Number(payload.total) || 0, await obtenerConfigPuntos())
-          : 0
-
-        // La columna del pedido se escribe DESPUÉS de acreditar, con lo que
-        // el libro aceptó de verdad. Si se escribiera antes, el pedido
-        // diría que ganó puntos que nunca se acreditaron: es lo que pasó
-        // con los pedidos del 12/12, que quedaron con puntos_ganados: 0 en
-        // el pedido y 1150/675 en el libro.
+        // La base acredita al entregar, también si entrega un cadete.
+        payload.es_prueba = esPedidoPrueba
         payload.puntos_ganados = 0
 
         const { error } = await supabaseAdmin
@@ -433,33 +421,6 @@ async function procesarPOST(request: Request) {
           }
           console.error('[API Pedidos] Error al insertar pedido:', error)
           throw error
-        }
-
-        // Chefsitos: se acreditan por teléfono después de que el pedido existe.
-        // Si falla, el pedido igual queda registrado (mismo criterio que la tienda).
-        if (puntosChefsitos > 0) {
-          const resPuntos = await acreditarPuntosDePedido({
-            telefono: payload.telefono,
-            nombre: payload.cliente,
-            pedidoId: payload.id,
-            total: Number(payload.total) || 0,
-          })
-          if (!resPuntos.ok) {
-            console.error(`[API Pedidos] Chefsitos no acreditados para ${payload.id}:`, resPuntos.error)
-          } else if (resPuntos.puntos > 0) {
-            // El pedido guarda lo que el libro acreditó de verdad. Si el
-            // pedido y el libro no coinciden, la auditoría miente.
-            const { error: errorPuntosGanados } = await supabaseAdmin
-              .from('pedidos')
-              .update({ puntos_ganados: resPuntos.puntos })
-              .eq('id', payload.id)
-            if (errorPuntosGanados) {
-              console.error(
-                `[API Pedidos] No se pudo guardar puntos_ganados en ${payload.id}:`,
-                errorPuntosGanados.message
-              )
-            }
-          }
         }
 
         // Si el pedido POS incluyó unidades de la Promo Flash y no es de prueba,
@@ -703,20 +664,6 @@ async function procesarPOST(request: Request) {
           if (productosDevueltos.length > 0) {
             await restituirVentaKardex(productosDevueltos, id, pedidoAct.cliente)
           }
-        }
-
-        // Chefsitos: si el pedido pasa a cancelado se le quita al cliente lo que
-        // le sumó; si vuelve desde cancelado, se lo devuelve. Los canjes (pagados
-        // con puntos, total 0) no suman ni restan nada acá.
-        const eraPedidoDePrueba = Boolean((pedidoPrevio as any)?.es_prueba)
-        if (!eraPedidoDePrueba && Number(pedidoPrevio?.total) > 0 && pedidoPrevio?.metodoPago !== 'puntos') {
-          await ajustarPuntosPorEstado({
-            telefono: pedidoPrevio?.telefono ?? '',
-            pedidoId: id,
-            total: Number(pedidoPrevio?.total) || 0,
-            estadoAnterior: pedidoPrevio?.estado,
-            estadoNuevo: estado,
-          })
         }
 
         // Notificar al cadete si el pedido es delivery y está listo

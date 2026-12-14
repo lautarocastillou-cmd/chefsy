@@ -1,5 +1,1 @@
-'use client'
-
-import PaginaTienda from '../page'
-
-export default PaginaTienda
+export { default } from '../page'

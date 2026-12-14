@@ -46,6 +46,7 @@ import {
   obtenerPrimeraImagenVisible,
   obtenerSiguienteImagen,
   reordenarHojasCarta,
+  zonasSeSuperponen,
   type ConfiguracionCarta,
   type EstiloTituloCarta,
   type HojaCarta,
@@ -201,6 +202,15 @@ export default function GestorCartaDigital() {
     async (siguienteConfig: ConfiguracionCarta, mensajeExito?: string) => {
       setGuardando(true)
       try {
+        for (const hoja of siguienteConfig.hojas) {
+          const zonas = hoja.zonasPedido || []
+          for (const [i, zona] of zonas.entries()) {
+            const otra = zonas.slice(i + 1).find((z) => zonasSeSuperponen(zona, z))
+            if (otra) {
+              throw new Error(`Hoja ${hoja.orden + 1} · Se superponen «${zona.nombre}» y «${otra.nombre}». Ajustá sus recuadros para guardar.`)
+            }
+          }
+        }
         const res = await fetch('/api/admin/carta', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },

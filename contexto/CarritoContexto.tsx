@@ -513,7 +513,6 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
       accessToken = undefined
     }
 
-    const puntosGanados = Math.floor(totalCarrito * 0.05) // 5% de cashback en puntos
     const costoEnvioGarantizado = tipoEntrega === 'delivery' ? Math.max(costoFinal || 1500, 1500) : 0
 
     let direccionFinal = tipoEntrega === 'delivery' ? direccionCliente.trim() : 'Retiro por el local'
@@ -565,7 +564,7 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
       created_at: new Date().toISOString(),
       cliente_id: clienteId, // Se asigna si el cliente está logueado
       access_token: accessToken, // El servidor valida el saldo con este token
-      puntos_ganados: puntosGanados
+      puntos_ganados: 0
     }
 
     try {

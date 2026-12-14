@@ -19,8 +19,6 @@ import {
 } from '@/lib/promo-flash-servidor'
 import { obtenerCartaPedidosHabilitados } from '@/lib/carta-pedidos-bloqueo'
 import { obtenerSesionCliente } from '@/lib/auth-cliente-server'
-import { acreditarPuntosDePedido, calcularPuntosPedido, obtenerConfigPuntos } from '@/lib/puntos-servidor'
-import { chefsitosHabilitadoParaSesion } from '@/lib/chefsitos-acceso'
 
 const MAX_PEDIDOS_POR_SESION = 3 // máximo 3 pedidos activos por teléfono
 
@@ -462,13 +460,6 @@ export async function POST(request: Request) {
       )
     }
 
-    // ── 10. Chefsitos que va a sumar este pedido ────────────────────────────
-    // La regla (porcentaje) es configurable desde el panel. Los puntos solo se
-    // acreditan después de que el pedido quedó insertado (más abajo).
-    // Mientras Chefsitos está en desarrollo, solo se acredita con sesión ADMIN:
-    // un pedido de un cliente común queda con 0 puntos y no ensucia el libro.
-    const chefsitosHabilitados = await chefsitosHabilitadoParaSesion()
-
     // Un pedido de PRUEBA no acredita puntos reales: el turno de prueba está
     // para probar el sistema, no para regalar Chefsitos. El turno se lee de
     // la tabla turnos (el mismo dato que usa el POS) y el body puede marcar
@@ -480,10 +471,6 @@ export async function POST(request: Request) {
       Boolean(body?.es_prueba) ||
       String(body?.turno_tipo ?? '') === 'prueba' ||
       String(turnoData?.tipo_turno ?? '') === 'prueba'
-
-    const puntosGanadosCalculados = chefsitosHabilitados && !esPedidoPrueba
-      ? calcularPuntosPedido(totalCalculado, await obtenerConfigPuntos())
-      : 0
 
     // ── 11. Inserción Autorizada del Pedido con Valores Auditados ────────────
     let direccionAuditada = body.direccion || ''
@@ -500,7 +487,8 @@ export async function POST(request: Request) {
       total: totalCalculado, // Total verificado por el servidor
       costoEnvio: costoEnvioCalculado, // Costo de envío verificado
       puntos_gastados: totalPuntosAGastar,
-      puntos_ganados: puntosGanadosCalculados,
+      estado: 'nuevo',
+      puntos_ganados: 0, // La base acredita al entregar, nunca al enviar el carrito.
       archivado: false,
     }
     delete payload.envioManual
@@ -528,22 +516,6 @@ export async function POST(request: Request) {
     }
 
 
-    // ── Chefsitos: se acreditan por teléfono, con o sin cuenta ──────────────
-    // Después del insert a propósito: si esto falla el pedido ya existe y el
-    // cliente no ve un error de compra. El pedido guarda cuánto debía sumar,
-    // así que queda rastro para revisarlo.
-    if (puntosGanadosCalculados > 0) {
-      const resultadoPuntos = await acreditarPuntosDePedido({
-        telefono: telefono,
-        nombre: body.cliente,
-        pedidoId,
-        total: totalCalculado,
-      })
-      if (!resultadoPuntos.ok) {
-        console.error(`[API Pedido] Chefsitos no acreditados para ${pedidoId}:`, resultadoPuntos.error)
-      }
-    }
-
     // Si este pedido incluyó Burger Cheese de la Promo Flash, verificamos si se alcanzó
     // el tope configurado para desactivarla automáticamente en la base de datos.
     if (cantidadPromoFlashPedido > 0) {
@@ -558,7 +530,7 @@ export async function POST(request: Request) {
       ok: true,
       id: pedidoId,
       total: totalCalculado,
-      puntosGanados: puntosGanadosCalculados,
+      puntosGanados: 0,
     })
   } catch (err: any) {
     console.error('[API Pedido] Error inesperado:', err)

@@ -103,7 +103,7 @@ export default function PanelChefsitosConfig({ soloRegla = false }: { soloRegla?
             Regla de acumulación
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Cuántos Chefsitos suma cada compra. Se acreditan al crear el pedido.
+            Cuántos Chefsitos suma cada compra. Se acreditan al entregar el pedido.
           </p>
         </div>
       </div>

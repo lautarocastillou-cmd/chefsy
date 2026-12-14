@@ -5,9 +5,9 @@ import { extraerIdPedido } from '@/lib/utils'
 export async function generateMetadata({
   params,
 }: {
-  params: Promise<{ id: string }> | { id: string }
+  params: Promise<{ id: string }>
 }): Promise<Metadata> {
-  const resolvedParams = await Promise.resolve(params)
+  const resolvedParams = await params
   const idRaw = resolvedParams?.id || ''
   const id = extraerIdPedido(idRaw)
 

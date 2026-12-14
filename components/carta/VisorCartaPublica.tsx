@@ -8,11 +8,17 @@ import BotonChefsitos from './BotonChefsitos'
 import { useAnimacionesSuaves } from '@/hooks/useAnimacionesSuaves'
 import BannerTituloCarta from '@/components/carta/BannerTituloCarta'
 import ImagenHojaCarta from '@/components/carta/ImagenHojaCarta'
+import MarcoZonaCarta from './MarcoZonaCarta'
 import ModalPedidoCarta from '@/components/carta/ModalPedidoCarta'
 import {
   construirEnlaceWhatsAppCarta,
   detectarConexionLentaCarta,
   formatearFechaActualizacionCarta,
+  limitarRectanguloCarta,
+  obtenerHojasVisibles,
+  zonasConMargenTactil,
+  zonasSeSuperponen,
+  type RectanguloCarta,
   obtenerSiguienteImagen,
   type ConfiguracionCarta,
   type HojaCarta,
@@ -152,18 +158,12 @@ export default function VisorCartaPublica({
   categoriasAdmin,
 }: PropsVisorCartaPublica) {
   const [hojas, setHojas] = useState<HojaCarta[]>(hojasIniciales)
-  // Últimas hojas conocidas: guardar/eliminar/arrastrar usan esto para no
-  // depender del estado ya asentado por el render anterior.
-  const hojasRecientesRef = useRef<HojaCarta[]>(hojasIniciales)
-  const actualizarHojas = (nuevas: HojaCarta[]) => {
-    hojasRecientesRef.current = nuevas
-    setHojas(nuevas)
-  }
   const [productosVinculados, setProductosVinculados] = useState(productosVinculadosIniciales)
   const [productosAdmin, setProductosAdmin] = useState<ProductoVinculadoCarta[]>(
     productosAdminIniciales || []
   )
-  const [zonaAdminActiva, setZonaAdminActiva] = useState<{ hojaId: string; zonaId: string } | null>(null)
+  const [edicion, setEdicion] = useState<{ hojaId: string; zona: ZonaPedidoCarta; nueva?: boolean } | null>(null)
+  const [guardandoZona, setGuardandoZona] = useState(false)
   const [indiceActivo, setIndiceActivo] = useState(0)
   const [mostrarSubir, setMostrarSubir] = useState(false)
   const [sinConexion, setSinConexion] = useState(false)
@@ -192,6 +192,8 @@ export default function VisorCartaPublica({
   const [textoBusqueda, setTextoBusqueda] = useState('')
   const [zonaResaltadaClave, setZonaResaltadaClave] = useState<string | null>(null)
   const hojasRefs = useRef<Array<HTMLElement | null>>([])
+  const cabeceraRef = useRef<HTMLElement | null>(null)
+  const buscadorRef = useRef<HTMLInputElement | null>(null)
   const chipsContainerRef = useRef<HTMLDivElement | null>(null)
   const bandejaRef = useRef<HTMLElement | null>(null)
   const hojasAnimadasRef = useRef<Set<string>>(new Set())
@@ -207,6 +209,9 @@ export default function VisorCartaPublica({
   const busquedaRegistradaRef = useRef(false)
 
   const zonasHabilitadas = config.zonasPedidoHabilitadas !== false
+  const zonasVisor = useMemo(() => hojas.map(({ zonasPedido = [] }) =>
+    esAdmin ? zonasPedido : zonasConMargenTactil(zonasPedido)
+  ), [hojas, esAdmin])
   const mostrarPreciosEnVivo = zonasHabilitadas && config.mostrarPreciosEnVivo === true
 
   const tieneZonasInteractivas = useMemo(
@@ -373,6 +378,7 @@ export default function VisorCartaPublica({
     if (conTitulo.length < 2 && !(conTitulo.length === 1 && hojas.length > 1)) {
       return []
     }
+    if (conTitulo[0].idx > 0) conTitulo.unshift({ hoja: hojas[0], idx: 0, etiqueta: 'Carta' })
     return conTitulo
   }, [hojas])
 
@@ -503,8 +509,6 @@ export default function VisorCartaPublica({
   }, [])
   // ÔöÇÔöÇ Seguimiento de secci├│n/p├ígina actual al hacer scroll ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ
   useEffect(() => {
-    if (hojas.length <= 1) return
-
     const ratios = new Map<number, number>()
     const observer = new IntersectionObserver(
       (entries) => {
@@ -539,6 +543,7 @@ export default function VisorCartaPublica({
     const onScroll = () => {
       setMostrarSubir(window.scrollY > 480)
     }
+    onScroll()
     window.addEventListener('scroll', onScroll, { passive: true })
 
     return () => {
@@ -554,79 +559,58 @@ export default function VisorCartaPublica({
       `[data-chip-index="${chipActivoIdx}"]`
     ) as HTMLElement | null
     if (chipActivo) {
-      chipActivo.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
+      const barra = chipsContainerRef.current
+      const delta = chipActivo.getBoundingClientRect().left - barra.getBoundingClientRect().left
+      barra.scrollBy({ left: delta + (chipActivo.offsetWidth - barra.clientWidth) / 2, behavior: animacionesSuaves ? 'smooth' : 'instant' })
     }
-  }, [chipActivoIdx, tieneIndiceTitulos])
+  }, [chipActivoIdx, tieneIndiceTitulos, animacionesSuaves])
 
-  // ── Modo admin (solo sesión admin): click derecho sobre la carta ──
-  const zonaAdminSeleccionada = (() => {
-    if (!zonaAdminActiva) return null
-    const hoja = hojas.find((h) => h.id === zonaAdminActiva.hojaId)
-    const zona = hoja?.zonasPedido?.find((z) => z.id === zonaAdminActiva.zonaId)
-    return hoja && zona ? { hoja, zona } : null
-  })()
+  // La edición es un borrador hasta pulsar Guardar. Ni seleccionar ni desplazar
+  // la página deben escribir la carta completa.
+  const hojaEdicion = edicion && hojas.find((h) => h.id === edicion.hojaId)
+  const conflicto = edicion && hojaEdicion?.zonasPedido?.find(
+    (z) => z.id !== edicion.zona.id && zonasSeSuperponen(z, edicion.zona)
+  )
 
-  const persistirHojasAdmin = async (nuevasHojas: HojaCarta[]): Promise<boolean> => {
+  const cambiarRectangulo = (rect: RectanguloCarta) => {
+    setEdicion((prev) => prev && { ...prev, zona: { ...prev.zona, ...limitarRectanguloCarta(rect) } })
+  }
+
+  const persistirZonaAdmin = async (zona: ZonaPedidoCarta | null): Promise<boolean> => {
+    if (!edicion || !hojaEdicion || guardandoZona || (zona && conflicto)) return false
+    if (!zona && edicion.nueva) return true
+    const anteriores = hojaEdicion.zonasPedido || []
+    const zonasPedido = !zona
+      ? anteriores.filter((z) => z.id !== edicion.zona.id)
+      : edicion.nueva
+        ? [...anteriores, zona]
+        : anteriores.map((z) => z.id === zona.id ? zona : z)
+
+    // El visor solo muestra las hojas activas. Conservar también las ocultas
+    // en el PUT para que la limpieza de archivos no las considere eliminadas.
+    const completas = config.hojas.map((original) => {
+      const hoja = hojas.find((h) => h.id === original.id) ?? original
+      return hoja.id === hojaEdicion.id ? { ...hoja, zonasPedido } : hoja
+    })
+    setGuardandoZona(true)
     try {
       const res = await fetch('/api/admin/carta', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...config, hojas: nuevasHojas }),
+        body: JSON.stringify({ ...config, hojas: completas }),
       })
       if (!res.ok) return false
-      const data = await res.json().catch(() => ({}))
-      if (Array.isArray(data?.carta?.hojas)) actualizarHojas(data.carta.hojas)
+      const { carta } = await res.json()
+      if (!Array.isArray(carta?.hojas)) return false
+      setHojas(obtenerHojasVisibles(carta))
+      const prod = zona?.productoId && productosAdmin.find((p) => p.id === zona.productoId)
+      if (prod) setProductosVinculados((prev) => ({ ...prev, [prod.id]: prod }))
       return true
     } catch {
       return false
+    } finally {
+      setGuardandoZona(false)
     }
-  }
-
-  const guardarZonaAdmin = async (zonaActualizada: ZonaPedidoCarta): Promise<boolean> => {
-    if (!zonaAdminSeleccionada) return false
-    const previas = hojasRecientesRef.current
-    const nuevas = hojasRecientesRef.current.map((h) =>
-      h.id !== zonaAdminSeleccionada.hoja.id
-        ? h
-        : {
-            ...h,
-            zonasPedido: (h.zonasPedido || []).map((z) =>
-              z.id === zonaActualizada.id ? zonaActualizada : z
-            ),
-          }
-    )
-    actualizarHojas(nuevas)
-    if (zonaActualizada.productoId) {
-      const prod = productosAdmin.find((p) => p.id === zonaActualizada.productoId)
-      if (prod) {
-        setProductosVinculados((prev) =>
-          prev[prod.id] ? prev : { ...prev, [prod.id]: prod }
-        )
-      }
-    }
-    const ok = await persistirHojasAdmin(nuevas)
-    if (!ok) actualizarHojas(previas)
-    return ok
-  }
-
-  const eliminarZonaAdmin = async (): Promise<boolean> => {
-    if (!zonaAdminSeleccionada) return false
-    const previas = hojasRecientesRef.current
-    const nuevas = hojasRecientesRef.current.map((h) =>
-      h.id !== zonaAdminSeleccionada.hoja.id
-        ? h
-        : {
-            ...h,
-            zonasPedido: (h.zonasPedido || []).filter(
-              (z) => z.id !== zonaAdminSeleccionada.zona.id
-            ),
-          }
-    )
-    actualizarHojas(nuevas)
-    const ok = await persistirHojasAdmin(nuevas)
-    if (ok) setZonaAdminActiva(null)
-    else actualizarHojas(previas)
-    return ok
   }
 
   const usarPrecioLaminaAdmin = async (productoId: string, precio: number): Promise<boolean> => {
@@ -650,125 +634,28 @@ export default function VisorCartaPublica({
   }
 
   const manejarClickDerechoCarta = (evento: React.MouseEvent, hoja: HojaCarta) => {
-    if (!esAdmin) return
+    if (!esAdmin || !zonasHabilitadas) return
     evento.preventDefault()
+    if (guardandoZona) return
     const zonaEl = (evento.target as HTMLElement).closest<HTMLElement>('[data-zona-id]')
-    if (zonaEl?.dataset.zonaId) {
-      setZonaAdminActiva({ hojaId: hoja.id, zonaId: zonaEl.dataset.zonaId })
+    if (zonaEl) {
+      const zona = hoja.zonasPedido?.find((z) => z.id === zonaEl.dataset.zonaId)
+      if (zona && zona.id !== edicion?.zona.id) setEdicion({ hojaId: hoja.id, zona })
       return
     }
-    const rect = (evento.currentTarget as HTMLElement).getBoundingClientRect()
-    const x = Math.min(92, Math.max(0, ((evento.clientX - rect.left) / rect.width) * 100))
-    const y = Math.min(95, Math.max(0, ((evento.clientY - rect.top) / rect.height) * 100))
-    const nuevaZona: ZonaPedidoCarta = {
-      id: `admin-${Date.now()}`,
-      nombre: 'Nuevo plato',
-      x: Math.round(x * 10) / 10,
-      y: Math.round(y * 10) / 10,
-      ancho: 30,
-      alto: 8,
-    }
-    actualizarHojas(
-      hojasRecientesRef.current.map((h) =>
-        h.id === hoja.id ? { ...h, zonasPedido: [...(h.zonasPedido || []), nuevaZona] } : h
-      )
-    )
-    setZonaAdminActiva({ hojaId: hoja.id, zonaId: nuevaZona.id })
-  }
-
-  // Arrastre y redimensión directos sobre la lámina (solo admin).
-  const arrastreZonaRef = useRef<{
-    hojaId: string
-    zonaId: string
-    modo: 'mover' | 'redimensionar'
-    startX: number
-    startY: number
-    rectW: number
-    rectH: number
-    origX: number
-    origY: number
-    origAncho: number
-    origAlto: number
-    lastX: number
-    lastY: number
-    lastAncho: number
-    lastAlto: number
-  } | null>(null)
-
-  const iniciarArrastreZona = (
-    e: React.PointerEvent,
-    hojaId: string,
-    zona: ZonaPedidoCarta,
-    modo: 'mover' | 'redimensionar' = 'mover'
-  ) => {
-    if (!esAdmin) return
-    const articulo = (e.currentTarget as HTMLElement).closest('article')
-    const rect = articulo?.getBoundingClientRect()
-    if (!rect) return
-    if (modo === 'mover') setZonaAdminActiva({ hojaId, zonaId: zona.id })
-    arrastreZonaRef.current = {
-      hojaId,
-      zonaId: zona.id,
-      modo,
-      startX: e.clientX,
-      startY: e.clientY,
-      rectW: rect.width,
-      rectH: rect.height,
-      origX: zona.x,
-      origY: zona.y,
-      origAncho: zona.ancho,
-      origAlto: zona.alto,
-      lastX: zona.x,
-      lastY: zona.y,
-      lastAncho: zona.ancho,
-      lastAlto: zona.alto,
-    }
-    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
-  }
-
-  const moverArrastreZona = (e: React.PointerEvent) => {
-    const arr = arrastreZonaRef.current
-    if (!arr) return
-    const dx = ((e.clientX - arr.startX) / arr.rectW) * 100
-    const dy = ((e.clientY - arr.startY) / arr.rectH) * 100
-    if (arr.modo === 'mover') {
-      arr.lastX = Math.min(100 - arr.origAncho, Math.max(0, arr.origX + dx))
-      arr.lastY = Math.min(100 - arr.origAlto, Math.max(0, arr.origY + dy))
-    } else {
-      arr.lastAncho = Math.min(100 - arr.origX, Math.max(5, arr.origAncho + dx))
-      arr.lastAlto = Math.min(100 - arr.origY, Math.max(2, arr.origAlto + dy))
-    }
-    const { lastX, lastY, lastAncho, lastAlto } = arr
-    actualizarHojas(
-      hojasRecientesRef.current.map((h) =>
-        h.id !== arr.hojaId
-          ? h
-          : {
-              ...h,
-              zonasPedido: (h.zonasPedido || []).map((z) =>
-                z.id !== arr.zonaId ? z : { ...z, x: lastX, y: lastY, ancho: lastAncho, alto: lastAlto }
-              ),
-            }
-      )
-    )
-  }
-
-  const terminarArrastreZona = () => {
-    const arr = arrastreZonaRef.current
-    if (!arr) return
-    arrastreZonaRef.current = null
-    const { lastX, lastY, lastAncho, lastAlto } = arr
-    const nuevas = hojasRecientesRef.current.map((h) =>
-      h.id !== arr.hojaId
-        ? h
-        : {
-            ...h,
-            zonasPedido: (h.zonasPedido || []).map((z) =>
-              z.id !== arr.zonaId ? z : { ...z, x: lastX, y: lastY, ancho: lastAncho, alto: lastAlto }
-            ),
-          }
-    )
-    void persistirHojasAdmin(nuevas)
+    if (edicion || (hoja.zonasPedido?.length ?? 0) >= 40) return
+    const rect = evento.currentTarget.getBoundingClientRect()
+    const x = ((evento.clientX - rect.left) / rect.width) * 100
+    const y = ((evento.clientY - rect.top) / rect.height) * 100
+    setEdicion({
+      hojaId: hoja.id,
+      nueva: true,
+      zona: {
+        id: `admin-${Date.now()}`,
+        nombre: 'Nuevo plato',
+        ...limitarRectanguloCarta({ x, y, ancho: 30, alto: 8 }),
+      },
+    })
   }
 
   // Preferencia de marcas persistente (por defecto: activadas en la primera visita)
@@ -844,6 +731,8 @@ export default function VisorCartaPublica({
   useEffect(() => {
     return () => {
       if (timerToastRef.current !== null) window.clearTimeout(timerToastRef.current)
+      if (timerPulsoManualRef.current !== null) window.clearTimeout(timerPulsoManualRef.current)
+      if (timerResaltadoRef.current !== null) window.clearTimeout(timerResaltadoRef.current)
     }
   }, [])
 
@@ -887,17 +776,18 @@ export default function VisorCartaPublica({
     }
   }, [hojas, tieneZonasInteractivas])
 
-  const irAHoja = (indice: number) => {
+  const irAHoja = (indice: number, claveZona?: string) => {
     const el = hojasRefs.current[indice]
     if (!el) return
-    const headerEl = document.querySelector('header')
-    const offset = headerEl
-      ? headerEl.getBoundingClientRect().height + 8
-      : tieneIndiceTitulos
-        ? 104
-        : 62
-    const top = el.getBoundingClientRect().top + window.scrollY - offset
-    window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+    const offset = (cabeceraRef.current?.offsetHeight ?? 0) + 8
+    const rect = el.getBoundingClientRect()
+    const hoja = hojas[indice]
+    const zona = claveZona && hoja.zonasPedido?.find((z) => `${hoja.id}:${z.id}` === claveZona)
+    // Centrar la fila entre la cabecera y la barra de pedido, incluso en láminas largas.
+    const centro = zona ? rect.height * (zona.y + zona.alto / 2) / 100 : 0
+    const destino = zona ? offset + Math.max(0, window.innerHeight - offset - 80) / 2 : offset
+    const top = rect.top + window.scrollY + centro - destino
+    window.scrollTo({ top: Math.max(0, top), behavior: animacionesSuaves ? 'smooth' : 'instant' })
     setIndiceActivo(indice)
   }
 
@@ -1001,6 +891,7 @@ export default function VisorCartaPublica({
       })
     }
 
+    if (!animacionesSuaves) return
     const destinoRect = bandejaRef.current?.getBoundingClientRect()
     const endX = destinoRect ? destinoRect.left + destinoRect.width / 2 : window.innerWidth - 76
     const endY = destinoRect ? destinoRect.top + destinoRect.height / 2 : window.innerHeight - 40
@@ -1036,7 +927,7 @@ export default function VisorCartaPublica({
     evento.preventDefault()
 
     if (esAdmin) {
-      setZonaAdminActiva({ hojaId, zonaId: zona.id })
+      if (!guardandoZona) setEdicion({ hojaId, zona })
       return
     }
 
@@ -1155,7 +1046,8 @@ export default function VisorCartaPublica({
       })
     }
     setTextoBusqueda('')
-    irAHoja(hojaIdx)
+    buscadorRef.current?.blur()
+    irAHoja(hojaIdx, claveZona)
     setZonaResaltadaClave(claveZona)
     if (timerResaltadoRef.current) {
       window.clearTimeout(timerResaltadoRef.current)
@@ -1185,7 +1077,7 @@ export default function VisorCartaPublica({
   return (
     <div className="min-h-dvh bg-[#efede8] text-stone-900 select-none touch-manipulation [-webkit-touch-callout:none] flex flex-col">
       {/* ÔöÇÔöÇ Cabecera sticky sobria estilo visor de documento ÔöÇÔöÇ */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-xs border-b border-stone-200/90">
+      <header ref={cabeceraRef} className="sticky top-0 z-30 bg-white border-b border-stone-200/90">
         <div className="max-w-3xl mx-auto px-3 sm:px-4 h-14 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
@@ -1226,7 +1118,7 @@ export default function VisorCartaPublica({
             {ahorroDatos && !sinConexion && (
               <span
                 title="Conexi├│n lenta o ahorro de datos: cargamos cada hoja a medida que baj├ís"
-                className="text-[10px] font-bold text-stone-600 bg-stone-100 border border-stone-200/80 px-2 py-1 rounded-full"
+                className="hidden sm:inline text-[10px] font-bold text-stone-600 bg-stone-100 border border-stone-200/80 px-2 py-1 rounded-full"
               >
                 Ahorro
               </span>
@@ -1241,9 +1133,7 @@ export default function VisorCartaPublica({
             )}
 
 
-            {/* Chefsitos: por ahora solo lo ve el admin. Cuando se lance al
-             * publico, se saca la condicion y se muestra siempre. */}
-            {esAdmin && <BotonChefsitos />}
+            <BotonChefsitos />
 
             {tieneZonasInteractivas && (
               <button
@@ -1267,11 +1157,21 @@ export default function VisorCartaPublica({
 
         {/* ── Buscador rápido de platos con resaltado sobre la carta ── */}
         {tieneZonasInteractivas && (
-          <div className="max-w-3xl mx-auto px-3 sm:px-4 pb-2.5">
+          <div className="relative z-10 max-w-3xl mx-auto px-3 sm:px-4 pb-2.5">
             <div className="relative">
               <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" />
               <input
+                ref={buscadorRef}
                 type="text"
+                aria-label="Buscar plato"
+                enterKeyHint="search"
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setTextoBusqueda('')
+                  if (e.key === 'Enter' && resultadosBusqueda.length) {
+                    const primero = resultadosBusqueda[0]
+                    enfocarResultadoBusqueda(primero.hojaIdx, primero.clave)
+                  }
+                }}
                 value={textoBusqueda}
                 onChange={(e) => setTextoBusqueda(e.target.value)}
                 onFocus={() => {
@@ -1280,7 +1180,7 @@ export default function VisorCartaPublica({
                     enviarEventoAnaliticaCarta({ tipo: 'abrir_busqueda' })
                   }
                 }}
-                placeholder="Buscar plato (ej: roquefort, lomo, especial)..."
+                placeholder="Buscar un plato"
                 className="w-full rounded-full border border-stone-300 bg-stone-50 pl-9 pr-9 py-2 text-xs font-semibold text-stone-800 placeholder:text-stone-400 outline-none focus:border-[#2A6348] focus:bg-white"
               />
               {textoBusqueda && (
@@ -1295,13 +1195,13 @@ export default function VisorCartaPublica({
               )}
             </div>
             {textoBusqueda.trim().length >= 2 && (
-              <div className="mt-1.5 rounded-2xl border border-stone-200 bg-white shadow-lg overflow-hidden">
+              <div className="absolute inset-x-3 top-[calc(100%-4px)] sm:inset-x-4 rounded-2xl border border-stone-200 bg-white shadow-lg overflow-hidden">
                 {resultadosBusqueda.length === 0 ? (
                   <p className="px-3.5 py-2.5 text-xs text-stone-500">
                     No encontramos ningún plato con &ldquo;{textoBusqueda.trim()}&rdquo;.
                   </p>
                 ) : (
-                  <ul className="divide-y divide-stone-100 max-h-56 overflow-y-auto">
+                  <ul className="divide-y divide-stone-100 max-h-[min(14rem,45dvh)] overflow-y-auto overscroll-contain">
                     {resultadosBusqueda.map((item) => (
                       <li key={item.clave}>
                         <button
@@ -1430,119 +1330,114 @@ export default function VisorCartaPublica({
                   }}
                   className="relative w-full bg-white sm:rounded-md sm:border sm:border-stone-300/70 sm:shadow-[0_2px_14px_rgba(24,24,20,0.08)] overflow-hidden"
                 >
-                  {zonasHabilitadas && hoja.zonasPedido?.map((zona, zonaIdx) => {
-                    const claveZona = `${hoja.id}:${zona.id}`
-                    const cantidad = cantidadesPorClave.get(claveZona) || 0
-                    const tieneOpciones = (zona.opciones?.length ?? 0) > 0
-                    const prod = zona.productoId ? productosVinculados[zona.productoId] : undefined
-                    const sinStock = tieneOpciones
-                      ? zona.opciones!.every((op) => Boolean(op.productoId && productosVinculados[op.productoId]?.sinStock))
-                      : Boolean(prod?.sinStock)
-                    const resaltadaPorBusqueda = zonaResaltadaClave === claveZona
-                    const esZonaGuia =
-                      guiaVisible &&
-                      marcarPlatos &&
-                      cantidad === 0 &&
-                      primeraZonaGuia?.hojaId === hoja.id &&
-                      primeraZonaGuia.zona.id === zona.id
-
-                    let etiquetaPrecioVivo: string | null = null
-                    if (mostrarPreciosEnVivo && !sinStock) {
-                      if (tieneOpciones) {
-                        const preciosOps = (zona.opciones || [])
-                          .map((op) => (op.productoId ? productosVinculados[op.productoId]?.precio : 0) || 0)
-                          .filter((p) => p > 0)
-                        if (preciosOps.length > 0) {
-                          const min = Math.min(...preciosOps)
-                          const max = Math.max(...preciosOps)
-                          etiquetaPrecioVivo =
-                            min === max ? formatearPrecioCarta(min) : `desde ${formatearPrecioCarta(min)}`
-                        }
-                      } else if (prod && prod.precio > 0) {
-                        etiquetaPrecioVivo = formatearPrecioCarta(prod.precio)
-                      }
-                    }
-
-                    return (
-                      <button
-                        key={zona.id}
-                        data-zona-id={zona.id}
-                        data-hoja-id={hoja.id}
-                        type="button"
-                        disabled={sinStock}
-                        onClick={(evento) => tocarZonaPedido(evento, hoja.id, zona)}
-                        onPointerDown={(e) => iniciarArrastreZona(e, hoja.id, zona)}
-                        onPointerMove={moverArrastreZona}
-                        onPointerUp={terminarArrastreZona}
-                        onPointerCancel={terminarArrastreZona}
-                        className={`absolute z-10 rounded-md border transition-all duration-150 ${
-                          sinStock
-                            ? 'border-stone-400/50 bg-stone-900/35 cursor-not-allowed'
-                            : resaltadaPorBusqueda
-                              ? 'carta-zona-buscada border-2 border-amber-400 bg-amber-300/20 cursor-pointer'
-                              : cantidad > 0
-                                ? 'border-emerald-300/90 bg-emerald-400/20 shadow-[0_0_0_2px_rgba(16,185,129,0.28)] cursor-pointer active:scale-[0.97]'
-                                : marcarPlatos
-                                  ? 'border-[1.5px] border-dashed border-emerald-600/50 bg-emerald-400/10 cursor-pointer active:scale-[0.97]'
-                                  : 'border-transparent bg-transparent hover:border-emerald-300/75 hover:bg-emerald-400/12 focus-visible:border-emerald-400 focus-visible:bg-emerald-400/15 cursor-pointer active:scale-[0.97]'
-                        } ${estaPulsando && cantidad === 0 && !sinStock && !resaltadaPorBusqueda ? 'carta-zona-pulso' : ''} ${esZonaGuia && !sinStock && !resaltadaPorBusqueda ? 'carta-zona-guia' : ''} ${esAdmin && zonaAdminActiva?.zonaId === zona.id && zonaAdminActiva.hojaId === hoja.id ? ' ring-2 ring-[#2A6348]' : ''}`}
-                        style={{
-                          left: zona.x + '%',
-                          top: zona.y + '%',
-                          width: zona.ancho + '%',
-                          height: zona.alto + '%',
-                          animationDelay: estaPulsando ? `${Math.min(zonaIdx * 65, 420)}ms` : undefined,
-                        }}
-                        aria-label={
-                          sinStock
-                            ? `${zona.nombre} sin stock hoy`
-                            : cantidad > 0
-                              ? `${zona.nombre} (${cantidad} en tu pedido). Tocar para sumar otro`
-                              : `Agregar ${zona.nombre} al pedido`
-                        }
-                      >
-                        {sinStock ? (
-                          <span className="pointer-events-none absolute -top-2.5 right-0 rounded-full bg-stone-900/90 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-stone-200 shadow-sm ring-1 ring-white/30">
-                            Sin stock
-                          </span>
-                        ) : (
-                          cantidad > 0 && (
-                            <span className="pointer-events-none absolute -top-2 -right-2 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#2A6348] px-1.5 text-[10px] font-black text-white shadow-md ring-2 ring-white">
-                              ×{cantidad}
-                            </span>
-                          )
-                        )}
-                        {etiquetaPrecioVivo && (
-                          <span
-                            aria-hidden="true"
-                            className="pointer-events-none absolute -bottom-2 right-0.5 rounded-md bg-stone-900/95 px-1.5 py-0.5 text-[9px] font-extrabold tabular-nums text-white shadow-sm ring-1 ring-white/25"
-                          >
-                            {etiquetaPrecioVivo}
-                          </span>
-                        )}
-                        {esAdmin && zonaAdminActiva?.zonaId === zona.id && zonaAdminActiva.hojaId === hoja.id && (
-                          <span
-                            aria-hidden="true"
-                            onPointerDown={(e) => {
-                              e.stopPropagation()
-                              iniciarArrastreZona(e, hoja.id, zona, 'redimensionar')
-                            }}
-                            className="absolute -bottom-2 -right-2 z-20 h-4 w-4 touch-none cursor-nwse-resize rounded-full bg-[#2A6348] ring-2 ring-white"
-                          />
-                        )}
-                      </button>
-                    )
-                  })}
                   <ImagenHojaCarta
+                    key={hoja.imagenUrl}
                     hoja={hoja}
                     esLcp={esLcp}
                     numeroHoja={numeroHojaImagen}
-                    alt={
-                      hoja.titulo.trim()
-                        ? `${config.titulo} — ${hoja.titulo.trim()}`
-                        : `${config.titulo} — hoja ${numeroHojaImagen}`
-                    }
+                    alt={`${config.titulo} - ${hoja.titulo.trim() || `hoja ${numeroHojaImagen}`}`}
                   />
+                  <div className="invisible absolute inset-0 peer-data-[lista=true]:visible">
+                    {edicion?.hojaId === hoja.id && (
+                      <MarcoZonaCarta
+                        key={edicion.zona.id}
+                        zona={edicion.zona}
+                        conflicto={Boolean(conflicto)}
+                        bloqueado={guardandoZona}
+                        onCambiar={cambiarRectangulo}
+                      />
+                    )}
+                    {zonasHabilitadas && zonasVisor[idx].map((zona, zonaIdx) => {
+                      if (edicion?.hojaId === hoja.id && edicion.zona.id === zona.id) return null
+                      const claveZona = `${hoja.id}:${zona.id}`
+                      const cantidad = cantidadesPorClave.get(claveZona) || 0
+                      const tieneOpciones = (zona.opciones?.length ?? 0) > 0
+                      const prod = zona.productoId ? productosVinculados[zona.productoId] : undefined
+                      const sinStock = tieneOpciones
+                        ? zona.opciones!.every((op) => Boolean(op.productoId && productosVinculados[op.productoId]?.sinStock))
+                        : Boolean(prod?.sinStock)
+                      const resaltadaPorBusqueda = zonaResaltadaClave === claveZona
+                      const esZonaGuia =
+                        guiaVisible &&
+                        marcarPlatos &&
+                        cantidad === 0 &&
+                        primeraZonaGuia?.hojaId === hoja.id &&
+                        primeraZonaGuia.zona.id === zona.id
+
+                      let etiquetaPrecioVivo: string | null = null
+                      if (mostrarPreciosEnVivo && !sinStock) {
+                        if (tieneOpciones) {
+                          const preciosOps = (zona.opciones || [])
+                            .map((op) => (op.productoId ? productosVinculados[op.productoId]?.precio : 0) || 0)
+                            .filter((p) => p > 0)
+                          if (preciosOps.length > 0) {
+                            const min = Math.min(...preciosOps)
+                            const max = Math.max(...preciosOps)
+                            etiquetaPrecioVivo =
+                              min === max ? formatearPrecioCarta(min) : `desde ${formatearPrecioCarta(min)}`
+                          }
+                        } else if (prod && prod.precio > 0) {
+                          etiquetaPrecioVivo = formatearPrecioCarta(prod.precio)
+                        }
+                      }
+
+                      return (
+                        <button
+                          key={zona.id}
+                          data-zona-id={zona.id}
+                          data-hoja-id={hoja.id}
+                          type="button"
+                          disabled={guardandoZona || (sinStock && !esAdmin)}
+                          onClick={(evento) => tocarZonaPedido(evento, hoja.id, zona)}
+                          className={`absolute z-10 rounded-md border transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                            sinStock
+                              ? 'border-stone-400/50 bg-stone-900/35 cursor-not-allowed'
+                              : resaltadaPorBusqueda
+                                ? 'carta-zona-buscada border-2 border-amber-400 bg-amber-300/20 cursor-pointer'
+                                : cantidad > 0
+                                  ? 'border-emerald-300/90 bg-emerald-400/20 shadow-[0_0_0_2px_rgba(16,185,129,0.28)] cursor-pointer active:bg-emerald-400/30'
+                                  : marcarPlatos
+                                    ? 'border-dashed border-emerald-500/60 bg-emerald-400/[0.07] hover:bg-emerald-400/15 cursor-pointer active:bg-emerald-400/30'
+                                    : 'border-transparent bg-transparent hover:border-emerald-300/75 hover:bg-emerald-400/12 focus-visible:border-emerald-400 focus-visible:bg-emerald-400/15 cursor-pointer active:bg-emerald-400/30'
+                          } ${animacionesSuaves && marcarPlatos && estaPulsando && cantidad === 0 && !sinStock && !resaltadaPorBusqueda ? 'carta-zona-pulso' : ''} ${animacionesSuaves && esZonaGuia && !sinStock && !resaltadaPorBusqueda ? 'carta-zona-guia' : ''}`}
+                          style={{
+                            left: zona.x + '%',
+                            top: zona.y + '%',
+                            width: zona.ancho + '%',
+                            height: zona.alto + '%',
+                            animationDelay: estaPulsando ? `${Math.min(zonaIdx * 65, 420)}ms` : undefined,
+                          }}
+                          aria-label={
+                            esAdmin ? `Editar ${zona.nombre}` : sinStock
+                              ? `${zona.nombre} sin stock hoy`
+                              : cantidad > 0
+                                ? `${zona.nombre} (${cantidad} en tu pedido). Tocar para sumar otro`
+                                : `Agregar ${zona.nombre} al pedido`
+                          }
+                        >
+                          {sinStock ? (
+                            <span className="pointer-events-none absolute -top-2.5 right-0 rounded-full bg-stone-900/90 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-stone-200 shadow-sm ring-1 ring-white/30">
+                              Sin stock
+                            </span>
+                          ) : (
+                            cantidad > 0 && (
+                              <span className="pointer-events-none absolute -top-2 -right-2 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#2A6348] px-1.5 text-[10px] font-black text-white shadow-md ring-2 ring-white">
+                                ×{cantidad}
+                              </span>
+                            )
+                          )}
+                          {etiquetaPrecioVivo && (
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute -bottom-2 right-0.5 rounded-md bg-stone-900/95 px-1.5 py-0.5 text-[9px] font-extrabold tabular-nums text-white shadow-sm ring-1 ring-white/25"
+                            >
+                              {etiquetaPrecioVivo}
+                            </span>
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
                 </article>
               )
             })}
@@ -1646,7 +1541,7 @@ export default function VisorCartaPublica({
           aria-labelledby="selector-variante-titulo"
         >
           <div
-            className="pointer-events-auto w-full max-w-md rounded-3xl border border-stone-200 bg-white p-5 shadow-2xl ring-1 ring-black/5"
+            className="pointer-events-auto w-full max-w-md max-h-[calc(100dvh-3rem-env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain rounded-3xl border border-stone-200 bg-white p-5 shadow-2xl ring-1 ring-black/5"
             onClick={(evento) => evento.stopPropagation()}
             onContextMenu={(evento) => evento.preventDefault()}
           >
@@ -1752,7 +1647,7 @@ export default function VisorCartaPublica({
       />
 
       {/* ── Botón discreto volver arriba (solo tras scrollear) ── */}
-      {mostrarSubir && (
+      {mostrarSubir && !edicion && !selectorVariante && (
         <button
           type="button"
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
@@ -1763,20 +1658,23 @@ export default function VisorCartaPublica({
         </button>
       )}
 
-      {esAdmin && zonaAdminSeleccionada && (
+      {esAdmin && edicion && hojaEdicion && (
         <PanelAdminCarta
-          zona={zonaAdminSeleccionada.zona}
-          tituloHoja={zonaAdminSeleccionada.hoja.titulo}
+          key={`${edicion.hojaId}:${edicion.zona.id}`}
+          zona={edicion.zona}
+          conflicto={conflicto?.nombre}
+          onCambiarRectangulo={cambiarRectangulo}
+          tituloHoja={hojaEdicion.titulo}
           productos={productosAdmin}
           categorias={categoriasAdmin}
-          onCerrar={() => setZonaAdminActiva(null)}
-          onGuardar={guardarZonaAdmin}
-          onEliminar={eliminarZonaAdmin}
+          onCerrar={() => setEdicion(null)}
+          onGuardar={persistirZonaAdmin}
+          onEliminar={() => persistirZonaAdmin(null)}
           onUsarPrecioLamina={usarPrecioLaminaAdmin}
         />
       )}
       {/* ── Botón flotante bandeja / WhatsApp ── */}
-      {totalItemsBandeja > 0 && !selectorVariante ? (
+      {edicion || selectorVariante ? null : totalItemsBandeja > 0 ? (
         <button
           ref={(el) => {
             bandejaRef.current = el
@@ -1803,7 +1701,7 @@ export default function VisorCartaPublica({
             {totalItemsBandeja}
           </span>
         </button>
-      ) : tieneZonasInteractivas ? (
+      ) : tieneZonasInteractivas && !mostrarSubir && !esAdmin ? (
         <div
           ref={(el) => {
             bandejaRef.current = el
@@ -1816,23 +1714,18 @@ export default function VisorCartaPublica({
               if (!marcarPlatos) alternarMarcarPlatos()
               dispararPulsoGuiado()
               if (primeraZonaGuia) {
-                irAHoja(primeraZonaGuia.hojaIdx)
+                irAHoja(primeraZonaGuia.hojaIdx, `${primeraZonaGuia.hojaId}:${primeraZonaGuia.zona.id}`)
               } else {
                 window.scrollTo({ top: 0, behavior: 'smooth' })
               }
             }}
-            className="pointer-events-auto flex min-w-0 max-w-md flex-1 cursor-pointer items-center gap-2.5 rounded-2xl border border-stone-200 bg-white/95 px-4 py-3 text-left shadow-[0_8px_24px_rgba(24,24,20,0.16)] backdrop-blur-xs transition-colors hover:bg-white sm:flex-none sm:px-5"
+            className="pointer-events-auto flex min-w-0 cursor-pointer items-center gap-2 rounded-full border border-stone-200 bg-white py-1.5 pl-2 pr-4 text-left shadow-lg"
           >
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#2A6348] text-white">
               <Plus size={16} strokeWidth={2.6} />
             </span>
-            <span className="min-w-0">
-              <span className="block text-[13px] font-bold leading-tight text-stone-900">
-                {marcarPlatos ? 'Tocá un plato marcado para pedir' : 'Marcá los platos para pedir'}
-              </span>
-              <span className="mt-0.5 block text-[11px] font-medium leading-snug text-stone-500">
-                Los platos con borde resaltado se suman con un toque
-              </span>
+            <span className="text-[13px] font-bold leading-tight text-stone-900">
+              {marcarPlatos ? 'Tocá un plato para pedir' : 'Mostrar platos para pedir'}
             </span>
           </button>
           <a

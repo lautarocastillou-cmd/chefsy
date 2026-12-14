@@ -254,9 +254,9 @@ export default function PanelClub() {
     <header className={css.portada}>
       <div><span className={css.privado}><LockKeyhole size={13}/> Solo administradores</span>
         <h1>Chefsitos</h1>
-        <p>{!datos?(cargando?'Consultando estado…':'Estado sin confirmar'):datos.config.activo?'Club activo en modo privado':'Beneficios adicionales en pausa'}</p>
+        <p>{!datos?(cargando?'Consultando estado…':'Estado sin confirmar'):datos.config.activo?'Beneficios del club activos':'Beneficios adicionales en pausa'}</p>
       </div>
-      <Link href="/chefsitos">Ver mi tarjeta <ArrowUpRight size={16}/></Link>
+      <Link href="/chefsitos">Ver Chefsitos <ArrowUpRight size={16}/></Link>
     </header>
     <nav aria-label="Administrar Chefsitos" className={css.menu}>
       <select aria-label="Sección del club" value={tab} onChange={e=>{abrir(e.target.value);avisar('')}}>
@@ -324,7 +324,7 @@ export default function PanelClub() {
       {tab==='Versiones' && (cargandoDetalle||errorDetalle)?<p role="status">{cargandoDetalle?'Cargando versiones…':''}</p>:<EstudioClub tab={tab} c={config} d={datos} cambiar={cambiar} productos={productos} categorias={categorias} abrir={abrir}/>}
       {tab==='Configuración' && <>
         <Caja titulo="Funciones del club">
-          <Switch nombre="Activar beneficios en modo privado" valor={config.activo} cambiar={v=>cambiar(c=>c.activo=v)}/>
+          <Switch nombre="Activar beneficios del club" valor={config.activo} cambiar={v=>cambiar(c=>c.activo=v)}/>
           <p>El interruptor general pausa las funciones nuevas. La regla base y los saldos se administran aparte. El registro de operaciones siempre queda activo.</p>
           <div className={css.dos}>{claves.map(k=><Switch key={k} nombre={funciones[k]} valor={opciones[k]} cambiar={v=>cambiar(c=>{
             c.opciones[k]=v

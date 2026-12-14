@@ -6,6 +6,8 @@ import { Check, Clock, Loader2, ShieldCheck, X } from 'lucide-react'
 interface Solicitud {
   id: string
   telefono: string
+  nombre: string | null
+  recuperacion: boolean
   codigo: string
   estado: string
   creadoEn: string
@@ -50,12 +52,15 @@ function formatearFecha(valor: string | null): string {
  */
 export default function PanelSolicitudesPin() {
   const [solicitudes, setSolicitudes] = useState<Solicitud[]>([])
+  const [verificar, setVerificar] = useState('')
+  const [codigoChat, setCodigoChat] = useState('')
   const [cargando, setCargando] = useState(true)
   const [procesando, setProcesando] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [aviso, setAviso] = useState('')
 
   const cargar = useCallback(async () => {
+    setError('')
     setCargando(true)
     try {
       const res = await fetch('/api/admin/puntos/solicitud', { cache: 'no-store' })
@@ -70,7 +75,8 @@ export default function PanelSolicitudesPin() {
   }, [])
 
   useEffect(() => {
-    void cargar()
+    const inicio = setTimeout(() => void cargar(), 0)
+    return () => clearTimeout(inicio)
   }, [cargar])
 
   const resolver = async (codigo: string, accion: 'activar' | 'rechazar') => {
@@ -87,9 +93,11 @@ export default function PanelSolicitudesPin() {
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data?.error || 'No pudimos procesar la solicitud.')
 
+      setVerificar('')
+      setCodigoChat('')
       setAviso(
         accion === 'activar'
-          ? `PIN activado. Avisale al cliente: ${data?.saldo ?? 0} Chefsitos de saldo.`
+          ? 'PIN activado. El cliente ya puede iniciar sesión.'
           : 'Solicitud rechazada. El cliente puede proponer un PIN nuevo.'
       )
       await cargar()
@@ -112,14 +120,14 @@ export default function PanelSolicitudesPin() {
               Solicitudes de PIN
             </h4>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              El cliente elige su PIN y te manda el código por WhatsApp. Verificá el pedido antes de activarlo.
+              Activá solo si el número del remitente de WhatsApp coincide con el de la solicitud. Nunca pidas el PIN.
             </p>
           </div>
         </div>
         <button
           type="button"
           onClick={() => void cargar()}
-          disabled={cargando}
+          disabled={cargando || !!procesando}
           className="shrink-0 rounded-lg border border-slate-200 px-2 py-1 text-[10px] font-bold text-slate-500 transition-colors hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
         >
           {cargando ? <Loader2 size={12} className="animate-spin" /> : 'Actualizar'}
@@ -157,7 +165,7 @@ export default function PanelSolicitudesPin() {
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                      {s.pedido?.cliente || 'Cliente sin nombre'}
+                      {s.recuperacion ? 'Recuperación de PIN' : s.nombre || s.pedido?.cliente || 'Alta de cuenta'}
                     </p>
                     <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
                       {s.telefono}
@@ -167,12 +175,9 @@ export default function PanelSolicitudesPin() {
                     </p>
                   </div>
 
-                  <div className="text-right">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Código</p>
-                    <p className="font-mono text-lg font-black tracking-widest text-chefsy dark:text-chefsy-400">
-                      {s.codigo}
-                    </p>
-                  </div>
+                  <span className="rounded-full bg-slate-200 px-2 py-1 text-xs font-bold text-slate-700">
+                    {s.recuperacion ? 'Restablecer PIN' : 'Nueva cuenta'}
+                  </span>
                 </div>
 
                 {s.pedido ? (
@@ -187,15 +192,26 @@ export default function PanelSolicitudesPin() {
                   </div>
                 ) : (
                   <p className="mt-2 rounded-lg bg-amber-50 px-2.5 py-2 text-[11px] text-amber-700 dark:bg-amber-950/30 dark:text-amber-400">
-                    No encontramos un pedido con este teléfono. Verificá antes de activar.
+                    Sin pedido asociado. Confirmá el número de WhatsApp del titular.
                   </p>
                 )}
 
+                {verificar === s.id && <label className="mt-3 block text-xs font-bold">
+                  Confirmá que el mensaje vino del {s.telefono} e ingresá el código del chat.
+                  {s.recuperacion && ' Esto reemplaza el PIN y cierra todas las sesiones.'}
+                  <input className="mt-2 block w-full rounded-lg border bg-white p-2 text-slate-900" value={codigoChat}
+                    autoComplete="off" maxLength={7} placeholder="ABCD-23"
+                    onChange={e=>setCodigoChat(e.target.value.toUpperCase().trim())}/>
+                  {codigoChat.replace('-','').length >= 6 && codigoChat.replace('-','') !== s.codigo.replace('-','') && <span role="alert" className="mt-1 block text-red-500">El código no coincide. Revisá el chat y la solicitud.</span>}
+                </label>}
                 <div className="mt-2.5 flex gap-2">
                   <button
                     type="button"
-                    onClick={() => void resolver(s.codigo, 'activar')}
-                    disabled={procesandoEsta}
+                    onClick={() => {
+                      if (verificar !== s.id) { setVerificar(s.id); setCodigoChat(''); return }
+                      void resolver(s.codigo, 'activar')
+                    }}
+                    disabled={!!procesando || (verificar === s.id && codigoChat.replace('-', '') !== s.codigo.replace('-', ''))}
                     className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-chefsy px-3 py-2 text-[11px] font-bold text-white transition-colors hover:bg-chefsy-700 disabled:opacity-60"
                   >
                     {procesandoEsta ? (
@@ -203,12 +219,12 @@ export default function PanelSolicitudesPin() {
                     ) : (
                       <Check size={12} />
                     )}
-                    Activar PIN
+                    {verificar === s.id ? 'Confirmar activación' : 'Verificar WhatsApp'}
                   </button>
                   <button
                     type="button"
                     onClick={() => void resolver(s.codigo, 'rechazar')}
-                    disabled={procesandoEsta}
+                    disabled={!!procesando}
                     className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-[11px] font-bold text-slate-500 transition-colors hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                   >
                     <X size={12} /> Rechazar

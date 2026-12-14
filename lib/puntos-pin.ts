@@ -3,11 +3,7 @@
 // Reglas del PIN de Chefsitos. Sin servidor, sin base de datos.
 //
 // POR QUÉ ESTÁ SEPARADO
-// El PIN cambió de dueño: antes lo creaba el cliente desde /chefsitos con
-// solo su teléfono, y eso dejaba la puerta abierta a que alguien que
-// conociera el número se quedara con la cuenta. Ahora lo inicializa el local
-// (migración 014) y el cliente solo puede cambiarlo.
-//
+// El cliente elige su PIN. El local confirma el código enviado desde su WhatsApp.
 // Estas reglas son las que la UI necesita para:
 //   - saber qué puede hacer el cliente en cada momento
 //   - no ofrecer una acción que el servidor va a rechazar
@@ -29,7 +25,7 @@ export function esPinValido(pin: unknown): boolean {
 /**
  * Qué puede hacer el cliente con su PIN ahora mismo.
  *
- * - 'crear'   -> no tiene PIN. Antes podía crearlo; ahora lo fija el local.
+ * - 'crear'   -> no tiene PIN. Puede solicitar el alta.
  * - 'cambiar' -> tiene PIN y puede cambiarlo si conoce el actual.
  * - 'usar'    -> tiene PIN y alcanza para canjear.
  */
@@ -45,18 +41,17 @@ export function obtenerEstadoPin(tienePin: boolean): EstadoPin {
 /**
  * Qué tiene que hacer el cliente cuando todavía no hay PIN.
  *
- * Antes: "creá tu PIN". Ahora: "pedile al local que te lo fije".
  * El saldo no depende del PIN: se sigue acumulando igual.
  */
 export const MENSAJE_PIN_PEDIDO_AL_LOCAL =
-  'Todavía no tenés un PIN. Pedile al local que te lo fije para poder canjear. ' +
+  'Todavía no tenés un PIN. Creá tu cuenta y enviá el código al local por WhatsApp. ' +
   'Mientras tanto tus Chefsitos se siguen acumulando.'
 
 /**
  * Qué tiene que hacer el cliente cuando tiene PIN y quiere canjear.
  */
 export const MENSAJE_PIN_ACTIVO =
-  'Tu PIN está activo. Te lo pide el local cuando lo necesitás.'
+  'Tu PIN está activo. Nunca lo compartas con el local.'
 
 /**
  * Texto del botón según el estado.
@@ -64,7 +59,7 @@ export const MENSAJE_PIN_ACTIVO =
 export function etiquetaAccionPin(estado: EstadoPin): string {
   switch (estado) {
     case 'crear':
-      return 'Pedir PIN al local'
+      return 'Crear cuenta'
     case 'cambiar':
       return 'Cambiar PIN'
     default:
@@ -180,12 +175,28 @@ export function solicitudVigente(creadaEn: string | null | undefined, ahora: num
 export function mensajeSolicitud(estado: EstadoSolicitudPin): string {
   switch (estado) {
     case 'pendiente':
-      return 'Mandanos el código por WhatsApp y el local lo activa. Te avisamos por WhatsApp.'
+      return 'Mandanos el código por WhatsApp y volvé acá para comprobar la activación.'
     case 'aprobada':
       return 'Tu PIN ya está activo. Ya podés canjear tus Chefsitos.'
     case 'rechazada':
-      return 'No pudimos activar tu PIN. Pedile al local que te fije uno.'
+      return 'No pudimos activar tu PIN. Revisá tu número y pedí otro código.'
     default:
       return ''
   }
+}
+
+/** Nombre visible en la tarjeta del club y en el pedido de canje. */
+export function nombreSocio(valor: unknown): string | null {
+  if (typeof valor !== 'string') return null
+  const nombre = valor.trim().replace(/\s+/g, ' ')
+  return nombre.length >= 2 && nombre.length <= 60 && /\p{L}/u.test(nombre) &&
+    !/[\p{Cc}\p{Cf}]/u.test(nombre) ? nombre : null
+}
+
+/** Mismos formatos que public.normalizar_telefono (012). */
+export function telefonoSocio(valor: unknown): string | null {
+  if (typeof valor !== 'string' || !/^[+()0-9 .-]{1,40}$/.test(valor)) return null
+  const d = valor.replace(/\D/g, '')
+  const match = /^(?:5415|549|54|15|0)?(\d{10})$/.exec(d)
+  return match?.[1] ?? null
 }

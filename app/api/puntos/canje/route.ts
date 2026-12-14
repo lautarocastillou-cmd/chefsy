@@ -29,8 +29,8 @@ import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { obtenerIpCliente, verificarRateLimit } from '@/lib/rate-limit'
 import { obtenerFechaNegocio } from '@/lib/tiempo'
 import { notificarCambioPedido } from '@/lib/pedidos-broadcast'
-import { MENSAJES_PUNTOS, normalizarTelefono, traducirErrorPuntos } from '@/lib/puntos-servidor'
-import { chefsitosHabilitadoParaSesion } from '@/lib/chefsitos-acceso'
+import { MENSAJES_PUNTOS, traducirErrorPuntos } from '@/lib/puntos-servidor'
+import { localAbiertoParaCanjes, socioActual } from '@/lib/chefsitos-acceso'
 import { construirIdPedidoCanje, normalizarClaveCanje } from '@/lib/puntos-canje'
 
 export const dynamic = 'force-dynamic'
@@ -45,12 +45,13 @@ const MAX_INTENTOS_POR_TELEFONO = 8
 const VENTANA_SEG = 10 * 60
 
 export async function POST(request: Request) {
-  // Chefsitos está en desarrollo: solo la sesión admin puede canjear.
-  if (!(await chefsitosHabilitadoParaSesion())) {
-    return NextResponse.json({ error: 'No encontrado.' }, { status: 404, headers: NO_CACHE })
-  }
-
   try {
+    if (!request.headers.get('content-type')?.startsWith('application/json')) {
+      return NextResponse.json({ error: 'Solicitud inválida.' }, { status: 400, headers: NO_CACHE })
+    }
+    const socio = await socioActual()
+    if (!socio) return NextResponse.json({ error: 'Volvé a iniciar sesión.', codigo: 'SESION' }, { status: 401, headers: NO_CACHE })
+    const telefono = socio.telefono
     const ip = obtenerIpCliente(request)
     const limite = verificarRateLimit(`puntos-canje:${ip}`, MAX_CANJES_POR_IP, VENTANA_SEG)
     if (!limite.permitido) {
@@ -61,11 +62,6 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json().catch(() => ({}))
-    const telefono = normalizarTelefono(body?.telefono)
-    if (!telefono) {
-      return NextResponse.json({ error: MENSAJES_PUNTOS.TELEFONO_INVALIDO }, { status: 400, headers: NO_CACHE })
-    }
-
     const premioId = typeof body?.premioId === 'string' ? body.premioId.trim() : ''
     const pin = String(body?.pin ?? '')
     if (!premioId || !/^\d{4}$/.test(pin)) {
@@ -111,6 +107,13 @@ export async function POST(request: Request) {
 
     const supabase = obtenerSupabaseAdmin()
 
+    if (!(await localAbiertoParaCanjes())) {
+      // Aunque haya cerrado el turno, se puede recuperar un comprobante previo.
+      const { data: previo, error } = await supabase.from('puntos_movimientos').select('pedido_id')
+        .eq('telefono', telefono).eq('pedido_id', pedidoId).eq('concepto','canje').maybeSingle()
+      if (error) throw error
+      if (!previo) return NextResponse.json({ error: 'El local está cerrado. Volvé a intentar cuando abra.' }, { status: 409, headers: NO_CACHE })
+    }
     const ahora = new Date()
     const destino = typeof body.destino === 'string' ? body.destino.trim() : ''
     if (destino.length>160) return NextResponse.json({error:'Pedido inválido.'},{status:400,headers:NO_CACHE})

@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  nombreSocio,
+  telefonoSocio,
   esCodigoValido,
   esPinValido,
   etiquetaAccionPin,
@@ -18,8 +20,7 @@ import {
 // ─────────────────────────────────────────────────────
 // Reglas del PIN de Chefsitos
 //
-// El PIN cambió de dueño: antes lo creaba el cliente con solo su teléfono
-// (el "primer claimant wins"). Ahora lo inicializa el local.
+// El cliente propone un PIN y el local confirma el código por WhatsApp.
 // ─────────────────────────────────────────────────────
 
 test('el PIN son exactamente 4 digitos', () => {
@@ -39,11 +40,16 @@ test('el input del PIN deja solo digitos y recorta a 4', () => {
   assert.equal(limpiarPin('123456789'), '1234')
   assert.equal(limpiarPin('  12 34 '), '1234')
   assert.equal(limpiarPin(''), '')
+  // Un PIN pegado con separadores tiene que quedar completo: el campo no
+  // lleva maxLength para que el navegador no corte antes de filtrar.
+  assert.equal(limpiarPin('12-34'), '1234')
+  assert.equal(limpiarPin('12 34'), '1234')
+  assert.equal(limpiarPin('1.234'), '1234')
 })
 
-test('sin PIN, el cliente no puede crear uno: se lo fija el local', () => {
+test('sin PIN se ofrece crear cuenta con activación del local', () => {
   assert.equal(obtenerEstadoPin(false), 'crear')
-  assert.equal(etiquetaAccionPin('crear'), 'Pedir PIN al local')
+  assert.equal(etiquetaAccionPin('crear'), 'Crear cuenta')
   assert.match(MENSAJE_PIN_PEDIDO_AL_LOCAL, /local/i)
 })
 
@@ -52,8 +58,8 @@ test('con PIN, el cliente puede cambiarlo', () => {
   assert.equal(etiquetaAccionPin('cambiar'), 'Cambiar PIN')
 })
 
-test('el mensaje de PIN activo no promete que el local lo entregue', () => {
-  assert.match(MENSAJE_PIN_ACTIVO, /local/i)
+test('el mensaje de PIN activo recuerda que no se comparte', () => {
+  assert.match(MENSAJE_PIN_ACTIVO, /nunca lo compartas/i)
 })
 
 test('el mensaje de pedir PIN aclara que el saldo sigue acumulandose', () => {
@@ -136,4 +142,20 @@ test('una solicitud vieja caduca, una reciente no', () => {
 test('el mensaje de la solicitud pendiente le dice al cliente que hacer', () => {
   assert.match(mensajeSolicitud('pendiente'), /whatsapp/i)
   assert.match(mensajeSolicitud('aprobada'), /activ/i)
+})
+
+test('el registro conserva nombres reales y descarta valores inválidos', () => {
+  assert.equal(nombreSocio('  María   del Carmen  '), 'María del Carmen')
+  for (const n of [null, {}, '  ', 'A', 'A'.repeat(61), '1234', 'Ana\u0000']) {
+    assert.equal(nombreSocio(n), null)
+  }
+})
+
+test('la cuenta usa el mismo número nacional que el libro al entregar', () => {
+  for (const tel of ['3834567890', '0383 456-7890', '+54 9 383 4567890', '+54 (383) 4567890', '15 383 4567890']) {
+    assert.equal(telefonoSocio(tel), '3834567890')
+  }
+  for (const tel of [null, [], '4567890', '38345678901', '3834567890abc', '+54']) {
+    assert.equal(telefonoSocio(tel), null)
+  }
 })

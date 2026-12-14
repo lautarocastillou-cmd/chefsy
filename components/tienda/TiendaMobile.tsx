@@ -16,7 +16,8 @@ import Image from 'next/image'
 import { buscarProductos } from '@/lib/busqueda-productos'
 import { ProveedorBuscadorTienda } from '@/contexto/BuscadorTiendaContexto'
 import { useSugerenciaBusqueda } from '@/hooks/useBuscadorInteligente'
-import toast from 'react-hot-toast'
+import BotonChefsitos from '@/components/carta/BotonChefsitos'
+import { useRouter } from 'next/navigation'
 
 import BottomNav from '@/components/ui/BottomNav'
 import CatalogoProductos from '@/components/tienda/CatalogoProductos'
@@ -71,28 +72,8 @@ export default function TiendaMobile() {
   const searchInputRef = useRef<HTMLInputElement>(null)
   const [buscadorIluminado, setBuscadorIluminado] = useState(false)
   const timerIluminacionRef = useRef<NodeJS.Timeout | null>(null)
-  const toastActivoRef = useRef(false)
-  const timerToastRef = useRef<NodeJS.Timeout | null>(null)
-
-  const mostrarToastProximamente = () => {
-    if (toastActivoRef.current) {
-      toast.dismiss('toast-perfil-proximamente')
-      toastActivoRef.current = false
-      if (timerToastRef.current) clearTimeout(timerToastRef.current)
-      return
-    }
-
-    toastActivoRef.current = true
-    toast('Próximamente disponible', {
-      id: 'toast-perfil-proximamente',
-      duration: 1200,
-    })
-
-    if (timerToastRef.current) clearTimeout(timerToastRef.current)
-    timerToastRef.current = setTimeout(() => {
-      toastActivoRef.current = false
-    }, 1200)
-  }
+  const router = useRouter()
+  const abrirClub = () => router.push('/chefsitos')
 
   const {
     cartAbierto,
@@ -252,7 +233,7 @@ export default function TiendaMobile() {
         searchInputRef.current?.focus()
       }, 60)
     } else if (tab === 'profile') {
-      mostrarToastProximamente()
+      abrirClub()
     } else {
       setActiveTab(tab)
       setBusqueda('')
@@ -331,11 +312,12 @@ export default function TiendaMobile() {
             <div className="w-8 h-8 rounded-lg overflow-hidden relative shadow-sm border border-white/10 shrink-0">
               <Image src={configuracion?.logo_url || "/logo.jpg"} alt="Logo" fill sizes="32px" className="object-cover" />
             </div>
-            <span className="chefsy-titulo text-xl text-white tracking-wider">CHEFSY</span>
+            <span className="chefsy-titulo hidden min-[350px]:block text-xl text-white tracking-wider">CHEFSY</span>
           </div>
 
           <div className="flex items-center gap-2">
-            <BotonUbicacionLocal size="sm" />
+            <BotonChefsitos />
+            <div className="hidden min-[390px]:block"><BotonUbicacionLocal size="sm" /></div>
             <BotonWhatsAppHeader size="sm" />
           </div>
         </div>
@@ -573,8 +555,8 @@ export default function TiendaMobile() {
         categorias={categoriasActivas}
         categoriaSeleccionada={categoriaActivaNav}
         onSeleccionarCategoria={handleSeleccionarCategoria}
-        onAbrirPerfil={mostrarToastProximamente}
-        onAbrirLogin={mostrarToastProximamente}
+        onAbrirPerfil={() => setMostrarPerfil(true)}
+        onAbrirLogin={abrirClub}
         onAbrirHistorial={() => setMostrarHistorial(true)}
       />
 

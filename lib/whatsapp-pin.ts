@@ -36,13 +36,13 @@ export interface ParamsMensajePinWhatsApp {
  */
 export function construirMensajePinWhatsApp(params: ParamsMensajePinWhatsApp): string {
   const nombre = params.nombre?.trim()
-  const saludo = nombre ? `Hola ${nombre},` : 'Hola,'
+  const saludo = nombre ? `Hola, soy ${nombre} y` : 'Hola,'
 
   return [
     `${saludo} quiero activar mi PIN de Chefsitos.`,
     '',
-    `Codigo de activacion: ${params.codigo}`,
-    `Telefono: ${params.telefono}`,
+    `Código de activación: ${params.codigo}`,
+    `Teléfono: ${params.telefono}`,
     '',
     'Gracias!',
   ].join('\n')
@@ -57,13 +57,24 @@ export function obtenerTelefonoNegocio(configurado?: string | null): string {
   const digitos = crudo.replace(/\D/g, '')
   if (!digitos) return TELEFONO_NEGOCIO_POR_DEFECTO
 
+  // Mismo criterio que usa el cadete para escribirle al cliente
+  // (components/cadeteria/TarjetaPedidoCadete.tsx): un movil argentino
+  // necesita el 9 entre el pais y el area.
+  if (digitos.length === 10) return '549' + digitos
+  if (digitos.length === 11) {
+    if (digitos.startsWith('9')) return '54' + digitos
+    if (digitos.startsWith('0')) return '549' + digitos.slice(1)
+    return '54' + digitos
+  }
+  if (digitos.length === 13 && digitos.startsWith('00')) return digitos.slice(2)
+
   // Si ya viene con el prefijo de pais, se respeta tal cual. Asi queda
   // como esta configurado (5493834225445), que es lo que hay que usar.
   if (digitos.startsWith('54') && digitos.length >= 12) return digitos
 
   // Un 0 inicial es el prefijo de discado: 0383... es 383...
   const local = digitos.startsWith('0') ? digitos.slice(1) : digitos
-  return '54' + local
+  return '549' + local
 }
 
 /**

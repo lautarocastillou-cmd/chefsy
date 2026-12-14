@@ -30,23 +30,23 @@ export default function ImagenHojaCarta({
   const [usarFallbackJpg, setUsarFallbackJpg] = useState(false)
   const [reintentandoAuto, setReintentandoAuto] = useState(false)
   const [falloDefinitivo, setFalloDefinitivo] = useState(false)
+  const [lista, setLista] = useState(false)
   const timerRef = useRef<number | null>(null)
   const imgRef = useRef<HTMLImageElement | null>(null)
 
   const tieneDimensiones = Boolean(hoja.ancho && hoja.alto)
 
-  // Reiniciar estado si cambia la URL de la hoja
+  // Una imagen en caché puede haber terminado antes de hidratar el visor.
+  // La clave del componente cambia con la URL y reinicia los reintentos.
   useEffect(() => {
-    setIntento(0)
-    setUsarFallbackJpg(false)
-    setReintentandoAuto(false)
-    setFalloDefinitivo(false)
+    const img = imgRef.current
+    if (img?.complete && img.naturalWidth > 0) setLista(true)
     return () => {
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current)
       }
     }
-  }, [hoja.imagenUrl])
+  }, [])
 
   // Si volvió la señal mientras la hoja estaba caída, reintentar automáticamente
   useEffect(() => {
@@ -67,6 +67,7 @@ export default function ImagenHojaCarta({
       const img = imgRef.current
       if (!img || falloDefinitivo || reintentandoAuto) return
       if (img.complete && img.naturalWidth === 0 && intento < MAX_REINTENTOS_AUTO) {
+        setLista(false)
         if (hoja.imagenFallbackUrl && !usarFallbackJpg) {
           setUsarFallbackJpg(true)
         }
@@ -88,6 +89,7 @@ export default function ImagenHojaCarta({
   }, [falloDefinitivo, reintentandoAuto, intento, hoja.imagenFallbackUrl, usarFallbackJpg])
 
   const manejarErrorImagen = () => {
+    setLista(false)
     if (intento < MAX_REINTENTOS_AUTO) {
       const demora = DEMORAS_REINTENTO_MS[intento] ?? 2000
       setReintentandoAuto(true)
@@ -109,6 +111,7 @@ export default function ImagenHojaCarta({
   }
 
   const manejarCargaExitosa = () => {
+    setLista(true)
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current)
       timerRef.current = null
@@ -184,7 +187,7 @@ export default function ImagenHojaCarta({
   }
 
   return (
-    <div className="relative w-full">
+    <div className="peer relative w-full" data-lista={lista}>
       {srcFallback && !usarFallbackJpg ? (
         <picture key={claveImagen} className="block w-full">
           <source srcSet={srcWebp} type="image/webp" />

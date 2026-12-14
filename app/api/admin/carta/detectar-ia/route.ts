@@ -186,7 +186,7 @@ export async function POST(request: Request) {
       'Analizá esta hoja de una carta gastronómica y detectá ÚNICAMENTE los productos o platos individuales que un cliente puede pedir.',
       '',
       'Reglas estrictas:',
-      '1. IGNORÁ títulos generales ("Menú", "Carta"), encabezados de sección ("PIZZAS", "MEDIA PIZZA", "BEBIDAS"), logos ("CHEFSY") y notas al pie ("¡Todas las pizzas incluyen aceitunas verdes!").',
+      '1. IGNORÁ títulos generales ("Menú", "Carta"), encabezados de sección ("PIZZAS", "MEDIA PIZZA", "BEBIDAS"), logos y notas al pie. Si CHEFSY aparece en una fila con precio y descripción, es un plato. Incluilo con su propio recuadro sin superponerlo a la fila anterior.',
       '2. Usá el contexto de la sección para dar nombres claros y sin ambigüedad (por ejemplo, si un ítem "Muzzarella" está bajo "MEDIA PIZZA", nombralo "Media Pizza Muzzarella"; si está bajo "PIZZAS", "Pizza Muzzarella").',
       '3. Limpiá puntos suspensivos, guiones y precios del campo "nombre".',
       '4. Para cada producto, devolvé su bounding box en `box_2d` como [ymin, xmin, ymax, xmax] en escala 0 a 1000, ajustada a su fila/bloque táctil (nombre + precio, y su descripción si corresponde, sin superponerse con otros productos ni con la otra columna).',

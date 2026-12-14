@@ -298,6 +298,15 @@ export function normalizarHojaCarta(entrada: any, indice: number, ahoraIso: stri
   if (!esUrlImagenCartaValida(entrada.imagenUrl)) return null
 
   const zonasPedido = normalizarZonasPedido(entrada.zonasPedido)
+  // Reparación de la lámina original de Smash Burgers. Solo la posición
+  // desplazada conocida: no sobrescribir ediciones posteriores ni otras cartas.
+  if (entrada.imagenUrl.trim().split('?')[0].endsWith('/carta_1796774547948_lnyr5.webp')) {
+    const chefsy = zonasPedido.find((z) => z.id === 'ia-1796774588805-4')
+    if (chefsy && Math.abs(chefsy.x - 4.495) < 0.01 && Math.abs(chefsy.y - 49.034) < 0.01) {
+      chefsy.x = 6.7
+      chefsy.y = 56.3
+    }
+  }
   const origenValido: OrigenZonasCarta | undefined =
     entrada.zonasOrigen === 'ia' || entrada.zonasOrigen === 'ocr' || entrada.zonasOrigen === 'manual'
       ? entrada.zonasOrigen
@@ -326,6 +335,45 @@ export function normalizarHojaCarta(entrada: any, indice: number, ahoraIso: stri
       ? { zonasEscaneadasImagenUrl }
       : {}),
   }
+}
+
+export type RectanguloCarta = Pick<ZonaPedidoCarta, 'x' | 'y' | 'ancho' | 'alto'>
+
+export function limitarRectanguloCarta(rect: RectanguloCarta): RectanguloCarta {
+  const ancho = Math.max(1, Math.min(100, rect.ancho))
+  const alto = Math.max(1, Math.min(100, rect.alto))
+  return {
+    x: Math.max(0, Math.min(100 - ancho, rect.x)),
+    y: Math.max(0, Math.min(100 - alto, rect.y)),
+    ancho,
+    alto,
+  }
+}
+
+// Tolerar bordes apenas superpuestos, pero no tapar la mitad de un botón.
+export function zonasSeSuperponen(a: RectanguloCarta, b: RectanguloCarta): boolean {
+  const ancho = Math.min(a.x + a.ancho, b.x + b.ancho) - Math.max(a.x, b.x)
+  const alto = Math.min(a.y + a.alto, b.y + b.alto) - Math.max(a.y, b.y)
+  return ancho > 0 && alto > 0 && ancho * alto >= Math.min(a.ancho * a.alto, b.ancho * b.alto) / 2
+}
+
+// En el visor público, separar el borde del texto y aprovechar el espacio
+// libre para el toque. Cada botón puede ocupar hasta un tercio del hueco.
+export function zonasConMargenTactil(zonas: ZonaPedidoCarta[]): ZonaPedidoCarta[] {
+  return zonas.map((zona) => {
+    const { x, y, ancho, alto } = zona
+    let margenX = Math.min(1.2, x, 100 - x - ancho)
+    let margenY = Math.min(0.85, y, 100 - y - alto)
+    for (const otra of zonas) {
+      if (otra === zona) continue
+      const dx = Math.max(otra.x - (x + ancho), x - (otra.x + otra.ancho))
+      const dy = Math.max(otra.y - (y + alto), y - (otra.y + otra.alto))
+      if (dx < 0 && dy < 0) return zona
+      if (dx > dy) margenX = Math.min(margenX, dx / 3)
+      else margenY = Math.min(margenY, dy / 3)
+    }
+    return { ...zona, x: x - margenX, y: y - margenY, ancho: ancho + 2 * margenX, alto: alto + 2 * margenY }
+  })
 }
 
 function normalizarOpcionesZona(entrada: unknown): OpcionZonaCarta[] | undefined {

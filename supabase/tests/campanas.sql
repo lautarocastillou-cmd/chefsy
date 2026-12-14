@@ -26,12 +26,14 @@ BEGIN
  IF NOT public.club_motor_disponible() THEN RAISE EXCEPTION 'Motor no disponible'; END IF;
  UPDATE chefsy_club.reglas SET config=config||'{"activo":false}'::jsonb;
  UPDATE public.pedidos SET estado='cancelado' WHERE id='camp-1';
- IF public.saldo_puntos(tel)<>350 THEN RAISE EXCEPTION 'La tercera compra todavía sostiene la meta'; END IF;
+ IF public.saldo_puntos(tel)<>250 THEN RAISE EXCEPTION 'La tercera compra todavía sostiene la meta'; END IF;
  UPDATE public.pedidos SET estado='cancelado' WHERE id='camp-3';
- IF public.saldo_puntos(tel)<>200 THEN RAISE EXCEPTION 'Meta sin compras suficientes'; END IF;
+ IF public.saldo_puntos(tel)<>0 THEN RAISE EXCEPTION 'Meta sin compras suficientes'; END IF;
  UPDATE public.pedidos SET estado='cancelado' WHERE id='camp-2';
  UPDATE chefsy_club.reglas SET config=config||'{"activo":true}'::jsonb;
- IF public.saldo_puntos(tel)<>200 THEN RAISE EXCEPTION 'Reversión'; END IF;
+ IF public.saldo_puntos(tel)<>-100 THEN RAISE EXCEPTION 'Reversión'; END IF;
+ -- Tras devolver también los tres créditos base, se repone saldo sintético para el canje.
+ INSERT INTO public.puntos_movimientos(telefono,tipo,concepto,puntos) VALUES(tel,'credito','prueba',300);
  UPDATE chefsy_club.reglas SET config=config||'{"adjuntar":true}'::jsonb;
  INSERT INTO public.premios(id,producto_id,producto_nombre,precio_puntos,stock) VALUES('extra','extra','Papas',100,1);
  INSERT INTO public.pedidos(id,cliente,telefono,direccion,total,estado,"tipoEntrega","metodoPago",observaciones,hora,fecha,productos,created_at)

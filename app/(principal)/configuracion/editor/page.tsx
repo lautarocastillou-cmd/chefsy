@@ -48,7 +48,7 @@ import {
 } from 'lucide-react'
 import NextImage from 'next/image'
 import Link from 'next/link'
-import PaginaTienda from '@/app/page'
+import PaginaTienda from '@/components/tienda/PaginaTienda'
 import BancoTexturasModal from '@/components/editor/BancoTexturasModal'
 import HistorialVersionesModal from '@/components/editor/HistorialVersionesModal'
 import ModalConfiguracionLoop from '@/components/editor/ModalConfiguracionLoop'

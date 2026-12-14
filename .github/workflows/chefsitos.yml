@@ -2,6 +2,7 @@ name: Chefsitos
 on:
   pull_request:
     paths:
+      - 'app/chefsitos/**'
       - 'app/api/puntos/**'
       - 'app/api/admin/puntos/**'
       - 'app/(principal)/chefsitos-admin/**'
@@ -37,7 +38,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: node --experimental-strip-types --test tests/puntos-*.test.mjs tests/consumo.test.mjs tests/whatsapp-pin.test.mjs tests/premios-chefsitos.test.mjs tests/club-chefsitos.test.mjs
+      - run: node --experimental-strip-types --test tests/puntos-*.test.mjs tests/consumo.test.mjs tests/whatsapp-pin.test.mjs tests/premios-chefsitos.test.mjs tests/club-chefsitos.test.mjs tests/carta-digital.test.mjs
       - name: Validar la transacción en PostgreSQL descartable
         env:
           PGPASSWORD: solo_pruebas
@@ -46,6 +47,8 @@ jobs:
             -f supabase/tests/base_aislada.sql \
             -f supabase/migrations/012_puntos_fidelizacion.sql \
             -f supabase/migrations/013_ajuste_manual_puntos.sql \
+            -f supabase/migrations/014_pin_por_admin.sql \
+            -f supabase/migrations/015_solicitud_pin_cliente.sql \
             -f supabase/migrations/017_canje_atomico.sql \
             -f supabase/migrations/018_club_chefsitos.sql \
             -f supabase/migrations/019_campanas.sql \
@@ -53,6 +56,9 @@ jobs:
             -f supabase/migrations/021_consumo_rutas.sql \
             -f supabase/migrations/022_consultas_club.sql \
             -f supabase/migrations/023_despacho.sql \
+            -f supabase/migrations/024_acceso_chefsitos.sql \
+            -f supabase/migrations/025_chefsitos_entrega.sql \
+            -f supabase/tests/acceso_chefsitos.sql \
             -f supabase/tests/despacho.sql \
             -f supabase/tests/consumo_rutas.sql \
             -f supabase/tests/campanas.sql \

@@ -1,7 +1,7 @@
 {
   "generado": "2026-12-12T23:45:00.000Z",
   "fuente": "information_schema.columns en Supabase (proyecto Chefsy)",
-  "nota": "Esquema completo: 27 tablas, todas verificadas contra information_schema. Para actualizar: correr la consulta en Supabase Studio y copiar el resultado a este archivo. Actualizado: agregada puntos_movimientos.nota (migracion 013).",
+  "nota": "Esquema completo: 31 tablas. Para actualizar: correr la consulta en Supabase Studio y copiar el resultado a este archivo. Actualizado: agregadas las columnas de la migracion 024 (puntos_cuentas.version_pin, .fallos_pin, .inicio_intentos; puntos_solicitudes_pin.nombre, .recuperacion) y de la 014 (pin_fijado_por, .pin_fijado_en). Verificar contra information_schema cuando la 024 este aplicada.",
   "sin_verificar": [],
   "tablas": {
     "cadetes": [
@@ -316,8 +316,13 @@
       "nombre",
       "pin_hash",
       "pin_creado_en",
+      "pin_fijado_por",
+      "pin_fijado_en",
       "creado_en",
-      "actualizado_en"
+      "actualizado_en",
+      "version_pin",
+      "fallos_pin",
+      "inicio_intentos"
     ],
     "puntos_movimientos": [
       "id",
@@ -342,7 +347,9 @@
       "pedido_id",
       "creado_en",
       "activado_en",
-      "activado_por"
+      "activado_por",
+      "nombre",
+      "recuperacion"
     ],
     "premios": [
       "id",

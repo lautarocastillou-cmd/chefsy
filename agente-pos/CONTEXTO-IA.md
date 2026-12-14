@@ -9,7 +9,11 @@
 
 Documento de traspaso: explica qué es el proyecto, qué reglas NO romper, en
 qué estado está y por dónde continuar. Última actualización: v2.1.0
-(2026-12-07, margen superior de comandas).
+(2026-12-14, mantenimiento de dependencias).
+
+El panel usa source-map-js 1.2.4 como dependencia de desarrollo. Se verificó
+la compilación del HTML en una copia aislada con Vite 5.4.21 y la configuración
+importada desde Node 24. No se regeneró el ejecutable.
 
 ## 1. Qué es
 

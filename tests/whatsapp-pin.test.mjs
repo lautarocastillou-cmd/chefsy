@@ -46,10 +46,12 @@ test('sin nombre, el saludo es generico', () => {
 test('el numero del negocio se normaliza para wa.me', () => {
   // wa.me necesita el numero con prefijo de pais y sin el 0 de disco.
   assert.equal(obtenerTelefonoNegocio('5493834225445'), '5493834225445')
-  assert.equal(obtenerTelefonoNegocio('03834225445'), '543834225445')
   // El celular con 9 si lleva el 9: 54 9 3834... -> 5493834225445
-  assert.equal(obtenerTelefonoNegocio('5493834225445'), '5493834225445')
-  assert.equal(obtenerTelefonoNegocio('3834225445'), '543834225445')
+  assert.equal(obtenerTelefonoNegocio('93834225445'), '5493834225445')
+  // Un numero local de 10 digitos necesita el 9 del movil: sin el, el
+  // enlace de WhatsApp queda apuntando a un numero que no existe.
+  assert.equal(obtenerTelefonoNegocio('3834225445'), '5493834225445')
+  assert.equal(obtenerTelefonoNegocio('03834225445'), '5493834225445')
   assert.equal(obtenerTelefonoNegocio('+54 9 3834 225445'), '5493834225445')
 })
 
