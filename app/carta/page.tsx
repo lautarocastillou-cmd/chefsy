@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next'
 import VisorCartaPublica from '@/components/carta/VisorCartaPublica'
+import AnuncioChefsitos from '@/components/chefsitos/AnuncioChefsitos'
 import {
   obtenerHojasVisibles,
   obtenerPrimeraImagenVisible,
@@ -93,14 +94,17 @@ export default async function PaginaCartaDigital() {
   }
 
   return (
-    <VisorCartaPublica
-      config={config}
-      hojas={hojasVisibles}
-      estadoHorario={estadoHorario}
-      productosVinculados={productosVinculados}
-      esAdmin={esAdmin}
-      productosAdmin={productosAdmin}
-      categoriasAdmin={categoriasAdmin}
-    />
+    <>
+      <VisorCartaPublica
+        config={config}
+        hojas={hojasVisibles}
+        estadoHorario={estadoHorario}
+        productosVinculados={productosVinculados}
+        esAdmin={esAdmin}
+        productosAdmin={productosAdmin}
+        categoriasAdmin={categoriasAdmin}
+      />
+      <AnuncioChefsitos />
+    </>
   )
 }

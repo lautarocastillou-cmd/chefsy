@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from 'react'
 import { Check, Gift, Loader2 } from 'lucide-react'
+import { CartelChefsitos } from '@/components/chefsitos/AnuncioChefsitos'
+import { CANTIDAD_ANUNCIO, textoAnuncio } from '@/lib/anuncio-chefsitos'
 import AjusteManualPuntos from '@/components/chefsitos/AjusteManualPuntos'
 import PanelSolicitudesPin from '@/components/chefsitos/PanelSolicitudesPin'
 
@@ -14,6 +16,8 @@ interface RespuestaConfig {
 interface ReglaPuntos {
   activo: boolean
   cadaPesos: number
+  anuncioActivo: boolean
+  cantidadAnuncio: number
 }
 
 const CADA_PESOS_DEFECTO = 20
@@ -26,6 +30,9 @@ export default function PanelChefsitosConfig({ soloRegla = false }: { soloRegla?
   const [ok, setOk] = useState('')
   const [config, setConfig] = useState<RespuestaConfig | null>(null)
   const [activo, setActivo] = useState(true)
+  const [anuncioActivo, setAnuncioActivo] = useState(true)
+  const [cantidad, setCantidad] = useState(String(CANTIDAD_ANUNCIO))
+  const [previa, setPrevia] = useState(false)
   const [cadaPesos, setCadaPesos] = useState(String(CADA_PESOS_DEFECTO))
 
   useEffect(() => {
@@ -39,6 +46,8 @@ export default function PanelChefsitosConfig({ soloRegla = false }: { soloRegla?
         setConfig(data)
         const puntos = ((data?.prioridades as any)?.puntos ?? {}) as Partial<ReglaPuntos>
         setActivo(puntos.activo !== undefined ? Boolean(puntos.activo) : true)
+        setAnuncioActivo(puntos.anuncioActivo !== false)
+        setCantidad(String(puntos.cantidadAnuncio ?? CANTIDAD_ANUNCIO))
         const cada = Number(puntos.cadaPesos)
         setCadaPesos(String(Number.isFinite(cada) && cada >= 1 ? cada : CADA_PESOS_DEFECTO))
       } catch (err: any) {
@@ -55,9 +64,8 @@ export default function PanelChefsitosConfig({ soloRegla = false }: { soloRegla?
   const guardar = async () => {
     setError('')
     setOk('')
-    const cada = Number(cadaPesos)
-    if (!Number.isFinite(cada) || cada < 1) {
-      setError('Cada cuántos pesos tiene que ser 1 o más.')
+    if (!reglaValida || !cantidadValida) {
+      setError('Ingresá números enteros entre 1 y 100.000 para los pesos y los Chefsitos.')
       return
     }
     if (!config) {
@@ -74,7 +82,7 @@ export default function PanelChefsitosConfig({ soloRegla = false }: { soloRegla?
           limites: config.limites,
           prioridades: {
             ...(config.prioridades ?? {}),
-            puntos: { activo, cadaPesos: Math.floor(cada) },
+            puntos: { activo, cadaPesos: cada, anuncioActivo, cantidadAnuncio: Number(cantidad) },
           },
         }),
       })
@@ -89,7 +97,9 @@ export default function PanelChefsitosConfig({ soloRegla = false }: { soloRegla?
   }
 
   const cada = Number(cadaPesos)
-  const reglaValida = Number.isFinite(cada) && cada >= 1
+  const reglaValida = Number.isInteger(cada) && cada >= 1 && cada <= 100000
+  const cantidadValida = Number.isInteger(Number(cantidad)) && Number(cantidad) >= 1 && Number(cantidad) <= 100000
+  const mensaje = reglaValida && cantidadValida ? textoAnuncio(cada, Number(cantidad)) : ''
   const ejemplo = activo && reglaValida ? Math.floor(TOTAL_EJEMPLO / Math.floor(cada)) : 0
 
   return (
@@ -162,6 +172,36 @@ export default function PanelChefsitosConfig({ soloRegla = false }: { soloRegla?
               {' '}El cálculo se redondea siempre hacia abajo.
             </p>
           </div>
+
+          <section className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-3">
+            <label className="flex items-center justify-between gap-3 text-sm font-bold cursor-pointer">
+              Anuncio de bienvenida
+              <input type="checkbox" className="size-5 accent-emerald-600" checked={anuncioActivo}
+                onChange={e => setAnuncioActivo(e.target.checked)} />
+            </label>
+            <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+              Se muestra una sola vez por navegador al entrar a la carta o la tienda.
+              {!activo && ' Mientras la acumulación esté pausada, el anuncio no se mostrará.'}
+            </p>
+            <label className="flex items-center justify-between gap-3 text-xs font-semibold">
+              Chefsitos que muestra el ejemplo
+              <input type="number" min="1" max="100000" step="1" inputMode="numeric" value={cantidad}
+                onChange={e => setCantidad(e.target.value)}
+                className="w-28 rounded-lg border border-slate-300 bg-transparent px-3 py-2 text-base dark:border-slate-600" />
+            </label>
+            <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+              Para cambiar cuánto gana el cliente, editá los pesos por Chefsito arriba.
+              La cantidad del ejemplo solo cambia cómo se explica la regla.
+            </p>
+            <div className="flex flex-wrap gap-3 items-center justify-between bg-[#00463b] rounded-xl p-3">
+              <strong className="text-sm text-[#ffbf24]">{mensaje || 'Revisá los importes'}</strong>
+              <button type="button" disabled={!mensaje} onClick={() => setPrevia(true)}
+                className="text-xs font-bold rounded-lg bg-white/15 text-white py-2 px-3 hover:bg-white/25 disabled:opacity-50">
+                Vista previa
+              </button>
+            </div>
+            {previa && <CartelChefsitos previa texto={mensaje} cerrar={() => setPrevia(false)} />}
+          </section>
 
           {error && (
             <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">

@@ -18,6 +18,7 @@
 // ─────────────────────────────────────────────────────
 
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
+import { CANTIDAD_ANUNCIO } from '@/lib/anuncio-chefsitos'
 import { obtenerDeCache, guardarEnCache, invalidarCache } from '@/lib/cache-servidor'
 import {
   calcularPuntosParaAjuste,
@@ -29,9 +30,13 @@ export interface ConfigPuntos {
   activo: boolean
   /** Cada cuántos pesos se gana 1 Chefsito. Mínimo 1. */
   cadaPesos: number
+  anuncioActivo: boolean
+  cantidadAnuncio: number
 }
 
-export const CONFIG_PUNTOS_DEFECTO: ConfigPuntos = { activo: true, cadaPesos: 20 }
+export const CONFIG_PUNTOS_DEFECTO: ConfigPuntos = {
+  activo: true, cadaPesos: 20, anuncioActivo: true, cantidadAnuncio: CANTIDAD_ANUNCIO,
+}
 
 const CLAVE_CACHE = 'config_puntos'
 const TTL_CACHE_SEG = 15
@@ -79,6 +84,8 @@ export function sanitizarConfigPuntos(valor: unknown): ConfigPuntos {
   return {
     activo: v.activo === undefined ? CONFIG_PUNTOS_DEFECTO.activo : Boolean(v.activo),
     cadaPesos,
+    anuncioActivo: v.anuncioActivo !== false,
+    cantidadAnuncio: entero(v.cantidadAnuncio, CANTIDAD_ANUNCIO, 1, 100000),
   }
 }
 
@@ -90,15 +97,16 @@ export async function obtenerConfigPuntos(): Promise<ConfigPuntos> {
   const cacheado = obtenerDeCache<ConfigPuntos>(CLAVE_CACHE)
   if (cacheado) return cacheado
 
-  let config = CONFIG_PUNTOS_DEFECTO
+  // Si falla la lectura, conservamos el cálculo de respaldo sin publicitarlo.
+  let config = { ...CONFIG_PUNTOS_DEFECTO, anuncioActivo: false }
   try {
     const supabase = obtenerSupabaseAdmin()
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('configuracion_operativa')
       .select('prioridades')
       .eq('id', 1)
       .maybeSingle()
-    config = sanitizarConfigPuntos((data as any)?.prioridades?.puntos)
+    if (!error) config = sanitizarConfigPuntos((data as any)?.prioridades?.puntos)
   } catch {
     // se usa el default
   }

@@ -1,0 +1,90 @@
+.cartel {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  padding: 0;
+  width: min(394px, 92vw);
+  max-width: none;
+  max-height: 94dvh;
+  border: 0;
+  border-radius: 26px;
+  background: #00463b;
+  color: #fff4d9;
+  font-family: var(--font-plus-jakarta), sans-serif;
+  box-shadow: 0 20px 80px #0007;
+  overscroll-behavior: contain;
+}
+.cartel::backdrop { background: rgb(1 15 13 / 78%); }
+.contenido { position: relative; text-align: center; }
+.cerrar {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  z-index: 1;
+  right: 8px;
+  top: 8px;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: #002c26db;
+  color: white;
+}
+.portada {
+  display: flex;
+  justify-content: center;
+  background: #00463b;
+  mask-image: linear-gradient(black 88%, transparent);
+}
+.portada img {
+  height: min(48dvh, 112vw, 450px);
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+  mask-image: linear-gradient(to right, transparent, black 11%, black 89%, transparent);
+}
+.detalle { padding: 0 23px 6px; }
+.detalle strong {
+  display: block;
+  font: 400 clamp(25px, 7.6vw, 32px)/1.15 var(--font-anton), sans-serif;
+  color: #ffbf24;
+  text-wrap: balance;
+}
+.detalle p {
+  margin: 12px auto 18px;
+  max-width: 330px;
+  font-size: 14px;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.accion, .seguir, .cerrar { cursor: pointer; }
+.accion {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+  min-height: 48px;
+  border-radius: 14px;
+  background: #ffbf24;
+  color: #00352c;
+  font-size: 16px;
+  font-weight: 800;
+}
+.accion:hover { background: #ffd263; }
+.seguir { min-height: 46px; font-size: 13px; font-weight: 700; }
+.seguir:hover { text-decoration: underline; }
+.cartel :focus-visible { outline: 2px solid white; outline-offset: 2px; }
+@media (min-width: 660px) and (max-height: 650px) {
+  .cartel { width: min(94vw, 710px); }
+  .contenido { display: grid; grid-template-columns: 42% 58%; align-items: center; }
+  .portada { mask-image: linear-gradient(to right, black 88%, transparent); }
+  .portada img { height: auto; max-height: 93dvh; }
+  .detalle { padding: 48px 26px 6px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cartel[open] { animation: entrada .32s cubic-bezier(.2,.9,.28,1.1); }
+  .cartel[open]::backdrop { animation: fondo .2s ease-out; }
+}
+@keyframes entrada { from { opacity: 0; transform: translateY(20px) scale(.96); } }
+@keyframes fondo { from { opacity: 0; } }
+
