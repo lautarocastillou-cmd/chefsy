@@ -15,8 +15,6 @@ export interface ItemMensajePedidoWhatsApp {
 
 export interface ParamsMensajePedidoWhatsApp {
   mensajeBase?: string | null
-  registroClub?: boolean
-  referenciaClub?: string | null
   recompensa?: { nombre:string; puntos:number } | null
   cliente: string
   telefono: string
@@ -86,10 +84,6 @@ export function construirMensajePedidoWhatsApp(params: ParamsMensajePedidoWhatsA
   mensaje += `• Titular: Hector Alejandro Obregón\n`
   mensaje += `• Banco: Mercado Pago`
 
-  if (params.registroClub || params.referenciaClub) {
-    mensaje += '\n\n¡Hola! Quiero registrarme en Chefsitos.'
-    if (params.referenciaClub) mensaje += '\nSolicitud Chefsitos: ' + params.referenciaClub
-  }
   return mensaje
 }
 

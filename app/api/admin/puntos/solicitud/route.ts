@@ -1,7 +1,7 @@
 import { obtenerSesion } from '@/lib/auth-server'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
-import { autorizarSolicitudAdmin, autorizacionValida, emitirCodigo, firmaAutorizacion, nombresDeClientes } from '@/lib/chefsitos-acceso'
-import { esCodigoValido, telefonoSocio } from '@/lib/puntos-pin'
+import { nombresDeClientes } from '@/lib/chefsitos-acceso'
+import { esCodigoValido } from '@/lib/puntos-pin'
 
 const headers = { 'Cache-Control': 'private, no-store' }
 function fallo(error: string, status: number) {
@@ -18,7 +18,6 @@ export async function GET() {
     const nombres = await nombresDeClientes([...new Set(filas.map(s => s.telefono).filter((t): t is string => Boolean(t)))])
     const solicitudes = filas.map((s) => ({
       ...s,
-      tokenAutorizacion: s.telefono && s.codigo ? firmaAutorizacion(s.codigo, s.telefono) : undefined,
       cliente: s.telefono ? nombres.get(s.telefono) : undefined,
     }))
     return Response.json({ solicitudes }, { headers })
@@ -42,17 +41,7 @@ export async function POST(request: Request) {
       if (error) throw error
       return data ? Response.json({ ok: true }, { headers }) : fallo('Actualizá la lista.', 409)
     }
-    if (body.accion === 'autorizar') {
-      const tel = telefonoSocio(body.telefono)
-      if (!tel || !autorizacionValida(referencia, tel, body.token)) return fallo('Enlace de autorización inválido.', 403)
-      const ok = await autorizarSolicitudAdmin(tel, referencia, sesion.usuario)
-      return ok ? Response.json({ ok: true }, { headers }) : fallo('La solicitud ya no está disponible. Actualizá la lista.', 409)
-    }
-    const tel = telefonoSocio(body.telefono)
-    if (!tel || body.accion !== 'preparar') return fallo('Solicitud inválida.', 400)
-    const mensaje = await emitirCodigo(tel, referencia, sesion.usuario)
-    if (!mensaje) return fallo('Revisá la solicitud. Se permiten 3 envíos, separados por un minuto.', 409)
-    return Response.json({ enlace: 'https://wa.me/549' + tel + '?text=' + encodeURIComponent(mensaje) }, { headers })
+    return fallo('La verificación se realiza únicamente con el enlace del bot.', 400)
   } catch (error) {
     const codigo = error && typeof error === 'object' && 'code' in error ? String(error.code) : ''
     console.error('[Chefsitos admin] Falló la solicitud', /^[A-Z0-9_]+$/.test(codigo) ? codigo : 'SIN_CODIGO')

@@ -51,7 +51,7 @@ export default function PanelMensajesBot() {
         <RefreshCw size={14} className={ocupado?'animate-spin':''}/> Actualizar
       </button>
     </div>
-    <p className="text-xs">Cada código o enlace de verificación que prepara el bot o un administrador queda registrado acá, con el texto exacto y el número de destino. El bot envía desde el propio WhatsApp del local; acá no se reenvía nada.</p>
+    <p className="text-xs">Los envíos nuevos se registran sin guardar el enlace personal de activación.</p>
     <form className="flex flex-wrap gap-2" onSubmit={e=>{ e.preventDefault(); buscar(filtro.trim()) }}>
       <label className="flex flex-1 items-center gap-2 rounded-lg border border-slate-300 px-3 dark:border-slate-600">
         <Search size={15}/>

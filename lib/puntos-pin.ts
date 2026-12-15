@@ -3,7 +3,7 @@
 // Reglas del PIN de Chefsitos. Sin servidor, sin base de datos.
 //
 // POR QUÉ ESTÁ SEPARADO
-// El titular confirma el código de WhatsApp antes de elegir su PIN.
+// El titular abre el enlace de WhatsApp antes de elegir su PIN.
 // Estas reglas son las que la UI necesita para:
 //   - saber qué puede hacer el cliente en cada momento
 //   - no ofrecer una acción que el servidor va a rechazar
@@ -44,7 +44,7 @@ export function obtenerEstadoPin(tienePin: boolean): EstadoPin {
  * El saldo no depende del PIN: se sigue acumulando igual.
  */
 export const MENSAJE_PIN_PEDIDO_AL_LOCAL =
-  'Todavía no tenés un PIN. Creá tu cuenta y pedí el código por WhatsApp. ' +
+  'Todavía no tenés un PIN. Pedí el enlace de activación y abrilo desde WhatsApp. ' +
   'Mientras tanto tus Chefsitos se siguen acumulando.'
 
 /**
@@ -79,7 +79,7 @@ export function limpiarPin(valor: string): string {
 }
 
 // ─────────────────────────────────────────────────────
-// Referencia pública de la solicitud. El código privado tiene seis dígitos.
+// Referencia pública de la solicitud. La autorización viaja por separado en el enlace del bot.
 /** Formato del código: 4 caracteres + guion + 2 (ej: "A7K-42"). */
 export const FORMATO_CODIGO = /^[A-Z0-9]{4}-\d{2}$/
 
@@ -161,11 +161,11 @@ export function solicitudVigente(creadaEn: string | null | undefined, ahora: num
 export function mensajeSolicitud(estado: EstadoSolicitudPin): string {
   switch (estado) {
     case 'pendiente':
-      return 'Pedí tu código por WhatsApp y volvé acá para ingresarlo.'
+      return 'Abrí el enlace que te envía Chefsy por WhatsApp.'
     case 'aprobada':
       return 'Tu PIN ya está activo. Ya podés canjear tus Chefsitos.'
     case 'rechazada':
-      return 'No pudimos activar tu PIN. Revisá tu número y pedí otro código.'
+      return 'No pudimos activar tu PIN. Revisá tu número y pedí otro enlace.'
     default:
       return ''
   }

@@ -410,8 +410,6 @@ export default function ModalPedidoCarta({
       const whatsappUrl = construirEnlaceWhatsAppPedido(
         whatsappTelefono,
         construirMensajePedidoWhatsApp({
-          registroClub: registro,
-          referenciaClub: registro ? data.referencia : undefined,
           recompensa: data.recompensa,
           mensajeBase: whatsappMensajeBase.trim() || undefined,
           cliente: nombreLimpio,
@@ -853,7 +851,7 @@ export default function ModalPedidoCarta({
 
             {club?.regla.activo && <div className="rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs leading-relaxed text-amber-950">
               <b>+{estimarCompra(totalActual,club.regla,socio?.club).toLocaleString('es-AR')} Chefsitos estimados al entregar</b>
-              {registro && <p>Tu mensaje también va a pedir el enlace de registro.</p>}
+              {registro && <p>El bot te enviará el enlace de registro por WhatsApp.</p>}
               {extra && <label className="mt-2 block border-t border-amber-200 pt-2">
                 <b>{extra.nombre} · −{extra.precioPuntos} pts</b>
                 <span className="block">Para {extra.platos.find(i=>i.clave===seleccion?.clave)?.nombre}</span>
@@ -929,7 +927,7 @@ export default function ModalPedidoCarta({
               </p>
             </div>
 
-            {resultadoFinal.registro && <p className="rounded-xl bg-amber-50 p-3 text-xs font-semibold text-amber-950">Enviá el mensaje completo desde tu número. Vas a recibir el enlace para completar tu cuenta.</p>}
+            {resultadoFinal.registro && <p className="rounded-xl bg-amber-50 p-3 text-xs font-semibold text-amber-950">El bot te enviará un enlace por WhatsApp para completar tu cuenta.</p>}
             {resultadoFinal.sinEnlace && <p className="text-xs text-stone-600">Tu compra ya está registrada. <a className="underline" href="/chefsitos">Completá el alta desde Chefsitos</a>.</p>}
             <div className="space-y-2 pt-1">
               <a

@@ -153,19 +153,28 @@ export default function FlujoChefsitos() {
     return () => { vigente = false }
   }, [telefono, revision, olvidar])
 
-  // Mientras espera el código, la pantalla consulta si el local ya autorizó
-  // la solicitud desde el enlace del mensaje: sola pasa al paso 3 (5 min).
+  // WhatsApp puede abrir el enlace en la misma pestaña.
+  useEffect(() => {
+    const abrir = () => { if (window.location.hash.startsWith('#alta=')) window.location.reload() }
+    window.addEventListener('hashchange', abrir)
+    return () => window.removeEventListener('hashchange', abrir)
+  }, [])
+
   useEffect(() => {
     if (solicitud?.estado !== 'pendiente') return
     let vigente = true
     const id = setInterval(() => {
       if (document.visibilityState === 'hidden') return
       solicitar<Estado>({ accion: 'sesion' }).then(datos => {
-        if (!vigente || datos.cuenta) return
+        if (!vigente || enCurso.current) return
+        if (datos.cuenta) { actualizar(datos); return }
         if (datos.solicitud?.estado === 'verificada') {
           actualizar(prev => prev ? { ...prev, solicitud: datos.solicitud } : prev)
           avisar('Tu WhatsApp está verificado. Elegí tu PIN para terminar.')
-        } else if (!datos.solicitud) {
+        } else if (datos.solicitud) {
+          actualizar(prev => prev ? { ...prev, solicitud: datos.solicitud } : prev)
+        } else {
+          avisar('Si ya abriste el enlace, continuá en esa ventana. Si venció, pedí uno nuevo.')
           actualizar(prev => prev ? { ...prev, solicitud: null } : prev)
         }
       }).catch(() => { /* el próximo ciclo reintenta */ })
@@ -244,10 +253,14 @@ export default function FlujoChefsitos() {
           sincronizar()
         }
       } else {
-        if (datos.accion === 'verificar' && !/^\d{6}$/.test(String(datos.codigo ?? ''))) {
-          throw new Error('Ingresá los 6 dígitos del mensaje.')
+        if (datos.accion === 'reenviar') {
+          await solicitar({ accion: 'reenviar', referencia: solicitud?.codigo }, 'solicitar-pin')
+          actualizar(prev => prev?.solicitud ? { ...prev, solicitud: { ...prev.solicitud, enviado: false, reenviar: false } } : prev)
+          avisar('Pediste un enlace nuevo. Usá el último que recibas.')
+          return
         }
         const paso = await solicitar<Solicitud>({ ...datos, referencia: solicitud?.codigo }, 'solicitar-pin')
+        if (window.location.hash === '#recuperar-pin') window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
         actualizar(prev => prev && { ...prev, solicitud: paso })
       }
       volver()

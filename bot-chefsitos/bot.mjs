@@ -2,7 +2,7 @@ import whatsapp from 'whatsapp-web.js'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { existsSync } from 'node:fs'
-import { endpoint, responder } from './respuesta.mjs'
+import { endpoint, enviarSiguiente } from './respuesta.mjs'
 
 const token = process.env.CHEFSITOS_BOT_TOKEN
 if (!token || token.length < 32) throw new Error('Configurá CHEFSITOS_BOT_TOKEN en el bot y el servidor.')
@@ -28,21 +28,36 @@ async function emitir(datos) {
   })
   if (res.status === 204) return null
   if (!res.ok) throw new Error('Servidor no disponible')
-  return (await res.json()).mensaje
+  return res.json()
 }
 
 client.on('qr', () => console.log('Vinculá el WhatsApp del local desde el QR en la ventana del navegador.'))
-client.on('ready', () => console.log('Chefsitos está listo. Mantené abiertas ambas ventanas.'))
-client.on('auth_failure', () => console.error('No se pudo vincular WhatsApp. Revisá los dispositivos vinculados.'))
-client.on('disconnected', () => console.error('WhatsApp desconectado. Reiniciá el bot o usá el envío manual.'))
-client.on('message', msg => {
-  responder(client, msg, emitir).catch(() => console.error('No se pudo responder. Revisá el panel de solicitudes.'))
+let conectado = false
+let trabajando = false
+async function consultar() {
+  if (!conectado || trabajando) return
+  trabajando = true
+  try {
+    if (await enviarSiguiente(client, emitir)) console.log('Enlace enviado.')
+  } catch {
+    console.error('No se pudo completar el envío. Revisá la conexión y el número de WhatsApp.')
+  } finally {
+    trabajando = false
+  }
+}
+client.on('ready', () => {
+  conectado = true
+  console.log('Chefsitos está listo para enviar enlaces.')
+  void consultar()
 })
+setInterval(consultar, 4000)
+client.on('auth_failure', () => { conectado = false; console.error('Revisá la vinculación de WhatsApp.') })
+client.on('disconnected', () => { conectado = false; console.error('WhatsApp desconectado. Reiniciá el bot.') })
 process.once('SIGINT', async () => {
   await client.destroy()
   process.exit(0)
 })
 client.initialize().catch(error => {
-  console.error('No se pudo iniciar WhatsApp Web. Usá el envío manual.', error?.stack || error?.message || error)
+  console.error('No se pudo iniciar WhatsApp Web.', error?.stack || error?.message || error)
   process.exit(1)
 })

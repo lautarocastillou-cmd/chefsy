@@ -28,11 +28,11 @@ type Props = {
   ficha:(s:Socio,recargar:()=>void)=>ReactNode
 }
 
-const filtros = {todos:'Todos',manual:'Alta manual',pendiente:'Código pendiente',sinPin:'Sin PIN'}
+const filtros = {todos:'Todos',manual:'Alta manual',pendiente:'Activación pendiente',sinPin:'Sin PIN'}
 const inicial = {buscar:'',pagina:0,filtro:'todos',demora:0}
 const formato = new Intl.DateTimeFormat('es-AR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Argentina/Buenos_Aires'})
 const fecha = (s:string)=>formato.format(new Date(s))
-const acceso = (s:Cuenta)=>s.pendiente?'Código pendiente':s.tienePin?'PIN activo':s.tienePin===false?'Sin PIN':''
+const acceso = (s:Cuenta)=>s.pendiente?'Activación pendiente':s.tienePin?'PIN activo':s.tienePin===false?'Sin PIN':''
 const puntos = (n:number)=>n.toLocaleString('es-AR')+' pts'
 
 export default function PanelSocios({solicitar,recarga,actualizar,solicitudes,ficha}:Props) {
@@ -108,7 +108,7 @@ export default function PanelSocios({solicitar,recarga,actualizar,solicitudes,fi
         } catch(err){fallo(err instanceof Error?err.message:'No se pudo crear el socio.')}
         finally {esperar(false)}
       }}>
-        <p>Se va a registrar tu usuario y la fecha del alta. No se genera un código ni se marca WhatsApp como verificado.</p>
+        <p>Se va a registrar tu usuario y la fecha del alta. No se envía un enlace ni se marca WhatsApp como verificado.</p>
         <div className={css.campos}>
           <label>Nombre y apellido<input name="nombre" required minLength={2} maxLength={60} disabled={ocupado} autoComplete="off"/></label>
           <label>WhatsApp con código de área<input name="telefono" type="tel" required maxLength={30} disabled={ocupado} placeholder="Ej. 11 2345 6789" autoComplete="off" onChange={()=>existente('')}/></label>
@@ -148,10 +148,10 @@ export default function PanelSocios({solicitar,recarga,actualizar,solicitudes,fi
             <div className={css.info}><b>{socio.altaPor?'Alta manual por '+socio.altaPor:'Cuenta creada'}</b><small>{fecha(socio.desde)} · Hora argentina</small></div>
             <div className={css.info}><b>{acceso(socio)}</b><small>{socio.pinFecha ? 'Última asignación en el local '+fecha(socio.pinFecha)+(socio.pinActor?' · '+socio.pinActor:'') : 'El canje requiere PIN.'}</small></div>
           </div>}
-          {socio.altaPor && <p>El alta manual no generó código de verificación.</p>}
+          {socio.altaPor && <p>El alta manual no envió enlace de verificación.</p>}
           {socio.solicitud ? <div>Última solicitud de {socio.solicitud.recuperacion?'recuperación':'activación'} · <b>{socio.solicitud.estado}</b> · {fecha(socio.solicitud.fecha)}
             {socio.solicitud.estado==='pendiente' && <Button variant="outline" onClick={solicitudes}>Ir a Solicitudes</Button>}</div> :
-            socio.desde && !socio.altaPor && <p>No hay solicitudes de código registradas. El origen del alta no está confirmado.</p>}
+            socio.desde && !socio.altaPor && <p>No hay solicitudes de verificación registradas. El origen del alta no está confirmado.</p>}
           {socio.actividad && <details><summary className="cursor-pointer font-bold">Últimos movimientos ({socio.actividad.length})</summary>
             {!socio.actividad.length && <p>Todavía no hay movimientos.</p>}
             {socio.actividad.map((m,i)=><div className={css.linea} key={i}><span>{conceptoClub(m.concepto).replaceAll('_',' ')}<small>{fecha(m.fecha)}</small></span><b>{m.puntos>0?'+':''}{puntos(m.puntos)}</b></div>)}

@@ -50,7 +50,7 @@ test('el input del PIN deja solo digitos y recorta a 4', () => {
 test('sin PIN se ofrece crear cuenta con verificación por WhatsApp', () => {
   assert.equal(obtenerEstadoPin(false), 'crear')
   assert.equal(etiquetaAccionPin('crear'), 'Crear cuenta')
-  assert.match(MENSAJE_PIN_PEDIDO_AL_LOCAL, /pedí el código por WhatsApp/i)
+  assert.match(MENSAJE_PIN_PEDIDO_AL_LOCAL, /enlace de activación.*WhatsApp/i)
 })
 
 test('con PIN, el cliente puede cambiarlo', () => {

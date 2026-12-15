@@ -1,76 +1,37 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { endpoint, responder } from '../bot-chefsitos/respuesta.mjs'
-import { construirMensajePinWhatsApp } from '../lib/whatsapp-pin.ts'
+import { endpoint, enviarSiguiente } from '../bot-chefsitos/respuesta.mjs'
 
-const telefono = '3834567890'
-const referencia = 'ABCD-23'
-const body = construirMensajePinWhatsApp({ telefono, codigo: referencia })
-const mensaje = { from: '549' + telefono + '@c.us', type:'chat', body }
-
-test('el bot responde solo al remitente de una solicitud válida', async () => {
-  const respuestas = []
-  const client = { sendMessage: (destino, texto) => respuestas.push([destino,texto]) }
-  await responder(client, mensaje, async datos => {
-    assert.deepEqual(datos, { telefono, referencia })
-    return 'respuesta'
+const pedido = { telefono:'3834567890', referencia:'ABCD-23', token:'a'.repeat(64), mensaje:'Activá tu cuenta' }
+test('el bot envía al WhatsApp solicitado sin esperar un chat y confirma después', async () => {
+  const eventos = []
+  const cliente = {
+    getNumberId: async n => ({ _serialized: n + '@c.us' }),
+    sendMessage: async (id, texto, opciones) => eventos.push([id, texto, opciones.linkPreview]),
+  }
+  await enviarSiguiente(cliente, async datos => {
+    eventos.push(datos)
+    if (datos.accion === 'siguiente') return pedido
   })
-  assert.deepEqual(respuestas, [[mensaje.from,'respuesta']])
+  assert.deepEqual(eventos, [{accion:'siguiente'}, ['5493834567890@c.us',pedido.mensaje,false],
+    {accion:'confirmar',referencia:pedido.referencia,token:pedido.token}])
 })
 
-test('el bot acepta el mensaje con el enlace de autorizacion del local', async () => {
-  const conEnlace = construirMensajePinWhatsApp({
-    telefono, codigo: referencia,
-    enlaceAutorizacion: 'https://chefsy.xyz/chefsitos/autorizar?r=ABCD-23&tel=3834567890&t=abc123',
-  })
-  const respuestas = []
-  const client = { sendMessage: (destino, texto) => respuestas.push([destino, texto]) }
-  await responder(client, {...mensaje, body: conEnlace}, async datos => {
-    assert.deepEqual(datos, { telefono, referencia })
-    return 'respuesta'
-  })
-  assert.deepEqual(respuestas, [[mensaje.from, 'respuesta']])
-  for (const body of [conEnlace + ' otro texto', conEnlace.replace('https://chefsy.xyz', 'https://chefsy .xyz')]) {
-    await responder({}, {...mensaje, body}, assert.fail)
+test('sin solicitud no envía y si falla el destino no confirma', async () => {
+  assert.equal(await enviarSiguiente({},async()=>null),false)
+  for (const destino of [null, {_serialized:'5493834567891@c.us'}, {_serialized:'543834567890@c.us'}]) {
+    const acciones = []
+    let enviado = false
+    await assert.rejects(enviarSiguiente({
+      getNumberId: async()=>destino,
+      sendMessage: async()=>{ enviado = true; throw new Error('sin conexión') },
+    },async datos=>{ acciones.push(datos.accion); return pedido }))
+    assert.equal(enviado, destino?._serialized === '543834567890@c.us')
+    assert.deepEqual(acciones,['siguiente'])
   }
 })
-
-test('el bot ignora grupos, reenvíos, texto ajeno y números que no coinciden', async () => {
-  for (const cambio of [{from:'5493834567890@g.us'}, {from:'5493834567891@c.us'}, {fromMe:true},
-    {body:'hola'}, {body:body + ' otro texto'}, {broadcast:true}, {isForwarded:true}, {hasMedia:true}]) {
-    await responder({}, {...mensaje,...cambio}, assert.fail)
-  }
-  await responder({getContactLidAndPhone:async()=>[]}, {...mensaje,from:'12@lid'}, assert.fail)
-  await responder({sendMessage:assert.fail}, mensaje, async()=>null)
-})
-
-test('un LID requiere la correspondencia exacta del teléfono proporcionada por WhatsApp', async () => {
-  const lid = '123@lid'
-  const client = {getContactLidAndPhone:async()=>[{lid,pn:mensaje.from}],sendMessage:destino=>assert.equal(destino,lid)}
-  let emitido = false
-  await responder(client,{...mensaje,from:lid}, async()=>{emitido=true;return 'respuesta'})
-  assert.equal(emitido,true)
-})
-
-test('el bot exige HTTPS fuera de la PC', () => {
-  assert.equal(endpoint('http://localhost:3000').pathname,'/api/puntos/bot')
-  assert.equal(endpoint('https://chefsy.xyz').host,'chefsy.xyz')
-  for (const valor of ['http://chefsy.xyz','https://example.org/otra','file:///tmp','https://user@example.org']) {
-    assert.throws(()=>endpoint(valor))
-  }
-})
-
-test('el alta al pie de una compra extensa solo se responde al remitente original', async () => {
-  const compra = 'Pedido de prueba\n' + 'Hamburguesa x 1\n'.repeat(25) +
-    '\n¡Hola! Quiero registrarme en Chefsitos.\nSolicitud Chefsitos: ABCD-23'
-  const respuestas = []
-  await responder({ sendMessage:(destino,texto)=>respuestas.push([destino,texto]) },
-    {...mensaje,body:compra.replaceAll('\n','\r\n')}, async datos=>{
-      assert.deepEqual(datos,{telefono,referencia})
-      return 'Enlace único'
-    })
-  assert.deepEqual(respuestas,[[mensaje.from,'Enlace único']])
-  for (const cambio of [{from:'5493834567890@g.us'}, {isForwarded:true}, {body:compra+' texto'}, {body:'Solo pedido'}]) {
-    await responder({}, {...mensaje,body:compra,...cambio}, assert.fail)
-  }
+test('el token del bot solo viaja al origen configurado', () => {
+  assert.throws(()=>endpoint('http://ejemplo.com'))
+  assert.throws(()=>endpoint('https://ejemplo.com/ruta'))
+  assert.equal(endpoint('https://chefsy.xyz').pathname,'/api/puntos/bot')
 })
