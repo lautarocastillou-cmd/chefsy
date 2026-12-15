@@ -278,7 +278,7 @@ export default function FlujoChefsitos() {
       <button disabled={ocupado} onClick={cerrar} className="cf-boton cf-boton-cheddar cf-accion">Volver a premios</button>
     </div> : <>
       <button disabled={ocupado} className="mb-4 inline-flex items-center gap-2 text-sm font-bold" onClick={cerrar}><ArrowLeft size={16}/> Volver a premios</button>
-      <form onSubmit={canjear} className="cf-tarjeta space-y-5 p-5 sm:p-7">
+      <form onSubmit={canjear} noValidate className="cf-tarjeta space-y-5 p-5 sm:p-7">
         <p className="cf-kicker text-amber-300">Confirmá tu canje</p>
         <h1 className="cf-titulo break-words text-3xl">{premio.nombre}</h1>
         <div className="cf-resumen">

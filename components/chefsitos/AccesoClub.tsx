@@ -73,7 +73,7 @@ export default function AccesoClub({ ultimoTelefono, regla, solicitud, enviar, o
       </div>
     </div>
     <section className="cf-tarjeta min-w-0 p-5 sm:p-7">
-      {solicitud ? <form onSubmit={presentar}>
+      {solicitud ? <form onSubmit={presentar} noValidate>
         <fieldset className="min-w-0 space-y-4" disabled={ocupado}>
           {solicitud.estado === 'pendiente' ? <>
             <p className="cf-kicker text-amber-300">Paso 2 de 3 · WhatsApp</p>
@@ -121,7 +121,7 @@ export default function AccesoClub({ ultimoTelefono, regla, solicitud, enviar, o
         <p className="cf-ayuda mb-5 mt-2">{ingreso ? 'Usá tu número de WhatsApp y tu PIN de Chefsitos.' :
           alta ? 'Ingresá el WhatsApp que usás en tus pedidos. Vamos a verificarlo antes de crear tu cuenta.' :
           'Ingresá el WhatsApp de tu cuenta. En el próximo paso vas a pedir un código para confirmar que es tuyo.'}</p>
-        <form key={modo} onSubmit={presentar}>
+        <form key={modo} onSubmit={presentar} noValidate>
           <fieldset disabled={ocupado} className="min-w-0 space-y-4">
             <label className="block"><span className="cf-label">WhatsApp con código de área</span>
               <input name="telefono" type="tel" className="cf-input" required maxLength={25}
