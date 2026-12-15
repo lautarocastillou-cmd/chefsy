@@ -13,10 +13,16 @@ export async function enviarSiguiente(client, api) {
   const { telefono, mensaje, referencia, token } = envio
   if (!/^\d{10}$/.test(telefono) || !mensaje || !token) throw new Error('Solicitud inválida')
   const destino = await client.getNumberId('549' + telefono)
-  if (!destino || !new RegExp('^549?' + telefono + '@c\\.us$').test(destino._serialized)) {
+  const id = destino?._serialized
+  let numero = id
+  if (/^\d+@lid$/.test(id)) {
+    const [par] = await client.getContactLidAndPhone([id])
+    numero = par?.lid === id ? par.pn : null
+  }
+  if (numero !== '549' + telefono + '@c.us' && numero !== '54' + telefono + '@c.us') {
     throw new Error('Número sin WhatsApp')
   }
-  const enviado = await client.sendMessage(destino._serialized, mensaje, { linkPreview: false, sendSeen: false })
+  const enviado = await client.sendMessage(id, mensaje, { linkPreview: false, sendSeen: false })
   if (!enviado) throw new Error('Envío sin confirmar')
   await api({ accion: 'confirmar', referencia, token })
   return true
