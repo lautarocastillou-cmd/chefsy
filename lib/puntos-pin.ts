@@ -3,7 +3,7 @@
 // Reglas del PIN de Chefsitos. Sin servidor, sin base de datos.
 //
 // POR QUÉ ESTÁ SEPARADO
-// El cliente elige su PIN. El local confirma el código enviado desde su WhatsApp.
+// El titular confirma el código de WhatsApp antes de elegir su PIN.
 // Estas reglas son las que la UI necesita para:
 //   - saber qué puede hacer el cliente en cada momento
 //   - no ofrecer una acción que el servidor va a rechazar
@@ -44,7 +44,7 @@ export function obtenerEstadoPin(tienePin: boolean): EstadoPin {
  * El saldo no depende del PIN: se sigue acumulando igual.
  */
 export const MENSAJE_PIN_PEDIDO_AL_LOCAL =
-  'Todavía no tenés un PIN. Creá tu cuenta y enviá el código al local por WhatsApp. ' +
+  'Todavía no tenés un PIN. Creá tu cuenta y pedí el código por WhatsApp. ' +
   'Mientras tanto tus Chefsitos se siguen acumulando.'
 
 /**
@@ -79,21 +79,7 @@ export function limpiarPin(valor: string): string {
 }
 
 // ─────────────────────────────────────────────────────
-// OPCIÓN D: el cliente elige su PIN y lo activa con un código
-// ─────────────────────────────────────────────────────
-//
-// El local ya no tiene que escribir el PIN a mano. El cliente propone uno y
-// se lo manda al local por WhatsApp (wa.me, que ya se usa para los pedidos
-// y no necesita cuenta de Meta). El local lo activa desde el panel.
-//
-// El código de activación es lo que ata la solicitud al pedido: el local
-// lo ve en pantalla junto con el pedido y confirma que el PIN es de esa
-// persona. Un atacante puede proponer un PIN, pero NO puede activarlo.
-//
-// El PIN nunca viaja solo: viaja con el código. Si alguien ve el PIN en el
-// chat de WhatsApp del local, ya tiene el código, y el código solo sirve si
-// el local lo activa.
-
+// Referencia pública de la solicitud. El código privado tiene seis dígitos.
 /** Formato del código: 4 caracteres + guion + 2 (ej: "A7K-42"). */
 export const FORMATO_CODIGO = /^[A-Z0-9]{4}-\d{2}$/
 
@@ -175,7 +161,7 @@ export function solicitudVigente(creadaEn: string | null | undefined, ahora: num
 export function mensajeSolicitud(estado: EstadoSolicitudPin): string {
   switch (estado) {
     case 'pendiente':
-      return 'Mandanos el código por WhatsApp y volvé acá para comprobar la activación.'
+      return 'Pedí tu código por WhatsApp y volvé acá para ingresarlo.'
     case 'aprobada':
       return 'Tu PIN ya está activo. Ya podés canjear tus Chefsitos.'
     case 'rechazada':

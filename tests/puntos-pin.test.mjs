@@ -47,10 +47,10 @@ test('el input del PIN deja solo digitos y recorta a 4', () => {
   assert.equal(limpiarPin('1.234'), '1234')
 })
 
-test('sin PIN se ofrece crear cuenta con activación del local', () => {
+test('sin PIN se ofrece crear cuenta con verificación por WhatsApp', () => {
   assert.equal(obtenerEstadoPin(false), 'crear')
   assert.equal(etiquetaAccionPin('crear'), 'Crear cuenta')
-  assert.match(MENSAJE_PIN_PEDIDO_AL_LOCAL, /local/i)
+  assert.match(MENSAJE_PIN_PEDIDO_AL_LOCAL, /pedí el código por WhatsApp/i)
 })
 
 test('con PIN, el cliente puede cambiarlo', () => {

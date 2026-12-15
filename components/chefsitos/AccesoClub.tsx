@@ -2,18 +2,20 @@
 
 import Image from 'next/image'
 import { useState, type FormEvent } from 'react'
-import { ArrowRight, CheckCircle2, Eye, EyeOff, Gift, MessageCircle, RefreshCw, ShoppingBag } from 'lucide-react'
+import { ArrowRight, CheckCircle2, Eye, EyeOff, Gift, MessageCircle, ShoppingBag } from 'lucide-react'
 import { usarConfiguracionTienda } from '@/contexto/ConfiguracionTiendaContexto'
 import { construirEnlaceWhatsAppPin } from '@/lib/whatsapp-pin'
 import { limpiarPin } from '@/lib/puntos-pin'
 
 export type Solicitud = {
-  estado: 'pendiente' | 'aprobada' | 'rechazada'
+  estado: 'pendiente' | 'verificada'
+  recuperacion?: boolean
+  nombre?: string | null
   codigo: string
   telefono: string
 }
 export type Regla = { activo: boolean; cadaPesos: number }
-type Modo = 'ingresar' | 'registro' | 'recuperar' | 'codigo'
+type Modo = 'ingresar' | 'registro' | 'recuperar'
 
 export function CampoPin({ etiqueta, nombre, nuevo = false }: { etiqueta: string; nombre: string; nuevo?: boolean }) {
   const [visible, mostrar] = useState(false)
@@ -33,7 +35,8 @@ export function CampoPin({ etiqueta, nombre, nuevo = false }: { etiqueta: string
   </div>
 }
 
-export default function AccesoClub({ regla, solicitud, enviar, ocupado, aviso, limpiar }: {
+export default function AccesoClub({ ultimoTelefono, regla, solicitud, enviar, ocupado, aviso, limpiar }: {
+  ultimoTelefono: string
   regla: Regla
   solicitud: Solicitud | null
   enviar: (datos: Record<string, unknown>) => void
@@ -42,16 +45,16 @@ export default function AccesoClub({ regla, solicitud, enviar, ocupado, aviso, l
   limpiar: () => void
 }) {
   const { configuracion } = usarConfiguracionTienda()
-  const negocio = (configuracion as {telefono_negocio?:string} | null)?.telefono_negocio || process.env.NEXT_PUBLIC_WHATSAPP_NEGOCIO
-  const [modo, cambiar] = useState<Modo>(solicitud?.estado === 'pendiente' ? 'codigo' : 'ingresar')
-  const [tel, telefono] = useState(solicitud?.telefono ?? '')
+  const negocio = process.env.NEXT_PUBLIC_CHEFSITOS_WHATSAPP || (configuracion as {telefono_negocio?:string} | null)?.telefono_negocio || process.env.NEXT_PUBLIC_WHATSAPP_NEGOCIO
+  const [modo, cambiar] = useState<Modo>('ingresar')
+  const [tel, telefono] = useState(solicitud?.telefono ?? ultimoTelefono)
   const ingreso = modo === 'ingresar'
   const alta = modo === 'registro'
   function ir(m: Modo) { limpiar(); cambiar(m) }
   function presentar(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     const datos = Object.fromEntries(new FormData(e.currentTarget))
-    enviar({ ...datos, accion: modo })
+    enviar({ ...datos, accion: solicitud ? (solicitud.estado === 'verificada' ? 'completar' : 'verificar') : ingreso ? 'ingresar' : 'iniciar' })
   }
 
   return <div className="cf-acceso cf-entra">
@@ -68,54 +71,65 @@ export default function AccesoClub({ regla, solicitud, enviar, ocupado, aviso, l
       </div>
     </div>
     <section className="cf-tarjeta min-w-0 p-5 sm:p-7">
-      {modo === 'codigo' && solicitud ? <div className="space-y-4">
-        <p className="cf-kicker text-amber-300">Último paso</p>
-        <h2 className="cf-titulo text-3xl">Confirmá tu WhatsApp</h2>
-        <p className="cf-ayuda">Mandá este código desde el <b className="text-white">{solicitud.telefono}</b>. El local va a verificar tu número y activar tu PIN.</p>
-        <div className="rounded-2xl border border-dashed border-amber-400/40 bg-amber-400/5 p-4 text-center">
-          <strong className="block font-mono text-3xl tracking-widest text-amber-300">{solicitud.codigo}</strong>
-          <small>Válido por 24 horas. Nunca compartas tu PIN.</small>
-        </div>
-        {aviso}
-        <a className="cf-boton cf-boton-verde cf-accion" target="_blank" rel="noopener noreferrer"
-          href={construirEnlaceWhatsAppPin(negocio, solicitud)}>
-          <MessageCircle size={19}/> Enviar por WhatsApp
-        </a>
-        <button className="cf-boton cf-boton-fantasma cf-accion" disabled={ocupado} onClick={()=>enviar({ accion:'comprobar' })}>
-          <RefreshCw size={16}/> Comprobar activación
-        </button>
-        <button className="cf-link" disabled={ocupado} onClick={()=>ir('ingresar')}>Volver al ingreso</button>
-      </div> : <>
+      {solicitud ? <form onSubmit={presentar}>
+        <fieldset className="min-w-0 space-y-4" disabled={ocupado}>
+          {solicitud.estado === 'pendiente' ? <>
+            <p className="cf-kicker text-amber-300">Paso 2 de 3 · WhatsApp</p>
+            <h2 className="cf-titulo text-3xl">Verificá tu número</h2>
+            <p className="cf-ayuda">Enviá el mensaje preparado desde el <b className="text-white">{solicitud.telefono}</b>. Volvé acá con los 6 dígitos que recibas por WhatsApp.</p>
+            <a className="cf-boton cf-boton-verde cf-accion" target="_blank" rel="noopener noreferrer"
+              href={construirEnlaceWhatsAppPin(negocio, solicitud)}>
+              <MessageCircle size={19}/> Pedir por WhatsApp
+            </a>
+            <label className="block"><span className="cf-label">Código de verificación</span>
+              <input className="cf-input text-center font-mono text-xl tracking-[.3em]" type="text" name="codigo"
+                inputMode="numeric" autoComplete="one-time-code" placeholder="000000" required pattern="[0-9]{6}"
+                onInput={e=>{e.currentTarget.value=e.currentTarget.value.replace(/\D/g,'').slice(0,6)}}/>
+            </label>
+            <p className="cf-ayuda text-xs">Vence en 10 minutos. Si no llega, volvé a enviar el mensaje después de un minuto. Solo sirve el último código.</p>
+          </> : <>
+            <p className="cf-kicker text-amber-300">Paso 3 de 3 · Acceso</p>
+            <h2 className="cf-titulo text-3xl">{solicitud.recuperacion ? 'Restablecé tu PIN' : 'Completá tu cuenta'}</h2>
+            <p className="cf-mensaje"><CheckCircle2 size={16}/> WhatsApp verificado · {solicitud.telefono}</p>
+            <p className="cf-ayuda">Tenés 5 minutos para elegir tu PIN. {solicitud.recuperacion ? 'Se cerrarán tus sesiones anteriores.' : 'Lo vas a usar para ingresar y canjear.'}</p>
+            {!solicitud.recuperacion && <label className="block"><span className="cf-label">Nombre y apellido</span>
+              <input name="nombre" defaultValue={solicitud.nombre ?? ''} className="cf-input" autoComplete="name" required minLength={2} maxLength={60} placeholder="Tu nombre"/></label>}
+            <CampoPin nombre="pin" etiqueta={solicitud.recuperacion ? 'Nuevo PIN' : 'Elegí tu PIN'} nuevo/>
+            <CampoPin nombre="repetir" etiqueta="Repetí el PIN" nuevo/>
+          </>}
+          {aviso}
+          <button className="cf-boton cf-boton-cheddar cf-accion">
+            {ocupado ? 'Un momento…' : solicitud.estado === 'pendiente' ? 'Verificar código' : solicitud.recuperacion ? 'Guardar nuevo PIN' : 'Crear mi cuenta'} <ArrowRight size={18}/>
+          </button>
+          <button type="button" className="cf-link" onClick={()=>enviar({ accion:'cancelar' })}>Cancelar y volver al ingreso</button>
+        </fieldset>
+      </form> : <>
         {modo !== 'recuperar' && <div className="cf-tabs mb-5">
           <button disabled={ocupado} aria-pressed={ingreso} onClick={()=>ir('ingresar')}>Iniciar sesión</button>
           <button disabled={ocupado} aria-pressed={alta} onClick={()=>ir('registro')}>Crear cuenta</button>
         </div>}
+        {!ingreso && <p className="cf-kicker mb-3 text-amber-300">Paso 1 de 3 · Teléfono</p>}
         <h2 className="cf-titulo text-3xl">{ingreso ? 'Entrá al club' : alta ? 'Sumate al club' : 'Recuperá tu cuenta'}</h2>
         <p className="cf-ayuda mb-5 mt-2">{ingreso ? 'Usá tu número de WhatsApp y tu PIN de Chefsitos.' :
-          'Elegí un PIN de 4 dígitos. Después vas a confirmar tu número por WhatsApp con el local.'}</p>
-        {solicitud?.estado === 'aprobada' && ingreso && <p className="cf-mensaje mb-4"><CheckCircle2 size={16}/> PIN activado. Ya podés entrar.</p>}
-        {solicitud?.estado === 'rechazada' && ingreso && <p className="cf-ayuda mb-4">No se aprobó la solicitud. Revisá tu número y pedí otro código.</p>}
+          alta ? 'Ingresá el WhatsApp que usás en tus pedidos. Vamos a verificarlo antes de crear tu cuenta.' :
+          'Ingresá el WhatsApp de tu cuenta. En el próximo paso vas a pedir un código para confirmar que es tuyo.'}</p>
         <form key={modo} onSubmit={presentar}>
           <fieldset disabled={ocupado} className="min-w-0 space-y-4">
-            {alta && <label className="block"><span className="cf-label">Nombre y apellido</span>
-              <input name="nombre" className="cf-input" autoComplete="name" required minLength={2} maxLength={60} placeholder="Tu nombre"/></label>}
             <label className="block"><span className="cf-label">WhatsApp con código de área</span>
               <input name="telefono" type="tel" className="cf-input" required maxLength={25}
                 autoComplete="tel-national" value={tel} onChange={e=>telefono(e.target.value)} placeholder="383 456 7890"/>
               <span className="mt-1 block text-xs text-stone-400">Sin 0 ni 15. También podés pegarlo con +54 9.</span>
             </label>
-            <CampoPin nombre="pin" etiqueta={ingreso ? 'PIN de Chefsitos' : 'Nuevo PIN'} nuevo={!ingreso}/>
-            {!ingreso && <CampoPin nombre="repetir" etiqueta="Repetí el PIN" nuevo/>}
+            {ingreso && <CampoPin nombre="pin" etiqueta="PIN de Chefsitos"/>}
             {aviso}
             <button className="cf-boton cf-boton-cheddar cf-accion">
-              {ocupado ? 'Un momento…' : ingreso ? 'Iniciar sesión' : 'Obtener código'} <ArrowRight size={18}/>
+              {ocupado ? 'Un momento…' : ingreso ? 'Iniciar sesión' : 'Continuar'} <ArrowRight size={18}/>
             </button>
           </fieldset>
         </form>
         <button className="cf-link mt-2" disabled={ocupado} onClick={()=>ir(ingreso ? 'recuperar' : 'ingresar')}>
-          {ingreso ? 'Olvidé mi PIN' : 'Ya tengo PIN. Iniciar sesión'}
+          {ingreso ? 'Olvidé mi PIN' : 'Volver al inicio de sesión'}
         </button>
-        {solicitud?.estado === 'pendiente' && <button className="cf-link" disabled={ocupado} onClick={()=>ir('codigo')}>Ver código pendiente</button>}
       </>}
     </section>
   </div>

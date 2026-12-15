@@ -23,6 +23,7 @@ async function solicitar<T>(datos?: object, ruta = 'cuenta'): Promise<T> {
   }).catch(() => { throw new Error('Revisá tu conexión y volvé a intentar.') })
   const data = await res.json().catch(() => null)
   if (!data) throw new Error('No pudimos confirmar la operación. Volvé a intentar.')
+  if (res.status === 410) throw new SesionVencida(data.error)
   if (data.codigo === 'SESION') throw new SesionVencida(data.error)
   if (res.status >= 400 && res.status < 500) throw new OperacionRechazada(data.error || 'Revisá los datos.')
   if (!res.ok) throw new Error(data.error || 'No pudimos completar la operación.')
@@ -58,6 +59,7 @@ export default function FlujoChefsitos() {
   const [enviado, bloquear] = useState(false)
   const [recibo, confirmar] = useState<Recibo | null>(null)
   const [revision, refrescar] = useState(0)
+  const [ultimoTelefono, recordarTelefono] = useState('')
   const enCurso = useRef(false)
   const canalSesion = useRef<BroadcastChannel | null>(null)
   const cuenta = estado?.cuenta
@@ -72,7 +74,31 @@ export default function FlujoChefsitos() {
 
   useEffect(() => {
     let vigente = true
-    solicitar<Estado>({ accion: 'sesion' }).then(datos => {
+    async function iniciar() {
+      const datos = await solicitar<Estado>({accion:'sesion'})
+      if (!vigente) return
+      const enlace = /^#alta=([A-Z0-9]{4}-[0-9]{2})\.([a-f0-9]{64})$/.exec(window.location.hash)
+      if (enlace && datos.cuenta) {
+        window.history.replaceState(window.history.state,'',window.location.pathname)
+        avisar('Ya tenés una sesión abierta. Si el enlace es para otro número, cerrá sesión y volvé a abrirlo desde WhatsApp.')
+      }
+      if (enlace && !datos.cuenta) {
+        try {
+          const alta = await solicitar<Solicitud | {estado:'ingresar';telefono:string}>({
+            accion:'abrir-alta',referencia:enlace[1],token:enlace[2],
+          }, 'solicitar-pin')
+          if (alta.estado === 'ingresar') {
+            datos.solicitud = null
+            recordarTelefono(alta.telefono)
+            avisar('Tu cuenta ya existe. Ingresá con tu PIN.')
+          } else datos.solicitud = alta
+        } catch (e) { fallar(e instanceof Error ? e.message : 'No pudimos abrir el enlace.') }
+        window.history.replaceState(window.history.state,'',window.location.pathname)
+      }
+      return datos
+    }
+    iniciar().then(datos => {
+      if (!datos) return
       if (!vigente) return
       actualizar(datos)
       const previo = datos.cuenta && recuperar(datos.cuenta.telefono)
@@ -93,21 +119,6 @@ export default function FlujoChefsitos() {
     })
     return () => { vigente = false }
   }, [telefono, revision, olvidar])
-
-  useEffect(() => {
-    if (solicitud?.estado !== 'pendiente') return
-    let vigente = true
-    const comprobar = async () => {
-      if (document.hidden || enCurso.current) return
-      const datos = await solicitar<Estado>({ accion: 'sesion' }).catch(() => null)
-      if (vigente && datos && !enCurso.current && datos.solicitud?.estado !== 'pendiente') {
-        actualizar(datos); fallar(''); avisar(datos.solicitud ? '' : 'El código venció. Pedí uno nuevo.')
-      }
-    }
-    const intervalo = setInterval(comprobar, 30000)
-    window.addEventListener('focus', comprobar)
-    return () => { vigente = false; clearInterval(intervalo); window.removeEventListener('focus', comprobar) }
-  }, [solicitud])
 
   useEffect(() => {
     const canal = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('chefsitos') : null
@@ -135,24 +146,25 @@ export default function FlujoChefsitos() {
 
   function acceso(datos: Record<string, unknown>) {
     void ejecutar(async () => {
-      if (datos.accion === 'registro' || datos.accion === 'recuperar') {
-        if (datos.pin !== datos.repetir) throw new Error('Los PIN no coinciden. Revisalos.')
-        const solicitud = await solicitar<Solicitud>({
-          nombre: datos.nombre, telefono: datos.telefono, pin: datos.pin, recuperar: datos.accion === 'recuperar',
-        }, 'solicitar-pin')
-        actualizar(prev => prev && { ...prev, solicitud })
-      } else {
-        if (datos.accion === 'ingresar') {
-          await solicitar(datos)
-          sincronizar()
-        }
+      if (datos.accion === 'ingresar') {
+        await solicitar(datos)
+        sincronizar()
         const nuevo = await solicitar<Estado>({ accion: 'sesion' })
         actualizar(nuevo)
-        if (!nuevo.cuenta && datos.accion === 'ingresar') throw new Error('No se pudo mantener la sesión. Habilitá las cookies e intentá nuevamente.')
-        if (datos.accion === 'comprobar' && !nuevo.cuenta) {
-          if (nuevo.solicitud?.estado === 'pendiente') avisar('Todavía estamos esperando la confirmación del local.')
-          if (!nuevo.solicitud) avisar('El código venció. Pedí uno nuevo.')
+        if (!nuevo.cuenta) throw new Error('No se pudo mantener la sesión. Habilitá las cookies e intentá nuevamente.')
+        recordarTelefono('')
+      } else if (datos.accion === 'completar' || datos.accion === 'cancelar') {
+        if (datos.accion === 'completar' && datos.pin !== datos.repetir) throw new Error('Los PIN no coinciden. Revisalos.')
+        await solicitar({ ...datos, referencia: solicitud?.codigo }, 'solicitar-pin')
+        recordarTelefono(solicitud?.telefono ?? '')
+        actualizar(prev => prev && { ...prev, solicitud: null })
+        if (datos.accion === 'completar') {
+          avisar(solicitud?.recuperacion ? 'PIN actualizado. Iniciá sesión con tu PIN nuevo.' : 'Cuenta creada. Ya podés iniciar sesión.')
+          sincronizar()
         }
+      } else {
+        const paso = await solicitar<Solicitud>({ ...datos, referencia: solicitud?.codigo }, 'solicitar-pin')
+        actualizar(prev => prev && { ...prev, solicitud: paso })
       }
       volver()
     })
@@ -207,7 +219,7 @@ export default function FlujoChefsitos() {
       <p role="status" className="cf-accion"><Loader2 className="animate-spin" size={18}/> Cargando el club…</p>}
   </div>
   if (!cuenta) return <AccesoClub key={(solicitud?.codigo ?? '') + solicitud?.estado} regla={estado.regla}
-    solicitud={solicitud ?? null} ocupado={ocupado} enviar={acceso} limpiar={limpiar} aviso={aviso}/>
+    ultimoTelefono={ultimoTelefono} solicitud={solicitud ?? null} ocupado={ocupado} enviar={acceso} limpiar={limpiar} aviso={aviso}/>
   if (!intento) return <PantallaCuentaChefsitos cuenta={cuenta} premios={premios ?? []} regla={estado.regla}
     cargandoPremios={premios === null} errorCatalogo={errorCatalogo} abierto={abierto} gestionar={gestionar} ocupado={ocupado}
     aviso={aviso} limpiar={limpiar} onElegirPremio={premio=>{

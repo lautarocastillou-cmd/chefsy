@@ -35,7 +35,7 @@ export async function POST(request: Request) {
       const codigoError = String(error?.message ?? '').trim().split('\n')[0].trim()
       if (codigoError === 'LIMITE') return fallo('Demasiados intentos. Volvé a probar en 15 minutos.', 429)
       if (error) throw error
-      if (!data) return fallo('Revisá el teléfono y el PIN. Si te registraste recién, esperá la activación del local.', 401)
+      if (!data) return fallo('Revisá el teléfono y el PIN. Si lo olvidaste, elegí «Olvidé mi PIN».', 401)
       await iniciarClub(tel, data)
       return respuesta({ ok: true })
     }

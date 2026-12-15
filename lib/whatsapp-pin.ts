@@ -1,26 +1,5 @@
-// ─────────────────────────────────────────────────────
-// lib/whatsapp-pin.ts
-// Mensaje de WhatsApp para activar el PIN de Chefsitos.
-//
-// POR QUÉ ESTÁ SEPARADO
-// El cliente propone su PIN y la app le da un código. Ese código tiene que
-// llegar al local, que es quien activa el PIN.
-//
-// El local ya recibe pedidos por WhatsApp con el mismo mecanismo: el link
-// wa.me con el mensaje escrito (ver lib/whatsapp-pedido.ts). Se usa el
-// mismo patrón porque:
-//
-//   - no necesita cuenta de Meta ni plantillas aprobadas
-//   - no cuesta por mensaje
-//   - el local ya lo tiene abierto en el chat del negocio
-//   - el cliente ya lo conoce: es como confirma sus pedidos
-//
-// El mensaje lleva el código y el teléfono del cliente. NO lleva el PIN:
-// el PIN no tiene que viajar por el chat, el local lo activa y se lo dice
-// al cliente por el canal que ya usen.
-// ─────────────────────────────────────────────────────
-
-/** Número del negocio. Cai al valor por defecto si no está configurado. */
+// El enlace solo contiene una referencia pública. El código llega de vuelta al chat.
+/** Número del negocio. Usa el valor por defecto si no está configurado. */
 export const TELEFONO_NEGOCIO_POR_DEFECTO = '5493834225445'
 
 export interface ParamsMensajePinWhatsApp {
@@ -32,16 +11,16 @@ export interface ParamsMensajePinWhatsApp {
 }
 
 /**
- * Construye el mensaje que el cliente manda al local para activar su PIN.
+ * Construye el mensaje que el cliente manda al local para pedir la verificación.
  */
 export function construirMensajePinWhatsApp(params: ParamsMensajePinWhatsApp): string {
   const nombre = params.nombre?.trim()
   const saludo = nombre ? `Hola, soy ${nombre} y` : 'Hola,'
 
   return [
-    `${saludo} quiero activar mi PIN de Chefsitos.`,
+    `${saludo} quiero verificar mi WhatsApp en Chefsitos.`,
     '',
-    `Código de activación: ${params.codigo}`,
+    `Solicitud Chefsitos: ${params.codigo}`,
     `Teléfono: ${params.telefono}`,
     '',
     'Gracias!',
