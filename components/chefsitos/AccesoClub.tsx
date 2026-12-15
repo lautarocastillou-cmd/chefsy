@@ -2,7 +2,7 @@
 
 import Image from 'next/image'
 import { useState, type FormEvent } from 'react'
-import { ArrowRight, CheckCircle2, Eye, EyeOff, Gift, MessageCircle, ShoppingBag } from 'lucide-react'
+import { ArrowRight, CheckCircle2, Eye, EyeOff, Gift, ShoppingBag } from 'lucide-react'
 import { usarConfiguracionTienda } from '@/contexto/ConfiguracionTiendaContexto'
 import { construirEnlaceWhatsAppPin, obtenerTelefonoNegocio } from '@/lib/whatsapp-pin'
 import { limpiarPin } from '@/lib/puntos-pin'
@@ -108,7 +108,7 @@ export default function AccesoClub({ ultimoTelefono, regla, solicitud, enviar, o
           <button type="button" className="cf-link" onClick={()=>enviar({ accion:'cancelar' })}>Cancelar y volver al ingreso</button>
           {solicitud.estado === 'pendiente' && <a className="cf-boton cf-boton-fantasma cf-accion" target="_blank" rel="noopener noreferrer"
             href={'https://wa.me/' + obtenerTelefonoNegocio(negocio) + '?text=' + encodeURIComponent('Hola, necesito ayuda con el registro en Chefsitos Club.')}>
-            <MessageCircle size={19}/> Contactar al local
+            Contactar al local
           </a>}
         </fieldset>
       </form> : <>
