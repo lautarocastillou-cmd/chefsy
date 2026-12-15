@@ -50,6 +50,7 @@ async function sincronizarPrecioProducto(
   precioPuntos: number,
   activo = true
 ): Promise<void> {
+  if (productoId.startsWith('extra:')) return
   try {
     const { error } = await obtenerSupabaseAdmin()
       .from('productos')
@@ -98,7 +99,7 @@ export async function POST(request: Request) {
 
     if (accion === 'crear') {
       const productoId = typeof body?.productoId === 'string' ? body.productoId.trim() : ''
-      const productoNombre = typeof body?.productoNombre === 'string' ? body.productoNombre.trim().slice(0, 120) : ''
+      let productoNombre = typeof body?.productoNombre === 'string' ? body.productoNombre.trim().slice(0, 120) : ''
       const precioPuntos = entero(body?.precioPuntos, 1, MAX_PUNTOS)
       const stock = stockValido(body?.stock)
 
@@ -112,6 +113,11 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: 'El stock tiene que ser un número entero de 0 o más.' }, { status: 400, headers: NO_CACHE })
       }
 
+      if (productoId.startsWith('extra:')) {
+        const {data: mod, error} = await supabase.from('modificadores').select('id,nombre').eq('id', productoId.slice(6)).maybeSingle()
+        if (error || !mod || mod.id.startsWith('promo-regalo-')) return NextResponse.json({error:'Extra no disponible.'},{status:400,headers:NO_CACHE})
+        productoNombre = mod.nombre
+      }
       // El orden nuevo va al final de la lista actual.
       const { data: ultimo } = await supabase
         .from('premios')

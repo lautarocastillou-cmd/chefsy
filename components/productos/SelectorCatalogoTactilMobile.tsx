@@ -1,40 +1,38 @@
 'use client'
 
-import { useState, useMemo } from 'react'
+import ListaPorVentana from '@/components/ui/ListaPorVentana'
+import { memo, useState, useMemo, useCallback } from 'react'
 import { FilaProductoPedido, ProductoCatalogo } from '@/tipos/catalogo'
-import { usarPedidos } from '@/contexto/PedidosContexto'
-import { formatearPrecio, generarIdProducto } from '@/lib/utils'
-import { Search, Plus, Minus, Check, Sparkles, X, ShoppingBag } from 'lucide-react'
-import { cn } from '@/lib/utils'
+import { usarCatalogo } from '@/contexto/CatalogoContexto'
+import { cn, formatearPrecio, crearFilaProductoVacia } from '@/lib/utils'
+import { Search, Plus, Minus, X } from 'lucide-react'
+
+function vibrar(ms = 15) {
+  navigator.vibrate?.(ms)
+}
 
 interface PropsSelectorCatalogoTactilMobile {
   filas: FilaProductoPedido[]
-  onFilasChange: (filas: FilaProductoPedido[]) => void
+  onFilasChange: React.Dispatch<React.SetStateAction<FilaProductoPedido[]>>
 }
 
 export default function SelectorCatalogoTactilMobile({
   filas,
   onFilasChange,
 }: PropsSelectorCatalogoTactilMobile) {
-  const { productos, categorias } = usarPedidos()
+  const { productos, categorias } = usarCatalogo()
   const [categoriaSeleccionada, setCategoriaSeleccionada] = useState<string>('todas')
   const [busqueda, setBusqueda] = useState('')
 
-  const vibrar = (ms = 15) => {
-    if (typeof navigator !== 'undefined' && navigator.vibrate) {
-      navigator.vibrate(ms)
-    }
-  }
-
   // Filtrado de productos por categoría y texto
   const productosFiltrados = useMemo(() => {
+    const q = busqueda.trim().toLowerCase()
     return productos.filter((p) => {
       if (!p.activo) return false
       const coincideCat =
         categoriaSeleccionada === 'todas' || p.categoriaId === categoriaSeleccionada
       const coincideTexto =
-        busqueda.trim() === '' ||
-        p.nombre.toLowerCase().includes(busqueda.toLowerCase())
+        !q || p.nombre.toLowerCase().includes(q)
       return coincideCat && coincideTexto
     })
   }, [productos, categoriaSeleccionada, busqueda])
@@ -50,83 +48,38 @@ export default function SelectorCatalogoTactilMobile({
     return mapa
   }, [filas])
 
-  const agregarOIncrementar = (producto: ProductoCatalogo) => {
-    vibrar(20)
+  const categoriasPorId = useMemo(() => new Map(categorias.map(c => [c.id, c.nombre])), [categorias])
 
-    // Buscar si ya está en las filas
-    const indexExistente = filas.findIndex((f) => f.idProductoCatalogo === producto.id)
-
-    if (indexExistente >= 0) {
-      const copia = [...filas]
-      copia[indexExistente] = {
-        ...copia[indexExistente],
-        cantidad: (copia[indexExistente].cantidad || 1) + 1,
+  // El actualizador funcional acumula pulsaciones rápidas sin rehacer los
+  // controles de los productos cuya cantidad no cambió.
+  const cambiarCantidad = useCallback((producto: ProductoCatalogo, delta: 1 | -1) => {
+    vibrar(delta > 0 ? 20 : 15)
+    const vacia = crearFilaProductoVacia()
+    onFilasChange(prev => {
+      const indice = prev.findIndex(f => f.idProductoCatalogo === producto.id)
+      if (indice === -1) {
+        if (delta < 0) return prev
+        const reemplazar = prev.length === 1 && !prev[0].idProductoCatalogo
+        const nueva = {
+          id: reemplazar ? prev[0].id : vacia.id,
+          idCategoria: producto.categoriaId,
+          idProductoCatalogo: producto.id,
+          nombreProducto: producto.nombre,
+          nombreCategoria: categoriasPorId.get(producto.categoriaId),
+          cantidad: 1,
+          precio: producto.precio,
+        }
+        return reemplazar ? [nueva] : [...prev, nueva]
       }
-      onFilasChange(copia)
-    } else {
-      // Si la única fila existente está vacía, la usamos
-      if (filas.length === 1 && !filas[0].idProductoCatalogo) {
-        onFilasChange([
-          {
-            id: filas[0].id,
-            idCategoria: producto.categoriaId,
-            idProductoCatalogo: producto.id,
-            nombreProducto: producto.nombre,
-            nombreCategoria: categorias.find((c) => c.id === producto.categoriaId)?.nombre,
-            cantidad: 1,
-            precio: producto.precio,
-          },
-        ])
-      } else {
-        onFilasChange([
-          ...filas,
-          {
-            id: generarIdProducto(),
-            idCategoria: producto.categoriaId,
-            idProductoCatalogo: producto.id,
-            nombreProducto: producto.nombre,
-            nombreCategoria: categorias.find((c) => c.id === producto.categoriaId)?.nombre,
-            cantidad: 1,
-            precio: producto.precio,
-          },
-        ])
+      const cantidad = (prev[indice].cantidad || 1) + delta
+      if (cantidad <= 0) {
+        return prev.length === 1 ? [vacia] : prev.filter((_, i) => i !== indice)
       }
-    }
-  }
-
-  const decrementarOQuitar = (productoId: string) => {
-    vibrar(15)
-    const indexExistente = filas.findIndex((f) => f.idProductoCatalogo === productoId)
-    if (indexExistente < 0) return
-
-    const copia = [...filas]
-    const cantActual = copia[indexExistente].cantidad || 1
-
-    if (cantActual > 1) {
-      copia[indexExistente] = {
-        ...copia[indexExistente],
-        cantidad: cantActual - 1,
-      }
-      onFilasChange(copia)
-    } else {
-      // Si era 1, lo eliminamos
-      const filtradas = copia.filter((_, i) => i !== indexExistente)
-      if (filtradas.length === 0) {
-        // Dejar una fila vacía
-        onFilasChange([
-          {
-            id: generarIdProducto(),
-            idCategoria: '',
-            idProductoCatalogo: '',
-            cantidad: 1,
-            precio: 0,
-          },
-        ])
-      } else {
-        onFilasChange(filtradas)
-      }
-    }
-  }
+      const copia = [...prev]
+      copia[indice] = { ...prev[indice], cantidad }
+      return copia
+    })
+  }, [categoriasPorId, onFilasChange])
 
   const categoriasConProductos = useMemo(() => {
     const idsConProductos = new Set(productos.filter((p) => p.activo).map((p) => p.categoriaId))
@@ -207,68 +160,78 @@ export default function SelectorCatalogoTactilMobile({
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[360px] overflow-y-auto pr-1">
-          {productosFiltrados.map((producto) => {
-            const cantEnPedido = cantidadesPorProducto[producto.id] || 0
-            const seleccionado = cantEnPedido > 0
-
-            return (
-              <div
-                key={producto.id}
-                className={cn(
-                  'flex items-center justify-between p-3 rounded-2xl border transition-all select-none',
-                  seleccionado
-                    ? 'bg-emerald-50/70 dark:bg-emerald-950/20 border-emerald-500/40 shadow-xs'
-                    : 'bg-white dark:bg-slate-900/60 border-slate-200/80 dark:border-slate-800/80 hover:border-slate-300'
-                )}
-              >
-                <div className="min-w-0 flex-1 pr-2">
-                  <div className="flex items-center gap-1.5">
-                    <h4 className="text-xs font-black text-slate-800 dark:text-slate-100 truncate">
-                      {producto.nombre}
-                    </h4>
-                  </div>
-                  <span className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400 block mt-0.5">
-                    {formatearPrecio(producto.precio)}
-                  </span>
-                </div>
-
-                {/* Controles Táctiles: Stepper si ya está agregado, o botón + */}
-                {seleccionado ? (
-                  <div className="flex items-center gap-1.5 bg-white dark:bg-slate-800 border border-emerald-500/30 rounded-xl p-1 shadow-xs">
-                    <button
-                      type="button"
-                      onClick={() => decrementarOQuitar(producto.id)}
-                      className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-200 flex items-center justify-center active:scale-85 transition-transform"
-                    >
-                      <Minus size={14} className="stroke-[3]" />
-                    </button>
-                    <span className="text-xs font-black text-emerald-600 dark:text-emerald-400 px-1 min-w-[18px] text-center font-mono">
-                      {cantEnPedido}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => agregarOIncrementar(producto)}
-                      className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center active:scale-85 transition-transform"
-                    >
-                      <Plus size={14} className="stroke-[3]" />
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => agregarOIncrementar(producto)}
-                    className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-extrabold flex items-center gap-1 active:scale-90 transition-transform cursor-pointer"
-                  >
-                    <Plus size={14} className="stroke-[3]" />
-                    <span>Agregar</span>
-                  </button>
-                )}
-              </div>
-            )
-          })}
+          <ListaPorVentana datos={productosFiltrados} altura={62}>{producto => (
+            <ProductoTactil
+              producto={producto}
+              cantEnPedido={cantidadesPorProducto[producto.id] || 0}
+              cambiarCantidad={cambiarCantidad}
+            />
+          )}</ListaPorVentana>
         </div>
       )}
 
     </div>
   )
 }
+
+const ProductoTactil = memo(function ProductoTactil({ producto, cantEnPedido, cambiarCantidad }: {
+  producto: ProductoCatalogo
+  cantEnPedido: number
+  cambiarCantidad: (producto: ProductoCatalogo, delta: 1 | -1) => void
+}) {
+  const seleccionado = cantEnPedido > 0
+
+  return (
+    <div
+      className={cn(
+        'flex items-center justify-between p-3 rounded-2xl border transition-all select-none',
+        seleccionado
+          ? 'bg-emerald-50/70 dark:bg-emerald-950/20 border-emerald-500/40 shadow-xs'
+          : 'bg-white dark:bg-slate-900/60 border-slate-200/80 dark:border-slate-800/80 hover:border-slate-300'
+      )}
+    >
+      <div className="min-w-0 flex-1 pr-2">
+        <div className="flex items-center gap-1.5">
+          <h4 className="text-xs font-black text-slate-800 dark:text-slate-100 truncate">
+            {producto.nombre}
+          </h4>
+        </div>
+        <span className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400 block mt-0.5">
+          {formatearPrecio(producto.precio)}
+        </span>
+      </div>
+
+      {/* Controles Táctiles: Stepper si ya está agregado, o botón + */}
+      {seleccionado ? (
+        <div className="flex items-center gap-1.5 bg-white dark:bg-slate-800 border border-emerald-500/30 rounded-xl p-1 shadow-xs">
+          <button
+            type="button"
+            onClick={() => cambiarCantidad(producto, -1)}
+            className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-200 flex items-center justify-center active:scale-85 transition-transform"
+          >
+            <Minus size={14} className="stroke-[3]" />
+          </button>
+          <span className="text-xs font-black text-emerald-600 dark:text-emerald-400 px-1 min-w-[18px] text-center font-mono">
+            {cantEnPedido}
+          </span>
+          <button
+            type="button"
+            onClick={() => cambiarCantidad(producto, 1)}
+            className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center active:scale-85 transition-transform"
+          >
+            <Plus size={14} className="stroke-[3]" />
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => cambiarCantidad(producto, 1)}
+          className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-extrabold flex items-center gap-1 active:scale-90 transition-transform cursor-pointer"
+        >
+          <Plus size={14} className="stroke-[3]" />
+          <span>Agregar</span>
+        </button>
+      )}
+    </div>
+  )
+})

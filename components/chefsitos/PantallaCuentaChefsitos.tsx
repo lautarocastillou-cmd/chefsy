@@ -13,6 +13,7 @@ import { CampoPin, type Regla } from './AccesoClub'
 
 export interface Premio {
   id: string
+  compatibles?: string[]
   productoId: string
   nombre: string
   precioPuntos: number
@@ -103,7 +104,7 @@ export default function PantallaCuentaChefsitos({
     e.preventDefault()
     void gestionar({ accion, ...Object.fromEntries(new FormData(e.currentTarget)) })
   }
-  const catalogo = premios.map(p => {
+  const catalogo = premios.filter(p=>!p.id.startsWith('extra:') || (p.compatibles?.length && Array.isArray(club?.pedidos))).map(p => {
     const regla = detallePremio(club,p.id)
     return {...p,...regla,disponible:p.disponible && !regla.bloqueado}
   }).filter(p=>!p.vencido && !(club?.reglasPremios && club.premios[p.id]?.agotado))
@@ -116,10 +117,11 @@ export default function PantallaCuentaChefsitos({
   const grupos = [
     {titulo:'Todos', items:ordenados},
     {titulo:'Para canjear',items:ordenados.filter(p=>p.disponible && p.precioPuntos<=cuenta.saldo)},
+    {titulo:'Extras',items:ordenados.filter(p=>p.id.startsWith('extra:'))},
     {titulo:'Muy cerca',items:ordenados.filter(p=>p.disponible && p.precioPuntos>cuenta.saldo && cuenta.saldo>=p.precioPuntos*.75)},
     {titulo:'Exclusivos',items:ordenados.filter(p=>p.minimo>0)},
     {titulo:'Edición limitada',items:ordenados.filter(p=>p.hasta)},
-  ].filter((g,i)=>g.items.length && (i < 2 || club?.opciones.secciones))
+  ].filter((g,i)=>g.items.length && (i < 3 || club?.opciones.secciones))
   const grupo = grupos.find(g=>g.titulo===filtro) ?? grupos[0]
 
   const progresoPremio = proximo && <section className="cf-tarjeta p-4" aria-label="Progreso al premio">
@@ -236,6 +238,7 @@ export default function PantallaCuentaChefsitos({
                       {premio.nombre}
                     </p>
 
+                    {premio.id.startsWith('extra:') && <small className="text-amber-200">Extra para un plato de la carta</small>}
                     {club?.reglasPremios && <small>{club.premios[premio.id]?.descripcion}</small>}
                     <p className="cf-display mt-auto pt-3 text-2xl leading-none text-[var(--cf-cheddar)] tabular-nums">
                       {formatearChefsitos(premio.precioPuntos)}
@@ -251,7 +254,7 @@ export default function PantallaCuentaChefsitos({
                         (puede ? 'cf-boton-cheddar' : 'cf-boton-fantasma')
                       }
                     >
-                      {premio.bloqueado ? 'Desde '+metales[premio.minimo] : !premio.disponible ? 'Sin stock' : puede ? (abierto ? 'Canjear' : 'Local cerrado') : 'Faltan ' + formatearChefsitos(faltan)}
+                      {premio.bloqueado ? 'Desde '+metales[premio.minimo] : !premio.disponible ? 'Sin stock' : puede ? (abierto ? (premio.id.startsWith('extra:') ? 'Elegir en la carta' : 'Canjear') : 'Local cerrado') : 'Faltan ' + formatearChefsitos(faltan)}
                     </button>
                     {premio.hasta && <p className="mt-2 text-xs text-amber-200">Hasta {premio.hasta.split('-').reverse().join('/')}</p>}
                     {club?.opciones.objetivos && premio.disponible && (!puede || club.objetivo===premio.id) &&

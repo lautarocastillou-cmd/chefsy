@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { moverMarcador, tocaActualizarRuta } from '@/lib/movimiento-mapa'
+import { memo, useEffect, useRef, useState } from 'react'
 import { esTramoPropio } from '@/lib/tramo-visible'
 import { Pedido } from '@/tipos'
 import { 
@@ -10,7 +11,7 @@ import {
   MAPA_ATTRIBUTION, 
   MAPA_SUBDOMAINS,
   obtenerRutaConduccion,
-  proyectarSobreRuta
+  distanciaMinAPolilinea, encontrarIndiceMasCercano
 } from '@/lib/ubicacion'
 import { Navigation, Compass, Home, Bike, CheckCircle2, Layers, BellRing, Plus, Minus } from 'lucide-react'
 import 'leaflet/dist/leaflet.css'
@@ -48,74 +49,7 @@ function easeInOutSine(x: number): number {
   return -(Math.cos(Math.PI * x) - 1) / 2
 }
 
-// Helper: Distancia euclidiana al cuadrado (rápida para proyectar el cadete sobre la ruta)
-function distanciaEuclidianaCuad(p1: [number, number], p2: [number, number]): number {
-  const dLat = p1[0] - p2[0]
-  const dLng = p1[1] - p2[1]
-  return dLat * dLat + dLng * dLng
-}
-
-// Helper: Buscar índice más cercano en la ruta sin retroceder
-function encontrarIndiceMasCercano(
-  pos: [number, number],
-  ruta: [number, number][],
-  indiceMinimo: number = 0
-): number {
-  if (!ruta || ruta.length === 0) return 0
-  let mejorIndice = indiceMinimo
-  let menorDistancia = Infinity
-
-  const inicio = Math.max(0, Math.min(indiceMinimo, ruta.length - 1))
-  for (let i = inicio; i < ruta.length; i++) {
-    const d = distanciaEuclidianaCuad(pos, ruta[i])
-    if (d < menorDistancia) {
-      menorDistancia = d
-      mejorIndice = i
-    }
-  }
-  return mejorIndice
-}
-
-// Helper: Map Matching — distancia mínima en METROS del punto a cualquier SEGMENTO de la polilínea.
-// Usa proyección punto→segmento: si el pie de la perpendicular cae dentro del segmento, devuelve
-// esa distancia perpendicular (exacta). Si cae fuera, devuelve la distancia al vértice más cercano.
-// Esto es lo que usan Uber/Waze para detectar desvíos reales vs. estar en medio de una calle larga.
-function distanciaMinAPolilinea(
-  pos: [number, number],          // [lat, lng] del cadete
-  ruta: [number, number][],       // polilínea descargada de OSRM
-  desdeIndice: number = 0         // solo evaluar tramo restante (no ya recorrido)
-): number {
-  if (!ruta || ruta.length < 2) return Infinity
-  const cosLat = Math.cos(pos[0] * Math.PI / 180)
-  const M = 111320  // metros por grado de latitud
-
-  let minDist = Infinity
-  const inicio = Math.max(0, desdeIndice - 2)  // un poco antes por si el índice está desfasado
-
-  for (let i = inicio; i < ruta.length - 1; i++) {
-    const ax = (ruta[i][0] - pos[0]) * M          // Δlat en metros
-    const ay = (ruta[i][1] - pos[1]) * M * cosLat  // Δlng en metros
-    const bx = (ruta[i+1][0] - ruta[i][0]) * M
-    const by = (ruta[i+1][1] - ruta[i][1]) * M * cosLat
-    const segLenCuad = bx * bx + by * by
-
-    let distSeg: number
-    if (segLenCuad < 1e-10) {
-      // Segmento degenerado (puntos idénticos) — distancia al punto
-      distSeg = Math.sqrt(ax * ax + ay * ay)
-    } else {
-      // Proyección del cadete sobre el segmento, clamped a [0,1]
-      const t = Math.max(0, Math.min(1, -(ax * bx + ay * by) / segLenCuad))
-      const px = ax + t * bx
-      const py = ay + t * by
-      distSeg = Math.sqrt(px * px + py * py)
-    }
-    if (distSeg < minDist) minDist = distSeg
-  }
-  return minDist
-}
-
-export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
+function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
   const esAdmin = variant === 'admin'
   const mapRef = useRef<HTMLDivElement>(null)
   const leafletMapRef = useRef<any>(null)
@@ -125,7 +59,7 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
   const estaVisibleRef = useRef<boolean>(true)
   const indiceRutaRef = useRef<number>(0)
   const ultimoRenderPolilineaRef = useRef<number>(0)
-  const ultimoIndiceRutaDibujadoRef = useRef<number>(-1)
+  const limitesRutaRef = useRef<import('leaflet').LatLngBounds | null>(null)
 
   // ── Detección de Desvío y Re-cálculo Adaptativo ────────────────────────────
   const ultimoRecalculoRef = useRef<number>(0)       // timestamp del último recálculo
@@ -134,6 +68,7 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
 
   // ── Referencias del Motor de Interpolación a 60 FPS ─────────────────────────
   const animFrameRef = useRef<number | null>(null)
+  const completarMovimientoRef = useRef<(() => void) | null>(null)
   const posicionAnimadaRef = useRef<{ latitud: number; longitud: number; rumbo: number } | null>(null)
   const posicionInicioRef = useRef<{ latitud: number; longitud: number; rumbo: number } | null>(null)
   const posicionDestinoRef = useRef<{ latitud: number; longitud: number; rumbo: number } | null>(null)
@@ -212,7 +147,7 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
     rutaGeometriaRef.current = []
     indiceRutaRef.current = 0
     conteoDesviosRef.current = 0
-    ultimoIndiceRutaDibujadoRef.current = -1
+    limitesRutaRef.current = null
     polylineRef.current.core?.setLatLngs([])
     if (!mapaListo || !mostrarRuta || !pedido.coordenadas || !leafletMapRef.current) return
 
@@ -234,6 +169,7 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
       const inicio:[number,number]=[pos.latitud,pos.longitud]
       const indice=encontrarIndiceMasCercano(inicio,ruta.puntos,0)
       rutaGeometriaRef.current=ruta.puntos
+      limitesRutaRef.current=L.latLngBounds(ruta.puntos)
       indiceRutaRef.current=indice
       linea.setLatLngs([inicio,...ruta.puntos.slice(indice+1)])
       if (typeof ruta.distanciaKm==='number') actualizarDistanciaRestante(ruta.distanciaKm)
@@ -253,10 +189,9 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
 
     const L = require('leaflet')
 
-    if ((mapRef.current as any)._leaflet_id) {
-      delete (mapRef.current as any)._leaflet_id
-    }
-
+    const contenedor = mapRef.current
+    const manual = () => setModoCamara('manual')
+    const gesto = (e: TouchEvent) => { if (e.touches.length > 1) manual() }
     if (!leafletMapRef.current) {
       const mapa = L.map(mapRef.current, {
         preferCanvas: true,
@@ -268,7 +203,19 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
         boxZoom: true,
         dragging: true,
         tap: false,
-      }).setView([UBICACION_LOCAL.latitud, UBICACION_LOCAL.longitud], 14)
+      })
+      // Encuadrar antes de conectar la capa evita descargar una vista que
+      // sería descartada inmediatamente por el primer fitBounds.
+      const { cadete_coordenadas: gps, coordenadas: destino, estado } = pedidoRef.current
+      if (destino && (estado === 'entregado' || estado === 'cancelado')) {
+        mapa.setView([destino.latitud, destino.longitud], 16)
+      } else {
+        const limites = L.latLngBounds(gps && destino ? [] : [[UBICACION_LOCAL.latitud, UBICACION_LOCAL.longitud]])
+        if (destino) limites.extend([destino.latitud, destino.longitud])
+        if (gps) limites.extend([gps.latitud, gps.longitud])
+        mapa.fitBounds(limites, { padding: [45, 45], maxZoom: 16, animate: false })
+      }
+      encuadreRef.current = `${destino?.latitud},${destino?.longitud},${estado}`
 
       const esModestoMapa = detectarDispositivoModesto()
       // Capa HD (Google Maps con máxima compatibilidad y carga inmediata sin API key)
@@ -289,9 +236,10 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
       mapa.dragging.enable()
 
       // Listener: Si el usuario mueve o zoomea el mapa con el dedo/mouse, cambiar a modo manual
-      mapa.on('dragstart zoomstart', () => {
-        setModoCamara('manual')
-      })
+      // Los vuelos de los botones también disparan zoomstart.
+      mapa.on('dragstart dblclick', manual)
+      contenedor.addEventListener('wheel', manual, { passive: true })
+      contenedor.addEventListener('touchstart', gesto, { passive: true })
 
       // Marcador del Local Chefsy
       const localIcon = L.divIcon({
@@ -329,28 +277,22 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
       resizeObserver.observe(mapRef.current)
     }
 
-    const timer1 = setTimeout(() => {
-      if (leafletMapRef.current) leafletMapRef.current.invalidateSize()
-    }, 100)
-
-    const timer2 = setTimeout(() => {
-      if (leafletMapRef.current) leafletMapRef.current.invalidateSize()
-    }, 400)
-
     return () => {
-      clearTimeout(timer1)
-      clearTimeout(timer2)
+      contenedor.removeEventListener('wheel', manual)
+      contenedor.removeEventListener('touchstart', gesto)
       if (animFrameRef.current) {
         cancelAnimationFrame(animFrameRef.current)
       }
       if (resizeObserver) resizeObserver.disconnect()
       if (leafletMapRef.current) {
+        leafletMapRef.current.remove()
+        leafletMapRef.current = null
         markersRef.current = {}
         polylineRef.current = {}
-        setMapaListo(false)
-      }
-      if (mapRef.current && (mapRef.current as any)._leaflet_id) {
-        delete (mapRef.current as any)._leaflet_id
+        posicionAnimadaRef.current = null
+        completarMovimientoRef.current = null
+        elementosCadeteRef.current = null
+        encuadreRef.current = null
       }
     }
   }, [])
@@ -405,15 +347,12 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
           animFrameRef.current = null
         }
       } else {
-        if (markersRef.current.cadete && posicionDestinoRef.current) {
-          markersRef.current.cadete.setLatLng([
-            posicionDestinoRef.current.latitud,
-            posicionDestinoRef.current.longitud
-          ])
-        }
+        // Dibujar un solo cuadro con el último GPS, rumbo y ruta disponibles.
+        completarMovimientoRef.current?.()
       }
     }
 
+    estaVisibleRef.current = !document.hidden
     document.addEventListener('visibilitychange', handleVisibilidad)
     return () => document.removeEventListener('visibilitychange', handleVisibilidad)
   }, [])
@@ -436,12 +375,13 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
       posicionAnimadaRef.current = null
       posicionInicioRef.current = null
       posicionDestinoRef.current = null
+      completarMovimientoRef.current = null
       return
     }
 
     const L = require('leaflet')
     const esModestoAnim = detectarDispositivoModesto()
-    const umbralPolilineaMs = esModestoAnim ? 600 : 300
+    const ligero = esModestoAnim || document.documentElement.dataset.calidadPanel === 'ligera'
 
     const rawLat = Number(pedido.cadete_coordenadas?.latitud)
     const rawLng = Number(pedido.cadete_coordenadas?.longitud)
@@ -624,8 +564,8 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
       cancelAnimationFrame(animFrameRef.current)
     }
 
-    // Bucle continuo a 60 fotogramas por segundo (RequestAnimationFrame)
-    const pasoGliding = (timestamp: number) => {
+    let ultimoCuadro = 0
+    const pasoGliding = (timestamp: number, completar = false) => {
       if (!estaVisibleRef.current) return
 
       const inicio = posicionInicioRef.current
@@ -635,7 +575,12 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
       if (!inicio || !destino || !cadeteMarker) return
 
       const tiempoTranscurrido = timestamp - animStartTimeRef.current
-      const progresoCrudo = Math.min(Math.max(tiempoTranscurrido / duracionAnimacionRef.current, 0), 1)
+      const progresoCrudo = completar ? 1 : Math.min(Math.max(tiempoTranscurrido / duracionAnimacionRef.current, 0), 1)
+      if (progresoCrudo < 1 && timestamp - ultimoCuadro < (ligero ? 32 : 15)) {
+        animFrameRef.current = requestAnimationFrame(pasoGliding)
+        return
+      }
+      ultimoCuadro = timestamp
       // Desplazamiento sinusoidal suave para eliminar saltos y tirones
       const progreso = progresoCrudo * 0.85 + easeInOutSine(progresoCrudo) * 0.15
 
@@ -661,44 +606,27 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
         }
 
         // Actualizar posición del marcador en Leaflet
-        cadeteMarker.setLatLng([latActual, lngActual])
+        moverMarcador(leafletMapRef.current, cadeteMarker, latActual, lngActual,
+          modoCamaraRef.current === 'cadete', progresoCrudo >= 1)
       }
 
       // Actualizar rotación del faro y la moto en CSS
       aplicarRotacionAlElemento(rumboActual)
-      // Pulso radar solo mientras la moto se mueve (si no, repaint constante)
-      elementosCadeteRef.current?.root?.classList.toggle('cadete-en-movimiento', progresoCrudo < 1)
-
-      // 3. Acortar y desvanecer la polilínea de la ruta de forma desacoplada y eficiente
-      if (mostrarRuta) {
-        const rutaCompleta = rutaGeometriaRef.current
-        const posCadete: [number, number] = [latActual, lngActual]
-
-        if (rutaCompleta.length >= 2) {
-          const nuevoIndice = encontrarIndiceMasCercano(posCadete, rutaCompleta, indiceRutaRef.current)
-          indiceRutaRef.current = Math.max(indiceRutaRef.current, nuevoIndice)
-          const idx = indiceRutaRef.current
-
-          // Rendimiento crítico:
-          // El marcador viaja a 60 FPS fluidos por GPU. Las polilíneas SVG solo se recalculan
-          // si el cadete avanzó al siguiente nodo de la ruta o cada ~300ms para conectar la punta.
-          // Esto recorta el 95% de mutaciones DOM/SVG por segundo evitando caídas de FPS.
-          const debeActualizarRuta =
-            idx !== ultimoIndiceRutaDibujadoRef.current ||
-            timestamp - ultimoRenderPolilineaRef.current > umbralPolilineaMs
-
-          if (debeActualizarRuta) {
-            ultimoRenderPolilineaRef.current = timestamp
-            ultimoIndiceRutaDibujadoRef.current = idx
-
-            polylineRef.current.core?.setLatLngs([posCadete,...rutaCompleta.slice(idx+1)])
-          }
-        }
+      const final = progresoCrudo >= 1
+      if (final) {
+        completarMovimientoRef.current = null
+        animFrameRef.current = null
+        elementosCadeteRef.current?.root?.classList.remove('cadete-en-movimiento')
       }
 
-      // 4. Si la cámara está fijada en el cadete, acompañar suavemente a 60 FPS
-      if (modoCamaraRef.current === 'cadete' && leafletMapRef.current) {
-        leafletMapRef.current.panTo([latActual, lngActual], { animate: false })
+      const ruta = rutaGeometriaRef.current
+      if (mostrarRuta && ruta.length >= 2 &&
+          tocaActualizarRuta(timestamp, ultimoRenderPolilineaRef.current, ligero, final)) {
+        ultimoRenderPolilineaRef.current = timestamp
+        const punto: [number, number] = [latActual, lngActual]
+        const indice = encontrarIndiceMasCercano(punto, ruta, indiceRutaRef.current)
+        indiceRutaRef.current = indice
+        polylineRef.current.core?.setLatLngs([punto, ...ruta.slice(indice + 1)])
       }
 
       // Continuar hasta completar el trayecto o hasta que llegue un nuevo punto
@@ -707,6 +635,13 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
       }
     }
 
+    completarMovimientoRef.current = () => pasoGliding(performance.now(), true)
+    if (!estaVisibleRef.current) return
+    if (duracionAnimacionRef.current === 1) {
+      completarMovimientoRef.current()
+      return
+    }
+    elementosCadeteRef.current?.root?.classList.add('cadete-en-movimiento')
     animFrameRef.current = requestAnimationFrame(pasoGliding)
   }, [mapaListo, pedido.cadete_coordenadas?.latitud, pedido.cadete_coordenadas?.longitud, pedido.estado, esProximaEntrega, mostrarRuta, pedido.cadete_id])
 
@@ -729,9 +664,7 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
     if (pedido.cadete_coordenadas) {
       bounds.extend([pedido.cadete_coordenadas.latitud, pedido.cadete_coordenadas.longitud])
     }
-    if (rutaGeometriaRef.current.length > 0) {
-      bounds.extend(rutaGeometriaRef.current)
-    }
+    if (limitesRutaRef.current) bounds.extend(limitesRutaRef.current)
     // Anti-refit: en cada ping GPS este efecto corría fitBounds animado.
     // Solo re-encuadra si cambió el destino/estado o algo quedó fuera de vista.
     const claveEncuadre = `${pedido.coordenadas?.latitud},${pedido.coordenadas?.longitud},${pedido.estado}`
@@ -742,7 +675,7 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
     }
     encuadreRef.current = claveEncuadre
     mapa.fitBounds(bounds, { padding: [45, 45], maxZoom: 16, animate: true })
-  }, [mapaListo, pedido.coordenadas?.latitud, pedido.coordenadas?.longitud, pedido.cadete_coordenadas?.latitud, pedido.estado])
+  }, [mapaListo, pedido.coordenadas?.latitud, pedido.coordenadas?.longitud, pedido.cadete_coordenadas?.latitud, pedido.cadete_coordenadas?.longitud, pedido.estado])
 
   // ── Acciones de Cámara HUD ──────────────────────────────────────────────────
   const enfocarCadete = () => {
@@ -768,9 +701,7 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
     if (pos) {
       bounds.extend([pos.latitud, pos.longitud])
     }
-    if (rutaGeometriaRef.current.length > 0) {
-      bounds.extend(rutaGeometriaRef.current)
-    }
+    if (limitesRutaRef.current) bounds.extend(limitesRutaRef.current)
     leafletMapRef.current.fitBounds(bounds, { padding: [45, 45], maxZoom: 16, animate: true, duration: 0.8 })
   }
 
@@ -978,4 +909,4 @@ export default function MapaSeguimiento({ pedido, variant = 'publico' }: Props) 
   )
 }
 
-
+export default memo(MapaSeguimiento)

@@ -3,7 +3,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
-import { MessageCircle, Store, FileText, ArrowUp, WifiOff, X, Plus, ShoppingBag, Search, Check, Undo2, Highlighter, ZoomOut } from 'lucide-react'
+import { Store, FileText, ArrowUp, WifiOff, X, Plus, ShoppingBag, Search, Check, Undo2, Highlighter, ZoomOut } from 'lucide-react'
+import { borradorCarta, elegirEnCarta } from '@/lib/club-carta'
 import BotonChefsitos from './BotonChefsitos'
 import { useAnimacionesSuaves } from '@/hooks/useAnimacionesSuaves'
 import BannerTituloCarta from '@/components/carta/BannerTituloCarta'
@@ -172,6 +173,38 @@ export default function VisorCartaPublica({
   const [bandejaAbierta, setBandejaAbierta] = useState(false)
   const [selectorVariante, setSelectorVariante] = useState<SelectorVarianteActivo | null>(null)
   const [notaPedido, setNotaPedido] = useState('')
+  const [guiaExtra, mostrarExtra] = useState<{nombre:string; compatibles:string[]} | null>(null)
+  const [borradorLeido, terminarLectura] = useState(false)
+  useEffect(()=>{
+    if (esAdmin) return
+    const inicio = setTimeout(()=>{
+      try {
+        const elegido = JSON.parse(sessionStorage.getItem(elegirEnCarta) || 'null')
+        if (elegido?.vence>Date.now() && typeof elegido.nombre==='string' && Array.isArray(elegido.compatibles)) {
+          mostrarExtra(elegido)
+        }
+        const previo = JSON.parse(sessionStorage.getItem(borradorCarta) || 'null')
+        if (previo?.vence > Date.now() && Array.isArray(previo.items)) {
+          const items = previo.items.filter((p:ItemBandejaCarta)=>p && typeof p.nombre==='string' &&
+            typeof p.clave==='string' && Number.isInteger(p.cantidad) && p.cantidad>0 && p.cantidad<=50)
+          setBandeja(items)
+          setNotaPedido(typeof previo.nota==='string' ? previo.nota.slice(0,140) : '')
+          if (items.length && new URLSearchParams(location.search).get('pedido')==='1') setBandejaAbierta(true)
+        }
+      } catch { /* La carta sigue disponible sin almacenamiento. */ }
+      terminarLectura(true)
+    },0)
+    return ()=>clearTimeout(inicio)
+  },[esAdmin])
+  useEffect(()=>{
+    if (!borradorLeido || esAdmin) return
+    try {
+      if (bandeja.length) sessionStorage.setItem(borradorCarta,JSON.stringify({
+        items:bandeja,nota:notaPedido,vence:Date.now()+7200000,
+      }))
+      else sessionStorage.removeItem(borradorCarta)
+    } catch { /* Sin persistencia. */ }
+  },[bandeja,notaPedido,borradorLeido,esAdmin])
   const [hojasPulsando, setHojasPulsando] = useState<Record<string, boolean>>({})
   const [guiaVisible, setGuiaVisible] = useState(false)
   const [toastQuitar, setToastQuitar] = useState<{
@@ -1264,6 +1297,17 @@ export default function VisorCartaPublica({
 
       {/* ÔöÇÔöÇ Cuerpo del visor estilo PDF ÔöÇÔöÇ */}
       <main className="flex-1 w-full max-w-[780px] mx-auto px-0 sm:px-4 py-2 sm:py-6 pb-28 sm:pb-24">
+        {guiaExtra && !bandeja.length && <aside role="status" className="mx-3 mb-3 flex items-center gap-2 rounded-2xl border border-amber-300 bg-amber-50 py-3 pl-4 pr-2 text-sm text-amber-950">
+          <div className="min-w-0 flex-1">
+            <strong>{guiaExtra.nombre} con Chefsitos</strong>
+            <p className="mt-1 text-xs">Sumá un plato compatible para canjear este extra en el carrito.</p>
+            <p className="mt-1 text-xs font-semibold">{guiaExtra.compatibles.map(id=>productosVinculados[id]).filter(p=>p && !p.sinStock).slice(0,3).map(p=>p.nombre).join(' · ')}</p>
+          </div>
+          <button type="button" className="p-3" aria-label="Quitar extra sugerido" onClick={()=>{
+            mostrarExtra(null)
+            try { sessionStorage.removeItem(elegirEnCarta) } catch { /* sin almacenamiento */ }
+          }}><X size={16}/></button>
+        </aside>}
         {hojas.length === 0 ? (
           <div className="mx-4 my-12 bg-white border border-stone-200 rounded-2xl p-8 text-center max-w-md sm:mx-auto space-y-4">
             <div className="w-12 h-12 rounded-xl bg-stone-100 text-stone-500 flex items-center justify-center mx-auto">
@@ -1626,6 +1670,7 @@ export default function VisorCartaPublica({
         onActualizarCantidad={actualizarCantidadBandeja}
         onVaciar={() => {
           setBandeja([])
+          mostrarExtra(null)
           setNotaPedido('')
         }}
         whatsappTelefono={config.whatsappTelefono}

@@ -7,7 +7,7 @@
 // ─────────────────────────────────────────────────────
 
 import { useState, useRef, useEffect, useMemo } from 'react'
-import { usarPedidos } from '@/contexto/PedidosContexto'
+import { usarCatalogo } from '@/contexto/CatalogoContexto'
 import { formatearPrecio } from '@/lib/utils'
 import { Search, ChevronDown, X } from 'lucide-react'
 
@@ -23,7 +23,7 @@ export default function SelectorProducto({
   valor,
   onCambio,
 }: PropsSelectorProducto) {
-  const { productos, categorias } = usarPedidos()
+  const { productos, categorias } = usarCatalogo()
   const [abierto, setAbierto] = useState(false)
   const [busqueda, setBusqueda] = useState('')
   const [indiceFoco, setIndiceFoco] = useState(-1)
@@ -37,6 +37,7 @@ export default function SelectorProducto({
 
   // Lista de productos filtrados
   const productosDisponibles = useMemo(() => {
+    if (!abierto) return []
     let prods = productos.filter((p) => p.activo)
 
     // Si hay categoría seleccionada y no se está buscando globalmente
@@ -46,18 +47,20 @@ export default function SelectorProducto({
 
     if (busqueda.trim() !== '') {
       const q = busqueda.toLowerCase().trim()
+      const nombres = new Map(categorias.map(c => [c.id, c.nombre.toLowerCase()]))
       prods = prods.filter((p) => {
         const nombreMatch = p.nombre.toLowerCase().includes(q)
-        const catNombre = categorias.find((c) => c.id === p.categoriaId)?.nombre.toLowerCase() || ''
+        const catNombre = nombres.get(p.categoriaId) || ''
         return nombreMatch || catNombre.includes(q)
       })
     }
 
     return prods
-  }, [productos, categorias, idCategoria, busqueda])
+  }, [productos, categorias, idCategoria, busqueda, abierto])
 
   // Cerrar al hacer clic afuera
   useEffect(() => {
+    if (!abierto) return
     const handleClickAfuera = (e: MouseEvent) => {
       if (contenedorRef.current && !contenedorRef.current.contains(e.target as Node)) {
         setAbierto(false)
@@ -67,7 +70,7 @@ export default function SelectorProducto({
     }
     document.addEventListener('mousedown', handleClickAfuera)
     return () => document.removeEventListener('mousedown', handleClickAfuera)
-  }, [])
+  }, [abierto])
 
   const seleccionarProducto = (idProd: string, catId?: string) => {
     onCambio(idProd, catId)

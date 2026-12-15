@@ -3,7 +3,8 @@
 // Utilidades para coordenadas y enlaces a mapas.
 // ─────────────────────────────────────────────────────
 
-import { Coordenadas } from '@/tipos'
+import type { Coordenadas } from '@/tipos'
+import { crearColaRutas } from './cola-rutas'
 import { buscarSugerenciasLocales } from '@/lib/geo/matcher'
 export type { Coordenadas }
 
@@ -40,6 +41,11 @@ export function calcularDistanciaKm(coord1: Coordenadas, coord2: Coordenadas): n
   return R * c
 }
 
+function conPlazo(ms: number, signal?: AbortSignal) {
+  const plazo = AbortSignal.timeout(ms)
+  return signal && typeof AbortSignal.any === 'function' ? AbortSignal.any([signal, plazo]) : signal ?? plazo
+}
+
 export async function obtenerDistanciaConduccion(coord1: Coordenadas, coord2: Coordenadas, signal?: AbortSignal): Promise<number> {
   try {
     const params = new URLSearchParams({
@@ -49,7 +55,7 @@ export async function obtenerDistanciaConduccion(coord1: Coordenadas, coord2: Co
       destinoLat: coord2.latitud.toString()
     })
     
-    const fetchSignal = signal || AbortSignal.timeout(3000)
+    const fetchSignal = conPlazo(3000, signal)
     const res = await fetch(`/api/resolve-maps?${params}`, { signal: fetchSignal })
     if (res.ok) {
       const data = await res.json()
@@ -149,72 +155,7 @@ export function simplificarPolilinea(
 // Caché y coordinador en memoria para evitar llamadas duplicadas al proxy de mapas.
 // La caché se comparte entre Leaflet y MapLibre durante la vida de la pestaña.
 const cacheRutasOSRM = new Map<string, RutaConGeometria>()
-const rutasEnCurso = new Map<string, Promise<RutaConGeometria | null>>()
-const colaSolicitudesRuta: Array<{
-  ejecutar: (signal: AbortSignal) => Promise<RutaConGeometria | null>
-  resolver: (ruta: RutaConGeometria | null) => void
-  rechazar: (error: unknown) => void
-  timeoutMs: number
-}> = []
-let solicitudesRutaActivas = 0
-const MAX_SOLICITUDES_RUTA_SIMULTANEAS = 2
 const MAX_RUTAS_CACHEADAS = 50
-
-function procesarColaSolicitudesRuta() {
-  while (
-    solicitudesRutaActivas < MAX_SOLICITUDES_RUTA_SIMULTANEAS &&
-    colaSolicitudesRuta.length > 0
-  ) {
-    const solicitud = colaSolicitudesRuta.shift()!
-    solicitudesRutaActivas += 1
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), solicitud.timeoutMs)
-
-    solicitud.ejecutar(controller.signal)
-      .then(solicitud.resolver, solicitud.rechazar)
-      .finally(() => {
-        clearTimeout(timeout)
-        solicitudesRutaActivas -= 1
-        procesarColaSolicitudesRuta()
-      })
-  }
-}
-
-function ejecutarSolicitudRuta(
-  ejecutar: (signal: AbortSignal) => Promise<RutaConGeometria | null>,
-  timeoutMs: number
-) {
-  return new Promise<RutaConGeometria | null>((resolver, rechazar) => {
-    colaSolicitudesRuta.push({ ejecutar, resolver, rechazar, timeoutMs })
-    procesarColaSolicitudesRuta()
-  })
-}
-
-function esperarRutaConCancelacion(
-  promesa: Promise<RutaConGeometria | null>,
-  signal?: AbortSignal
-) {
-  if (!signal) return promesa
-  if (signal.aborted) return Promise.reject(new DOMException('Ruta cancelada', 'AbortError'))
-
-  return new Promise<RutaConGeometria | null>((resolve, reject) => {
-    const cancelar = () => {
-      signal.removeEventListener('abort', cancelar)
-      reject(new DOMException('Ruta cancelada', 'AbortError'))
-    }
-    signal.addEventListener('abort', cancelar, { once: true })
-    promesa.then(
-      (ruta) => {
-        signal.removeEventListener('abort', cancelar)
-        resolve(ruta)
-      },
-      (error) => {
-        signal.removeEventListener('abort', cancelar)
-        reject(error)
-      }
-    )
-  })
-}
 
 function leerRutaCacheada(cacheKey: string) {
   const ruta = cacheRutasOSRM.get(cacheKey)
@@ -236,27 +177,20 @@ function guardarRutaCacheada(cacheKey: string, ruta: RutaConGeometria) {
   }
 }
 
+const coordinarRuta = crearColaRutas<RutaConGeometria>(2)
+
 async function obtenerRutaCoordinada(
-  cacheKey: string,
-  signal: AbortSignal | undefined,
-  timeoutMs: number,
+  cacheKey: string, signal: AbortSignal | undefined, timeoutMs: number,
   ejecutar: (signal: AbortSignal) => Promise<RutaConGeometria | null>
 ) {
+  if (signal?.aborted) throw new DOMException('Ruta cancelada', 'AbortError')
   const cacheada = leerRutaCacheada(cacheKey)
   if (cacheada) return cacheada
-
-  let promesa = rutasEnCurso.get(cacheKey)
-  if (!promesa) {
-    promesa = ejecutarSolicitudRuta(ejecutar, timeoutMs).then((ruta) => {
-      if (ruta) guardarRutaCacheada(cacheKey, ruta)
-      return ruta
-    }).finally(() => {
-      if (rutasEnCurso.get(cacheKey) === promesa) rutasEnCurso.delete(cacheKey)
-    })
-    rutasEnCurso.set(cacheKey, promesa)
-  }
-
-  return esperarRutaConCancelacion(promesa, signal)
+  return coordinarRuta(cacheKey, signal, timeoutMs, async activa => {
+    const ruta = await ejecutar(activa)
+    if (ruta && !activa.aborted) guardarRutaCacheada(cacheKey, ruta)
+    return ruta
+  })
 }
 
 /**
@@ -589,7 +523,8 @@ export function extraerCoordenadasDeTexto(rawTexto: string): Coordenadas | null 
 }
 
 export async function buscarCoordenadasPorDireccion(
-  direccion: string
+  direccion: string,
+  signal?: AbortSignal
 ): Promise<Coordenadas | null> {
   const texto = (direccion || '').trim()
   if (!texto) return null
@@ -609,7 +544,7 @@ export async function buscarCoordenadasPorDireccion(
   if (urlMaps) {
     try {
       const res = await fetch(`/api/resolve-maps?url=${encodeURIComponent(urlMaps)}`, {
-        signal: AbortSignal.timeout(4000)
+        signal: conPlazo(4000, signal)
       })
       if (res.ok) {
         const data = await res.json()
@@ -619,6 +554,8 @@ export async function buscarCoordenadasPorDireccion(
       }
     } catch {}
   }
+
+  if (signal?.aborted) return null
 
   // 3. Limpiar prefijos comunes y formatear query para Catamarca
   const limpio = texto
@@ -642,7 +579,7 @@ export async function buscarCoordenadasPorDireccion(
       bounded: '1',
     })
 
-    const fetchSignal = AbortSignal.timeout(3500)
+    const fetchSignal = conPlazo(3500, signal)
     let respuesta = await fetch(
       `https://nominatim.openstreetmap.org/search?${parametros}`,
       { headers: { 'Accept-Language': 'es' }, signal: fetchSignal }
@@ -733,7 +670,8 @@ export async function resolverDireccionHumana(
 const cacheDirecciones = new Map<string, string | null>()
 
 export async function buscarDireccionPorCoordenadas(
-  coordenadas: Coordenadas
+  coordenadas: Coordenadas,
+  signal?: AbortSignal
 ): Promise<string | null> {
   const cacheKey = `${coordenadas.latitud},${coordenadas.longitud}`
   if (cacheDirecciones.has(cacheKey)) {
@@ -755,7 +693,7 @@ export async function buscarDireccionPorCoordenadas(
           'Accept-Language': 'es',
           'User-Agent': 'ChefsyApp/1.0' 
         }, 
-        signal: AbortSignal.timeout(4000) 
+        signal: conPlazo(4000, signal)
       }
     )
 
@@ -825,7 +763,8 @@ const cacheSugerencias = new Map<string, SugerenciaDireccion[]>()
 
 export async function buscarSugerenciasDireccion(
   texto: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  resultadosLocales?: SugerenciaDireccion[]
 ): Promise<SugerenciaDireccion[]> {
   const query = texto.trim()
   if (query.length < 2) return []
@@ -836,7 +775,7 @@ export async function buscarSugerenciasDireccion(
   }
 
   // 1. Obtener de inmediato las sugerencias locales de memoria (0ms sincrónico)
-  const locales = buscarSugerenciasLocales(query, 5)
+  const locales = resultadosLocales ?? buscarSugerenciasLocales(query, 5)
 
   // 2. Si es una búsqueda de 2 caracteres o no tiene números y encontramos barrios/referencias,
   // devolvemos de inmediato sin esperar la red.

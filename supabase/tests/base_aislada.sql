@@ -13,8 +13,11 @@ CREATE TABLE public.configuracion_operativa (id integer PRIMARY KEY, prioridades
 INSERT INTO public.configuracion_operativa VALUES (1, '{"puntos":{"activo":true}}');
 CREATE TABLE public.pedidos (
   id text PRIMARY KEY, cadete_id text, ruta_historial jsonb, cliente text, telefono text, "tipoEntrega" text, direccion text,
+  coordenadas jsonb, "distanciaKm" numeric, cliente_id uuid,
   productos jsonb, total integer, "costoEnvio" integer, estado text, "metodoPago" text,
   observaciones text, hora text, fecha text, created_at timestamptz,
   puntos_gastados integer, puntos_ganados integer, archivado boolean, es_prueba boolean DEFAULT false,
   turno_tipo text DEFAULT 'noche'
 );
+CREATE TABLE public.productos(id text PRIMARY KEY,activo boolean,modificadores_ids jsonb);
+CREATE TABLE public.modificadores(id text PRIMARY KEY,nombre text,precio_extra int);

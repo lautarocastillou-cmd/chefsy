@@ -5,7 +5,8 @@
 // Selector de categoría del catálogo.
 // ─────────────────────────────────────────────────────
 
-import { obtenerCategoriasActivas } from '@/lib/catalogo'
+import { useMemo } from 'react'
+import { usarCatalogo } from '@/contexto/CatalogoContexto'
 
 interface PropsSelectorCategoria {
   valor: string
@@ -23,7 +24,8 @@ export default function SelectorCategoria({
   claseSelect = clasePorDefecto,
   deshabilitado = false,
 }: PropsSelectorCategoria) {
-  const categorias = obtenerCategoriasActivas()
+  const { categorias: catalogo } = usarCatalogo()
+  const categorias = useMemo(() => catalogo.filter(c => c.activa).sort((a, b) => a.orden - b.orden), [catalogo])
 
   return (
     <select

@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Pedido } from '@/tipos'
-import { usarPedidos } from '@/contexto/PedidosContexto'
+import { usarAccionesTarjeta } from '@/contexto/PedidosContexto'
 import MapaSeguimiento from '@/components/ubicacion/MapaSeguimiento'
 import { X, ExternalLink, MapPin, Copy, Bike, Check } from 'lucide-react'
 import { copiarConNotificacion } from '@/lib/notificaciones'
@@ -16,8 +16,7 @@ interface Props {
 }
 
 export default function ModalVistaMapa({ pedido, onClose }: Props) {
-  const { cambiarEstado } = usarPedidos()
-  const [montado, setMontado] = useState(false)
+  const { cambiarEstado } = usarAccionesTarjeta()
   const [copiado, setCopiado] = useState(false)
   const [direccionLegible, setDireccionLegible] = useState<string>('')
 
@@ -37,10 +36,6 @@ export default function ModalVistaMapa({ pedido, onClose }: Props) {
     return () => { cancelado = true }
   }, [pedido?.direccion, pedido?.coordenadas])
 
-  useEffect(() => {
-    setMontado(true)
-  }, [])
-
   // Cerrar al presionar Escape
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -52,7 +47,7 @@ export default function ModalVistaMapa({ pedido, onClose }: Props) {
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [onClose])
 
-  if (!montado || typeof document === 'undefined') return null
+  if (typeof document === 'undefined') return null
 
   const copiarLinkRastreo = async () => {
     const url = generarLinkSeguimiento(pedido)

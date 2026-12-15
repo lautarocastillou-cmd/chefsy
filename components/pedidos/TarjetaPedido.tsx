@@ -85,10 +85,9 @@ interface PropsTarjetaPedido {
 }
 
 const TarjetaPedido = React.memo(function TarjetaPedido({ pedido, soloLectura = false, onEditarPedido }: PropsTarjetaPedido) {
-  const { cambiarEstado, editarPedido, eliminarPedido, marcarPagoConfirmado, asignarCadete, cambiarMetodoPago, revertirEstado, cadetes } = usarAccionesTarjeta()
+  const { cambiarEstado, editarPedido, eliminarPedido, marcarPagoConfirmado, asignarCadete, cambiarMetodoPago, revertirEstado } = usarAccionesTarjeta()
   const catalogoModificadores = usarModificadores()
   const siguienteEstado = obtenerSiguienteEstado(pedido.estado, pedido.tipoEntrega)
-  const [montado, setMontado] = useState(false)
   const [copiado, setCopiado] = useState(false)
   const [editandoNota, setEditandoNota] = useState(false)
   const [notaTemporal, setNotaTemporal] = useState(pedido.observaciones || '')
@@ -122,10 +121,6 @@ const TarjetaPedido = React.memo(function TarjetaPedido({ pedido, soloLectura = 
     : modoImpresion === 'agente'
       ? 'bg-amber-500'
       : 'bg-slate-400'
-
-  useEffect(() => {
-    setMontado(true)
-  }, [])
 
   const tieneTelefonoValido = Boolean(pedido.telefono && pedido.telefono !== 'Sin especificar' && pedido.telefono.replace(/\D/g, '').length >= 6)
   const enlaceWhatsAppDirecto = tieneTelefonoValido ? obtenerEnlaceWhatsAppDirecto(pedido.telefono!) : null
@@ -561,7 +556,6 @@ ${pedido.observaciones ? `Notas: ${pedido.observaciones}` : ''}`.trim().replace(
             <SelectorCadetePedido
               cadeteId={pedido.cadete_id || null}
               cadeteNombre={pedido.cadete_nombre || null}
-              cadetes={cadetes}
               onAsignar={(selectedId, nombreCadete) => {
                 asignarCadete(pedido.id, selectedId, nombreCadete)
               }}
@@ -737,7 +731,7 @@ ${pedido.observaciones ? `Notas: ${pedido.observaciones}` : ''}`.trim().replace(
       )}
 
       {/* Modal Desglose Pago Mixto */}
-      {modalPagoMixtoAbierto && montado && (
+      {modalPagoMixtoAbierto && (
         <ModalPagoMixto
           abierto={modalPagoMixtoAbierto}
           totalPedido={pedido.total}
@@ -751,7 +745,7 @@ ${pedido.observaciones ? `Notas: ${pedido.observaciones}` : ''}`.trim().replace(
       )}
 
       {/* Modal Edición de Pedido Completo */}
-      {editandoPedidoCompleto && montado && typeof document !== 'undefined' && createPortal(
+      {editandoPedidoCompleto && typeof document !== 'undefined' && createPortal(
         <div className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-slate-950/85 transition-opacity duration-200 will-change-opacity animate-in fade-in">
           <div className="bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800 rounded-3xl shadow-2xl max-w-5xl w-full max-h-[90vh] overflow-y-auto scrollbar-hide animate-in zoom-in-95 duration-200 relative text-left will-change-transform">
             <div className="sticky top-0 z-10 bg-white dark:bg-slate-900 flex items-center justify-between border-b border-gray-150 dark:border-slate-800 p-6 pb-4 mb-4">
@@ -858,7 +852,7 @@ ${pedido.observaciones ? `Notas: ${pedido.observaciones}` : ''}`.trim().replace(
       {/* Opción de revertir eliminada (se movió al botón Undo en la cabecera) */}
 
       {/* Modal de Selección de Impresión */}
-      {modalImpresion && montado && typeof document !== 'undefined' && createPortal(
+      {modalImpresion && typeof document !== 'undefined' && createPortal(
         <div
           className="fixed inset-0 z-[99999] flex items-center justify-center bg-black/75 p-4 animate-in fade-in duration-150"
           onClick={() => setModalImpresion(false)}

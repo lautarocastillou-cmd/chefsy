@@ -43,11 +43,12 @@ export async function POST(request: Request) {
     // La accion 'sesion' la usa el poll de la pantalla y el chequeo al
     // volver de la pestana: va con su propio presupuesto. Las demas acciones
     // comparten otro, para que el poll no consuma el del cliente.
-    const esPoll = accion === 'sesion'
+    const esPoll = accion === 'sesion' || accion === 'compra'
     const claveConsulta = esPoll ? 'club-sesion:' : 'club-consulta:'
     if (!verificarRateLimit(claveConsulta + ip, esPoll ? 120 : 60, 600).permitido) return fallo('Esperá unos minutos para actualizar.', 429)
     const socio = await socioActual()
     if (!socio) {
+      if (accion === 'compra') return respuesta({ cuenta:null, regla:await obtenerConfigPuntos() })
       if (accion === 'sesion') {
         const [solicitud, regla] = await Promise.all([leerSolicitud(), obtenerConfigPuntos()])
         return respuesta({ cuenta: null, solicitud, regla })
@@ -81,12 +82,12 @@ export async function POST(request: Request) {
       return respuesta({ nombre })
     }
     const elegir = accion === 'objetivo'
-    if (!elegir && accion !== 'consultar' && accion !== 'sesion') return fallo('Acción desconocida.')
+    if (!elegir && accion !== 'consultar' && !esPoll) return fallo('Acción desconocida.')
     if (elegir && body.premio !== null &&
         (typeof body.premio !== 'string' || !body.premio.trim() || body.premio.length > 160)) return fallo('Premio inválido.')
 
     const [movimientos, saldo, perfil, regla] = await Promise.all([
-      db.from('puntos_movimientos').select('concepto, puntos, creado_en')
+      accion === 'compra' ? { data:[],error:null } : db.from('puntos_movimientos').select('concepto, puntos, creado_en')
         .eq('telefono', telefono).order('creado_en', { ascending: false }).limit(20),
       db.rpc('saldo_puntos', { p_telefono: telefono }),
       db.rpc('club_perfil', { tel: telefono, elegir, premio: elegir ? body.premio : null }),

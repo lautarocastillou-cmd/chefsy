@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
+import { memo, useState, useEffect, useMemo, useRef } from 'react'
 import { Coordenadas } from '@/tipos'
 import {
   formatearCoordenadas,
@@ -26,7 +26,7 @@ interface PropsCampoUbicacion {
   distanciaKm?: number
 }
 
-export default function CampoUbicacion({
+function CampoUbicacion({
   direccion,
   onDireccionChange,
   coordenadas,
@@ -39,32 +39,31 @@ export default function CampoUbicacion({
   const [vistaMapaAbierta, setVistaMapaAbierta] = useState(false)
 
   // Autocomplete
-  const [sugerencias, setSugerencias] = useState<SugerenciaDireccion[]>([])
+  const [remotas, setRemotas] = useState<{ texto: string; lista: SugerenciaDireccion[] } | null>(null)
   const [buscando, setBuscando] = useState(false)
   const [mostrarSugerencias, setMostrarSugerencias] = useState(false)
   
   // Coordenadas manuales
   const [ingresoManual, setIngresoManual] = useState(false)
-  const [latManual, setLatManual] = useState(coordenadas?.latitud.toString() || '')
-  const [lonManual, setLonManual] = useState(coordenadas?.longitud.toString() || '')
+  const latManual = useRef<HTMLInputElement>(null)
+  const lonManual = useRef<HTMLInputElement>(null)
 
   const wrapperRef = useRef<HTMLDivElement>(null)
 
   // Referencias para evitar llamadas de geolocalización repetidas o innecesarias
   const coordenadasProcesadasRef = useRef<string | null>(null)
   const forzarGeocodificacionRef = useRef<boolean>(false)
-  const prevDireccionRef = useRef<string>(direccion)
-
-  // Mantener actualizado el valor anterior de la dirección en cada render
+  const enlaceRef = useRef<{ texto: string; controller: AbortController } | null>(null)
+  const [textoManual, setTextoManual] = useState('')
+  useEffect(() => () => enlaceRef.current?.controller.abort(), [])
   useEffect(() => {
-    prevDireccionRef.current = direccion
-  })
-
-  // Sincronizar coordenadas manuales si cambian por fuera (mapa, CRM, etc.)
-  useEffect(() => {
-    setLatManual(coordenadas?.latitud.toString() || '')
-    setLonManual(coordenadas?.longitud.toString() || '')
-  }, [coordenadas])
+    const enlace = enlaceRef.current
+    if (enlace && (enlace.texto !== direccion || coordenadas)) {
+      enlace.controller.abort()
+      enlaceRef.current = null
+      setBuscando(false)
+    }
+  }, [direccion, coordenadas])
 
   // Autocompletar la dirección si cambian las coordenadas
   useEffect(() => {
@@ -80,39 +79,34 @@ export default function CampoUbicacion({
       return
     }
 
-    // Si la dirección actual es un enlace web o coordenadas crudas, SIEMPRE forzar la geocodificación inversa
-    const esLink = esEnlaceOCoordenadas(direccion)
-    if (!esLink && prevDireccionRef.current !== direccion && !forzarGeocodificacionRef.current) {
-      coordenadasProcesadasRef.current = key
-      return
-    }
+    // El CRM, las sugerencias y los pedidos editados ya traen una dirección.
+    if (direccion.trim() && !esEnlaceOCoordenadas(direccion) && !forzarGeocodificacionRef.current) return
 
-    // Consumir el flag de forzado
     forzarGeocodificacionRef.current = false
-    coordenadasProcesadasRef.current = key
-
-    let activo = true
+    const controller = new AbortController()
     const reverseGeocode = async () => {
       setBuscando(true)
       try {
-        const dir = await buscarDireccionPorCoordenadas(coordenadas)
-        if (dir && activo) {
-          onDireccionChange(dir)
-        }
+        const dir = await buscarDireccionPorCoordenadas(coordenadas, controller.signal)
+        if (controller.signal.aborted) return
+        coordenadasProcesadasRef.current = key
+        if (dir) onDireccionChange(dir)
       } catch (e) {
         console.error('Error al resolver dirección por coordenadas:', e)
       } finally {
-        if (activo) setBuscando(false)
+        if (!controller.signal.aborted) setBuscando(false)
       }
     }
     reverseGeocode()
 
     return () => {
-      activo = false
+      controller.abort()
+      setBuscando(false)
     }
   }, [coordenadas, onDireccionChange, direccion])
 
   useEffect(() => {
+    if (!mostrarSugerencias) return
     const handleClickFuera = (event: MouseEvent) => {
       if (wrapperRef.current && !wrapperRef.current.contains(event.target as Node)) {
         setMostrarSugerencias(false)
@@ -120,31 +114,25 @@ export default function CampoUbicacion({
     }
     document.addEventListener('mousedown', handleClickFuera)
     return () => document.removeEventListener('mousedown', handleClickFuera)
-  }, [])
+  }, [mostrarSugerencias])
+
+  const textoLimpio = mostrarSugerencias && textoManual === direccion ? direccion.trim() : ''
+  const inmediatas = useMemo(
+    () => textoLimpio.length >= 2 ? buscarSugerenciasLocales(textoLimpio, 5) : [],
+    [textoLimpio]
+  )
+  const sugerencias = remotas?.texto === textoLimpio ? remotas.lista : inmediatas
 
   useEffect(() => {
-    const textoLimpio = direccion.trim()
-    if (textoLimpio.length < 2) {
-      setSugerencias([])
-      return
-    }
-
-    // 1. Mostrar sugerencias locales en 0ms inmediatamente al teclear
-    const inmediatas = buscarSugerenciasLocales(textoLimpio, 4)
-    if (inmediatas.length > 0) {
-      setSugerencias(inmediatas)
-      setMostrarSugerencias(true)
-    }
-
+    if (textoLimpio.length < 2 || (inmediatas.length && !/\d/.test(textoLimpio))) return
     const controller = new AbortController()
 
     const timer = setTimeout(async () => {
       setBuscando(true)
       try {
-        const resultados = await buscarSugerenciasDireccion(textoLimpio, controller.signal)
+        const resultados = await buscarSugerenciasDireccion(textoLimpio, controller.signal, inmediatas)
         if (!controller.signal.aborted && resultados.length > 0) {
-          setSugerencias(resultados)
-          setMostrarSugerencias(true)
+          setRemotas({ texto: textoLimpio, lista: resultados })
         }
       } catch (err: any) {
         if (err.name !== 'AbortError') {
@@ -160,8 +148,9 @@ export default function CampoUbicacion({
     return () => {
       clearTimeout(timer)
       controller.abort()
+      setBuscando(false)
     }
-  }, [direccion])
+  }, [textoLimpio, inmediatas])
 
   const manejarSeleccionSugerencia = (sug: SugerenciaDireccion) => {
     const key = `${sug.coordenadas.latitud},${sug.coordenadas.longitud}`
@@ -169,7 +158,7 @@ export default function CampoUbicacion({
     onDireccionChange(sug.nombre)
     onCoordenadasChange(sug.coordenadas)
     setMostrarSugerencias(false)
-    setSugerencias([])
+    setRemotas(null)
   }
 
   const manejarConfirmarModal = (nuevasCoordenadas: Coordenadas, direccionInversa?: string) => {
@@ -183,9 +172,10 @@ export default function CampoUbicacion({
   }
 
   const aplicarManual = () => {
-    const lat = parseFloat(latManual)
-    const lon = parseFloat(lonManual)
+    const lat = parseFloat(latManual.current?.value ?? '')
+    const lon = parseFloat(lonManual.current?.value ?? '')
     if (!isNaN(lat) && !isNaN(lon)) {
+      forzarGeocodificacionRef.current = true
       onCoordenadasChange({ latitud: lat, longitud: lon })
       setIngresoManual(false)
     }
@@ -203,6 +193,10 @@ export default function CampoUbicacion({
             value={direccion}
             onChange={async (e) => {
               const valor = e.target.value
+              enlaceRef.current?.controller.abort()
+              enlaceRef.current = null
+              setBuscando(false)
+              setTextoManual(valor)
               onDireccionChange(valor)
               setMostrarSugerencias(true)
 
@@ -225,46 +219,45 @@ export default function CampoUbicacion({
               if (urlExtraida || esCoordenadasSueltas || esCoordenadasDms) {
                 setMostrarSugerencias(false)
                 
-                // Resetear el tracker y activar bandera de forzado para garantizar geocodificación
-                forzarGeocodificacionRef.current = true
-                coordenadasProcesadasRef.current = null
-
                 // Intentar extraer de inmediato si es un link largo o si contiene coordenadas
                 const coordsLocales = extraerCoordenadasDeTexto(urlExtraida || valor)
                 if (coordsLocales) {
+                  forzarGeocodificacionRef.current = true
                   // No sobreescribir con "Resolviendo..." para no perder el texto ingresado
                   onCoordenadasChange(coordsLocales)
                 } else if (urlExtraida && (urlExtraida.includes('maps.app.goo.gl') || urlExtraida.includes('goo.gl/maps'))) {
-                  // Es un link acortado, requiere resolución en servidor
-                  onDireccionChange('Procesando enlace de Google Maps...')
+                  // Descartar el destino anterior mientras se resuelve el enlace.
+                  onCoordenadasChange(null)
+                  const controller = new AbortController()
+                  enlaceRef.current = { texto: valor, controller }
                   setBuscando(true)
+                  const timeout = setTimeout(() => controller.abort(), 5000)
                   try {
-                    const res = await fetch(`/api/resolve-maps?url=${encodeURIComponent(urlExtraida)}`)
-                    if (res.ok) {
-                      const data = await res.json()
-                      if (data.latitud && data.longitud) {
-                        forzarGeocodificacionRef.current = true
-                        coordenadasProcesadasRef.current = null
-                        onCoordenadasChange({ latitud: data.latitud, longitud: data.longitud })
-                        if (data.direccion) {
-                          onDireccionChange(data.direccion)
-                        }
-                      } else {
-                        onDireccionChange(valor)
-                      }
-                    } else {
-                      onDireccionChange(valor)
-                    }
+                    const res = await fetch(`/api/resolve-maps?url=${encodeURIComponent(urlExtraida)}`, { signal: controller.signal })
+                    if (!res.ok) return
+                    const data = await res.json()
+                    if (controller.signal.aborted || !data.latitud || !data.longitud) return
+                    forzarGeocodificacionRef.current = !data.direccion
+                    onCoordenadasChange({ latitud: data.latitud, longitud: data.longitud })
+                    if (data.direccion) onDireccionChange(data.direccion)
                   } catch (err) {
-                    console.error('Error al resolver link acortado:', err)
-                    onDireccionChange(valor)
+                    if (!controller.signal.aborted) console.error('Error al resolver link acortado:', err)
                   } finally {
-                    setBuscando(false)
+                    clearTimeout(timeout)
+                    if (enlaceRef.current?.controller === controller) {
+                      enlaceRef.current = null
+                      setBuscando(false)
+                    }
                   }
                 }
               }
             }}
-            onFocus={() => setMostrarSugerencias(true)}
+            onFocus={() => {
+              if (!esEnlaceOCoordenadas(direccion)) {
+                setTextoManual(direccion)
+                setMostrarSugerencias(true)
+              }
+            }}
             placeholder="Calle 123, Barrio Centro"
             className={claseInput}
             autoComplete="off"
@@ -325,14 +318,14 @@ export default function CampoUbicacion({
       </div>
 
       {ingresoManual && (
-        <div className="bg-slate-50 border border-slate-200 p-3 rounded-lg flex flex-col sm:flex-row gap-2 items-end animate-[slideIn_0.15s_ease-out]">
+        <div key={`${coordenadas?.latitud},${coordenadas?.longitud}`} className="bg-slate-50 border border-slate-200 p-3 rounded-lg flex flex-col sm:flex-row gap-2 items-end animate-[slideIn_0.15s_ease-out]">
           <div className="flex-1 w-full">
             <label className="block text-xs font-medium text-slate-500 mb-1">Latitud</label>
             <input 
               type="number" 
               step="any"
-              value={latManual} 
-              onChange={e => setLatManual(e.target.value)}
+              ref={latManual}
+              defaultValue={coordenadas?.latitud}
               placeholder="-28.4682"
               className="w-full border border-slate-300 rounded text-sm px-2 py-1.5 focus:border-chefsy outline-none"
             />
@@ -342,8 +335,8 @@ export default function CampoUbicacion({
             <input 
               type="number" 
               step="any"
-              value={lonManual} 
-              onChange={e => setLonManual(e.target.value)}
+              ref={lonManual}
+              defaultValue={coordenadas?.longitud}
               placeholder="-65.7821"
               className="w-full border border-slate-300 rounded text-sm px-2 py-1.5 focus:border-chefsy outline-none"
             />
@@ -387,13 +380,15 @@ export default function CampoUbicacion({
         </div>
       )}
 
-      <ModalSelectorUbicacion
-        abierto={modalAbierto}
+      {modalAbierto && <ModalSelectorUbicacion
+        abierto
         direccion={direccion}
         coordenadasIniciales={coordenadas}
         onConfirmar={manejarConfirmarModal}
         onCerrar={() => setModalAbierto(false)}
-      />
+      />}
     </div>
   )
 }
+
+export default memo(CampoUbicacion)

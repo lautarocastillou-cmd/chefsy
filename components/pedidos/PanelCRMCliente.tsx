@@ -14,7 +14,6 @@ import {
   Users,
   Search,
   X,
-  Sparkles,
   Phone,
   MapPin,
   ShoppingBag,
@@ -206,10 +205,18 @@ export default function PanelCRMCliente({
 
   const clientesFrecuentes = useMemo(() => {
     if (!Array.isArray(indiceClientes) || indiceClientes.length === 0) return []
-    return [...indiceClientes]
-      .filter((c) => c.nombre && c.nombre.trim().length >= 2)
-      .sort((a, b) => (b.totalPedidos || 0) - (a.totalPedidos || 0))
-      .slice(0, 8)
+    // Sólo se muestran ocho. Conservar el orden original entre clientes empatados.
+    const frecuentes: SugerenciaCliente[] = []
+    for (const ficha of indiceClientes) {
+      if (!ficha.nombre || ficha.nombre.trim().length < 2) continue
+      const cantidad = ficha.totalPedidos || 0
+      if (frecuentes.length === 8 && cantidad <= (frecuentes[7].totalPedidos || 0)) continue
+      let i = frecuentes.length
+      while (i > 0 && cantidad > (frecuentes[i - 1].totalPedidos || 0)) i--
+      frecuentes.splice(i, 0, ficha)
+      if (frecuentes.length > 8) frecuentes.pop()
+    }
+    return frecuentes
   }, [indiceClientes])
 
   const resultadosCrm = useMemo<ResultadoSugerenciaCRM[]>(() => {
@@ -845,7 +852,7 @@ export default function PanelCRMCliente({
               >
                 <div className="flex items-center justify-between w-full gap-2 mb-2">
                   <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-chefsy-700 dark:text-chefsy-400">
-                    <Sparkles className="w-3 h-3" /> Cliente registrado
+                    <Check className="w-3 h-3" /> Cliente registrado
                   </span>
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-chefsy text-white group-hover:bg-chefsy-700 transition-colors">
                     Aplicar

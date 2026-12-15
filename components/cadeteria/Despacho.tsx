@@ -7,7 +7,7 @@ import type { Pedido } from '@/tipos'
 import { alertasPedido,cobro,eta,flota,km,limites,minutos,sugerir,validarLimites,type Limites,type Repartidor } from '@/lib/despacho'
 import { UBICACION_LOCAL as local } from '@/lib/ubicacion'
 import { formatearPrecio } from '@/lib/utils'
-import { usarPedidos } from '@/contexto/PedidosContexto'
+import { usarAccionesTarjeta } from '@/contexto/PedidosContexto'
 
 export async function operar(datos:Record<string,unknown>){
   const res=await fetch('/api/admin/despacho',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(datos),signal:AbortSignal.timeout(16000)})
@@ -43,23 +43,35 @@ export function useOperaciones(cadetes:Repartidor[],pedidos:Pedido[]){
     }).catch(()=>setError('Sin conexión a los ajustes'))
     return ()=>clearInterval(timer)
   },[])
+  const porCadete = useMemo(() => {
+    const grupos = new Map<string, Pedido[]>()
+    for (const pedido of pedidos) {
+      const id = pedido.cadete_id?.toLowerCase()
+      if (!id || pedido.archivado) continue
+      const grupo = grupos.get(id)
+      if (grupo) grupo.push(pedido)
+      else grupos.set(id, [pedido])
+    }
+    return grupos
+  }, [pedidos])
   useEffect(()=>{
     setQuietos(prev=>{
       const nuevos:typeof prev={}
       for(const c of cadetes){
-        if(!c.gps_activo||c.lat==null||c.lng==null||!pedidos.some(p=>p.cadete_id?.toLowerCase()===c.id.toLowerCase()&&p.estado==='en_camino'))continue
+        if(!c.gps_activo||c.lat==null||c.lng==null||!porCadete.get(c.id.toLowerCase())?.some(p=>p.estado==='en_camino'))continue
         const punto={t:Date.now(),latitud:c.lat,longitud:c.lng}
         nuevos[c.id]=km(prev[c.id],punto)<0.035?prev[c.id]:punto
       }
-      return nuevos
+      const ids = Object.keys(nuevos)
+      return ids.length === Object.keys(prev).length && ids.every(id => nuevos[id] === prev[id]) ? prev : nuevos
     })
-  },[cadetes,pedidos])
-  const equipo=useMemo(()=>cadetes.map(c=>flota(c,pedidos,local,ahora,reglas,(ahora-(quietos[c.id]?.t??ahora))/60000,estados[c.id])),[cadetes,pedidos,ahora,reglas,quietos,estados])
+  },[cadetes,porCadete])
+  const equipo=useMemo(()=>cadetes.map(c=>flota(c,porCadete.get(c.id.toLowerCase()) ?? [],local,ahora,reglas,(ahora-(quietos[c.id]?.t??ahora))/60000,estados[c.id])),[cadetes,porCadete,ahora,reglas,quietos,estados])
   return {equipo,ahora,reglas,ajustar,error,corregir}
 }
 type Props=ReturnType<typeof useOperaciones>&{pedidos:Pedido[];foco:string|null;elegir:(id:string)=>void;actualizar:()=>void;sync:string;seleccion:string[];seleccionar:(ids:string[])=>void}
 export default function Despacho({equipo,corregir,ahora,reglas,ajustar,error,pedidos,foco,elegir,actualizar,sync,seleccion,seleccionar}:Props){
-  const {refrescarPedidos}=usarPedidos()
+  const {refrescarPedidos}=usarAccionesTarjeta()
   const [abierto,abrir]=useState(false)
   const [vista,ver]=useState<'cola'|'avisos'|'ajustes'>('cola')
   const [borrador,editar]=useState(reglas)
@@ -69,8 +81,11 @@ export default function Despacho({equipo,corregir,ahora,reglas,ajustar,error,ped
   const [undo,guardarUndo]=useState<{op:string;t:number}|null>(null)
   const [manual,cambiar]=useState('')
   const [arrastre,arrastrar]=useState('')
-  const listos=pedidos.filter(p=>p.estado==='listo').sort((a,b)=>minutos(b.listo_at,ahora)-minutos(a.listo_at,ahora))
-  const lote=seleccion.map(id=>listos.find(p=>p.id===id)).filter(Boolean) as Pedido[]
+  const listos=useMemo(()=>pedidos.filter(p=>p.estado==='listo').sort((a,b)=>minutos(b.listo_at,ahora)-minutos(a.listo_at,ahora)),[pedidos,ahora])
+  const lote=useMemo(()=>{
+    const porId = new Map(listos.map(p=>[p.id,p]))
+    return seleccion.map(id=>porId.get(id)).filter((p):p is Pedido=>!!p)
+  },[seleccion,listos])
   useEffect(()=>{
     if(lote.length!==seleccion.length)seleccionar(lote.map(p=>p.id))
   },[lote,seleccion,seleccionar])
@@ -78,14 +93,17 @@ export default function Despacho({equipo,corregir,ahora,reglas,ajustar,error,ped
   const sugerido=primero?sugerir(equipo,primero):undefined
   const destino=manual||primero?.cadete_id||sugerido?.c.id||''
   const elegido=equipo.find(x=>x.c.id===destino)
-  const avisos=pedidos.flatMap(p=>alertasPedido(p,reglas,ahora,local).map(texto=>({id:p.id+'-'+texto.split(' ·')[0],texto,nombre:p.cliente,cadete:p.cadete_id,pedido:p.id})))
-  for(const x of equipo){
-    const agregar=(texto:string)=>avisos.push({id:x.c.id+texto.split(' ·')[0],nombre:x.c.nombre,texto,cadete:x.c.id,pedido:''})
-    if(reglas.senal&&x.estado==='Sin señal')agregar('Sin señal')
-    if(x.detenido)agregar('Detenido')
-    if(reglas.bateria&&x.online&&x.c.bateria!=null&&x.c.bateria<=reglas.bateria)agregar('Batería baja · '+x.c.bateria+'%')
-  }
-  const activos=avisos.filter(a=>!omitidos.includes(a.id))
+  const avisos=useMemo(()=>{
+    const avisos=pedidos.flatMap(p=>alertasPedido(p,reglas,ahora,local).map(texto=>({id:p.id+'-'+texto.split(' ·')[0],texto,nombre:p.cliente,cadete:p.cadete_id,pedido:p.id})))
+    for(const x of equipo){
+      const agregar=(texto:string)=>avisos.push({id:x.c.id+texto.split(' ·')[0],nombre:x.c.nombre,texto,cadete:x.c.id,pedido:''})
+      if(reglas.senal&&x.estado==='Sin señal')agregar('Sin señal')
+      if(x.detenido)agregar('Detenido')
+      if(reglas.bateria&&x.online&&x.c.bateria!=null&&x.c.bateria<=reglas.bateria)agregar('Batería baja · '+x.c.bateria+'%')
+    }
+    return avisos
+  },[pedidos,reglas,ahora,equipo])
+  const activos=useMemo(()=>avisos.filter(a=>!omitidos.includes(a.id)),[avisos,omitidos])
   const vistos=useRef<string[]>([])
   useEffect(()=>{
     if(reglas.sonido&&!silencio&&activos.some(a=>!vistos.current.includes(a.id)&&/demorada|Sin señal|Sin salir/.test(a.texto)))sonar()

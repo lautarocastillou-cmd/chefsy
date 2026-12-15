@@ -63,6 +63,9 @@ export async function POST(request: Request) {
 
     const body = await request.json().catch(() => ({}))
     const premioId = typeof body?.premioId === 'string' ? body.premioId.trim() : ''
+    if (premioId.startsWith('extra:')) {
+      return NextResponse.json({ error: 'Elegí el plato y confirmá el extra desde el carrito de la carta.' }, { status: 409, headers: NO_CACHE })
+    }
     const pin = String(body?.pin ?? '')
     if (!premioId || !/^\d{4}$/.test(pin)) {
       return NextResponse.json({ error: MENSAJES_PUNTOS.PIN_INVALIDO }, { status: 400, headers: NO_CACHE })

@@ -2,11 +2,21 @@
 
 import { useEffect, useRef } from 'react'
 import 'leaflet/dist/leaflet.css'
-import type { Map as MapaLeaflet, Marker as MarcadorLeaflet } from 'leaflet'
+import L from 'leaflet'
+import pin from 'leaflet/dist/images/marker-icon.png'
+import pinRetina from 'leaflet/dist/images/marker-icon-2x.png'
+import sombra from 'leaflet/dist/images/marker-shadow.png'
 import { Coordenadas } from '@/tipos'
 import { CARTO_VOYAGER_URL, CARTO_ATTRIBUTION } from '@/lib/ubicacion'
 
+// Los tres consumidores ya cargan este componente con dynamic y ssr: false.
+const icono = L.icon({
+  iconUrl: pin.src, iconRetinaUrl: pinRetina.src, shadowUrl: sombra.src,
+  iconSize: [25, 41], iconAnchor: [12, 41], shadowSize: [41, 41],
+})
+
 interface PropsMapaSelector {
+  seleccionarCentroInicial?: boolean
   centro: Coordenadas
   coordenadas: Coordenadas | null
   onCoordenadasChange: (coordenadas: Coordenadas) => void
@@ -15,118 +25,70 @@ interface PropsMapaSelector {
 
 export default function MapaSelector({
   centro,
+  seleccionarCentroInicial = true,
   coordenadas,
   onCoordenadasChange,
   className = "h-64 w-full rounded-md border border-gray-300 z-0"
 }: PropsMapaSelector) {
   const contenedorRef = useRef<HTMLDivElement>(null)
-  const mapaRef = useRef<MapaLeaflet | null>(null)
-  const marcadorRef = useRef<MarcadorLeaflet | null>(null)
-  const estaDesmontadoRef = useRef(false)
+  const mapaRef = useRef<L.Map | null>(null)
+  const marcadorRef = useRef<L.Marker | null>(null)
+  const alCambiar = useRef(onCoordenadasChange)
+  const inicial = useRef({ centro, coordenadas, seleccionarCentroInicial })
+  useEffect(() => { alCambiar.current = onCoordenadasChange }, [onCoordenadasChange])
 
   useEffect(() => {
-    estaDesmontadoRef.current = false
-    if (!contenedorRef.current || mapaRef.current) return
+    const contenedor = contenedorRef.current
+    if (!contenedor) return
+    const inicio = inicial.current.coordenadas ?? inicial.current.centro
+    const punto: L.LatLngTuple = [inicio.latitud, inicio.longitud]
+    const mapa = L.map(contenedor, {
+      preferCanvas: true, center: punto, zoom: inicial.current.coordenadas ? 17 : 14,
+    })
+    mapaRef.current = mapa
+    L.tileLayer(CARTO_VOYAGER_URL, {
+      attribution: CARTO_ATTRIBUTION, maxZoom: 20, keepBuffer: 2,
+      updateWhenIdle: true, updateWhenZooming: false,
+    }).addTo(mapa)
 
-    let mapa: MapaLeaflet
-
-    const iniciarMapa = async () => {
-      const L = (await import('leaflet')).default
-
-      if (estaDesmontadoRef.current) return
-
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      delete (L.Icon.Default.prototype as any)._getIconUrl
-      L.Icon.Default.mergeOptions({
-        iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
-        iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
-        shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
-      })
-
-      const posicionInicial = coordenadas ?? centro
-
-      if (estaDesmontadoRef.current || !contenedorRef.current) return
-
-      // Limpieza preventiva si el elemento DOM de alguna manera conserva la propiedad interna de Leaflet
-      if (contenedorRef.current && (contenedorRef.current as any)._leaflet_id) {
-        delete (contenedorRef.current as any)._leaflet_id
-      }
-
-      try {
-        mapa = L.map(contenedorRef.current, {
-          // Canvas se mantiene para optimizar el renderizado de Leaflet.
-          preferCanvas: true,
-          center: [posicionInicial.latitud, posicionInicial.longitud],
-          zoom: coordenadas ? 17 : 14,
-        })
-      } catch (error) {
-        console.warn("Leaflet ya estaba inicializado o falló al crear el mapa:", error)
-        return
-      }
-
-      // Registrar el mapa inmediatamente. Si el modal se desmonta mientras
-      // Leaflet está configurando las capas, la limpieza debe poder removerlo.
-      mapaRef.current = mapa
-
-      if (estaDesmontadoRef.current) {
-        mapa.remove()
-        mapaRef.current = null
-        return
-      }
-
-      // Capa HD (Google Maps con máxima compatibilidad y carga inmediata)
-      L.tileLayer(CARTO_VOYAGER_URL, {
-        attribution: CARTO_ATTRIBUTION,
-        maxZoom: 20,
-        keepBuffer: 2,
-        updateWhenIdle: true,
-        updateWhenZooming: false,
-      }).addTo(mapa)
-
-      const marcador = L.marker([posicionInicial.latitud, posicionInicial.longitud], {
-        draggable: true,
-      }).addTo(mapa)
-
-      const actualizarPosicion = (latitud: number, longitud: number) => {
-        onCoordenadasChange({ latitud, longitud })
-      }
-
-      marcador.on('dragend', () => {
-        const pos = marcador.getLatLng()
-        actualizarPosicion(pos.lat, pos.lng)
-      })
-
-      mapa.on('click', (evento) => {
-        marcador.setLatLng(evento.latlng)
-        actualizarPosicion(evento.latlng.lat, evento.latlng.lng)
-      })
-
-      mapaRef.current = mapa
-      marcadorRef.current = marcador
-
-      if (!coordenadas) {
-        actualizarPosicion(posicionInicial.latitud, posicionInicial.longitud)
-      }
+    const marcador = L.marker(punto, { draggable: true, icon: icono }).addTo(mapa)
+    marcadorRef.current = marcador
+    const actualizar = () => {
+      const pos = marcador.getLatLng()
+      alCambiar.current({ latitud: pos.lat, longitud: pos.lng })
     }
+    marcador.on('dragend', actualizar)
+    mapa.on('click', evento => {
+      marcador.setLatLng(evento.latlng)
+      actualizar()
+    })
+    if (!inicial.current.coordenadas && inicial.current.seleccionarCentroInicial) actualizar()
 
-    iniciarMapa()
-
+    const observador = typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(() => mapa.invalidateSize({ pan: false })) : null
+    observador?.observe(contenedor)
     return () => {
-      estaDesmontadoRef.current = true
-      if (mapaRef.current) {
-        mapaRef.current.remove()
-        mapaRef.current = null
-      }
+      observador?.disconnect()
+      mapa.remove()
+      mapaRef.current = null
       marcadorRef.current = null
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // GPS y búsquedas actualizan el mismo mapa. Un clic local ya situó el pin.
+  const { latitud, longitud } = coordenadas ?? centro
+  useEffect(() => {
+    const marcador = marcadorRef.current
+    if (!marcador || marcador.getLatLng().equals([latitud, longitud])) return
+    marcador.setLatLng([latitud, longitud])
+    mapaRef.current?.setView([latitud, longitud], coordenadas ? 17 : 14, { animate: false })
+  }, [latitud, longitud, coordenadas])
 
   return (
     <div
       ref={contenedorRef}
       className={className}
-      style={{ contain: 'layout paint', willChange: 'transform' }}
+      style={{ contain: 'layout paint' }}
     />
   )
 }

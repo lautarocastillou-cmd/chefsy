@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
-import { usarPedidos } from '@/contexto/PedidosContexto'
+import { usarListaPedidos, usarAccionesTarjeta } from '@/contexto/PedidosContexto'
 import { gestorImpresora } from '@/lib/impresion/impresoraTermica'
 import { encolarComandaAutomatica } from '@/lib/impresion/autoImpresion'
 import { notificarError } from '@/lib/notificaciones'
@@ -30,7 +30,8 @@ function obtenerMomentoPedido(pedido: {
 }
 
 export default function AutoImpresionPedidos() {
-  const { pedidos, estaListo, cambiarEstado } = usarPedidos()
+  const { pedidos, estaListo } = usarListaPedidos()
+  const { cambiarEstado } = usarAccionesTarjeta()
   const idsConocidosRef = useRef<Set<string> | null>(null)
   const inicioPanelRef = useRef<number | null>(null)
 

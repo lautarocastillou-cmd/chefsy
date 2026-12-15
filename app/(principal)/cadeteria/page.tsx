@@ -12,7 +12,7 @@ import { Bike, Navigation, Radio, ClipboardList, Activity, ChevronDown } from 'l
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { usarAuth } from '@/contexto/AuthContexto'
-import { usarPedidos } from '@/contexto/PedidosContexto'
+import { usarPedidos, usarListaPedidos, usarAccionesTarjeta } from '@/contexto/PedidosContexto'
 import { esPedidoDelivery } from '@/lib/entrega'
 import { UBICACION_LOCAL, calcularDistanciaKm } from '@/lib/ubicacion'
 import { ordenarPedidosPorCercaniaOManual } from '@/components/cadeteria/ModalOrganizarRecorridoCadete'
@@ -101,30 +101,18 @@ function SeccionDesplegable({
   )
 }
 
-function firmarCadetes(cadetes: CadeteData[]) {
-  return cadetes.map((cadete) => [
-    cadete.id,
-    cadete.lat,
-    cadete.lng,
-    cadete.speed,
-    cadete.heading,
-    cadete.accuracy,
-    cadete.gps_activo_db,
-    cadete.gps_activo,
-    cadete.bateria,
-    cadete.updated_at,
-    cadete.pedidoActivo?.id,
-    cadete.pedidosActivos?.map((pedido) => `${pedido.id}:${pedido.parada_num ?? ''}:${pedido.orden_entrega ?? ''}`).join(','),
-  ].join(':')).join('|')
+export default function CadeteriaPage() {
+  const { usuarioActivo } = usarAuth()
+  if (!usuarioActivo) return null
+  return usuarioActivo.rol === 'admin' ? <TorreControlPage /> : <VistaRepartos />
 }
 
-export default function CadeteriaPage(){
+function VistaRepartos() {
   const {usuarioActivo,cerrarSesion}=usarAuth()
   const [gps,abrirGps]=useState(false)
   const [gpsUsado,prepararGps]=useState(false)
   const {pedidos,cambiarEstado,dbEstado,refrescarPedidos}=usarPedidos()
   if(!usuarioActivo)return null
-  if(usuarioActivo.rol==='admin')return <TorreControlPage/>
   const propio=usuarioActivo.rol==='cadete'
   const visibles=pedidos.filter(p=>esPedidoDelivery(p)&&!p.archivado&&['listo','en_camino','en_cocina'].includes(p.estado)
     &&(propio?p.cadete_id?.toLowerCase()===usuarioActivo.usuario.toLowerCase():usuarioActivo.rol==='cajero'))
@@ -163,10 +151,10 @@ function TorreControlPage() {
   const [tabSuperior, setTabSuperior] = useState<'mapa' | 'repartos' | 'gps' | 'rendimiento' | 'cierres'>('mapa')
   const [guardandoOrdenCadete, setGuardandoOrdenCadete] = useState<string | null>(null)
   const [modoBajoConsumo, setModoBajoConsumo] = useState(false)
-  const firmaCadetesRef = useRef('')
   const etagTorreRef = useRef<string | null>(null)
   const consultaEnCursoRef = useRef(false)
-  const { pedidos, cambiarEstado, reordenarPedidosCadete } = usarPedidos()
+  const { pedidos } = usarListaPedidos()
+  const { cambiarEstado, reordenarPedidosCadete } = usarAccionesTarjeta()
 
   const [sync,setSync]=useState('Conectando…')
   const [seleccion,seleccionar]=useState<string[]>([])
@@ -245,13 +233,11 @@ function TorreControlPage() {
       if (res.status === 304) return
       if (res.ok) {
         const etag = res.headers.get('etag')
-        if (etag) etagTorreRef.current = etag
+        // El ETag del servidor ya incluye el estado y destino de cada parada.
+        if (etag && etag === etagTorreRef.current) return
         const data = await res.json() as CadeteData[]
-        const firma = firmarCadetes(data)
-        if (firma !== firmaCadetesRef.current) {
-          firmaCadetesRef.current = firma
-          setCadetes(data)
-        }
+        etagTorreRef.current = etag
+        setCadetes(data)
       }
     } catch (error) {
       setSync('Sin sincronizar · datos anteriores')

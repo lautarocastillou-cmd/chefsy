@@ -5,10 +5,10 @@
 // Una fila: categoría + producto + cantidad + precio + modificadores.
 // ─────────────────────────────────────────────────────
 
-import { useState } from 'react'
+import { memo } from 'react'
 import { FilaProductoPedido as FilaProducto, ModificadorCatalogo } from '@/tipos/catalogo'
 import { obtenerProductoCatalogoPorId } from '@/lib/catalogo'
-import { usarPedidos } from '@/contexto/PedidosContexto'
+import { usarCatalogo } from '@/contexto/CatalogoContexto'
 import { cn } from '@/lib/utils'
 import SelectorCategoria from './SelectorCategoria'
 import SelectorProducto from './SelectorProducto'
@@ -29,14 +29,14 @@ const claseSelect =
 const claseNumero =
   'border border-gray-300 dark:border-slate-700 rounded-md px-2 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-gray-400 w-full dark:bg-slate-800 dark:text-slate-100'
 
-export default function FilaProductoPedido({
+function FilaProductoPedido({
   fila,
   indice,
   puedeEliminar,
   onCambio,
   onEliminar,
 }: PropsFilaProductoPedido) {
-  const { modificadores, categorias, productos } = usarPedidos()
+  const { modificadores, categorias, productos } = usarCatalogo()
   const actualizar = (parcial: Partial<FilaProducto>) => {
     onCambio(indice, { ...fila, ...parcial })
   }
@@ -228,3 +228,5 @@ export default function FilaProductoPedido({
     </div>
   )
 }
+
+export default memo(FilaProductoPedido)

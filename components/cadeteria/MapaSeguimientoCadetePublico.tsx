@@ -1,6 +1,8 @@
 'use client'
 
 import React, { useEffect, useRef, useState, useCallback } from 'react'
+import { moverMarcador } from '@/lib/movimiento-mapa'
+import { detectarDispositivoModesto } from '@/hooks/useAnimacionesSuaves'
 import { UBICACION_LOCAL, CARTO_VOYAGER_URL, CARTO_ATTRIBUTION } from '@/lib/ubicacion'
 import { Bike, Navigation, Compass, Layers, LocateFixed, Store } from 'lucide-react'
 import 'leaflet/dist/leaflet.css'
@@ -48,6 +50,9 @@ export default function MapaSeguimientoCadetePublico({
   const localMarkerRef = useRef<any>(null)
   const [verRastro,mostrarRastro]=useState(false)
   const polylineRef = useRef<any>(null)
+  const iconoRef = useRef<{
+    raiz: HTMLElement; cono: HTMLElement | null; flecha: HTMLElement | null; moto: HTMLElement | null; rumbo: number
+  } | null>(null)
 
   const [seguirMoto, setSeguirMoto] = useState<boolean>(true)
   const seguirMotoRef = useRef<boolean>(true)
@@ -165,6 +170,11 @@ export default function MapaSeguimientoCadetePublico({
       zIndexOffset: 1000,
     }).addTo(map)
 
+    const raiz = motoMarkerRef.current.getElement() as HTMLElement
+    iconoRef.current = {
+      raiz, rumbo: -1, cono: raiz.querySelector('.cadete-headlight-cone'),
+      flecha: raiz.querySelector('.cadete-direction-arrow'), moto: raiz.querySelector('.cadete-moto-flip'),
+    }
     posActualRef.current = { lat: initialLat, lng: initialLng, rumbo: posicion?.heading ?? 0 }
 
     // InvalidateSize continuo
@@ -189,6 +199,7 @@ export default function MapaSeguimientoCadetePublico({
       if (ro) ro.disconnect()
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current)
       if (mapInstanceRef.current) {
+        iconoRef.current = null
         mapInstanceRef.current.remove()
         mapInstanceRef.current = null
       }
@@ -197,39 +208,26 @@ export default function MapaSeguimientoCadetePublico({
 
   // ── Actualizar Trayectoria Reciente ─────────────────────────────────────────
   useEffect(() => {
-    if (!polylineRef.current) return
+    if (!verRastro || !polylineRef.current) return
+    const linea = polylineRef.current
+    linea.setLatLngs(historialPuntos.slice(-12).map(p => [p.lat, p.lng]))
+  }, [historialPuntos, verRastro])
 
-    polylineRef.current.setLatLngs(verRastro&&historialPuntos.length>=2
-      ? historialPuntos.slice(-12).map(p=>[p.lat,p.lng]) : [])
-  },[historialPuntos,verRastro])
+  useEffect(() => {
+    if (!verRastro && polylineRef.current?.getLatLngs().length) polylineRef.current.setLatLngs([])
+  }, [verRastro])
 
-  // ── Renderizar Marcador de Moto (Rotación y Flip) ───────────────────────────
-  const actualizarMarcadorEnMapa = useCallback((lat: number, lng: number, rumbo: number) => {
-    if (!motoMarkerRef.current) return
-
-    motoMarkerRef.current.setLatLng([lat, lng])
-
-    const markerEl = motoMarkerRef.current.getElement()
-    if (markerEl) {
-      const rotatables = markerEl.querySelectorAll('.cadete-rotatable')
-      rotatables.forEach((el: any) => {
-        if (el.classList.contains('cadete-direction-arrow')) {
-          el.style.transform = `rotate(${rumbo}deg) translateY(-25px)`
-        } else {
-          el.style.transform = `rotate(${rumbo}deg)`
-        }
-      })
-
-      const motoIcon = markerEl.querySelector('.cadete-moto-flip') as HTMLElement
-      if (motoIcon) {
-        const esOeste = rumbo > 180 && rumbo < 360
-        motoIcon.style.transform = esOeste ? 'scaleX(-1)' : 'scaleX(1)'
-      }
-    }
-
-    if (seguirMotoRef.current && mapInstanceRef.current) {
-      mapInstanceRef.current.panTo([lat, lng], { animate: false })
-    }
+  const actualizarMarcadorEnMapa = useCallback((lat: number, lng: number, rumbo: number, final: boolean) => {
+    const icono = iconoRef.current
+    if (!icono || !mapInstanceRef.current || !motoMarkerRef.current) return
+    moverMarcador(mapInstanceRef.current, motoMarkerRef.current, lat, lng, seguirMotoRef.current, final)
+    if (final) icono.raiz.classList.remove('en-movimiento')
+    const grados = Math.round(rumbo)
+    if (grados === icono.rumbo) return
+    icono.rumbo = grados
+    if (icono.flecha) icono.flecha.style.transform = `rotate(${grados}deg) translateY(-25px)`
+    if (icono.cono) icono.cono.style.transform = `rotate(${grados}deg)`
+    if (icono.moto) icono.moto.style.transform = grados > 180 && grados < 360 ? 'scaleX(-1)' : 'scaleX(1)'
   }, [])
 
   // ── Motor de Animación Suave al Recibir Nuevas Coordenadas ──────────────────
@@ -255,6 +253,14 @@ export default function MapaSeguimientoCadetePublico({
       rumboDestino = Math.round(calcularRumbo(actual.lat, actual.lng, destinoLat, destinoLng))
     }
 
+    const modesto = detectarDispositivoModesto()
+    if ((!deltaLat && !deltaLng) || document.hidden || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      posActualRef.current = { lat: destinoLat, lng: destinoLng, rumbo: rumboDestino }
+      actualizarMarcadorEnMapa(destinoLat, destinoLng, rumboDestino, true)
+      return
+    }
+    iconoRef.current?.raiz.classList.add('en-movimiento')
+    let ultimoCuadro = 0
     posInicioRef.current = { ...actual }
     posDestinoRef.current = { lat: destinoLat, lng: destinoLng, rumbo: rumboDestino }
     animStartTimeRef.current = performance.now()
@@ -268,6 +274,17 @@ export default function MapaSeguimientoCadetePublico({
       const transcurrido = timestamp - animStartTimeRef.current
       const progreso = Math.min(1, Math.max(0, transcurrido / duracionAnimacionRef.current))
 
+      if (progreso >= 1) {
+        posActualRef.current = posDestinoRef.current
+        actualizarMarcadorEnMapa(destinoLat, destinoLng, rumboDestino, true)
+        animFrameRef.current = null
+        return
+      }
+      if (timestamp - ultimoCuadro < (modesto ? 32 : 15)) {
+        animFrameRef.current = requestAnimationFrame(pasoAnimacion)
+        return
+      }
+      ultimoCuadro = timestamp
       // Curva de aceleración sinusoidal suave
       const ease = -(Math.cos(Math.PI * progreso) - 1) / 2
 
@@ -284,15 +301,10 @@ export default function MapaSeguimientoCadetePublico({
 
       if (Number.isFinite(curLat) && Number.isFinite(curLng)) {
         posActualRef.current = { lat: curLat, lng: curLng, rumbo: curRumbo }
-        actualizarMarcadorEnMapa(curLat, curLng, curRumbo)
+        actualizarMarcadorEnMapa(curLat, curLng, curRumbo, false)
       }
 
-      if (progreso < 1) {
-        animFrameRef.current = requestAnimationFrame(pasoAnimacion)
-      } else {
-        posActualRef.current = { lat: destinoLat, lng: destinoLng, rumbo: rumboDestino }
-        actualizarMarcadorEnMapa(destinoLat, destinoLng, rumboDestino)
-      }
+      animFrameRef.current = requestAnimationFrame(pasoAnimacion)
     }
 
     animFrameRef.current = requestAnimationFrame(pasoAnimacion)
@@ -363,6 +375,9 @@ export default function MapaSeguimientoCadetePublico({
           inset: 4px;
           border-radius: 50%;
           border: 2px solid rgba(225, 29, 72, 0.6);
+          opacity: 0;
+        }
+        .en-movimiento .cadete-radar-pulse {
           animation: cadete-pulse 1.8s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
           pointer-events: none;
           z-index: 0;

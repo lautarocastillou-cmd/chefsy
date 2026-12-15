@@ -3,7 +3,8 @@ import { useRouter } from 'next/navigation'
 import { Coordenadas, MetodoPago, Pedido, TipoEntrega } from '@/tipos'
 import { FilaProductoPedido } from '@/tipos/catalogo'
 import { crearFilaProductoVacia } from '@/lib/utils'
-import { usarPedidos } from '@/contexto/PedidosContexto'
+import { usarListaPedidos, usarAccionesTarjeta } from '@/contexto/PedidosContexto'
+import { usarCatalogo } from '@/contexto/CatalogoContexto'
 import { calcularTotalFilas, filasAProductosPedido } from '@/lib/catalogo'
 import { requiereDireccion } from '@/lib/entrega'
 import { UBICACION_LOCAL, obtenerDistanciaConduccion, calcularCostoEnvio } from '@/lib/ubicacion'
@@ -52,27 +53,22 @@ interface PropsUseFormularioPedido {
 }
 
 export function useFormularioPedido({ pedidoInicial, onClose }: PropsUseFormularioPedido = {}) {
-  const { agregarPedido, editarPedido, pedidos, productos, categorias, configuracionOperativa } = usarPedidos()
+  const { agregarPedido, editarPedido } = usarAccionesTarjeta()
+  const { pedidos, configuracionOperativa } = usarListaPedidos()
+  const { productos, categorias } = usarCatalogo()
   const router = useRouter()
 
   const autocompletadoHabilitado = (configuracionOperativa as any)?.autocompletadoClientesHabilitado !== false
 
-  const [clienteEncontrado, setClienteEncontrado] = useState<Pedido | null>(null)
   const [clienteSeleccionadoCRM, setClienteSeleccionadoCRM] = useState<SugerenciaCliente | null>(null)
   const [guardandoNotaCRM, setGuardandoNotaCRM] = useState(false)
-  const [sugerenciasDetalladas, setSugerenciasDetalladas] = useState<ResultadoSugerenciaCRM[]>([])
-  const sugerenciasActivas = React.useMemo(
-    () => sugerenciasDetalladas.map((r) => r.cliente),
-    [sugerenciasDetalladas]
-  )
-  const [mostrarDropdownSugerencias, setMostrarDropdownSugerencias] = useState(false)
-
-  const clienteConfirmadoRef = useRef<string | null>(null)
+  const [mostrarDropdownSugerencias, setMostrarDropdownSugerencias] = useState(true)
+  const [clienteConfirmado, confirmarCliente] = useState(false)
   const [modoClienteNuevo, setModoClienteNuevo] = useState(false)
 
   // Cargar lista de sugerencias del servidor (cacheada)
   const { data: sugerenciasDb, mutate: mutarSugerenciasDb } = useSWR<SugerenciaCliente[]>(
-    '/api/admin/clientes-sugerencias',
+    !pedidoInicial && autocompletadoHabilitado ? '/api/admin/clientes-sugerencias' : null,
     async (url: string) => {
       const res = await fetch(url)
       if (!res.ok) return []
@@ -91,13 +87,14 @@ export function useFormularioPedido({ pedidoInicial, onClose }: PropsUseFormular
   const [montoEfectivo, setMontoEfectivo] = useState('')
   const [montoTransferencia, setMontoTransferencia] = useState('')
   const [montoTarjeta, setMontoTarjeta] = useState('')
-  const [filasProductos, setFilasProductos] = useState<FilaProductoPedido[]>([
-    crearFilaProductoVacia(),
-  ])
+  const [filasProductos, setFilasProductos] = useState<FilaProductoPedido[]>(() => [crearFilaProductoVacia()])
   const [error, setRawError] = useState('')
   const [enviando, setEnviando] = useState(false)
   const enviandoRef = useRef(false)
   const errorTimeoutRef = React.useRef<NodeJS.Timeout | null>(null)
+  useEffect(() => () => {
+    if (errorTimeoutRef.current) clearTimeout(errorTimeoutRef.current)
+  }, [])
 
   // ── Gestión de borrador temporal (Lectura directa para 0 lag al abrir modal) ──
   const [borradorGuardado, setBorradorGuardado] = useState<BorradorPedido | null>(() => {
@@ -207,46 +204,59 @@ export function useFormularioPedido({ pedidoInicial, onClose }: PropsUseFormular
 
 
   // 3. Cálculos Derivados con Blindaje de Envío
-  const subtotal = calcularTotalFilas(filasProductos)
+  const subtotal = React.useMemo(() => calcularTotalFilas(filasProductos), [filasProductos])
   const pideDireccion = requiereDireccion(tipoEntrega)
   const costoEnvioFinal = pideDireccion
     ? (envioManual ? (costoEnvioManualInput === '' ? 0 : Number(costoEnvioManualInput) || 0) : (costoEnvio > 0 ? costoEnvio : 1500))
     : 0
   const total = subtotal + costoEnvioFinal
 
-  // 4. API de Mapa (Google Maps / OSRM)
-  useEffect(() => {
-    const controller = new AbortController()
+  const distanciaPendiente = useRef<Promise<number> | null>(null)
+  const teniaDestino = useRef(false)
 
-    if (pideDireccion && coordenadas && !envioManual) {
-      setCargandoEnvio(true)
-      obtenerDistanciaConduccion(UBICACION_LOCAL, coordenadas, controller.signal)
-        .then((dist) => {
-          setDistanciaKm(dist)
-          setCostoEnvio(calcularCostoEnvio(dist))
-          setCargandoEnvio(false)
-        })
-        .catch(err => {
-          if (err.name !== 'AbortError') {
-            setCargandoEnvio(false)
-            // Fallback de seguridad si falla la red: mantener costo base
-            if (costoEnvio === 0) setCostoEnvio(1500)
-          }
-        })
-    } else if (!pideDireccion) {
-      setDistanciaKm(0)
-      setCostoEnvio(0)
-    } else if (pideDireccion && !coordenadas && !envioManual && costoEnvio === 0) {
-      // Si es delivery pero aún no hay coordenadas, asegurar costo base de $1500
-      setCostoEnvio(1500)
+  const latitud = coordenadas?.latitud
+  const longitud = coordenadas?.longitud
+  useEffect(() => {
+    const habiaDestino = teniaDestino.current
+    teniaDestino.current = latitud != null && longitud != null
+    if (!pideDireccion || envioManual || latitud == null || longitud == null) {
+      setCargandoEnvio(false)
+      if (!pideDireccion) {
+        setDistanciaKm(0)
+        setCostoEnvio(0)
+      } else if (!envioManual) {
+        // Al quitar el pin, no cobrar el recorrido del domicilio anterior.
+        if (habiaDestino) setDistanciaKm(0)
+        setCostoEnvio(prev => habiaDestino || !prev ? 1500 : prev)
+      }
+      return
     }
 
-    return () => controller.abort()
-  }, [coordenadas, pideDireccion, envioManual])
+    const controller = new AbortController()
+    setCargandoEnvio(true)
+    const pendiente = obtenerDistanciaConduccion(UBICACION_LOCAL, { latitud, longitud }, controller.signal)
+    distanciaPendiente.current = pendiente
+    pendiente.then(dist => {
+      if (controller.signal.aborted) return
+      setDistanciaKm(dist)
+      setCostoEnvio(calcularCostoEnvio(dist))
+      setCargandoEnvio(false)
+    }).catch(() => {
+      if (controller.signal.aborted) return
+      setCargandoEnvio(false)
+      setCostoEnvio(prev => prev || 1500)
+    })
+
+    return () => {
+      distanciaPendiente.current = null
+      controller.abort()
+    }
+  }, [latitud, longitud, pideDireccion, envioManual])
 
   // Índice único provisto por la API: cuentas formales + historial completo.
   // Los pedidos locales se incorporan solo como fallback mientras carga la API.
   const indiceClientes = React.useMemo<SugerenciaCliente[]>(() => {
+    if (pedidoInicial || !autocompletadoHabilitado) return []
     if (Array.isArray(sugerenciasDb) && sugerenciasDb.length > 0) {
       return sugerenciasDb
     }
@@ -262,82 +272,41 @@ export function useFormularioPedido({ pedidoInicial, onClose }: PropsUseFormular
         metodoPago: p.metodoPago || 'efectivo',
         tipoEntrega: p.tipoEntrega || 'delivery',
       }))
-  }, [sugerenciasDb, pedidos])
+  }, [sugerenciasDb, pedidos, pedidoInicial, autocompletadoHabilitado])
 
-  // ── Búsqueda reactiva en tiempo real al escribir Nombre o Celular ──────────
-  useEffect(() => {
-    if (pedidoInicial || !autocompletadoHabilitado || modoClienteNuevo) {
-      setSugerenciasDetalladas([])
-      setMostrarDropdownSugerencias(false)
-      setClienteEncontrado(null)
-      return
-    }
-
-    const queryNom = (cliente || '').trim()
-    const queryTel = normalizarTelefonoArgentino(telefono) || (telefono || '').replace(/\D/g, '')
-
-    if (clienteConfirmadoRef.current) {
-      setSugerenciasDetalladas([])
-      setMostrarDropdownSugerencias(false)
-      setClienteEncontrado(null)
-      return
-    }
-
-    // Exigir al menos 3 caracteres en nombre O al menos 4 dígitos en teléfono
-    if (queryNom.length < 3 && queryTel.length < 4) {
-      setSugerenciasDetalladas([])
-      setMostrarDropdownSugerencias(false)
-      setClienteEncontrado(null)
-      return
-    }
-
-    // Pasar nombre, teléfono (siempre si >= 4 dígitos para detectar conflictos) y dirección
-    const filtrosBusqueda: FiltrosBusquedaCliente = {
-      nombre: queryNom,
-      telefono: queryTel.length >= 4 ? queryTel : '',
+  const queryNomActual = cliente.trim()
+  const queryTelActual = normalizarTelefonoArgentino(telefono) || telefono.replace(/\D/g, '')
+  // El resultado y la opción de Enter corresponden siempre al texto del mismo render.
+  const sugerenciasDetalladas = React.useMemo<ResultadoSugerenciaCRM[]>(() => {
+    if (clienteConfirmado || modoClienteNuevo || !indiceClientes.length ||
+        (queryNomActual.length < 3 && queryTelActual.length < 4)) return []
+    const filtros: FiltrosBusquedaCliente = {
+      nombre: queryNomActual,
+      telefono: queryTelActual.length >= 4 ? queryTelActual : '',
       direccion,
     }
+    return prepararSugerenciasCRMDetallado(indiceClientes, filtros)
+  }, [queryNomActual, queryTelActual, direccion, indiceClientes, clienteConfirmado, modoClienteNuevo])
 
-    const resultados = prepararSugerenciasCRMDetallado(indiceClientes, filtrosBusqueda, {
-      umbralCalidad: 62,
-      priorizarBarrio: true,
-      limite: 5,
-    })
-    setSugerenciasDetalladas(resultados)
-    setMostrarDropdownSugerencias(resultados.length > 0)
-
-    // Un match difuso por nombre solo se muestra como sugerencia. El aviso
-    // "Cliente registrado" queda reservado para teléfono exacto o nombre exacto.
-    const mejor = resultados[0]?.cliente
-    const nivelCoincidencia = mejor
-      ? obtenerNivelCoincidencia(mejor, {
-          nombre: queryNom,
-          telefono: queryTel.length >= 4 ? queryTel : '',
-        })
-      : null
-
-    if (mejor && nivelCoincidencia === 'exacta') {
-      setClienteEncontrado({
-        id: mejor.id || 'crm-match',
-        cliente: mejor.nombre,
-        telefono: mejor.telefono,
-        direccion: mejor.direccion || '',
-        coordenadas: mejor.coordenadas || undefined,
-        tipoEntrega: (mejor.tipoEntrega as TipoEntrega) || 'delivery',
-        metodoPago: (mejor.metodoPago as MetodoPago) || 'efectivo',
-        productos: [],
-        total: 0,
-        estado: 'en_cocina',
-        hora: '',
-        fecha: '',
-      })
-    } else {
-      setClienteEncontrado(null)
+  const sugerenciasActivas = React.useMemo(
+    () => sugerenciasDetalladas.map(r => r.cliente),
+    [sugerenciasDetalladas]
+  )
+  const mejor = sugerenciasActivas[0]
+  const clienteEncontrado = React.useMemo<Pedido | null>(() => {
+    if (!mejor || obtenerNivelCoincidencia(mejor, { nombre: queryNomActual, telefono: queryTelActual }) !== 'exacta') return null
+    return {
+      id: mejor.id || 'crm-match',
+      cliente: mejor.nombre,
+      telefono: mejor.telefono,
+      direccion: mejor.direccion || '',
+      coordenadas: mejor.coordenadas || undefined,
+      tipoEntrega: (mejor.tipoEntrega as TipoEntrega) || 'delivery',
+      metodoPago: (mejor.metodoPago as MetodoPago) || 'efectivo',
+      productos: [], total: 0, estado: 'en_cocina', hora: '', fecha: '',
     }
-  }, [cliente, telefono, direccion, indiceClientes, pedidoInicial, autocompletadoHabilitado, modoClienteNuevo])
+  }, [mejor, queryNomActual, queryTelActual])
 
-  const queryNomActual = (cliente || '').trim()
-  const queryTelActual = normalizarTelefonoArgentino(telefono) || (telefono || '').replace(/\D/g, '')
   const pareceClienteNuevo = Boolean(
     !pedidoInicial &&
     autocompletadoHabilitado &&
@@ -349,7 +318,8 @@ export function useFormularioPedido({ pedidoInicial, onClose }: PropsUseFormular
 
   // 5. Acciones
   const cambiarClienteManual = (valor: string) => {
-    clienteConfirmadoRef.current = null
+    confirmarCliente(false)
+    setMostrarDropdownSugerencias(true)
     setCliente(valor)
     if (!valor.trim()) {
       setClienteSeleccionadoCRM(null)
@@ -360,20 +330,22 @@ export function useFormularioPedido({ pedidoInicial, onClose }: PropsUseFormular
   }
 
   const cambiarTelefonoManual = (valor: string) => {
-    clienteConfirmadoRef.current = null
+    confirmarCliente(false)
+    setMostrarDropdownSugerencias(true)
     setTelefono(valor)
     if (!valor.trim() && !cliente.trim()) {
       setModoClienteNuevo(false)
     }
   }
 
-  const cambiarDireccionManual = (valor: string) => {
-    clienteConfirmadoRef.current = null
+  const cambiarDireccionManual = React.useCallback((valor: string) => {
+    confirmarCliente(false)
+    setMostrarDropdownSugerencias(true)
     setDireccion(valor)
-  }
+  }, [])
 
   const seleccionarSugerenciaCliente = (sug: SugerenciaCliente) => {
-    clienteConfirmadoRef.current = obtenerClaveCliente(sug)
+    confirmarCliente(true)
     setModoClienteNuevo(false)
     setClienteSeleccionadoCRM(sug)
 
@@ -384,27 +356,20 @@ export function useFormularioPedido({ pedidoInicial, onClose }: PropsUseFormular
     }
     if (sug.direccion) {
       setDireccion(sug.direccion)
-      if (sug.coordenadas) {
-        setCoordenadas(sug.coordenadas)
-      }
+      setCoordenadas(sug.coordenadas ?? null)
     }
     if (sug.metodoPago && ['efectivo', 'tarjeta', 'transferencia', 'mixto', 'sin_especificar'].includes(sug.metodoPago)) {
       setMetodoPago(sug.metodoPago as MetodoPago)
     }
-    setMostrarDropdownSugerencias(false)
-    setSugerenciasDetalladas([])
-    setClienteEncontrado(null)
   }
 
   const activarModoClienteNuevo = () => {
     setModoClienteNuevo(true)
     setClienteSeleccionadoCRM(null)
-    setSugerenciasDetalladas([])
-    setMostrarDropdownSugerencias(false)
-    setClienteEncontrado(null)
   }
 
   const desactivarModoClienteNuevo = () => {
+    confirmarCliente(false)
     setModoClienteNuevo(false)
   }
 
@@ -416,7 +381,7 @@ export function useFormularioPedido({ pedidoInicial, onClose }: PropsUseFormular
         telefono: clienteEncontrado.telefono,
         telefonoNormalizado: normalizarTelefonoArgentino(clienteEncontrado.telefono),
       })
-      clienteConfirmadoRef.current = claveMatch
+      confirmarCliente(true)
 
       const perfilEnIndice = indiceClientes.find(
         (c) => obtenerClaveCliente(c) === claveMatch || c.claveCliente === claveMatch
@@ -440,12 +405,11 @@ export function useFormularioPedido({ pedidoInicial, onClose }: PropsUseFormular
       manejarTipoEntrega(clienteEncontrado.tipoEntrega)
       if (clienteEncontrado.tipoEntrega === 'delivery') {
         if (clienteEncontrado.direccion) setDireccion(clienteEncontrado.direccion)
-        if (clienteEncontrado.coordenadas) setCoordenadas(clienteEncontrado.coordenadas)
+        if (clienteEncontrado.direccion || clienteEncontrado.coordenadas) {
+          setCoordenadas(clienteEncontrado.coordenadas ?? null)
+        }
       }
       setMetodoPago(clienteEncontrado.metodoPago)
-      setClienteEncontrado(null)
-      setMostrarDropdownSugerencias(false)
-      setSugerenciasDetalladas([])
     }
   }
 
@@ -683,12 +647,17 @@ export function useFormularioPedido({ pedidoInicial, onClose }: PropsUseFormular
 
       if (pideDireccion && !envioManual) {
         if (cargandoEnvio && coordenadas) {
+          const pendiente = distanciaPendiente.current
           try {
-            const dist = await obtenerDistanciaConduccion(UBICACION_LOCAL, coordenadas)
+            const dist = await (pendiente ?? obtenerDistanciaConduccion(UBICACION_LOCAL, coordenadas))
             distRespaldo = dist
             costoEnvioRespaldo = calcularCostoEnvio(dist)
           } catch {
             costoEnvioRespaldo = costoEnvio > 0 ? costoEnvio : 1500
+          }
+          if (pendiente !== distanciaPendiente.current) {
+            setError('Cambió la ubicación o el envío. Revisá el total antes de guardar.')
+            return
           }
         } else if (costoEnvioRespaldo === 0) {
           // Si no hay coordenadas o la API no respondió aún, aplicar costo base de $1500

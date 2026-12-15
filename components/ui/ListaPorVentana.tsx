@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
 
 // Un solo observador para toda la página. El navegador también recorta la
 // ventana al contenedor con scroll que corresponda (panel o pantalla).
@@ -26,7 +26,10 @@ function observar(nodo:HTMLElement, cambio:(visible:boolean)=>void){
   }
 }
 
-function Celda({inicial,completa,altura,children}:{inicial:boolean;completa:boolean;altura:number;children:()=>ReactNode}){
+function Celda<T>({inicial,completa,altura,children,dato,indice}:{
+  inicial:boolean; completa:boolean; altura:number
+  dato:T; indice:number; children:(dato:T,indice:number)=>ReactNode
+}){
   const nodo=useRef<HTMLDivElement>(null)
   const [visible,mostrar]=useState(inicial)
   const [alto,medir]=useState(altura)
@@ -36,9 +39,10 @@ function Celda({inicial,completa,altura,children}:{inicial:boolean;completa:bool
     let cerca=inicial
     const actualizar=(valor:boolean)=>{
       cerca=valor
-      if(!valor){
+      if(!valor && elemento.firstChild){
         if(elemento.matches(':focus-within')||elemento.querySelector('[data-conservar="true"],[aria-expanded="true"]'))return
-        if(elemento.offsetHeight)medir(elemento.offsetHeight)
+        const altoActual=elemento.offsetHeight
+        if(altoActual)medir(altoActual)
       }
       mostrar(valor)
     }
@@ -49,9 +53,11 @@ function Celda({inicial,completa,altura,children}:{inicial:boolean;completa:bool
   },[inicial,completa])
   const montada=completa||visible
   return <div ref={nodo} className="min-w-0 grid" tabIndex={montada?undefined:0} onFocus={()=>mostrar(true)} style={montada?undefined:{height:alto}}>
-    {montada?children():null}
+    {montada?children(dato,indice):null}
   </div>
 }
+
+const CeldaMemo = memo(Celda) as typeof Celda
 
 export default function ListaPorVentana<T extends {id:string}>({datos,altura,children}:{
   datos:readonly T[]
@@ -71,6 +77,7 @@ export default function ListaPorVentana<T extends {id:string}>({datos,altura,chi
     }
   },[datos.length])
   return <>{datos.map((dato,i)=>
-    <Celda key={dato.id} completa={completa||datos.length<=32} inicial={i<12} altura={altura}>{()=>children(dato,i)}</Celda>
+    <CeldaMemo key={dato.id} completa={completa||datos.length<=32} inicial={i<12}
+      altura={altura} dato={dato} indice={i}>{children}</CeldaMemo>
   )}</>
 }

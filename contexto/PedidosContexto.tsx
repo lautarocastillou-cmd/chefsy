@@ -187,7 +187,7 @@ interface ValorContextoPedidosInterno {
   eliminarPedido: (id: string) => void
   dbEstado: 'conectado' | 'desconectado' | 'cargando'
   finalizarTurno: () => Promise<void>
-  obtenerPedidosPorFecha: (fecha: string) => Promise<Pedido[]>
+  obtenerPedidosPorFecha: (fecha: string, signal?: AbortSignal) => Promise<Pedido[]>
   configuracionOperativa: typeof configuracionOperativaInicial
   guardarConfiguracionOperativa: (nuevaConfig: typeof configuracionOperativaInicial, mensajeExito?: string) => Promise<boolean>
   refrescarPedidos: () => void
@@ -202,10 +202,14 @@ interface ValorContextoPedidosInterno {
 }
 
 type AccionesTarjeta=Pick<ValorContextoPedidosInterno,
-  'cambiarEstado'|'editarPedido'|'eliminarPedido'|'marcarPagoConfirmado'|'asignarCadete'|'cambiarMetodoPago'|'revertirEstado'|'cadetes'>
+  'cambiarEstado'|'editarPedido'|'eliminarPedido'|'marcarPagoConfirmado'|'asignarCadete'|'cambiarMetodoPago'|'revertirEstado'|'agregarPedido'|'reordenarPedidosCadete'|'refrescarPedidos'>
 type PanelPedido=Pick<ValorContextoPedidosInterno,
   'modalNuevoPedidoAbierto'|'abrirModalNuevoPedido'|'cerrarModalNuevoPedido'|'estadoTurno'>
-type ListaPedidos=Pick<ValorContextoPedidosInterno,'pedidos'|'obtenerPedidosPorFecha'>
+type ListaPedidos=Pick<ValorContextoPedidosInterno,'pedidos'|'obtenerPedidosPorFecha'|'estaListo'|'configuracionOperativa'>
+const ContextoCadetesAsignables = createContext<Cadete[]>([])
+export function usarCadetesAsignables() {
+  return useContext(ContextoCadetesAsignables)
+}
 const ContextoLista=createContext<ListaPedidos|null>(null)
 export function usarListaPedidos(){
   const lista=useContext(ContextoLista)
@@ -433,9 +437,10 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
       const esCadete = usuarioActivo?.rol === 'cadete'
       const esVistaCadeteria = pathname?.includes('/cadeteria')
 
+      const anteriores = new Map(prevPedidosRef.current.map(p => [p.id, p]))
       // Notificar NUEVOS pedidos creados
       const nuevosPedidos = estado.pedidos.filter(
-        (nuevo) => !prevPedidosRef.current.some((prev) => prev.id === nuevo.id)
+        (nuevo) => !anteriores.has(nuevo.id)
       )
       nuevosPedidos.forEach((nuevo) => {
         if (!esCadete && !esVistaCadeteria) {
@@ -451,8 +456,8 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
 
       // Notificar cambios de estado y asignación
       estado.pedidos.forEach((nuevo) => {
-        const anterior = prevPedidosRef.current.find((p) => p.id === nuevo.id)
-        if (!anterior) return
+        const anterior = anteriores.get(nuevo.id)
+        if (!anterior || anterior === nuevo) return
 
         // A) Alerta para cuando se le asigna un pedido al cadete logueado
         const seLeAsignoAlCadete =
@@ -1039,10 +1044,11 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
 
   // ── Pedidos históricos ────────────────────────────────
 
-  const obtenerPedidosPorFecha = useCallback(async (fecha: string): Promise<Pedido[]> => {
+  const obtenerPedidosPorFecha = useCallback(async (fecha: string, signal?: AbortSignal): Promise<Pedido[]> => {
     try {
-      return await obtenerPedidosHistoricos(fecha)
+      return await obtenerPedidosHistoricos(fecha, signal)
     } catch (err) {
+      if (signal?.aborted) return []
       console.error('[Supabase] Error al cargar pedidos históricos:', err)
       const cache = localStorage.getItem('chefsy-pedidos-cache-v1')
       if (cache) {
@@ -1125,7 +1131,9 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
   const vigente=useRef(valor)
   useLayoutEffect(()=>{vigente.current=valor},[valor])
   const acciones=useMemo<AccionesTarjeta>(()=>({
-    cadetes,
+    refrescarPedidos:()=>vigente.current.refrescarPedidos(),
+    agregarPedido:(...args)=>vigente.current.agregarPedido(...args),
+    reordenarPedidosCadete:(...args)=>vigente.current.reordenarPedidosCadete(...args),
     cambiarEstado:(...args)=>vigente.current.cambiarEstado(...args),
     editarPedido:(...args)=>vigente.current.editarPedido(...args),
     eliminarPedido:(...args)=>vigente.current.eliminarPedido(...args),
@@ -1133,15 +1141,18 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
     asignarCadete:(...args)=>vigente.current.asignarCadete(...args),
     cambiarMetodoPago:(...args)=>vigente.current.cambiarMetodoPago(...args),
     revertirEstado:(...args)=>vigente.current.revertirEstado(...args),
-  }),[cadetes])
-  const lista=useMemo(()=>({pedidos:estado.pedidos,obtenerPedidosPorFecha}),[estado.pedidos,obtenerPedidosPorFecha])
+  }),[])
+  const lista=useMemo(()=>({pedidos:estado.pedidos,obtenerPedidosPorFecha,estaListo,configuracionOperativa}),
+    [estado.pedidos,obtenerPedidosPorFecha,estaListo,configuracionOperativa])
   const panel=useMemo(()=>({estadoTurno,modalNuevoPedidoAbierto,abrirModalNuevoPedido,cerrarModalNuevoPedido}),
     [estadoTurno,modalNuevoPedidoAbierto,abrirModalNuevoPedido,cerrarModalNuevoPedido])
   return (
     <ContextoPedidosInterno.Provider value={valor}>
       <ContextoPanel.Provider value={panel}>
         <ContextoLista.Provider value={lista}>
-          <ContextoTarjetas.Provider value={acciones}>{children}</ContextoTarjetas.Provider>
+          <ContextoTarjetas.Provider value={acciones}>
+            <ContextoCadetesAsignables.Provider value={cadetes}>{children}</ContextoCadetesAsignables.Provider>
+          </ContextoTarjetas.Provider>
         </ContextoLista.Provider>
       </ContextoPanel.Provider>
     </ContextoPedidosInterno.Provider>
@@ -1179,7 +1190,7 @@ interface ValorContextoPedidos {
   eliminarPedido: (id: string) => void
   dbEstado: 'conectado' | 'desconectado' | 'cargando'
   finalizarTurno: () => Promise<void>
-  obtenerPedidosPorFecha: (fecha: string) => Promise<Pedido[]>
+  obtenerPedidosPorFecha: (fecha: string, signal?: AbortSignal) => Promise<Pedido[]>
   configuracionOperativa: typeof configuracionOperativaInicial
   guardarConfiguracionOperativa: (nuevaConfig: typeof configuracionOperativaInicial, mensajeExito?: string) => Promise<boolean>
   refrescarPedidos: () => void

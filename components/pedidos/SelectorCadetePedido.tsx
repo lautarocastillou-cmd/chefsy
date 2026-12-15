@@ -4,12 +4,11 @@ import React, { useState, useRef, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { Bike, MapPinOff, UserMinus, ChevronDown, Check } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { Cadete } from '@/lib/entrega'
+import { usarCadetesAsignables } from '@/contexto/PedidosContexto'
 
 interface SelectorCadetePedidoProps {
   cadeteId: string | null
   cadeteNombre?: string | null
-  cadetes: Cadete[]
   onAsignar: (cadeteId: string | null, cadeteNombre: string | null) => void
   disabled?: boolean
 }
@@ -17,7 +16,6 @@ interface SelectorCadetePedidoProps {
 export default function SelectorCadetePedido({
   cadeteId,
   cadeteNombre,
-  cadetes,
   onAsignar,
   disabled = false,
 }: SelectorCadetePedidoProps) {
@@ -26,10 +24,11 @@ export default function SelectorCadetePedido({
   const botonRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
 
+  const cadetes = usarCadetesAsignables()
   const cadeteActual = cadetes.find((c) => c.id === cadeteId)
   // Solo cadetes activos (GPS en vivo) aparecen para asignar; el ya asignado
   // igual se sigue mostrando en el botón aunque se haya inactivado.
-  const cadetesActivos = cadetes.filter((c) => c.gps_activo)
+  const cadetesActivos = abierto ? cadetes.filter((c) => c.gps_activo) : []
   const nombreMostrar = cadeteActual?.nombre || cadeteNombre || null
   const tieneGps = Boolean(cadeteActual?.gps_activo)
 

@@ -1,6 +1,8 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useRouter } from 'next/navigation'
+import { elegirEnCarta, tienePedidoCarta } from '@/lib/club-carta'
 import { ArrowLeft, CheckCircle2, Loader2, Store, Truck } from 'lucide-react'
 import AccesoClub, { CampoPin, type Regla, type Solicitud } from './AccesoClub'
 import PantallaCuentaChefsitos, { type Cuenta, type Premio } from './PantallaCuentaChefsitos'
@@ -48,6 +50,8 @@ function recuperar(telefono: string) {
 }
 
 export default function FlujoChefsitos() {
+  const router = useRouter()
+  const [bandeja, mostrarBandeja] = useState(false)
   const [estado, actualizar] = useState<Estado | null>(null)
   const [premios, catalogo] = useState<Premio[] | null>(null)
   const [abierto, abrir] = useState(false)
@@ -69,6 +73,7 @@ export default function FlujoChefsitos() {
   const volver = () => window.scrollTo({ top: 0, behavior: 'instant' })
   const olvidar = useCallback(() => {
     elegir(null); confirmar(null); bloquear(false); catalogo(null); conservar(null)
+    try { sessionStorage.removeItem(elegirEnCarta) } catch { /* sin almacenamiento */ }
     actualizar(prev => prev ? { cuenta: null, regla: prev.regla } : null)
   }, [])
 
@@ -77,6 +82,7 @@ export default function FlujoChefsitos() {
     async function iniciar() {
       const datos = await solicitar<Estado>({accion:'sesion'})
       if (!vigente) return
+      mostrarBandeja(tienePedidoCarta())
       const enlace = /^#alta=([A-Z0-9]{4}-[0-9]{2})\.([a-f0-9]{64})$/.exec(window.location.hash)
       if (enlace && datos.cuenta) {
         window.history.replaceState(window.history.state,'',window.location.pathname)
@@ -153,6 +159,7 @@ export default function FlujoChefsitos() {
         actualizar(nuevo)
         if (!nuevo.cuenta) throw new Error('No se pudo mantener la sesión. Habilitá las cookies e intentá nuevamente.')
         recordarTelefono('')
+        if (tienePedidoCarta() && new URLSearchParams(window.location.search).get('volver')==='carta') router.replace('/carta?pedido=1')
       } else if (datos.accion === 'completar' || datos.accion === 'cancelar') {
         if (datos.accion === 'completar' && datos.pin !== datos.repetir) throw new Error('Los PIN no coinciden. Revisalos.')
         await solicitar({ ...datos, referencia: solicitud?.codigo }, 'solicitar-pin')
@@ -220,11 +227,18 @@ export default function FlujoChefsitos() {
   </div>
   if (!cuenta) return <AccesoClub key={(solicitud?.codigo ?? '') + solicitud?.estado} regla={estado.regla}
     ultimoTelefono={ultimoTelefono} solicitud={solicitud ?? null} ocupado={ocupado} enviar={acceso} limpiar={limpiar} aviso={aviso}/>
-  if (!intento) return <PantallaCuentaChefsitos cuenta={cuenta} premios={premios ?? []} regla={estado.regla}
+  if (!intento) return <>
+    {bandeja && <button className="cf-boton cf-boton-cheddar cf-accion mb-4" onClick={()=>router.push('/carta?pedido=1')}>Volver a mi pedido</button>}
+    <PantallaCuentaChefsitos cuenta={cuenta} premios={premios ?? []} regla={estado.regla}
     cargandoPremios={premios === null} errorCatalogo={errorCatalogo} abierto={abierto} gestionar={gestionar} ocupado={ocupado}
     aviso={aviso} limpiar={limpiar} onElegirPremio={premio=>{
+      if (premio.id.startsWith('extra:')) {
+        try { sessionStorage.setItem(elegirEnCarta,JSON.stringify({id:premio.id,nombre:premio.nombre,compatibles:premio.compatibles,telefono:cuenta.telefono,vence:Date.now()+7200000})) } catch { /* selección en la carta */ }
+        router.push('/carta?pedido=1')
+        return
+      }
       limpiar(); elegir({ premio, clave: crypto.randomUUID(), entrega: 'retiro', destino: '' }); volver()
-    }}/>
+    }}/></>
 
   const { premio, entrega, destino } = intento
   const minimo = cuenta.club?.reglasPremios ? cuenta.club.premios[premio.id]?.compraMinima ?? 0 : 0

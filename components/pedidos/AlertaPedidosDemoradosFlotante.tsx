@@ -3,7 +3,7 @@
 import {formatearMinutos} from '@/lib/tiempo'
 import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { useRouter, usePathname } from 'next/navigation'
-import { usarPedidos } from '@/contexto/PedidosContexto'
+import { usarListaPedidos, usarAccionesTarjeta } from '@/contexto/PedidosContexto'
 import { reproducirAlarmaDemora } from '@/contexto/TemaNotificacionContexto'
 import { obtenerMinutosTranscurridos } from '@/lib/problemas'
 import { formatearPrecio, cn } from '@/lib/utils'
@@ -33,7 +33,8 @@ interface InfoDemora {
 export default function AlertaPedidosDemoradosFlotante() {
   const router = useRouter()
   const pathname = usePathname()
-  const { pedidos, cambiarEstado, configuracionOperativa } = usarPedidos()
+  const { pedidos, configuracionOperativa } = usarListaPedidos()
+  const { cambiarEstado } = usarAccionesTarjeta()
 
   const [montado, setMontado] = useState(false)
   const [minimizado, setMinimizado] = useState(false)

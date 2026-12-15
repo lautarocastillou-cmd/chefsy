@@ -8,11 +8,11 @@ import SelectorTipoEntrega from '@/components/pedidos/SelectorTipoEntrega'
 import PanelCRMCliente, { estiloEtiquetaCRM } from '@/components/pedidos/PanelCRMCliente'
 import { formatearPrecio } from '@/lib/utils'
 import { useFormularioPedido } from '@/hooks/useFormularioPedido'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
 import {
   Settings,
   AlertCircle,
-  Sparkles,
   Check,
   ArrowRight,
   PauseCircle,
@@ -45,7 +45,7 @@ export default function FormularioPedido({
 }: PropsFormularioPedido = {}) {
   const router = useRouter()
   const [indiceSugerenciaActiva, setIndiceSugerenciaActiva] = React.useState(-1)
-  const [sugerenciasCerradasManualmente, setSugerenciasCerradasManualmente] = React.useState(false)
+  const escritorio = useMediaQuery('(min-width: 1024px)')
  
   const {
     estado: { 
@@ -96,7 +96,7 @@ export default function FormularioPedido({
       {/* ═══════════════════════════════════════════════════════════════════════
           PANEL IZQUIERDO INDEPENDIENTE: CRM DE CLIENTES (Desktop)
           ═══════════════════════════════════════════════════════════════════════ */}
-      {mostrarPanelCrmSeparado && (
+      {mostrarPanelCrmSeparado && escritorio && (
         <PanelCRMCliente
           indiceClientes={indiceClientes}
           sugerenciasActivas={sugerenciasActivas}
@@ -250,7 +250,7 @@ export default function FormularioPedido({
           )}
 
           {/* Nota fija / etiquetas CRM en móvil cuando hay cliente seleccionado */}
-          {mostrarPanelCrmSeparado &&
+          {mostrarPanelCrmSeparado && !escritorio &&
             clienteSeleccionadoCRM &&
             (clienteSeleccionadoCRM.notaFija?.trim() || (clienteSeleccionadoCRM.etiquetas?.length || 0) > 0) && (
               <div className="lg:hidden rounded-2xl border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/60 dark:bg-amber-950/20 p-3 space-y-2">
@@ -289,7 +289,7 @@ export default function FormularioPedido({
             )}
 
           {/* CRM compacto solo para móvil / tablet (< lg) cuando hay coincidencias */}
-          {mostrarPanelCrmSeparado && !modoClienteNuevo && (clienteEncontrado || sugerenciasDetalladas.length > 0 || pareceClienteNuevo) && (
+          {mostrarPanelCrmSeparado && !escritorio && !modoClienteNuevo && (clienteEncontrado || sugerenciasDetalladas.length > 0 || pareceClienteNuevo) && (
             <div className="lg:hidden rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40 p-3 space-y-2">
               <div className="flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
                 <span className="flex items-center gap-1.5">
@@ -314,7 +314,7 @@ export default function FormularioPedido({
                 >
                   <div className="min-w-0">
                     <span className="text-[10px] font-black uppercase text-chefsy-700 dark:text-chefsy-400 flex items-center gap-1">
-                      <Sparkles size={11} /> Cliente registrado
+                      <Check size={11} /> Cliente registrado
                     </span>
                     <span className="text-xs font-bold text-slate-800 dark:text-slate-100 block truncate">
                       {clienteEncontrado.cliente}
@@ -406,7 +406,6 @@ export default function FormularioPedido({
                         value={cliente}
                         onChange={(e) => {
                           setIndiceSugerenciaActiva(-1)
-                          setSugerenciasCerradasManualmente(false)
                           cambiarClienteManual(e.target.value)
                         }}
                         onKeyDown={(e) => {
@@ -422,7 +421,7 @@ export default function FormularioPedido({
                           } else if (e.key === 'Enter') {
                             e.preventDefault()
                             const indice = indiceSugerenciaActiva >= 0 ? indiceSugerenciaActiva : 0
-                            seleccionarSugerenciaCliente(sugerenciasActivas[indice])
+                            seleccionarSugerenciaCliente(sugerenciasActivas[indice] ?? sugerenciasActivas[0])
                             setIndiceSugerenciaActiva(-1)
                           } else if (e.key === 'Escape') {
                             e.preventDefault()

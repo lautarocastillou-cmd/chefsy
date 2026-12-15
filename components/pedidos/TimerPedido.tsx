@@ -30,8 +30,8 @@ function parsearFechaMs(val: any): number | null {
  * Optimizado con cálculo entero en memoria para eliminar presión sobre CPU y Garbage Collector.
  */
 const TimerPedido = React.memo(function TimerPedido({ pedido, mostrarFilaCompleta = false }: PropsTimerPedido) {
-  const esFinal = pedido.estado === 'entregado' || pedido.estado === 'cancelado'
-  const ahoraMs = useRelojGlobal(!esFinal)
+  const enCurso = pedido.estado === 'nuevo' || pedido.estado === 'en_cocina' || pedido.estado === 'listo'
+  const ahoraMs = useRelojGlobal(enCurso)
 
   // Memoizar timestamps de fechas parseadas (solo se calculan si cambian los campos del pedido)
   const tCreacion = React.useMemo(() => {
@@ -93,7 +93,7 @@ const TimerPedido = React.memo(function TimerPedido({ pedido, mostrarFilaComplet
 
   // Detección de atraso ultra liviana
   let esAtrasado = false
-  if (!esFinal) {
+  if (enCurso) {
     let tInicioAtraso: number | null = null
     let limiteSegundos = 0
 

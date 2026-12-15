@@ -1,6 +1,7 @@
 import { leerGps, recienteGps } from '@/lib/gps-viaje'
 import { unirConsultas } from '@/lib/consumo'
 import { NextResponse } from 'next/server'
+import { createHash } from 'node:crypto'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { compararParadas } from '@/lib/tramo-visible'
 import { resolverDireccionHumana, esEnlaceOCoordenadas } from '@/lib/ubicacion'
@@ -60,7 +61,11 @@ export async function GET(request: Request) {
     }
     const modo=vista==='estado'||vista==='resumen'||vista==='seguimiento'?vista:'completo'
     const clave='rastreo:'+idReal+':'+modo+':'+pedidoIdRaw
-    const respuesta=await compartir(clave,()=>cargarRastreo(idReal,pedidoIdRaw,modo))
+    const respuesta = await compartir(clave, () => cargarRastreo(idReal, pedidoIdRaw, modo))
+    const etag = respuesta.headers.get('ETag')
+    if (etag && request.headers.get('if-none-match') === etag) {
+      return new NextResponse(null, { status: 304, headers: { ETag: etag, 'Cache-Control': 'private, no-store' } })
+    }
     return respuesta.clone()
   } catch {
     return NextResponse.json({error:'Error interno'},{status:500})
@@ -70,8 +75,8 @@ export async function GET(request: Request) {
 async function cargarRastreo(idReal:string,pedidoIdRaw:string,modo:string) {
   try {
     const claveRastreo='rastreo:'+idReal+':'+modo
-    const reciente=(modo==='estado'||modo==='resumen')?null:obtenerDeCache<{cuerpo:{id:string;estado:string;productos:unknown};headers:Record<string,string>}>(claveRastreo)
-    if (reciente) return NextResponse.json(reciente.cuerpo,{headers:reciente.headers})
+    const reciente=(modo==='estado'||modo==='resumen')?null:obtenerDeCache<{ cuerpo: string; headers: Record<string, string> }>(claveRastreo)
+    if (reciente) return new NextResponse(reciente.cuerpo, { headers: reciente.headers })
     if(modo==='estado'||modo==='resumen') {
       let fila=obtenerDeCache<{id:string;estado:string;productos?:unknown}>(claveRastreo)
       if(!fila){
@@ -130,13 +135,35 @@ async function cargarRastreo(idReal:string,pedidoIdRaw:string,modo:string) {
 
     const esPedidoFinalizado = data.estado === 'entregado' || data.estado === 'cancelado'
 
-    if (data.cadete_id && !esPedidoFinalizado) {
-      const { data: cadeteData } = await supabase
+    // Una vez identificado el pedido, la posición y la cola del cadete
+    // son independientes. La vista de seguimiento no consulta pedidos por teléfono.
+    const conViaje = Boolean(data.cadete_id && !esPedidoFinalizado)
+    const [gps, viaje, relacionados] = await Promise.all([
+      conViaje ? supabase
         .from('cadetes')
         .select('gps_activo, lat, lng, nombre, updated_at')
         .or(`id.ilike.${data.cadete_id},nombre.ilike.${data.cadete_id}`)
-        .maybeSingle()
-      
+        .maybeSingle() : null,
+      conViaje ? supabase
+        .from('pedidos')
+        .select('id, estado, hora, created_at, coordenadas, orden_entrega')
+        .eq('tipoEntrega', 'delivery')
+        .eq('archivado', false)
+        .in('estado', ['en_cocina', 'listo', 'en_camino'])
+        .ilike('cadete_id', data.cadete_id) : null,
+      modo === 'completo' && data.telefono ? supabase
+        .from('pedidos')
+        .select('id, estado, productos, tipoEntrega, hora')
+        .eq('telefono', data.telefono)
+        .in('estado', ['nuevo', 'en_cocina', 'listo', 'en_camino'])
+        .eq('archivado', false)
+        .neq('id', pedidoId)
+        .order('created_at', { ascending: true })
+        .limit(2) : null,
+    ])
+
+    if (conViaje) {
+      const cadeteData = gps?.data
       if (cadeteData) {
         if (cadeteData.gps_activo !== undefined) {
           gpsActivo = cadeteData.gps_activo
@@ -188,24 +215,7 @@ async function cargarRastreo(idReal:string,pedidoIdRaw:string,modo:string) {
       }
     }
 
-    // Buscar otros pedidos activos del mismo cliente (por teléfono)
-    let pedidosRelacionados: any[] = []
-    if (modo==='completo' && data.telefono) {
-      const estadosNoTerminados = ['nuevo', 'en_cocina', 'listo', 'en_camino']
-      const { data: otrosPedidos } = await supabase
-        .from('pedidos')
-        .select('id, estado, productos, tipoEntrega, hora')
-        .eq('telefono', data.telefono)
-        .in('estado', estadosNoTerminados)
-        .eq('archivado', false)
-        .neq('id', pedidoId)
-        .order('created_at', { ascending: true })
-        .limit(2)
-
-      if (otrosPedidos && otrosPedidos.length > 0) {
-        pedidosRelacionados = otrosPedidos
-      }
-    }
+    const pedidosRelacionados = relacionados?.data ?? []
 
     // Detección inteligente de paradas múltiples y orden de entrega del cadete
     let paradasPrevias = 0
@@ -221,15 +231,8 @@ async function cargarRastreo(idReal:string,pedidoIdRaw:string,modo:string) {
 
     // Las paradas ajenas solo se cuentan en el servidor.
 
-    if (data.cadete_id && data.estado !== 'entregado' && data.estado !== 'cancelado') {
-      const { data: pedidosCadete } = await supabase
-        .from('pedidos')
-        .select('id, estado, hora, created_at, coordenadas, orden_entrega')
-        .eq('tipoEntrega', 'delivery')
-        .eq('archivado', false)
-        .in('estado', ['en_cocina', 'listo', 'en_camino'])
-        .ilike('cadete_id', data.cadete_id)
-
+    if (conViaje) {
+      const pedidosCadete = viaje?.data
       if (pedidosCadete && pedidosCadete.length > 0) {
 
         // Pedidos activos del cadete
@@ -278,7 +281,11 @@ async function cargarRastreo(idReal:string,pedidoIdRaw:string,modo:string) {
     }
 
     let direccionLimpia = data.direccion ?? ''
-    if (data.tipoEntrega === 'delivery' && (esEnlaceOCoordenadas(direccionLimpia) || !direccionLimpia)) {
+    // Seguimiento resuelve la calle después de pintar el mapa, en el cliente.
+    const resolverCalle = data.tipoEntrega === 'delivery' && (esEnlaceOCoordenadas(direccionLimpia) || !direccionLimpia)
+    if (resolverCalle && modo === 'seguimiento') {
+      direccionLimpia = ''
+    } else if (resolverCalle) {
       try {
         const resuelta = await resolverDireccionHumana(direccionLimpia, data.coordenadas)
         if (resuelta && resuelta !== direccionLimpia) {
@@ -338,12 +345,19 @@ async function cargarRastreo(idReal:string,pedidoIdRaw:string,modo:string) {
       hora: data.hora ?? '',
       pedidos_relacionados: pedidosRelacionados,
     }
+    const cuerpo = JSON.stringify(respuestaRastreo)
+    headers['Content-Type'] = 'application/json'
     if (!esPedidoFinalizado) {
+      // La misma representación sirve a varios lectores. La marca incluye el
+      // GPS y los productos para detectar también cambios sin transición de estado.
+      if (modo === 'seguimiento') {
+        headers.ETag = '"' + createHash('sha256').update(cuerpo).digest('base64url') + '"'
+      }
       guardarEnCache('rastreo:'+data.id+':estado',{id:data.id,estado:data.estado},TTL_RASTREO_SEG)
       guardarEnCache('rastreo:'+data.id+':resumen',{id:data.id,estado:data.estado,productos:data.productos},TTL_RASTREO_SEG)
-      guardarEnCache('rastreo:'+data.id+':'+modo, { cuerpo: respuestaRastreo, headers }, TTL_RASTREO_SEG)
+      guardarEnCache('rastreo:'+data.id+':'+modo, { cuerpo, headers }, TTL_RASTREO_SEG)
     }
-    return NextResponse.json(respuestaRastreo, { headers })
+    return new NextResponse(cuerpo, { headers })
   } catch (error) {
     console.error('[API Pública Rastreo GET] Error:', error)
     return NextResponse.json({ error: 'Error interno' }, { status: 500 })

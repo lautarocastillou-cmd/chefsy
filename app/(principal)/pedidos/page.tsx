@@ -6,7 +6,7 @@
 // ─────────────────────────────────────────────────────
 
 import ListaPorVentana from '@/components/ui/ListaPorVentana'
-import { useState, useEffect, useMemo } from 'react'
+import { useCallback, useState, useEffect, useMemo } from 'react'
 import { usarPanelPedido, usarListaPedidos } from '@/contexto/PedidosContexto'
 import TarjetaPedido from '@/components/pedidos/TarjetaPedido'
 import TarjetaPedidoErrorBoundary from '@/components/pedidos/TarjetaPedidoErrorBoundary'
@@ -48,57 +48,67 @@ export default function PaginaPedidos() {
   
   const [pedidoAEditar, setPedidoAEditar] = useState<Pedido | null>(null)
 
-  const handleAbrirNuevoPedido = () => {
-    abrirModalNuevoPedido()
-  }
+  const renderPedido = useCallback((pedido: Pedido) => (
+    <TarjetaPedidoErrorBoundary pedidoId={pedido.id} cliente={pedido.cliente}>
+      <TarjetaPedido pedido={pedido} onEditarPedido={setPedidoAEditar} />
+    </TarjetaPedidoErrorBoundary>
+  ), [])
 
   // Cargar pedidos del día seleccionado cuando corresponda (solo al cambiar fecha o entrar a historial)
   useEffect(() => {
     if (vista !== 'historial') return
-    let activo = true
+    if (!fechaSeleccionada) {
+      setCargandoHistorial(false)
+      setPedidosHistoricos([])
+      return
+    }
+    const controller = new AbortController()
     async function cargar() {
       setCargandoHistorial(true)
       try {
-        const data = await obtenerPedidosPorFecha(fechaSeleccionada)
-        if (activo) {
+        const data = await obtenerPedidosPorFecha(fechaSeleccionada, controller.signal)
+        if (!controller.signal.aborted) {
           setPedidosHistoricos(data)
         }
       } finally {
-        if (activo) {
+        if (!controller.signal.aborted) {
           setCargandoHistorial(false)
         }
       }
     }
     cargar()
     return () => {
-      activo = false
+      controller.abort()
     }
   }, [fechaSeleccionada, vista, obtenerPedidosPorFecha])
 
   // Determinar el conjunto base de pedidos según la pestaña activa
   const pedidosBase = vista === 'activos' ? pedidos : pedidosHistoricos
 
-  // Memorizar la lista filtrada para evitar recalcular en cada tick o render menor
-  const pedidosFiltrados = useMemo(() => {
-    return pedidosBase.filter((p) => {
-      const coincideEstado = filtroActivo === 'todos' 
-        ? (vista === 'activos' ? p.estado !== 'cancelado' : true)
-        : p.estado === filtroActivo
-      const coincideEntrega = filtroEntrega === 'todos' || p.tipoEntrega === filtroEntrega
-      return coincideEstado && coincideEntrega
-    })
+  const { pedidosFiltrados, conteosPorEstado } = useMemo(() => {
+    const conteosPorEstado: Record<string, number> = { todos: 0 }
+    const pedidosFiltrados: Pedido[] = []
+    for (const pedido of pedidosBase) {
+      const enTodos = vista !== 'activos' || pedido.estado !== 'cancelado'
+      if (enTodos) conteosPorEstado.todos++
+      conteosPorEstado[pedido.estado] = (conteosPorEstado[pedido.estado] || 0) + 1
+      if (filtroActivo === 'todos' ? !enTodos : pedido.estado !== filtroActivo) continue
+      if (filtroEntrega === 'todos' || pedido.tipoEntrega === filtroEntrega) pedidosFiltrados.push(pedido)
+    }
+    return { pedidosFiltrados, conteosPorEstado }
   }, [pedidosBase, filtroActivo, filtroEntrega, vista])
 
-  // Conteos por estado en una sola pasada O(n) — evita N filtros inline en el render
-  const conteosPorEstado = useMemo(() => {
-    const conteos: Record<string, number> = { todos: 0 }
-    for (const p of pedidosBase) {
-      if (vista === 'activos' && p.estado === 'cancelado') continue
-      conteos.todos = (conteos.todos || 0) + 1
-      conteos[p.estado] = (conteos[p.estado] || 0) + 1
-    }
-    return conteos
-  }, [pedidosBase, vista])
+  const tarjetas = useMemo(() => (
+    <ListaPorVentana datos={pedidosFiltrados} altura={310}>{renderPedido}</ListaPorVentana>
+  ), [pedidosFiltrados, renderPedido])
+
+  // Anticipar el módulo cuando el panel ya está interactivo. Los datos del CRM
+  // se solicitan recién al abrir un alta con autocompletado habilitado.
+  useEffect(() => {
+    if (!window.requestIdleCallback || (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return
+    const id = window.requestIdleCallback(() => { void import('@/components/pedidos/FormularioPedido').catch(() => {}) })
+    return () => window.cancelIdleCallback(id)
+  }, [])
 
   return (
     <div className="space-y-5">
@@ -292,20 +302,13 @@ export default function PaginaPedidos() {
             ? "flex flex-col gap-3.5 max-w-3xl mx-auto w-full" 
             : "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5"
         )}>
-          <ListaPorVentana datos={pedidosFiltrados} altura={310}>{(pedido) => (
-            <TarjetaPedidoErrorBoundary key={pedido.id} pedidoId={pedido.id} cliente={pedido.cliente}>
-              <TarjetaPedido 
-                pedido={pedido} 
-                onEditarPedido={setPedidoAEditar}
-              />
-            </TarjetaPedidoErrorBoundary>
-          )}</ListaPorVentana>
+          {tarjetas}
         </div>
       )}
 
       {/* ── Botón Flotante para Crear Pedido (Solo Desktop/Tablet, en Móvil está en BottomNav) ── */}
       <Button
-        onClick={handleAbrirNuevoPedido}
+        onClick={abrirModalNuevoPedido}
         className="hidden md:flex fixed bottom-6 right-6 z-40 bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-700 hover:to-emerald-600 text-white font-bold py-3 px-5 rounded-full shadow-lg shadow-emerald-600/20 items-center gap-2 hover:scale-105 active:scale-95 transition-all text-sm"
       >
         <Plus size={18} />

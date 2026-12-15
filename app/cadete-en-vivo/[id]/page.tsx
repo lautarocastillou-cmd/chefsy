@@ -1,13 +1,13 @@
 'use client'
 
-import { use, useEffect, useState, useRef } from 'react'
+import { memo, use, useEffect, useState, useRef } from 'react'
 import dynamic from 'next/dynamic'
 import { Pedido } from '@/tipos'
 import { esperaRastreo } from '@/lib/consumo'
 import { canalRastreo, crearClienteEscucha } from '@/lib/pedidos-broadcast'
 import { debeMostrarDestinoDirecto } from '@/lib/rastreo-estado'
 import { formatearPrecio, extraerIdPedido } from '@/lib/utils'
-import { resolverDireccionHumana, esEnlaceOCoordenadas } from '@/lib/ubicacion'
+import { buscarDireccionPorCoordenadas, esEnlaceOCoordenadas } from '@/lib/ubicacion'
 import { limpiarPedidoActivo, guardarPedidoActivo, leerTodosPedidosActivos } from '@/components/tienda/BotonPedidoFlotante'
 import { 
   Flame, 
@@ -64,7 +64,7 @@ function EtiquetaEstado({ estado }: { estado: string }) {
 }
 
 // ── Lista de productos ──────────────────────────────────────────────────────
-function ResumenProductos({ productos }: { productos: any[] }) {
+const ResumenProductos = memo(function ResumenProductos({ productos }: { productos: any[] }) {
   if (!productos || productos.length === 0) return null
   return (
     <div className="mt-3 pt-3 border-t border-white/10 space-y-1.5">
@@ -83,7 +83,7 @@ function ResumenProductos({ productos }: { productos: any[] }) {
       ))}
     </div>
   )
-}
+})
 
 // ── Tarjeta apilada de pedido adicional ─────────────────────────────────────
 interface PedidoExtra { id: string; estado: string; productos: any[] }
@@ -133,7 +133,9 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
   const [esProximaEntrega, setEsProximaEntrega] = useState(true)
   const [bottomSheetAbierto, setBottomSheetAbierto] = useState(false)
   const [isDragging, setIsDragging]                 = useState(false)
-  const [dragDeltaY, setDragDeltaY]                 = useState(0)
+  const [avanceGesto, setAvanceGesto] = useState(0)
+  const cuadroGesto = useRef<number | null>(null)
+  const giroRef = useRef<HTMLDivElement>(null)
   const [contentHeight, setContentHeight]           = useState(380)
 
   const contentRef         = useRef<HTMLDivElement>(null)
@@ -144,44 +146,34 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
   const startStateRef      = useRef(false)
   const hasMovedRef        = useRef(false)
 
-  // Espejo en estado del ref de arriba, para que el render pueda leer si la
-  // hoja arrancaba abierta sin leer un ref durante el render. El ref sigue
-  // existiendo porque los handlers de pointermove lo necesitan en cada
-  // movimiento sin provocar un re-render por evento.
-  const [arranqueAbierto, setArranqueAbierto] = useState(false)
+  useEffect(() => () => {
+    if (cuadroGesto.current !== null) cancelAnimationFrame(cuadroGesto.current)
+  }, [])
 
-  const [direccionLegible, setDireccionLegible] = useState<string>('')
+  const [calle, setCalle] = useState<{ clave: string; texto: string } | null>(null)
+  const latitud = pedido?.coordenadas?.latitud
+  const longitud = pedido?.coordenadas?.longitud
+  const faltaCalle = pedido?.tipoEntrega === 'delivery' && (!pedido.direccion || esEnlaceOCoordenadas(pedido.direccion))
+  const claveCalle = faltaCalle && latitud != null && longitud != null ? `${latitud},${longitud}` : ''
+  const direccionLegible = faltaCalle
+    ? (calle?.clave === claveCalle ? calle.texto : 'Ubicación seleccionada en el mapa')
+    : pedido?.direccion
 
-  // ── Resolver dirección legible humana si es un enlace o coordenadas ─────────
   useEffect(() => {
-    if (!pedido?.direccion) {
-      setDireccionLegible('')
-      return
-    }
-
-    if (!esEnlaceOCoordenadas(pedido.direccion)) {
-      setDireccionLegible(pedido.direccion)
-      return
-    }
-
-    let cancelado = false
-    resolverDireccionHumana(pedido.direccion, pedido.coordenadas).then((dir) => {
-      if (!cancelado && dir) {
-        setDireccionLegible(dir)
-      }
+    if (!claveCalle || latitud == null || longitud == null) return
+    const controller = new AbortController()
+    buscarDireccionPorCoordenadas({ latitud, longitud }, controller.signal).then(texto => {
+      if (!controller.signal.aborted && texto) setCalle({ clave: claveCalle, texto })
     })
-
-    return () => {
-      cancelado = true
-    }
-  }, [pedido?.direccion, pedido?.coordenadas])
+    return () => controller.abort()
+  }, [claveCalle, latitud, longitud])
 
   // ── Medir dinámicamente la altura del contenido para arrastre 1:1 estilo iOS ──
   useEffect(() => {
     if (!contentRef.current) return
     const updateHeight = () => {
       if (contentRef.current) {
-        const h = contentRef.current.scrollHeight || contentRef.current.offsetHeight
+        const h = contentRef.current.offsetHeight || contentRef.current.scrollHeight
         if (h > 50) setContentHeight(h)
       }
     }
@@ -189,7 +181,7 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
     const ro = new ResizeObserver(updateHeight)
     ro.observe(contentRef.current)
     return () => ro.disconnect()
-  }, [productos, pedido, direccionLegible])
+  }, [pedido?.id, cargando, error])
 
   // ── Fetch del pedido principal ──────────────────────────────────────────────
   useEffect(() => {
@@ -199,6 +191,7 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
     let activo=true, ocupado=false, pendiente=false, conectado=false
     let estado='', proxima=false, fallos=0, ultimo=0
     let leyendoGps=false, ultimoAviso=0, ultimoPunto=0
+    let etag: string | null = null
     let asignado:string|null=null
     async function actualizarGps(){
       if(!activo || document.hidden || ocupado || pendiente || leyendoGps || estado!=='en_camino' || fallos || Date.now()-ultimoAviso<1600) return
@@ -215,7 +208,9 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
           !Number.isFinite(punto.t) || punto.t<=ultimoPunto ||
           !Number.isFinite(punto.latitud) || !Number.isFinite(punto.longitud)) return
         ultimoPunto=punto.t
-        setPedido(prev=>prev && prev.estado==='en_camino' && prev.cadete_id===punto.cadete_id
+        setPedido(prev=>prev && prev.estado==='en_camino' && prev.cadete_id===punto.cadete_id &&
+          (!prev.cadete_gps_activo || prev.cadete_coordenadas?.latitud !== punto.latitud ||
+           prev.cadete_coordenadas?.longitud !== punto.longitud)
           ? {...prev,cadete_gps_activo:true,cadete_coordenadas:{latitud:punto.latitud,longitud:punto.longitud}} : prev)
         if(conectado && !pendiente) programar(Math.max(250,Math.min(7000,15000-(Date.now()-ultimo))))
       } catch {
@@ -241,10 +236,21 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
       ocupado=true
       ultimo=Date.now()
       try {
-        const res=await fetch('/api/public/rastreo?id='+encodeURIComponent(pedidoId)+'&vista=seguimiento',{cache:'no-store',signal:AbortSignal.timeout(15000)})
+        const res = await fetch('/api/public/rastreo?id='+encodeURIComponent(pedidoId)+'&vista=seguimiento', {
+          cache: 'no-store',
+          signal: AbortSignal.timeout(15000),
+          headers: etag ? { 'If-None-Match': etag } : undefined,
+        })
+        if (!activo) return
+        if (res.status === 304 && etag) {
+          fallos = 0
+          setError(null)
+          return
+        }
         const data=await res.json()
         if(!activo) return
         if(!res.ok) throw new Error(data.error||'Error al obtener el pedido')
+        etag = res.headers.get('ETag')
         estado=data.estado
         const conservarPunto=estado==='en_camino' && data.cadete_gps_activo && asignado===data.cadete_id && ultimoPunto>data.gps_t
         if(asignado!==data.cadete_id) ultimoPunto=0
@@ -348,7 +354,7 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
       if(document.hidden||ocupado)return
       const todos = leerTodosPedidosActivos()
       const otros = todos.filter(p => p.id !== pedidoId)
-      if (otros.length === 0) { setPedidosExtra([]); return }
+      if (otros.length === 0) { setPedidosExtra(prev => prev.length ? [] : prev); return }
 
       ocupado=true
       const resultados = await Promise.all(
@@ -547,9 +553,8 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
     startYRef.current = e.clientY
     startTimeRef.current = Date.now()
     startStateRef.current = bottomSheetAbierto
-    setArranqueAbierto(bottomSheetAbierto)
+    setAvanceGesto(bottomSheetAbierto ? 1 : 0)
     hasMovedRef.current = false
-    setDragDeltaY(0)
   }
 
   const handlePointerMove = (e: React.PointerEvent) => {
@@ -559,23 +564,29 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
       hasMovedRef.current = true
     }
 
-    if (!startStateRef.current) {
-      // Estaba cerrado: delta negativo es arrastrar hacia arriba (abrir)
-      if (delta < 0) {
-        setDragDeltaY(Math.max(-contentHeight, delta))
-      } else {
-        // Resistencia si arrastra hacia abajo cuando ya está cerrado
-        setDragDeltaY(delta * 0.15)
-      }
-    } else {
-      // Estaba abierto: delta positivo es arrastrar hacia abajo (cerrar)
-      if (delta > 0) {
-        setDragDeltaY(Math.min(contentHeight, delta))
-      } else {
-        // Resistencia si arrastra hacia arriba cuando ya está abierto
-        setDragDeltaY(delta * 0.15)
-      }
-    }
+    const y = startStateRef.current
+      ? Math.max(0, Math.min(contentHeight, delta))
+      : Math.max(0, contentHeight + (delta > 0 ? delta * 0.15 : delta))
+    const progreso = Math.max(0, Math.min(1, 1 - y / contentHeight))
+    if (cuadroGesto.current !== null) cancelAnimationFrame(cuadroGesto.current)
+    cuadroGesto.current = requestAnimationFrame(() => {
+      cuadroGesto.current = null
+      const hoja = sheetContainerRef.current
+      if (!hoja || !isDraggingRef.current) return
+      hoja.style.setProperty('--desplazamiento', y + 'px')
+      giroRef.current?.style.setProperty('--giro', progreso * 180 + 'deg')
+      // Sólo cruzar un umbral de texto o visibilidad requiere un render.
+      setAvanceGesto(progreso > 0.5 ? 1 : progreso > 0.15 ? 0.3 : 0)
+    })
+  }
+
+  const terminarGesto = () => {
+    if (cuadroGesto.current !== null) cancelAnimationFrame(cuadroGesto.current)
+    cuadroGesto.current = null
+    sheetContainerRef.current?.style.removeProperty('--desplazamiento')
+    giroRef.current?.style.removeProperty('--giro')
+    isDraggingRef.current = false
+    setIsDragging(false)
   }
 
   const handlePointerUp = (e: React.PointerEvent) => {
@@ -584,8 +595,7 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
       e.currentTarget.releasePointerCapture(e.pointerId)
     } catch {}
 
-    isDraggingRef.current = false
-    setIsDragging(false)
+    terminarGesto()
 
     const elapsed = Math.max(Date.now() - startTimeRef.current, 1)
     const delta = e.clientY - startYRef.current
@@ -594,7 +604,6 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
     // Si casi no hubo movimiento, es un tap/click
     if (!hasMovedRef.current || (Math.abs(delta) < 8 && elapsed < 350)) {
       setBottomSheetAbierto((prev) => !prev)
-      setDragDeltaY(0)
       return
     }
 
@@ -614,7 +623,6 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
       }
     }
 
-    setDragDeltaY(0)
   }
 
   const handlePointerCancel = (e: React.PointerEvent) => {
@@ -622,28 +630,11 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
     try {
       e.currentTarget.releasePointerCapture(e.pointerId)
     } catch {}
-    isDraggingRef.current = false
-    setIsDragging(false)
-    setDragDeltaY(0)
+    terminarGesto()
   }
 
-  // Cálculo de desplazamiento actual en tiempo real
-  let currentTranslateY = 0
-  if (!isDragging) {
-    currentTranslateY = bottomSheetAbierto ? 0 : contentHeight
-  } else {
-    if (!arranqueAbierto) {
-      // Estaba cerrado: delta negativo hacia arriba reduce el translateY
-      currentTranslateY = Math.max(0, contentHeight + dragDeltaY)
-    } else {
-      // Estaba abierto: delta positivo hacia abajo aumenta el translateY
-      currentTranslateY = Math.max(0, Math.min(contentHeight, dragDeltaY))
-    }
-  }
-
-  const progress = contentHeight > 0 
-    ? Math.max(0, Math.min(1, 1 - (currentTranslateY / contentHeight))) 
-    : (bottomSheetAbierto ? 1 : 0)
+  const currentTranslateY = bottomSheetAbierto ? 0 : contentHeight
+  const progress = isDragging ? avanceGesto : (bottomSheetAbierto ? 1 : 0)
 
   // ── Cartel Informativo Flotante (Va directo a tu casa / Entregas previas / Cocina) ───
   const cartelEstado = (
@@ -739,7 +730,7 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
       ref={sheetContainerRef}
       className="w-full bg-slate-950 rounded-t-3xl sm:rounded-2xl shadow-2xl border border-white/10 overflow-hidden text-white will-change-transform"
       style={{
-        transform: `translate3d(0, ${currentTranslateY}px, 0)`,
+        transform: `translate3d(0, var(--desplazamiento, ${currentTranslateY}px), 0)`,
         transition: isDragging ? 'none' : 'transform 0.35s cubic-bezier(0.16, 1, 0.3, 1)',
       }}
     >
@@ -788,7 +779,8 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
           </span>
           <div
             className="w-7 h-7 rounded-full bg-white/10 border border-white/10 flex items-center justify-center text-slate-300 shadow-xs transition-transform duration-200"
-            style={{ transform: `rotate(${progress * 180}deg)` }}
+            ref={giroRef}
+            style={{ transform: `rotate(var(--giro, ${progress * 180}deg))` }}
           >
             <ChevronUp size={16} />
           </div>
@@ -802,13 +794,13 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
       >
         {/* Dirección y Pago */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-          {pedido.direccion && (
+          {direccionLegible && (
             <div className="flex items-start gap-2 bg-white/5 p-2.5 rounded-xl border border-white/10">
               <MapPin size={15} className="text-emerald-400 shrink-0 mt-0.5" />
               <div className="min-w-0 flex-1">
                 <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Entrega en</span>
-                <span className="font-semibold text-slate-200 leading-tight block truncate" title={direccionLegible || pedido.direccion}>
-                  {direccionLegible || (esEnlaceOCoordenadas(pedido.direccion) ? 'Ubicación seleccionada en el mapa' : pedido.direccion)}
+                <span className="font-semibold text-slate-200 leading-tight block truncate" title={direccionLegible}>
+                  {direccionLegible}
                 </span>
               </div>
             </div>

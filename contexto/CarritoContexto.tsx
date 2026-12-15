@@ -1,5 +1,6 @@
 'use client'
 import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode, useMemo, useRef } from 'react'
+import { useClubCompra } from '@/hooks/useClubCompra'
 import { ProveedorClienteAuth, usarClienteAuth } from '@/contexto/ClienteAuthContexto'
 import { setCache, getCache, removeCache } from '@/lib/localCache'
 import { ItemCarrito } from '@/tipos/tienda'
@@ -205,8 +206,9 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
 
   const [mostrarCheckout, setMostrarCheckout] = useState(false)
   const [tipoEntrega, setTipoEntrega] = useState<'delivery' | 'retiro'>('retiro')
-  const [nombreCliente, setNombreCliente] = useState('')
-  const [telefonoCliente, setTelefonoCliente] = useState('')
+  const [nombreEscrito, setNombreCliente] = useState<string | null>(null)
+  const [telefonoEscrito, setTelefonoCliente] = useState<string | null>(null)
+  const [datosPrevios, cargarPrevios] = useState({nombre:'',telefono:''})
   const [direccionCliente, setDireccionCliente] = useState('')
   const [coordenadasCliente, setCoordenadasCliente] = useState<Coordenadas | null>(null)
   const [distanciaClienteKm, setDistanciaClienteKm] = useState<number | undefined>(undefined)
@@ -426,10 +428,14 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
     const n = getCache<string>('chefsy_nombre', TTL_CHECKOUT_DIAS)
     const t = getCache<string>('chefsy_telefono', TTL_CHECKOUT_DIAS)
     const d = getCache<string>('chefsy_direccion', TTL_CHECKOUT_DIAS)
-    if (n) setNombreCliente(n)
-    if (t) setTelefonoCliente(t)
+    cargarPrevios({nombre:n||'', telefono:t||''})
     if (d) setDireccionCliente(d)
   }, [])
+
+  const { resumen: resumenClub } = useClubCompra(cartAbierto || mostrarCheckout)
+  const socio = resumenClub?.cuenta
+  const nombreCliente = nombreEscrito ?? socio?.nombre ?? datosPrevios.nombre
+  const telefonoCliente = telefonoEscrito ?? socio?.telefono ?? datosPrevios.telefono
 
   const procesarCompra = useCallback(async (onError?: (msg: string) => void) => {
     if (procesandoCompra) return
@@ -605,8 +611,10 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
       return
     }
 
-    setCache('chefsy_nombre', nombreCliente.trim())
-    setCache('chefsy_telefono', telefonoCliente.trim())
+    if (!socio) {
+      setCache('chefsy_nombre', nombreCliente.trim())
+      setCache('chefsy_telefono', telefonoCliente.trim())
+    }
     if (tipoEntrega === 'delivery') {
       setCache('chefsy_direccion', direccionCliente.trim())
     }
@@ -631,7 +639,7 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
     } finally {
       setProcesandoCompra(false)
     }
-  }, [procesandoCompra, nombreCliente, telefonoCliente, tipoEntrega, direccionCliente, carrito, totalCarrito, costoEnvio, metodoPago, observaciones, distanciaClienteKm, coordenadasCliente])
+  }, [socio, procesandoCompra, nombreCliente, telefonoCliente, tipoEntrega, direccionCliente, carrito, totalCarrito, costoEnvio, metodoPago, observaciones, distanciaClienteKm, coordenadasCliente])
 
   // Memorizado: sin esto el objeto de valor se crea en cada render y React
   // redibuja a todos los consumidores del carrito aunque no haya cambiado

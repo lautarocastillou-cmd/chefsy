@@ -9,8 +9,6 @@ import {
   BARRIOS_CATAMARCA,
   PUNTOS_REFERENCIA_CATAMARCA,
   CALLES_PRINCIPALES_CATAMARCA,
-  BarrioLocal,
-  PuntoReferenciaLocal,
 } from './catamarca'
 
 export interface SugerenciaDireccionLocal {
@@ -33,6 +31,15 @@ function normalizarTexto(txt: string): string {
     .replace(/\s+/g, ' ')
     .trim()
 }
+
+// El catálogo de Catamarca es estático. Normalizarlo una sola vez.
+const referencias = PUNTOS_REFERENCIA_CATAMARCA.map(p => ({
+  pr: p, nombreNorm: normalizarTexto(p.nombre), alias: p.alias.map(normalizarTexto),
+}))
+const barrios = BARRIOS_CATAMARCA.map(b => ({
+  b, nombreNorm: normalizarTexto(b.nombre), alias: b.alias.map(normalizarTexto),
+}))
+const calles = CALLES_PRINCIPALES_CATAMARCA.map(calle => ({ calle, calleNorm: normalizarTexto(calle) }))
 
 export function extraerManzanaCasa(texto: string): {
   manzana: string | null
@@ -70,10 +77,9 @@ export function buscarSugerenciasLocales(texto: string, limite = 5): SugerenciaD
   ].filter(Boolean).join(' ')
 
   // 1. Puntos de Referencia notorios (Plaza 25, UNCA, Hospitales, Terminal)
-  for (const pr of PUNTOS_REFERENCIA_CATAMARCA) {
-    const nombreNorm = normalizarTexto(pr.nombre)
+  for (const { pr, nombreNorm, alias } of referencias) {
     const matchNombre = nombreNorm.includes(q)
-    const matchAlias = pr.alias.some(a => normalizarTexto(a).includes(q))
+    const matchAlias = alias.some(a => a.includes(q))
 
     if (matchNombre || matchAlias) {
       const nombreVisual = `${pr.nombre}, San Fernando del Valle de Catamarca`
@@ -90,11 +96,9 @@ export function buscarSugerenciasLocales(texto: string, limite = 5): SugerenciaD
   }
 
   // 2. Barrios y Nomenclaturas Sociales (Eva Perón, 500 vv, Parque América, etc.)
-  for (const b of BARRIOS_CATAMARCA) {
-    const nombreNorm = normalizarTexto(b.nombre)
+  for (const { b, nombreNorm, alias } of barrios) {
     const matchNombre = nombreNorm.includes(q) || q.includes(nombreNorm)
-    const matchAlias = b.alias.some(a => {
-      const aNorm = normalizarTexto(a)
+    const matchAlias = alias.some(aNorm => {
       return aNorm.includes(q) || q.includes(aNorm)
     })
 
@@ -118,8 +122,7 @@ export function buscarSugerenciasLocales(texto: string, limite = 5): SugerenciaD
 
   // 3. Calles principales (si el usuario busca por nombre de calle)
   if (resultados.length < limite) {
-    for (const calle of CALLES_PRINCIPALES_CATAMARCA) {
-      const calleNorm = normalizarTexto(calle)
+    for (const { calle, calleNorm } of calles) {
       if (calleNorm.includes(q) || (q.length >= 3 && calleNorm.startsWith(q))) {
         // Extraer si el usuario escribió una altura/número
         const matchNumero = texto.match(/\b\d{1,5}\b/)

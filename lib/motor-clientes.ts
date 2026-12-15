@@ -267,9 +267,12 @@ function evaluarCoincidenciaToken(
     return { match: false, score: 0, exacto: false }
   }
 
-  const distLev = distanciaLevenshtein(queryToken, candidateToken)
-  const distDam = distanciaDamerauLevenshtein(queryToken, candidateToken)
   const maxLev = minLen >= 7 ? 2 : 1
+  if (maxLen - minLen > maxLev) return { match: false, score: 0, exacto: false }
+  const distLev = distanciaLevenshtein(queryToken, candidateToken)
+  // Una transposición simple cuesta a lo sumo dos ediciones clásicas.
+  if (distLev > 2) return { match: false, score: 0, exacto: false }
+  const distDam = distLev === 1 ? 1 : distanciaDamerauLevenshtein(queryToken, candidateToken)
 
   const esTypoValido =
     (distLev <= maxLev || (distDam === 1 && minLen >= 4)) &&
@@ -293,11 +296,18 @@ export function calcularSimilitudNombres(nombreA: string, nombreB: string): numb
   const normA = limpiarNombre(nombreA)
   const normB = limpiarNombre(nombreB)
 
+  return similitudNormalizada(normA, normB, tokensNombre(normA), tokensNombre(normB))
+}
+
+function tokensNombre(nombre: string) {
+  return nombre.split(' ').filter(w => w.length >= 2)
+}
+
+function similitudNormalizada(
+  normA: string, normB: string, tokensA: string[], tokensB: string[], soloCoincidencias = false,
+): number {
   if (!normA || !normB) return 0
   if (normA === normB) return 1
-
-  const tokensA = normA.split(' ').filter(w => w.length >= 2)
-  const tokensB = normB.split(' ').filter(w => w.length >= 2)
 
   if (tokensA.length === 0 || tokensB.length === 0) {
     const esPrefijo = normA.startsWith(normB) || normB.startsWith(normA)
@@ -315,8 +325,11 @@ export function calcularSimilitudNombres(nombreA: string, nombreB: string): numb
     let mejorScore = 0
     for (const tMayor of mayores) {
       const ab = evaluarCoincidenciaToken(tMenor, tMayor)
-      const ba = evaluarCoincidenciaToken(tMayor, tMenor)
+      // Sólo los prefijos pueden puntuar distinto según el sentido.
+      const ba = tMayor.startsWith(tMenor) || tMenor.startsWith(tMayor)
+        ? evaluarCoincidenciaToken(tMayor, tMenor) : ab
       const candidatoScore = Math.max(ab.match ? ab.score : 0, ba.match ? ba.score : 0)
+      if (candidatoScore === 1) { mejorScore = 1; break }
       if (candidatoScore > mejorScore) {
         mejorScore = candidatoScore
       }
@@ -336,6 +349,7 @@ export function calcularSimilitudNombres(nombreA: string, nombreB: string): numb
   }
 
   // Ningún token o solo una fracción coincidió: penalizar fuertemente
+  if (soloCoincidencias) return 0 // El resto de los casos puntúa como máximo 0,45.
   if (coincidencias === 0) {
     const maxLen = Math.max(normA.length, normB.length)
     const simLev = 1 - distanciaLevenshtein(normA, normB) / maxLen
@@ -678,6 +692,36 @@ export function datosCoincidenConConfirmacion(
   return nombreCoincide && telefonoCoincide && direccionCoincide
 }
 
+// Compartir el índice entre el buscador lateral y el formulario mientras SWR
+// conserve cada cliente. Si cambia un campo se vuelve a normalizar esa ficha.
+function indexarCliente(cliente: SugerenciaCliente) {
+  const nombre = limpiarNombre(cliente.nombre)
+  return {
+    original: cliente.nombre, direccion: cliente.direccion,
+    nombre, tokens: tokensNombre(nombre),
+    calle: limpiarNombre(cliente.direccion), barrio: extraerBarrio(cliente.direccion),
+  }
+}
+const fichas = new WeakMap<SugerenciaCliente, ReturnType<typeof indexarCliente>>()
+function fichaCliente(cliente: SugerenciaCliente) {
+  const ficha = fichas.get(cliente)
+  if (ficha && ficha.original === cliente.nombre && ficha.direccion === cliente.direccion) return ficha
+  const nueva = indexarCliente(cliente)
+  fichas.set(cliente, nueva)
+  return nueva
+}
+
+function prepararConsulta(filtros: FiltrosBusquedaCliente) {
+  const nombreConsulta = limpiarNombre(filtros.nombre)
+  return {
+    nombreConsulta, queryTokens: tokensNombre(nombreConsulta),
+    telConsultaNorm: normalizarTelefonoArgentino(filtros.telefono),
+    telConsultaDigitos: extraerDigitosTelefonoConsulta(filtros.telefono),
+    direccionConsulta: limpiarNombre(filtros.direccion),
+    barrioConsulta: extraerBarrio(filtros.direccion),
+  }
+}
+
 /**
  * Calcula un puntaje de calidad (0-100) para una sugerencia de cliente
  * dada la consulta del usuario, aplicando señales negativas de descarte inteligente:
@@ -694,13 +738,14 @@ export function calcularScoreSugerencia(
   cliente: SugerenciaCliente,
   filtros: FiltrosBusquedaCliente,
 ): number {
-  const nombreConsulta = limpiarNombre(filtros.nombre || '')
-  const telConsultaNorm = normalizarTelefonoArgentino(filtros.telefono || '')
-  const telConsultaDigitos = extraerDigitosTelefonoConsulta(filtros.telefono)
-  const direccionConsulta = limpiarNombre(filtros.direccion || '')
+  return puntuarCliente(cliente, prepararConsulta(filtros), 0)
+}
 
+function puntuarCliente(
+  cliente: SugerenciaCliente, consulta: ReturnType<typeof prepararConsulta>, umbral: number,
+): number {
+  const { nombreConsulta, queryTokens, telConsultaNorm, telConsultaDigitos, direccionConsulta, barrioConsulta } = consulta
   const telCliente = cliente.telefonoNormalizado || normalizarTelefonoArgentino(cliente.telefono)
-  const dirCliente = limpiarNombre(cliente.direccion || '')
 
   // Señal negativa 1: Conflicto de teléfono
   if (telConsultaNorm.length >= 6 && telCliente.length >= 6) {
@@ -712,15 +757,10 @@ export function calcularScoreSugerencia(
   }
 
   // Señal negativa 2: Conflicto de apellido / multi-token
-  if (nombreConsulta) {
-    const queryTokens = nombreConsulta.split(' ').filter(t => t.length >= 2)
-    if (queryTokens.length >= 2) {
-      const candTokens = limpiarNombre(cliente.nombre).split(' ').filter(t => t.length >= 2)
-      if (candTokens.length === 0) return 0
-      const todosCoinciden = queryTokens.every(qt =>
-        candTokens.some(ct => evaluarCoincidenciaToken(qt, ct).match),
-      )
-      if (!todosCoinciden) return 0
+  const ficha = nombreConsulta || direccionConsulta ? fichaCliente(cliente) : null
+  if (queryTokens.length >= 2 && ficha) {
+    for (const qt of queryTokens) {
+      if (!ficha.tokens.some(ct => evaluarCoincidenciaToken(qt, ct).match)) return 0
     }
   }
 
@@ -729,9 +769,10 @@ export function calcularScoreSugerencia(
   let penalizacionDireccion = 0
 
   // Nombre (peso 50)
-  if (nombreConsulta) {
+  if (nombreConsulta && ficha) {
     totalCampos += 50
-    const sim = calcularSimilitudNombres(cliente.nombre, nombreConsulta)
+    const soloNombre = !telConsultaDigitos && !direccionConsulta && umbral > 45
+    const sim = similitudNormalizada(ficha.nombre, nombreConsulta, ficha.tokens, queryTokens, soloNombre)
     puntos += sim * 50
   }
 
@@ -749,6 +790,7 @@ export function calcularScoreSugerencia(
 
   // Dirección (peso 20)
   if (direccionConsulta) {
+    const dirCliente = ficha?.calle
     totalCampos += 20
     if (dirCliente) {
       if (dirCliente === direccionConsulta) {
@@ -756,8 +798,7 @@ export function calcularScoreSugerencia(
       } else if (dirCliente.includes(direccionConsulta) || direccionConsulta.includes(dirCliente)) {
         puntos += 14
       } else {
-        const barrioConsulta = extraerBarrio(filtros.direccion)
-        const barrioCliente = extraerBarrio(cliente.direccion)
+        const barrioCliente = ficha?.barrio
         if (barrioConsulta && barrioCliente && barrioConsulta === barrioCliente) {
           puntos += 10
         } else if (direccionConsulta.length >= 4 && dirCliente.length >= 4) {
@@ -850,10 +891,8 @@ export function prepararSugerenciasCRMDetallado(
 ): ResultadoSugerenciaCRM[] {
   if (clientes.length === 0) return []
 
-  const nombreConsulta = limpiarNombre(filtros.nombre || '')
-  const telConsultaNorm = normalizarTelefonoArgentino(filtros.telefono || '')
-  const telConsultaDigitos = extraerDigitosTelefonoConsulta(filtros.telefono)
-  const direccionConsulta = limpiarNombre(filtros.direccion || '')
+  const consulta = prepararConsulta(filtros)
+  const { nombreConsulta, telConsultaNorm, telConsultaDigitos, direccionConsulta, barrioConsulta } = consulta
 
   // Longitud mínima de entrada
   const tieneNombreValido = nombreConsulta.length >= 3
@@ -866,75 +905,70 @@ export function prepararSugerenciasCRMDetallado(
   const { umbralCalidad = 62, priorizarBarrio = true, limite = 5 } = opciones
   if (limite <= 0) return []
 
-  const barrioConsulta = direccionConsulta ? extraerBarrio(filtros.direccion) : ''
-
-  const evaluados = clientes
-    .map((cliente) => {
-      const score = calcularScoreSugerencia(cliente, filtros)
-      if (score < umbralCalidad) return null
-
-      const telCliente = cliente.telefonoNormalizado || normalizarTelefonoArgentino(cliente.telefono)
-      const telExacto = Boolean(telConsultaNorm && telCliente && telCliente === telConsultaNorm)
-      const coincideTelefono = Boolean(
-        telConsultaDigitos &&
-        telCliente &&
-        (telExacto || telCliente.includes(telConsultaDigitos) || telConsultaDigitos.includes(telCliente)),
-      )
-
-      const nombreExacto = Boolean(nombreConsulta && limpiarNombre(cliente.nombre) === nombreConsulta)
-      const simNombre = nombreConsulta ? calcularSimilitudNombres(cliente.nombre, nombreConsulta) : 0
-      const coincideNombre = Boolean(nombreConsulta && simNombre >= 0.62)
-
-      const barrioCliente = cliente.direccion ? extraerBarrio(cliente.direccion) : ''
-      const mismoBarrio = Boolean(barrioConsulta && barrioCliente && barrioConsulta === barrioCliente)
-
-      const bonusFrecuencia = Math.min(10, Math.log2((cliente.totalPedidos || 0) + 1) * 2.5)
-      const bonusBarrio = priorizarBarrio && mismoBarrio ? 5 : 0
-      const rankingScore = score + bonusFrecuencia + bonusBarrio
-
-      const confianza: 'alta' | 'media' =
-        score >= 82 || telExacto || nombreExacto ? 'alta' : 'media'
-
-      let motivo = 'Coincidencia de nombre'
-      if (coincideNombre && coincideTelefono) {
-        motivo = 'Nombre y teléfono'
-      } else if (telExacto) {
-        motivo = 'Teléfono exacto'
-      } else if (nombreExacto) {
-        motivo = 'Nombre exacto'
-      } else if (coincideNombre && mismoBarrio) {
-        motivo = 'Nombre y mismo barrio'
-      } else if (mismoBarrio && !coincideNombre) {
-        motivo = 'Mismo barrio'
-      } else if (coincideTelefono) {
-        motivo = 'Teléfono exacto'
-      } else {
-        motivo = 'Coincidencia de nombre'
+  // Mantener sólo los primeros resultados, conservando el orden original en empates.
+  type Candidato = { cliente: SugerenciaCliente; score: number; ranking: number; mismoBarrio: boolean }
+  const mejores: Candidato[] = []
+  function comparar(a: Candidato, b: Candidato) {
+    return b.ranking - a.ranking || b.score - a.score ||
+      (b.cliente.totalPedidos || 0) - (a.cliente.totalPedidos || 0) ||
+      (b.cliente.ultimaFecha || '').localeCompare(a.cliente.ultimaFecha || '')
+  }
+  for (const cliente of clientes) {
+    const score = puntuarCliente(cliente, consulta, umbralCalidad)
+    if (score < umbralCalidad) continue
+    const mismoBarrio = Boolean(direccionConsulta && barrioConsulta && fichaCliente(cliente).barrio === barrioConsulta)
+    const bonusFrecuencia = Math.min(10, Math.log2((cliente.totalPedidos || 0) + 1) * 2.5)
+    const ranking = score + bonusFrecuencia + (priorizarBarrio && mismoBarrio ? 5 : 0)
+    const candidato = { cliente, score, ranking, mismoBarrio }
+    if (limite <= 20 && mejores.length >= limite && comparar(candidato, mejores[mejores.length - 1]) >= 0) continue
+    mejores.push(candidato)
+    if (limite <= 20) {
+      let i = mejores.length - 1
+      while (i > 0 && comparar(candidato, mejores[i - 1]) < 0) {
+        mejores[i] = mejores[i - 1]
+        i--
       }
+      mejores[i] = candidato
+      if (mejores.length > limite) mejores.pop()
+    }
+  }
 
-      return {
-        cliente,
-        score,
-        confianza,
-        motivo,
-        rankingScore,
-      }
-    })
-    .filter((item): item is NonNullable<typeof item> => item !== null)
-    .sort((a, b) => {
-      if (b.rankingScore !== a.rankingScore) return b.rankingScore - a.rankingScore
-      if (b.score !== a.score) return b.score - a.score
-      const pedidosDiff = (b.cliente.totalPedidos || 0) - (a.cliente.totalPedidos || 0)
-      if (pedidosDiff !== 0) return pedidosDiff
-      return (b.cliente.ultimaFecha || '').localeCompare(a.cliente.ultimaFecha || '')
-    })
+  if (limite > 20) mejores.sort(comparar)
+  return mejores.slice(0, limite).map(({ cliente, score, mismoBarrio }) => {
+    const telCliente = cliente.telefonoNormalizado || normalizarTelefonoArgentino(cliente.telefono)
+    const telExacto = Boolean(telConsultaNorm && telCliente && telCliente === telConsultaNorm)
+    const coincideTelefono = Boolean(
+      telConsultaDigitos &&
+      telCliente &&
+      (telExacto || telCliente.includes(telConsultaDigitos) || telConsultaDigitos.includes(telCliente)),
+    )
 
-  return evaluados.slice(0, limite).map(({ cliente, score, confianza, motivo }) => ({
-    cliente,
-    score,
-    confianza,
-    motivo,
-  }))
+    const nombreExacto = Boolean(nombreConsulta && limpiarNombre(cliente.nombre) === nombreConsulta)
+    const simNombre = nombreConsulta ? calcularSimilitudNombres(cliente.nombre, nombreConsulta) : 0
+    const coincideNombre = Boolean(nombreConsulta && simNombre >= 0.62)
+
+    const confianza: 'alta' | 'media' =
+      score >= 82 || telExacto || nombreExacto ? 'alta' : 'media'
+
+    let motivo = 'Coincidencia de nombre'
+    if (coincideNombre && coincideTelefono) {
+      motivo = 'Nombre y teléfono'
+    } else if (telExacto) {
+      motivo = 'Teléfono exacto'
+    } else if (nombreExacto) {
+      motivo = 'Nombre exacto'
+    } else if (coincideNombre && mismoBarrio) {
+      motivo = 'Nombre y mismo barrio'
+    } else if (mismoBarrio && !coincideNombre) {
+      motivo = 'Mismo barrio'
+    } else if (coincideTelefono) {
+      motivo = 'Teléfono exacto'
+    } else {
+      motivo = 'Coincidencia de nombre'
+    }
+
+    return { cliente, score, confianza, motivo }
+  })
 }
 
 /**

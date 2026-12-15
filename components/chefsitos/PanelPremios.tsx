@@ -30,7 +30,7 @@ async function api(datos?: object, club = false) {
 type Props = { club?: PanelClub; bloqueado?: boolean; onCambio?:()=>void }
 
 export default function PanelPremios({club, bloqueado=false, onCambio}: Props) {
-  const { productos, categorias } = usarCatalogo()
+  const { productos, categorias, modificadores } = usarCatalogo()
   const [premios, listar] = useState<Premio[]>([])
   const [local, recibir] = useState<PanelClub>()
   const [cargando, cargar] = useState(true)
@@ -94,23 +94,30 @@ export default function PanelPremios({club, bloqueado=false, onCambio}: Props) {
   const catalogo = productos.filter(p=>p.activo!==false).map(p=>({
     id:p.id,nombre:p.nombre,precio:Number(p.precio)||0,categoria:categoriasPorId.get(p.categoriaId),premio:porId.get(p.id)
   }))
+  for (const m of modificadores) {
+    if (m.id.startsWith('promo-regalo-')) continue
+    const id = 'extra:' + m.id
+    const cantidad = productos.filter(p=>p.activo!==false && p.modificadoresIds?.includes(m.id)).length
+    catalogo.push({id, nombre:m.nombre, precio:m.precioExtra, categoria:'Extra · '+(cantidad ? cantidad===1 ? '1 plato compatible' : cantidad+' platos compatibles' : 'Sin platos vinculados'), premio:porId.get(id)})
+  }
   const ids = new Set(catalogo.map(p=>p.id))
   for (const p of premios) if (!ids.has(p.producto_id)) {
     catalogo.push({id:p.producto_id,nombre:p.producto_nombre,precio:0,categoria:'Fuera del catálogo activo',premio:p})
   }
   const visibles = catalogo.filter(p=>p.nombre.toLowerCase().includes(busqueda.trim().toLowerCase()) &&
-    (filtro==='Todos' || (filtro==='Premios' ? p.premio : !p.premio)))
+    (filtro==='Todos' || (filtro==='Extras' ? p.id.startsWith('extra:') : filtro==='Premios' ? p.premio : !p.premio)))
     .sort((a,b)=>Number(!!b.premio)-Number(!!a.premio) || a.nombre.localeCompare(b.nombre,'es'))
   const aviso = error && <div role="alert" className={css.error}>{error} <button type="button" onClick={()=>{cargar(true);void consultar();onCambio?.()}}>Actualizar</button></div>
 
   return <fieldset className={css.panel} disabled={ocupado}>
     <h3><Gift size={20}/> Premios <span>{premios.filter(p=>p.activo).length} activos</span></h3>
-    <p>Elegí un producto y probá distintos puntos y costos antes de guardar. {cada && <b>1 Chefsito por cada {pesos(cada)}.</b>}</p>
+    <p>Elegí un producto o un extra y probá distintos puntos y costos antes de guardar. {cada && <b>1 Chefsito por cada {pesos(cada)}.</b>}</p>
     {datos?.puntosActivos===false && <strong>La suma de puntos está pausada. Los cálculos usan la regla configurada.</strong>}
     <div className={css.herramientas}>
-      <label><Search size={17}/><input aria-label="Buscar producto" type="search" placeholder="Buscar producto" value={busqueda} onChange={e=>buscar(e.target.value)}/></label>
-      <div>{['Todos','Premios','Sin premio'].map(f=><button type="button" key={f} aria-pressed={filtro===f} onClick={()=>filtrar(f)}>{f}</button>)}</div>
+      <label><Search size={17}/><input aria-label="Buscar producto o extra" type="search" placeholder="Buscar producto o extra" value={busqueda} onChange={e=>buscar(e.target.value)}/></label>
+      <div>{['Todos','Extras','Premios','Sin premio'].map(f=><button type="button" key={f} aria-pressed={filtro===f} onClick={()=>filtrar(f)}>{f}</button>)}</div>
     </div>
+    {filtro==='Extras' && <p>Se suma una unidad a un plato compatible al confirmar la compra en la carta. {(!datos?.config.activo || !datos.config.adjuntar) && <b>Para habilitar los canjes activá el club y «Sumar un premio a un pedido nuevo» en Configuración.</b>}</p>}
     {!visibles.some(p=>p.id===abierto) && aviso}
     {mensaje && <strong role="status">{mensaje}</strong>}
     {cargando ? <p>Cargando premios…</p> : !visibles.length ? <p>No hay productos para esta selección.</p> :

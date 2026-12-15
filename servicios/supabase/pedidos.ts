@@ -15,8 +15,9 @@ import { RealtimeChannel } from '@supabase/supabase-js'
  * Wrapper de fetch contra los route handlers de pedidos.
  * Centraliza el manejo de errores para no repetirlo en cada función.
  */
-async function pedirJson<T>(url: string, etiqueta: string): Promise<T> {
+async function pedirJson<T>(url: string, etiqueta: string, signal?: AbortSignal): Promise<T> {
   const res = await fetch(url, {
+    signal,
     headers: { 'Content-Type': 'application/json' },
     // Las credenciales de sesión viajan en la cookie httpOnly que emite
     // /api/auth/login; sin esto el route handler la vería anónima.
@@ -42,14 +43,14 @@ async function pedirJson<T>(url: string, etiqueta: string): Promise<T> {
  * Obtiene pedidos históricos (más recientes primero), opcionalmente de una
  * fecha concreta. Excluye turnos de prueba.
  */
-export async function obtenerPedidosHistoricos(fecha?: string): Promise<Pedido[]> {
+export async function obtenerPedidosHistoricos(fecha?: string, signal?: AbortSignal): Promise<Pedido[]> {
   const params = new URLSearchParams()
   if (fecha) params.set('fecha', fecha)
 
   const query = params.toString()
   const data = await pedirJson<{ pedidos: Pedido[] }>(
     `/api/admin/pedidos${query ? `?${query}` : ''}`,
-    'obtenerPedidosHistoricos'
+    'obtenerPedidosHistoricos', signal
   )
   return data.pedidos || []
 }

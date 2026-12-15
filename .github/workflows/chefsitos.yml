@@ -6,7 +6,12 @@ on:
       - 'app/api/puntos/**'
       - 'app/api/admin/puntos/**'
       - 'app/(principal)/chefsitos-admin/**'
+      - 'app/api/tienda/pedido/**'
+      - 'app/api/admin/premios/**'
+      - 'hooks/useClubCompra.ts'
+      - 'components/carta/**'
       - 'components/chefsitos/**'
+      - 'bot-chefsitos/**'
       - 'lib/**'
       - 'supabase/**'
       - 'tests/**'
@@ -61,6 +66,11 @@ jobs:
             -f supabase/migrations/026_socios.sql \
             -f supabase/tests/socios.sql \
             -f supabase/tests/acceso_chefsitos.sql \
+            -f supabase/migrations/027_verificacion_whatsapp.sql \
+            -f supabase/tests/verificacion_whatsapp.sql \
+            -f supabase/migrations/028_chefsitos_carta.sql \
+            -f supabase/operaciones/chefsitos_027_028.sql \
+            -f supabase/tests/chefsitos_carta.sql \
             -f supabase/tests/despacho.sql \
             -f supabase/tests/consumo_rutas.sql \
             -f supabase/tests/campanas.sql \

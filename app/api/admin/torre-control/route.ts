@@ -9,6 +9,7 @@ import { notificarCambioCadete } from '@/lib/cadetes-broadcast'
 
 import { NextResponse } from 'next/server'
 import { createHash } from 'node:crypto'
+import { unirConsultas } from '@/lib/consumo'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { obtenerSesion } from '@/lib/auth-server'
 import { responderError } from '@/lib/api-error'
@@ -30,6 +31,9 @@ function crearEtag(torreData: unknown[]) {
   return `"${hash}"`
 }
 
+type DatosTorre = { cuerpo: string; etag: string }
+const consultarTorre = unirConsultas<DatosTorre>()
+
 export async function GET(request: Request) {
   try {
     const sesion = await obtenerSesion()
@@ -37,16 +41,20 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: 'Acceso denegado' }, { status: 401 })
     }
 
-    const cacheado = obtenerDeCache<any[]>(CACHE_KEY_TORRE)
-    if (cacheado) {
-      const etag = crearEtag(cacheado)
-      const headers = { ETag: etag, 'Cache-Control': 'private, no-cache, max-age=0' }
-      if (request.headers.get('if-none-match') === etag) {
-        return new NextResponse(null, { status: 304, headers })
-      }
-      return NextResponse.json(cacheado, { headers })
+    const { cuerpo, etag } = obtenerDeCache<DatosTorre>(CACHE_KEY_TORRE)
+      ?? await consultarTorre(CACHE_KEY_TORRE, cargarTorre)
+    const headers = { ETag: etag, 'Cache-Control': 'private, no-cache, max-age=0' }
+    if (request.headers.get('if-none-match') === etag) {
+      return new NextResponse(null, { status: 304, headers })
     }
+    return new NextResponse(cuerpo, { headers: { ...headers, 'Content-Type': 'application/json' } })
+  } catch (error) {
+    console.error('[API Torre Control] Error:', error)
+    return NextResponse.json({ error: 'Error interno' }, { status: 500 })
+  }
+}
 
+async function cargarTorre(): Promise<DatosTorre> {
     const supabase = obtenerSupabaseAdmin()
 
     // Las tres consultas son independientes. Ejecutarlas en paralelo reduce la
@@ -182,25 +190,9 @@ export async function GET(request: Request) {
       return dateB - dateA
     })
 
-    guardarEnCache(CACHE_KEY_TORRE, torreData, TTL_TORRE_SEG)
-
-    const etag = crearEtag(torreData)
-    const headers = {
-      ETag: etag,
-      // La respuesta sigue siendo validada en cada polling, pero un 304 evita
-      // transferir y parsear el JSON completo cuando no hubo novedades.
-      'Cache-Control': 'private, no-cache, max-age=0',
-    }
-
-    if (request.headers.get('if-none-match') === etag) {
-      return new NextResponse(null, { status: 304, headers })
-    }
-
-    return NextResponse.json(torreData, { headers })
-  } catch (error) {
-    console.error('[API Torre Control] Error:', error)
-    return NextResponse.json({ error: 'Error interno' }, { status: 500 })
-  }
+    const respuesta = { cuerpo: JSON.stringify(torreData), etag: crearEtag(torreData) }
+    guardarEnCache(CACHE_KEY_TORRE, respuesta, TTL_TORRE_SEG)
+    return respuesta
 }
 
 // ── POST: Apagar manualmente el GPS de un cadete (Kill Switch Admin) ──────────

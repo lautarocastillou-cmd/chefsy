@@ -6,7 +6,6 @@ import {
   Check,
   Loader2,
   MapPin,
-  MessageCircle,
   Minus,
   Plus,
   Store,
@@ -15,7 +14,10 @@ import {
   X,
 } from 'lucide-react'
 import { getCache, setCache } from '@/lib/localCache'
-import { generarId } from '@/lib/utils'
+import { useClubCompra } from '@/hooks/useClubCompra'
+import { telefonoSocio } from '@/lib/puntos-pin'
+import { borradorCarta, elegirEnCarta, estimarCompra, extrasParaPedido, type SeleccionExtra } from '@/lib/club-carta'
+import ClubEnPedido from './ClubEnPedido'
 import {
   construirEnlaceWhatsAppPedido,
   construirMensajePedidoWhatsApp,
@@ -132,10 +134,22 @@ export default function ModalPedidoCarta({
   const [errorUbicacion, setErrorUbicacion] = useState<string | null>(null)
   const [enviando, setEnviando] = useState(false)
   const [errorEnvio, setErrorEnvio] = useState<string | null>(null)
+  const [alta, cambiarAlta] = useState(false)
+  const [seleccion, elegir] = useState<SeleccionExtra | null>(null)
+  const [sugerido, sugerir] = useState('')
+  const [editoNombre, editarNombre] = useState(false)
+  const intento = React.useRef<{id:string; firma:string} | null>(null)
+  const { resumen:club, error:errorClub, recargar } = useClubCompra(abierto && paso!=='listo',true)
+  const socio = club?.cuenta ?? null
+  const registro = alta && !socio
+  const nombreVisible = !editoNombre && socio?.nombre ? socio.nombre : nombre
+  const telefonoVisible = socio ? socio.telefono : telefono
   const [resultadoFinal, setResultadoFinal] = useState<{
     pedidoId: string | null
     registradoEnPanel: boolean
     aviso?: string
+    registro?:boolean
+    sinEnlace?:boolean
     whatsappUrl: string
   } | null>(null)
 
@@ -170,10 +184,10 @@ export default function ModalPedidoCarta({
     const nombreGuardado = getCache<string>('chefsy_nombre')
     const telGuardado = getCache<string>('chefsy_telefono')
     const dirGuardada = getCache<string>('chefsy_direccion')
-    if (nombreGuardado && !nombre) setNombre(nombreGuardado)
-    if (telGuardado && !telefono) setTelefono(telGuardado)
-    if (dirGuardada && !direccionManual) setDireccionManual(dirGuardada)
-  }, [abierto, nombre, telefono, direccionManual])
+    if (nombreGuardado) setNombre(prev=>prev || nombreGuardado)
+    if (telGuardado) setTelefono(prev=>prev || telGuardado)
+    if (dirGuardada) setDireccionManual(prev=>prev || dirGuardada)
+  }, [abierto])
 
   // Si se cierra el modal, volver al paso resumen para la próxima apertura
   useEffect(() => {
@@ -213,6 +227,31 @@ export default function ModalPedidoCarta({
     return Math.max(calcularCostoEnvio(distanciaKm), 1500)
   }, [tipoEntrega, coordenadas, distanciaKm])
 
+  const totalActual = resumenPrecios.subtotal + costoEnvio
+  const opciones = useMemo(()=>extrasParaPedido(socio,club?.premios ?? [],bandeja,totalActual),[socio,club,bandeja,totalActual])
+  const extra = opciones.find(p=>p.habilitado && p.id===seleccion?.id && seleccion.telefono===socio?.telefono &&
+    seleccion.puntos===p.precioPuntos && p.platos.some(i=>i.clave===seleccion.clave))
+  const quitar = () => {
+    elegir(null); sugerir(''); cambiarAlta(false); intento.current=null
+    try { sessionStorage.removeItem(elegirEnCarta); sessionStorage.removeItem(borradorCarta) } catch { /* sin almacenamiento */ }
+    onVaciar()
+  }
+  useEffect(()=>{
+    if (!abierto || !socio || !club?.premios.length) return
+    try {
+      const guardado = JSON.parse(sessionStorage.getItem(elegirEnCarta) || 'null')
+      if (!guardado || guardado.telefono!==socio.telefono || guardado.vence<=Date.now()) return
+      const inicio = setTimeout(()=>{
+        sugerir(guardado.id)
+        const p = opciones.find(o=>o.id===guardado.id && o.habilitado)
+        if (p) {
+          elegir({id:p.id,clave:p.platos[0].clave,puntos:p.precioPuntos,telefono:socio.telefono})
+          try { sessionStorage.removeItem(elegirEnCarta) } catch { /* sin almacenamiento */ }
+        }
+      },0)
+      return ()=>clearTimeout(inicio)
+    } catch { /* el extra también puede elegirse acá */ }
+  },[abierto,socio,club,opciones])
   const detectarMiUbicacion = async () => {
     setDetectandoUbicacion(true)
     setErrorUbicacion(null)
@@ -232,12 +271,30 @@ export default function ModalPedidoCarta({
     }
   }
 
-  const confirmarYEnviar = async (evento: React.FormEvent) => {
+  const confirmarYEnviar = async (evento: React.FormEvent<HTMLFormElement>) => {
     evento.preventDefault()
-    if (enviando || bandeja.length === 0) return
+    if (enviando || bandeja.length === 0 || (!club && !errorClub)) return
 
-    const nombreLimpio = nombre.trim()
-    const telefonoLimpio = telefono.trim()
+    const nombreLimpio = nombreVisible.trim()
+    const telefonoLimpio = telefonoVisible.trim()
+    const numero = telefonoSocio(telefonoLimpio)
+    if ((registro || socio) && !numero) {
+      setErrorEnvio('Para sumar Chefsitos usá tu WhatsApp con código de área, sin 0 ni 15.')
+      return
+    }
+    if (socio && numero!==socio.telefono) {
+      setErrorEnvio('Usá el WhatsApp de tu cuenta para sumar y canjear Chefsitos.')
+      return
+    }
+    if (seleccion && !extra) {
+      setErrorEnvio('Volvé al resumen para revisar el extra antes de confirmar.')
+      return
+    }
+    const pin = new FormData(evento.currentTarget).get('pinClub')
+    if (extra && (typeof pin!=='string' || !/^[0-9]{4}$/.test(pin))) {
+      setErrorEnvio('Ingresá tu PIN de 4 dígitos para confirmar el extra.')
+      return
+    }
     if (!turnoAbiertoVivo) {
       setErrorEnvio(
         !cartaHabilitadaViva
@@ -275,9 +332,11 @@ export default function ModalPedidoCarta({
     setEnviando(true)
 
     // Recordar datos para el próximo pedido
-    setCache('chefsy_nombre', nombreLimpio)
+    if (!socio) {
+      setCache('chefsy_nombre', nombreLimpio)
+      setCache('chefsy_telefono', telefonoLimpio)
+    }
     setCache('chefsy_metodopago', metodoPago)
-    setCache('chefsy_telefono', telefonoLimpio)
     if (tipoEntrega === 'delivery' && direccionBase) {
       setCache('chefsy_direccion', direccionBase)
     }
@@ -286,7 +345,9 @@ export default function ModalPedidoCarta({
     const subtotalSnapshot = resumenPrecios.subtotal
     const envioSnapshot = costoEnvio
 
-    const nuevoId = generarId()
+    const firma = JSON.stringify([itemsSnapshot,nombreLimpio,telefonoLimpio,tipoEntrega,direccionCompleta,metodoPago,notaPedido,envioSnapshot,seleccion,registro])
+    if (intento.current?.firma!==firma) intento.current = {id:'carta-'+crypto.randomUUID(),firma}
+    const nuevoId = intento.current.id
     const observaciones = notaPedido.trim()
 
     const payloadPedido = {
@@ -308,6 +369,9 @@ export default function ModalPedidoCarta({
       })),
       total: subtotalSnapshot + envioSnapshot,
       origen: 'carta',
+      altaClub: registro,
+      extraClub: extra && seleccion ? {id:extra.id,puntos:extra.precioPuntos,pin,
+        indice:itemsSnapshot.findIndex(item=>item.clave===seleccion.clave)} : undefined,
       estado: 'nuevo',
       metodoPago,
       observaciones,
@@ -318,7 +382,7 @@ export default function ModalPedidoCarta({
     }
 
     try {
-      const res = await fetch('/api/tienda/pedido', {
+      const res = await fetch(extra ? '/api/puntos/pedido' : '/api/tienda/pedido', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payloadPedido),
@@ -335,6 +399,7 @@ export default function ModalPedidoCarta({
           setMensajeTurnoCerrado(msg)
         }
         setErrorEnvio(msg)
+        if (extra && (res.status===409 || res.status===403)) recargar()
         setEnviando(false)
         return
       }
@@ -345,6 +410,9 @@ export default function ModalPedidoCarta({
       const whatsappUrl = construirEnlaceWhatsAppPedido(
         whatsappTelefono,
         construirMensajePedidoWhatsApp({
+          registroClub: registro,
+          referenciaClub: registro ? data.referencia : undefined,
+          recompensa: data.recompensa,
           mensajeBase: whatsappMensajeBase.trim() || undefined,
           cliente: nombreLimpio,
           telefono: telefonoLimpio,
@@ -354,7 +422,7 @@ export default function ModalPedidoCarta({
           observaciones: observaciones || undefined,
           items: itemsSnapshot,
           costoEnvio: envioSnapshot,
-          total: subtotalSnapshot + envioSnapshot,
+          total: data.total ?? subtotalSnapshot + envioSnapshot,
           ubicacionUrl:
             tipoEntrega === 'delivery' && coordenadas ? crearEnlaceGoogleMaps(coordenadas) : undefined,
         })
@@ -364,16 +432,19 @@ export default function ModalPedidoCarta({
       setResultadoFinal({
         pedidoId: pedidoIdRegistrado,
         registradoEnPanel: true,
+        registro: !!data.referencia, sinEnlace:registro && !data.referencia,
         whatsappUrl,
       })
       setPaso('listo')
-      onVaciar()
+      quitar()
+      if (extra && typeof BroadcastChannel!=='undefined') {
+        const canal = new BroadcastChannel('chefsitos')
+        canal.postMessage('saldo')
+        canal.close()
+      }
 
       try {
-        const popup = window.open(whatsappUrl, '_blank', 'noopener,noreferrer')
-        if (!popup) {
-          window.location.href = whatsappUrl
-        }
+        window.location.assign(whatsappUrl)
       } catch {
         // El usuario tiene el botón "Abrir WhatsApp" en pantalla
       }
@@ -392,7 +463,7 @@ export default function ModalPedidoCarta({
       role="dialog"
       aria-modal="true"
       aria-labelledby="bandeja-pedido-titulo"
-      onClick={onCerrar}
+      onClick={enviando ? undefined : onCerrar}
     >
       <div
         className="w-full max-w-md rounded-3xl border border-stone-200 bg-white p-5 shadow-2xl max-h-[90dvh] overflow-y-auto"
@@ -494,6 +565,9 @@ export default function ModalPedidoCarta({
                   </div>
                 )}
 
+                <ClubEnPedido total={totalActual} parcial={resumenPrecios.sinPrecio>0} regla={club?.regla} socio={socio}
+                  opciones={opciones} extra={extra} seleccion={seleccion} elegir={opcion=>{elegir(opcion);sugerir('')}} sugerido={sugerido}
+                  alta={registro} cambiarAlta={cambiarAlta} error={errorClub} recargar={recargar}/>
                 <div className="mt-3">
                   <input
                     type="text"
@@ -522,7 +596,7 @@ export default function ModalPedidoCarta({
                   <button
                     type="button"
                     onClick={() => {
-                      onVaciar()
+                      quitar()
                       onCerrar()
                     }}
                     className="inline-flex items-center justify-center gap-1.5 rounded-2xl bg-stone-100 px-3.5 py-3 text-xs font-bold text-stone-600 hover:bg-stone-200 cursor-pointer"
@@ -533,7 +607,7 @@ export default function ModalPedidoCarta({
                   </button>
                   <button
                     type="button"
-                    disabled={!turnoAbiertoVivo}
+                    disabled={!turnoAbiertoVivo || (!club && !errorClub) || (!!seleccion && !extra)}
                     onClick={() => setPaso('datos')}
                     className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-[#2A6348] px-4 py-3 text-sm font-bold text-white hover:bg-[#22503a] shadow-sm cursor-pointer disabled:bg-stone-300 disabled:text-stone-500 disabled:cursor-not-allowed"
                   >
@@ -547,7 +621,8 @@ export default function ModalPedidoCarta({
 
         {/* ── PASO 2: DATOS SIMPLES (NOMBRE, TELÉFONO, RETIRO / ENVÍO) ── */}
         {paso === 'datos' && (
-          <form onSubmit={(e) => void confirmarYEnviar(e)} className="space-y-4">
+          <form onSubmit={(e) => void confirmarYEnviar(e)} aria-busy={enviando}>
+            <fieldset disabled={enviando} className="min-w-0 space-y-4">
             <div className="flex items-center justify-between gap-2">
               <button
                 type="button"
@@ -584,8 +659,8 @@ export default function ModalPedidoCarta({
                   required
                   autoComplete="name"
                   maxLength={80}
-                  value={nombre}
-                  onChange={(e) => setNombre(e.target.value)}
+                  value={nombreVisible}
+                  onChange={(e) => {editarNombre(true);setNombre(e.target.value)}}
                   placeholder="Ej: Lautaro"
                   className="w-full rounded-2xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-sm font-semibold text-stone-900 outline-none focus:border-[#2A6348] focus:bg-white"
                 />
@@ -602,11 +677,14 @@ export default function ModalPedidoCarta({
                   autoComplete="tel"
                   inputMode="tel"
                   maxLength={30}
-                  value={telefono}
+                  value={telefonoVisible}
+                  readOnly={!!socio}
+                  aria-describedby={socio ? 'whatsapp-socio' : undefined}
                   onChange={(e) => setTelefono(e.target.value)}
                   placeholder="Ej: 3834 123456"
                   className="w-full rounded-2xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-sm font-semibold text-stone-900 outline-none focus:border-[#2A6348] focus:bg-white"
                 />
+                {socio && <p id="whatsapp-socio" className="mt-1 text-xs text-stone-600">Usamos el WhatsApp de tu cuenta de Chefsitos.</p>}
               </div>
             </div>
 
@@ -773,8 +851,25 @@ export default function ModalPedidoCarta({
               </div>
             )}
 
+            {club?.regla.activo && <div className="rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs leading-relaxed text-amber-950">
+              <b>+{estimarCompra(totalActual,club.regla,socio?.club).toLocaleString('es-AR')} Chefsitos estimados al entregar</b>
+              {registro && <p>Tu mensaje también va a pedir el enlace de registro.</p>}
+              {extra && <label className="mt-2 block border-t border-amber-200 pt-2">
+                <b>{extra.nombre} · −{extra.precioPuntos} pts</b>
+                <span className="block">Para {extra.platos.find(i=>i.clave===seleccion?.clave)?.nombre}</span>
+                <span className="mt-2 block font-bold">Confirmá el extra con tu PIN</span>
+                <input required name="pinClub" inputMode="numeric" type="password" pattern="[0-9]{4}" maxLength={4} autoComplete="off"
+                  placeholder="4 dígitos" className="mt-1 w-full rounded-xl border border-amber-300 bg-white p-3 text-base text-stone-900"/>
+              </label>}
+            </div>}
+
+            {seleccion && !extra && (club || errorClub) && (
+              <button type="button" onClick={()=>setPaso('resumen')} className="w-full rounded-xl border border-amber-300 bg-amber-50 p-3 text-left text-xs font-bold text-amber-950">
+                Cambió la disponibilidad de tu extra. Volvé al carrito para revisarlo.
+              </button>
+            )}
             {errorEnvio && (
-              <p className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700">
+              <p role="alert" className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700">
                 {errorEnvio}
               </p>
             )}
@@ -794,7 +889,7 @@ export default function ModalPedidoCarta({
 
             <button
               type="submit"
-              disabled={enviando || !turnoAbiertoVivo}
+              disabled={enviando || !turnoAbiertoVivo || (!club && !errorClub) || (!!seleccion && !extra)}
               className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-[#2A6348] hover:bg-[#22503a] px-4 py-3.5 text-sm font-extrabold text-white shadow-sm transition-colors cursor-pointer disabled:bg-stone-300 disabled:text-stone-500 disabled:cursor-not-allowed"
             >
               {enviando ? (
@@ -810,6 +905,7 @@ export default function ModalPedidoCarta({
                     : 'Confirmar y abrir WhatsApp'}
               </span>
             </button>
+            </fieldset>
           </form>
         )}
 
@@ -833,6 +929,8 @@ export default function ModalPedidoCarta({
               </p>
             </div>
 
+            {resultadoFinal.registro && <p className="rounded-xl bg-amber-50 p-3 text-xs font-semibold text-amber-950">Enviá el mensaje completo desde tu número. Vas a recibir el enlace para completar tu cuenta.</p>}
+            {resultadoFinal.sinEnlace && <p className="text-xs text-stone-600">Tu compra ya está registrada. <a className="underline" href="/chefsitos">Completá el alta desde Chefsitos</a>.</p>}
             <div className="space-y-2 pt-1">
               <a
                 href={resultadoFinal.whatsappUrl}

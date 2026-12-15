@@ -5,27 +5,30 @@
 // Lista de productos del pedido con buscador, acceso rápido Ctrl + K y catálogo integrado.
 // ─────────────────────────────────────────────────────
 
-import { useState, useRef, useEffect } from 'react'
+import { memo, useCallback, useMemo, useState, useRef, useEffect } from 'react'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { FilaProductoPedido, ProductoCatalogo } from '@/tipos/catalogo'
 import { calcularTotalFilas } from '@/lib/catalogo'
 import { formatearPrecio, generarIdProducto, cn, crearFilaProductoVacia } from '@/lib/utils'
 import FilaProductoPedidoComponente from './FilaProductoPedido'
 import SelectorCatalogoTactilMobile from './SelectorCatalogoTactilMobile'
 
-import { usarPedidos } from '@/contexto/PedidosContexto'
+import { usarCatalogo } from '@/contexto/CatalogoContexto'
 import { Plus, Search, X, LayoutGrid, List } from 'lucide-react'
 
 interface PropsSeccionProductosPedido {
   filas: FilaProductoPedido[]
-  onFilasChange: (filas: FilaProductoPedido[]) => void
+  onFilasChange: React.Dispatch<React.SetStateAction<FilaProductoPedido[]>>
 }
 
-export default function SeccionProductosPedido({
+function SeccionProductosPedido({
   filas,
   onFilasChange,
 }: PropsSeccionProductosPedido) {
-  const { productos, categorias } = usarPedidos()
-  const total = calcularTotalFilas(filas)
+  const { productos, categorias } = usarCatalogo()
+  const total = useMemo(() => calcularTotalFilas(filas), [filas])
+  const escritorio = useMediaQuery('(min-width: 768px)')
+  const categoriasPorId = useMemo(() => new Map(categorias.map(c => [c.id, c])), [categorias])
 
   const [mostrarBuscador, setMostrarBuscador] = useState(false)
   const [busqueda, setBusqueda] = useState('')
@@ -83,7 +86,7 @@ export default function SeccionProductosPedido({
   }, [mostrarBuscador])
 
   const agregarProductoRapido = (producto: ProductoCatalogo) => {
-    const cat = categorias.find((c) => c.id === producto.categoriaId)
+    const cat = categoriasPorId.get(producto.categoriaId)
     let targetId = ''
 
     // Si la única fila existente está vacía, la reemplazamos
@@ -120,25 +123,19 @@ export default function SeccionProductosPedido({
 
   }
 
-  const productosFiltrados =
-    busqueda.trim() === ''
-      ? []
-      : productos
-          .filter(
-            (p) =>
-              p.activo &&
-              (p.nombre.toLowerCase().includes(busqueda.toLowerCase()) ||
-                categorias
-                  .find((c) => c.id === p.categoriaId)
-                  ?.nombre.toLowerCase()
-                  .includes(busqueda.toLowerCase()))
-          )
-          .slice(0, 8)
-
-  const listaParaMostrar =
-    busqueda.trim() === ''
-      ? productos.filter((p) => p.activo).slice(0, 8)
-      : productosFiltrados
+  const listaParaMostrar = useMemo(() => {
+    if (!mostrarBuscador) return []
+    const q = busqueda.trim().toLowerCase()
+    const lista: ProductoCatalogo[] = []
+    for (const producto of productos) {
+      if (!producto.activo) continue
+      if (q && !producto.nombre.toLowerCase().includes(q) &&
+          !categoriasPorId.get(producto.categoriaId)?.nombre.toLowerCase().includes(q)) continue
+      lista.push(producto)
+      if (lista.length === 8) break
+    }
+    return lista
+  }, [busqueda, mostrarBuscador, productos, categoriasPorId])
 
   const [indiceSeleccionado, setIndiceSeleccionado] = useState(0)
 
@@ -200,20 +197,18 @@ export default function SeccionProductosPedido({
     }
   }
 
-  const manejarCambioFila = (indice: number, fila: FilaProductoPedido) => {
-    const copia = [...filas]
-    copia[indice] = fila
-    onFilasChange(copia)
-  }
+  const manejarCambioFila = useCallback((indice: number, fila: FilaProductoPedido) => {
+    onFilasChange(prev => prev.map((actual, i) => i === indice ? fila : actual))
+  }, [onFilasChange])
 
   const agregarFila = () => {
-    onFilasChange([...filas, crearFilaProductoVacia()])
+    const fila = crearFilaProductoVacia()
+    onFilasChange(prev => [...prev, fila])
   }
 
-  const eliminarFila = (indice: number) => {
-    if (filas.length === 1) return
-    onFilasChange(filas.filter((_, i) => i !== indice))
-  }
+  const eliminarFila = useCallback((indice: number) => {
+    onFilasChange(prev => prev.length === 1 ? prev : prev.filter((_, i) => i !== indice))
+  }, [onFilasChange])
 
   const [modoMobile, setModoMobile] = useState<'catalogo' | 'filas'>('catalogo')
 
@@ -316,13 +311,13 @@ export default function SeccionProductosPedido({
               ref={listaContainerRef}
               className="max-h-72 overflow-y-auto divide-y divide-gray-50 dark:divide-slate-800/50"
             >
-              {busqueda.trim() !== '' && productosFiltrados.length === 0 ? (
+              {busqueda.trim() !== '' && listaParaMostrar.length === 0 ? (
                 <div className="p-5 text-center text-xs text-gray-400">
                   No se encontraron productos con &quot;{busqueda}&quot;.
                 </div>
               ) : (
                 listaParaMostrar.map((prod, idx) => {
-                  const catNombre = categorias.find((c) => c.id === prod.categoriaId)?.nombre
+                  const catNombre = categoriasPorId.get(prod.categoriaId)?.nombre
                   const esActivo = idx === indiceSeleccionado
                   return (
                     <button
@@ -364,13 +359,21 @@ export default function SeccionProductosPedido({
         )}
       </div>
 
-      {/* ── Vista Móvil de Catálogo POS Táctil ─────────────────────── */}
-      <div className="md:hidden">
-        {modoMobile === 'catalogo' ? (
-          <div className="space-y-3">
-            <SelectorCatalogoTactilMobile filas={filas} onFilasChange={onFilasChange} />
+      {!escritorio && modoMobile === 'catalogo' ? (
+        <div className="space-y-3">
+          <SelectorCatalogoTactilMobile filas={filas} onFilasChange={onFilasChange} />
+        </div>
+      ) : (
+        <div>
+          {/* Encabezado (desktop) */}
+          <div className="hidden md:grid grid-cols-[1fr_1.4fr_64px_96px_32px] gap-2 mb-1 px-1 text-slate-400 dark:text-slate-500 font-semibold text-[11px] uppercase tracking-wider">
+            <span>Categoría (opc.)</span>
+            <span>Producto / Buscador</span>
+            <span className="text-center">Cant.</span>
+            <span className="text-right">Precio unit.</span>
+            <span />
           </div>
-        ) : (
+
           <div className="space-y-2">
             {filas.map((fila, indice) => (
               <FilaProductoPedidoComponente
@@ -382,55 +385,20 @@ export default function SeccionProductosPedido({
                 onEliminar={eliminarFila}
               />
             ))}
-            <div className="mt-2.5">
-              <button
-                type="button"
-                onClick={agregarFila}
-                className="w-full text-xs font-bold text-slate-700 dark:text-slate-200 border border-dashed border-slate-300 dark:border-slate-700 rounded-xl py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800 transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs active:scale-[0.99]"
-              >
-                <Plus size={15} />
-                <span>+ Agregar otro producto</span>
-              </button>
-            </div>
           </div>
-        )}
-      </div>
 
-      {/* ── Vista Desktop de Tabla y Filas (hidden en móvil) ──────── */}
-      <div className="hidden md:block">
-        {/* Encabezado (desktop) */}
-        <div className="grid grid-cols-[1fr_1.4fr_64px_96px_32px] gap-2 mb-1 px-1 text-slate-400 dark:text-slate-500 font-semibold text-[11px] uppercase tracking-wider">
-          <span>Categoría (opc.)</span>
-          <span>Producto / Buscador</span>
-          <span className="text-center">Cant.</span>
-          <span className="text-right">Precio unit.</span>
-          <span />
+          <div className="mt-2.5">
+            <button
+              type="button"
+              onClick={agregarFila}
+              className="w-full text-xs font-bold text-slate-700 dark:text-slate-200 border border-dashed border-slate-300 dark:border-slate-700 rounded-xl py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800 transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs active:scale-[0.99]"
+            >
+              <Plus size={15} />
+              <span>+ Agregar otro producto</span>
+            </button>
+          </div>
         </div>
-
-        <div className="space-y-2">
-          {filas.map((fila, indice) => (
-            <FilaProductoPedidoComponente
-              key={fila.id}
-              fila={fila}
-              indice={indice}
-              puedeEliminar={filas.length > 1}
-              onCambio={manejarCambioFila}
-              onEliminar={eliminarFila}
-            />
-          ))}
-        </div>
-
-        <div className="mt-2.5">
-          <button
-            type="button"
-            onClick={agregarFila}
-            className="w-full text-xs font-bold text-slate-700 dark:text-slate-200 border border-dashed border-slate-300 dark:border-slate-700 rounded-xl py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800 transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs active:scale-[0.99]"
-          >
-            <Plus size={15} />
-            <span>+ Agregar otro producto</span>
-          </button>
-        </div>
-      </div>
+      )}
 
       <div className="flex items-center justify-between bg-chefsy-50 dark:bg-slate-800/60 border border-chefsy-200 dark:border-slate-700 rounded-xl px-4 py-3 mt-4">
         <span className="text-sm font-semibold text-chefsy-700 dark:text-slate-300">Subtotal Productos</span>
@@ -440,3 +408,5 @@ export default function SeccionProductosPedido({
     </section>
   )
 }
+
+export default memo(SeccionProductosPedido)

@@ -7,7 +7,7 @@ import { useState, useEffect, useRef, MutableRefObject } from 'react'
 import { compartirSenal } from '@/lib/senal-compartida'
 import useSWR from 'swr'
 import { Pedido } from '@/tipos'
-import { obtenerPedidosActivos, suscribirAPedidos } from '@/servicios/supabase/pedidos'
+import { suscribirAPedidos } from '@/servicios/supabase/pedidos'
 import {
   leerColaOffline,
   reconciliarPedidosConEstadoLocal,
@@ -30,52 +30,8 @@ interface UsePedidosRealtimeProps {
   ambito?: string
 }
 
-function sonPedidosIguales(a: Pedido[], b: Pedido[]): boolean {
-  if (a === b) return true
-  if (!a || !b || a.length !== b.length) return false
-
-  const mapB = new Map<string, Pedido>()
-  for (let i = 0; i < b.length; i++) {
-    mapB.set(b[i].id, b[i])
-  }
-
-  for (let i = 0; i < a.length; i++) {
-    const pA = a[i]
-    const pB = mapB.get(pA.id)
-    if (!pB) return false
-
-    if (
-      pA.estado !== pB.estado ||
-      pA.cadete_id !== pB.cadete_id ||
-      pA.cadete_nombre !== pB.cadete_nombre ||
-      pA.metodoPago !== pB.metodoPago ||
-      pA.pago_confirmado !== pB.pago_confirmado ||
-      pA.montoEfectivo !== pB.montoEfectivo ||
-      pA.montoTransferencia !== pB.montoTransferencia ||
-      pA.montoTarjeta !== pB.montoTarjeta ||
-      pA.orden_entrega !== pB.orden_entrega ||
-      pA.total !== pB.total ||
-      pA.hora !== pB.hora ||
-      pA.fecha !== pB.fecha ||
-      pA.observaciones !== pB.observaciones ||
-      pA.direccion !== pB.direccion ||
-      pA.coordenadas?.latitud!==pB.coordenadas?.latitud ||
-      pA.coordenadas?.longitud!==pB.coordenadas?.longitud ||
-      pA.costoEnvio!==pB.costoEnvio ||
-      pA.tipoEntrega !== pB.tipoEntrega ||
-      pA.cocina_at !== pB.cocina_at ||
-      pA.listo_at !== pB.listo_at ||
-      pA.en_camino_at !== pB.en_camino_at ||
-      pA.entregado_at !== pB.entregado_at ||
-      pA.productos?.length !== pB.productos?.length
-    ) {
-      return false
-    }
-  }
-
-  return true
-}
-
+// Referencia estable para recuperar también la cola offline antes de la primera respuesta.
+const sinPedidos: Pedido[] = []
 const cacheActivos=new Map<string,{etag:string;pedidos:Pedido[]}>()
 const fetcher = async ([,ambito]:string[]) => {
   const previa=cacheActivos.get(ambito)
@@ -90,8 +46,9 @@ const fetcher = async ([,ambito]:string[]) => {
   if (!res.ok) throw new Error('Error HTTP ' + res.status)
   const etag = res.headers.get('etag')
 
-  const data = await res.json().catch(() => ({}))
-  const pedidosActivosCache = ((data?.pedidos || []) as Pedido[])
+  const data = await res.json()
+  if (!Array.isArray(data?.pedidos)) throw new Error('Respuesta de pedidos incompleta')
+  const pedidosActivosCache = data.pedidos as Pedido[]
   if(etag){cacheActivos.clear();cacheActivos.set(ambito,{etag,pedidos:pedidosActivosCache})}
   return pedidosActivosCache
 }
@@ -124,7 +81,8 @@ export function usePedidosRealtime({
       refreshWhenOffline:false,
       refreshInterval: (datos) => datos?.length ? 45_000 : 90_000,
       dedupingInterval: 2000,
-      fallbackData: [],
+      fallbackData: sinPedidos,
+
     }
   )
 
@@ -154,14 +112,10 @@ export function usePedidosRealtime({
         ahora,
       })
 
-      // Evitar bucle infinito de re-render si los pedidos no cambiaron
-      const prev = swrPrevRef.current
-      const sonIguales = sonPedidosIguales(prev, pedidosSWRFiltrados)
-
-      if (!sonIguales) {
-        swrPrevRef.current = pedidosSWRFiltrados
-        despachar({ tipo: 'CARGAR_PEDIDOS', pedidos: pedidosSWRFiltrados })
-      }
+      // El reducer ya compara todos los campos y conserva referencias.
+      // Un filtro parcial aquí descartaba cambios de GPS y productos del mismo largo.
+      swrPrevRef.current = pedidosSWRFiltrados
+      despachar({ tipo: 'CARGAR_PEDIDOS', pedidos: pedidosSWRFiltrados })
       setDbEstado('conectado')
       setEstaListo(true)
     }

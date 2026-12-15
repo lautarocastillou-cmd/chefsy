@@ -1,18 +1,17 @@
 'use client'
+import { moverMarcador, tocaActualizarRuta } from '@/lib/movimiento-mapa'
 import { motoEnFoco, proximaParada } from '@/lib/tramo-visible'
 
 
 import { useEffect, useRef, useState, useCallback } from 'react'
 import {
   UBICACION_LOCAL,
-  calcularDistanciaKm,
   esEnlaceOCoordenadas,
   CARTO_VOYAGER_URL,
   CARTO_ATTRIBUTION,
   obtenerRutaConduccion,
   encontrarIndiceMasCercano,
   distanciaMinAPolilinea,
-  proyectarSobreRuta,
   Coordenadas
 } from '@/lib/ubicacion'
 import { formatearPrecio } from '@/lib/utils'
@@ -93,6 +92,7 @@ function easeInOutSine(x: number): number {
 }
 
 interface CadeteAnimState {
+  ultimaLectura: string | null
   latActual: number
   lngActual: number
   rumboActual: number
@@ -117,6 +117,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
     rutasBase: Record<string, any>
     rutasDash: Record<string, any>
   }>({ cadetes: {}, clientes: {}, rutasBase: {}, rutasDash: {} })
+  const precisionesRef = useRef(new Map<string, import('leaflet').Circle>())
   const firmasMarcadorCadeteRef = useRef<Record<string, string>>({})
   const firmasPopupCadeteRef = useRef<Record<string, string>>({})
   const firmasMarcadorClienteRef = useRef<Record<string, string>>({})
@@ -133,6 +134,8 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
   const conteoDesviosRef = useRef<Record<string, number>>({})
   const abortControllersRef = useRef<Record<string, AbortController>>({})
   const estaVisibleRef = useRef<boolean>(true)
+  const sincronizacionPendiente = useRef(false)
+  const [reanudacion, reanudar] = useState(0)
   const despertarRef = useRef<()=>void>(()=>{})
   const focusedIdRef = useRef<string | null | undefined>(focusedId)
   const [modoCamara, setModoCamara] = useState<'todo' | 'cadete' | 'manual'>('todo')
@@ -273,6 +276,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
         mapInstanceRef.current = null
       }
       markersRef.current = { cadetes: {}, clientes: {}, rutasBase: {}, rutasDash: {} }
+      precisionesRef.current = new Map()
       rutasGeometriaRef.current = {}
       rutasFirmaRef.current = {}
       ultimasSolicitudesRutaRef.current = {}
@@ -294,7 +298,8 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
       animFrameRef.current=null
       if (!estaVisibleRef.current) return
       // El progreso usa el reloj real. Omitir un cuadro no alarga el recorrido.
-      if(document.documentElement.dataset.calidadPanel==='ligera' && timestamp-ultimoCuadro<32){
+      const ligero = document.documentElement.dataset.calidadPanel === 'ligera'
+      if (timestamp - ultimoCuadro < (ligero ? 32 : 15)) {
         despertarRef.current()
         return
       }
@@ -338,7 +343,8 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
           s.rumboActual = rumbo
 
           // Mover marcador de manera suave
-          marker.setLatLng([lat, lng])
+          moverMarcador(map, marker, lat, lng,
+            focused === id && modoCamaraRef.current === 'cadete', progresoCrudo >= 1)
 
           // Rotar faro y moto en CSS sin tocar el DOM de Leaflet
           aplicarRotacionCadete(id, rumbo)
@@ -348,16 +354,11 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
         const ultimoRender = ultimoRenderCadetesRef.current[id] || 0
         const linea=markersRef.current.rutasBase['ruta_'+id]
         const geom=rutasGeometriaRef.current[id]
-        if(linea && geom?.length>1 && (timestamp-ultimoRender>100 || progresoCrudo>=1)){
+        if(linea && geom?.length>1 && tocaActualizarRuta(timestamp, ultimoRender, ligero, progresoCrudo >= 1)){
           ultimoRenderCadetesRef.current[id]=timestamp
           const indice=encontrarIndiceMasCercano([lat,lng],geom,indicesRutaRef.current[id]||0)
           indicesRutaRef.current[id]=indice
           linea.setLatLngs([[lat,lng],...geom.slice(indice+1)])
-        }
-
-        // 4. Si es el cadete enfocado y la cÃ¡mara estÃ¡ en modo cadete, acompaÃ±ar suavemente
-        if (focused === id && modoCamaraRef.current === 'cadete' && map) {
-          map.panTo([lat, lng], { animate: false })
         }
 
         if (progresoCrudo >= 1) {
@@ -385,10 +386,17 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
           cancelAnimationFrame(animFrameRef.current)
           animFrameRef.current = null
         }
-        Object.values(abortControllersRef.current).forEach((ctrl) => ctrl.abort())
+        for (const [id, controller] of Object.entries(abortControllersRef.current)) {
+          controller.abort()
+          delete rutasFirmaRef.current[id]
+          sincronizacionPendiente.current = true
+        }
         abortControllersRef.current = {}
       } else {
-        if(Object.values(animStatesRef.current).some(s=>!s.terminado))despertarRef.current()
+        // Un 304 al recuperar el foco conserva los mismos datos de la flota.
+        // Reanudar también si la ruta quedó a medio cargar al ocultar la pestaña.
+        if (sincronizacionPendiente.current) reanudar(n => n + 1)
+        if (Object.values(animStatesRef.current).some(s => !s.terminado)) despertarRef.current()
       }
     }
     estaVisibleRef.current = !document.hidden
@@ -408,6 +416,11 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
     if (!mapInstanceRef.current) return
     const L = require('leaflet')
     const map = mapInstanceRef.current
+    if (!estaVisibleRef.current) {
+      sincronizacionPendiente.current = true
+      return
+    }
+    sincronizacionPendiente.current = false
     const ahora = performance.now()
 
     const cadetesConUbicacion = cadetes.filter((c) => c.lat != null && c.lng != null && c.gps_activo)
@@ -449,7 +462,8 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
     const activeClientOrderIds = new Set<string>()
 
     const focoRuta = preview?.length ? null : motoEnFoco(cadetes,focusedId)
-    cadetes.forEach((cadete) => {
+    const movimientoReducido = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    cadetesConUbicacion.forEach((cadete) => {
       const rawLat = Number(cadete.lat)
       const rawLng = Number(cadete.lng)
       const tieneGps = Number.isFinite(rawLat) && Number.isFinite(rawLng) && cadete.gps_activo
@@ -468,8 +482,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
       // Medir lapso entre updates para suavizado dinámico con solapamiento continuo (1.10x)
       const ultimoT = ultimosUpdatesRef.current[cadete.id] || 0
       const lapsoReal = ultimoT > 0 ? ahora - ultimoT : 4000
-      ultimosUpdatesRef.current[cadete.id] = ahora
-      const duracionAnim = window.matchMedia('(prefers-reduced-motion: reduce)').matches?1:
+      const duracionAnim = movimientoReducido ? 1 :
         lapsoReal>20000?400:Math.min(Math.max(lapsoReal*0.92,600),9000)
 
       // Posición GPS real y fiel para seguimiento continuo (sin desvíos ni saltos artificiales)
@@ -478,8 +491,12 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
 
       // Inicializar o actualizar estado de animación del cadete
       const estadoActual = animStatesRef.current[cadete.id]
+      const cambioDestino = !estadoActual || targetLat !== estadoActual.latDestino || targetLng !== estadoActual.lngDestino
+      const nuevaLectura = cambioDestino || cadete.updated_at !== estadoActual?.ultimaLectura
+      if (cambioDestino) ultimosUpdatesRef.current[cadete.id] = ahora
       if (!estadoActual) {
         animStatesRef.current[cadete.id] = {
+          ultimaLectura: cadete.updated_at,
           latActual: targetLatAjustado,
           lngActual: targetLngAjustado,
           rumboActual: cadete.heading != null && cadete.heading >= 0 ? Math.round(cadete.heading) : 0,
@@ -494,12 +511,13 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
           terminado: true,
         }
       } else {
+        estadoActual.ultimaLectura = cadete.updated_at
         const distDelta = Math.hypot(
           targetLatAjustado - estadoActual.latActual,
           targetLngAjustado - estadoActual.lngActual
         )
 
-        if (bajoConsumo || window.matchMedia('(prefers-reduced-motion: reduce)').matches || distDelta > 0.008) {
+        if ((bajoConsumo || movimientoReducido || distDelta > 0.008) && (cambioDestino || !estadoActual.terminado)) {
           // Salto grande (> 800m, reactivación de app o teleport inicial): posicionar de inmediato sin vuelo irreal
           estadoActual.latActual = targetLatAjustado
           estadoActual.lngActual = targetLngAjustado
@@ -511,8 +529,10 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
           estadoActual.duracion = duracionAnim
           markersRef.current.cadetes[cadete.id]?.getElement()?.classList.remove('en-movimiento')
           estadoActual.terminado = true
-          markersRef.current.cadetes[cadete.id]?.setLatLng([targetLatAjustado, targetLngAjustado])
-        } else if (distDelta > 0.00001 && (targetLatAjustado!==estadoActual.latDestino || targetLngAjustado!==estadoActual.lngDestino)) {
+          const marcador = markersRef.current.cadetes[cadete.id]
+          if (marcador) moverMarcador(map, marcador, targetLat, targetLng,
+            focusedId === cadete.id && modoCamaraRef.current === 'cadete', true)
+        } else if (distDelta > 0.00001 && cambioDestino) {
           const targetHeading = cadete.heading != null && cadete.heading >= 0
             ? Math.round(cadete.heading)
             : Math.round(calcularRumbo(estadoActual.latActual, estadoActual.lngActual, targetLatAjustado, targetLngAjustado))
@@ -569,15 +589,16 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
         cadete.gps_activo,
         esEnViaje,
         bajoConsumo,
-        'v2_centered',
+        cadete.bateria == null ? '' : Math.round(cadete.bateria),
       ].join('|')
       const firmaPopupCadete = [
         firmaMarcadorCadete,
-        cadete.updated_at ? Math.floor(new Date(cadete.updated_at).getTime() / 30000) : '',
+        cadete.updated_at, velKmH,
         listaPedidos.map((pedido) => `${pedido.id}:${pedido.cliente}:${pedido.direccion ?? ''}:${pedido.total ?? ''}:${pedido.parada_num ?? ''}`).join('|'),
       ].join('::')
 
-      const cadeteHtml = `
+      const crearIcono = () => L.divIcon({
+        html: `
         <div class="cadete-marker-outer" style="position:relative; width:120px; display:flex; flex-direction:column; align-items:center; cursor:pointer; user-select:none;">
           <!-- Contenedor del vehÃ­culo y faro de 44px -->
           <div style="position:relative; width:44px; height:44px; display:flex; align-items:center; justify-content:center;">
@@ -611,17 +632,15 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
             </div>
           </div>
         </div>
-      `
-
-      const cadeteIcon = L.divIcon({
-        html: cadeteHtml,
+      `,
         className: 'custom-cadete-animated-marker',
         iconSize: [120, 96],
         iconAnchor: [60, 22],
         popupAnchor: [0, -25],
       })
 
-      const popupContent = `
+      // Leaflet invoca esta función sólo al abrir o actualizar un popup visible.
+      const popupContent = () => `
         <div style="min-width:190px;padding:4px;font-family:sans-serif;">
           <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #e2e8f0;padding-bottom:6px;margin-bottom:6px;">
             <b style="font-size:14px;color:#0f172a;">${cadete.nombre}</b>
@@ -657,7 +676,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
             }
           </div>
           <div style="font-size:10px;color:#94a3b8;border-top:1px solid #f1f5f9;padding-top:4px;">
-            Ãšltima seÃ±al: ${cadete.updated_at ? new Date(cadete.updated_at).toLocaleTimeString() : 'Hace instantes'}
+            Última señal: ${cadete.updated_at ? new Date(cadete.updated_at).toLocaleTimeString() : 'Hace instantes'}
           </div>
         </div>
       `
@@ -666,7 +685,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
         const existingMarker = markersRef.current.cadetes[cadete.id]
 
         if (firmasMarcadorCadeteRef.current[cadete.id] !== firmaMarcadorCadete) {
-          existingMarker.setIcon(cadeteIcon)
+          existingMarker.setIcon(crearIcono())
           firmasMarcadorCadeteRef.current[cadete.id] = firmaMarcadorCadete
           const el = existingMarker.getElement()
           if (el) delete (el as any)._rotCache
@@ -677,6 +696,8 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
             const speedSpan = el.querySelector('.cadete-speed-label span')
             if (speedSpan && speedSpan.textContent !== `${velKmH} km/h`) {
               speedSpan.textContent = `${velKmH} km/h`
+              speedSpan.parentElement.style.background = velBadgeBg
+              speedSpan.parentElement.style.color = velBadgeColor
             }
           }
         }
@@ -686,7 +707,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
         }
       } else {
         const newMarker = L.marker([targetLat, targetLng], {
-          icon: cadeteIcon,
+          icon: crearIcono(),
           zIndexOffset: 300,
         })
           .addTo(map)
@@ -722,10 +743,11 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
           pedido.parada_num ?? idx + 1,
           totalParadas,
           proxima?.id,
-          cadete.id,
+          cadete.id, cadete.nombre,
           bajoConsumo,
         ].join('|')
 
+        if (firmasMarcadorClienteRef.current[clientKey] === firmaMarcadorCliente && markersRef.current.clientes[clientKey]) return
         const activa=pedido.id===proxima?.id
         const color=colorFlota(cadete.id)
         const lado=activa?34:25
@@ -741,7 +763,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
               <b style="font-size:13px;color:#1e40af;">Entrega: ${pedido.cliente}</b>
               ${totalParadas > 1 ? `<span style="margin-left:6px;font-size:10px;background:#fef3c7;color:#b45309;padding:2px 6px;border-radius:6px;font-weight:bold;">Parada ${numParada} de ${totalParadas}</span>` : ''}
             </div>
-            ${pedido.direccion ? `<div style="font-size:12px;color:#334155;margin-bottom:4px;">${esEnlaceOCoordenadas(pedido.direccion) ? 'UbicaciÃ³n seleccionada en el mapa' : pedido.direccion}</div>` : ''}
+            ${pedido.direccion ? `<div style="font-size:12px;color:#334155;margin-bottom:4px;">${esEnlaceOCoordenadas(pedido.direccion) ? 'Ubicación seleccionada en el mapa' : pedido.direccion}</div>` : ''}
             <div style="font-size:11px;color:#64748b;">Cadete asignado: <b>${cadete.nombre}</b></div>
             ${pedido.total ? `<div style="font-size:11px;font-weight:bold;color:#0f172a;margin-top:2px;">Total: ${formatearPrecio(pedido.total)}</div>` : ''}
           </div>
@@ -785,16 +807,16 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
         // El origen no forma parte de esta firma: pequeñas variaciones del GPS no
         // deben pedir otra ruta por calles.
         const firmaNueva = [cadete.id,proxima.id,proxima.coordenadas!.latitud,proxima.coordenadas!.longitud].join(':')
-        if(rutasFirmaRef.current[cadete.id]!==firmaNueva){
+        const mismoTramo = rutasFirmaRef.current[cadete.id] === firmaNueva
+        if (!mismoTramo) {
           delete rutasGeometriaRef.current[cadete.id]
           indicesRutaRef.current[cadete.id]=0
           conteoDesviosRef.current[cadete.id]=0
         }
         const solicitudAnterior = ultimasSolicitudesRutaRef.current[cadete.id]
-        const puntoActual: Coordenadas = {
-          latitud: estadoActual?.latActual || targetLat,
-          longitud: estadoActual?.lngActual || targetLng,
-        }
+        // Un cambio en otro cadete no es una nueva lectura para confirmar un desvío.
+        if (mismoTramo && !nuevaLectura && rutasGeometriaRef.current[cadete.id]?.length) return
+        const puntoActual: Coordenadas = { latitud: targetLat, longitud: targetLng }
         // Evaluar desvío real con Map Matching y regla de 2 strikes (evita recalcular al doblar en esquinas)
         const geomActual = rutasGeometriaRef.current[cadete.id]
         let distanciaDesvioM = 0
@@ -884,6 +906,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
            })
         }
 
+        if (mismoTramo && !cambioDestino && hayGeometria) return
         // Nunca unir domicilios con una recta mientras esperamos las calles.
         let rutaCoords: [number, number][]
         const geometriaGuardada = rutasGeometriaRef.current[cadete.id]
@@ -905,7 +928,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
             opacity: 0.9,
             lineCap: 'round',
             lineJoin: 'round',
-            smoothFactor: 1.5,
+            smoothFactor: 1.5, interactive: false,
           }).addTo(map)
 
 
@@ -943,7 +966,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
         delete firmasMarcadorClienteRef.current[key]
       }
     })
-  }, [cadetes, bajoConsumo, focusedId, preview?.length])
+  }, [cadetes, bajoConsumo, focusedId, preview?.length, reanudacion])
 
   // â”€â”€ 4. Control de Enfoque desde la barra lateral â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   useEffect(() => {
@@ -971,13 +994,30 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
     const map=mapInstanceRef.current
     if(!map)return
     const L:typeof import('leaflet')=require('leaflet')
-    const grupo=L.layerGroup().addTo(map)
-    for(const c of cadetes){
-      if(c.gps_activo&&c.accuracy&&c.accuracy>35&&c.lat!=null&&c.lng!=null)
-        L.circle([c.lat,c.lng],{radius:Math.min(c.accuracy,1000),color:colorFlota(c.id),weight:1,fillOpacity:0.08,interactive:false}).addTo(grupo)
+    const circulos = precisionesRef.current
+    const activos = new Set<string>()
+    for (const c of cadetes) {
+      if (!c.gps_activo || !c.accuracy || c.accuracy <= 35 || c.lat == null || c.lng == null) continue
+      activos.add(c.id)
+      const radio = Math.min(c.accuracy, 1000)
+      const circulo = circulos.get(c.id)
+      if (!circulo) {
+        circulos.set(c.id, L.circle([c.lat, c.lng], {
+          radius: radio, color: colorFlota(c.id), weight: 1, fillOpacity: 0.08, interactive: false,
+        }).addTo(map))
+      } else {
+        const centro = circulo.getLatLng()
+        if (c.lat !== centro.lat || c.lng !== centro.lng) circulo.setLatLng([c.lat, c.lng])
+        if (radio !== circulo.getRadius()) circulo.setRadius(radio)
+      }
     }
-    return ()=>{grupo.remove()}
-  },[cadetes])
+    for (const [id, circulo] of circulos) {
+      if (!activos.has(id)) {
+        circulo.remove()
+        circulos.delete(id)
+      }
+    }
+  }, [cadetes])
   const firmaPreview=JSON.stringify(preview||[])
   useEffect(()=>{
     const map=mapInstanceRef.current

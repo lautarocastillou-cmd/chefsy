@@ -22,13 +22,14 @@ export function obtenerSiguienteEstado(
   return siguienteEstadoPorTipo(estadoActual, tipoEntrega)
 }
 
-/** Formatea un número como precio en pesos argentinos */
+const formatoPesos = new Intl.NumberFormat('es-AR', {
+  style: 'currency',
+  currency: 'ARS',
+  minimumFractionDigits: 0,
+})
+
 export function formatearPrecio(valor: number): string {
-  return new Intl.NumberFormat('es-AR', {
-    style: 'currency',
-    currency: 'ARS',
-    minimumFractionDigits: 0,
-  }).format(valor)
+  return formatoPesos.format(valor)
 }
 
 /** Genera un ID único para pedidos nuevos */

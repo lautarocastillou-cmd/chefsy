@@ -4,6 +4,10 @@
 // Incluye blindaje de precios, recálculo en backend, validación de puntos,
 // verificación de horario/turno, rate-limit y protección de idempotencia.
 
+import { randomInt } from 'node:crypto'
+import { nuevoNavegador, socioActual } from '@/lib/chefsitos-acceso'
+import { esPinValido, generarCodigoActivacion, telefonoSocio } from '@/lib/puntos-pin'
+import { traducirErrorPuntos } from '@/lib/puntos-servidor'
 import { NextResponse } from 'next/server'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { obtenerEstadoHorarioLocal } from '@/lib/tiempo'
@@ -85,6 +89,22 @@ function validarEstructuraPedido(body: any): string | null {
   return null
 }
 
+// Un problema con el alta nunca debe obligar a volver a comprar.
+async function prepararAlta(id: string, tel: string) {
+  try {
+    const db = obtenerSupabaseAdmin()
+    for (let i = 0; i < 3; i++) {
+      const referencia = generarCodigoActivacion(() => randomInt(65536) / 65536)
+      const { data, error } = await db.rpc('club_alta_carta', {
+        destino: id, tel, referencia, huella: nuevoNavegador().huella,
+      })
+      if (error?.code === '23505') continue
+      return !error && typeof data === 'string' ? data : null
+    }
+  } catch { /* ofrecer el registro normal desde el comprobante */ }
+  return null
+}
+
 export async function POST(request: Request) {
   try {
     const ip = obtenerIpCliente(request)
@@ -105,7 +125,17 @@ export async function POST(request: Request) {
       )
     }
 
+    if (!request.headers.get('content-type')?.startsWith('application/json')) {
+      return NextResponse.json({ error: 'Formato de pedido inválido.' }, { status:415 })
+    }
     const body = await request.json()
+    const extra = body?.extraClub
+    const alta = body?.altaClub === true
+    // Ningún dato del canje, en particular el PIN, forma parte de pedidos.
+    if (body && typeof body === 'object') {
+      delete body.extraClub
+      delete body.altaClub
+    }
 
     // ── 2. Validar estructura del payload ─────────────────────────────────────
     const errorValidacion = validarEstructuraPedido(body)
@@ -113,6 +143,27 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: errorValidacion }, { status: 400 })
     }
 
+    const telClub = telefonoSocio(body.telefono)
+    if (telClub && (extra || alta)) body.telefono = telClub
+    if ((extra || alta) && (!telClub || body.origen !== 'carta' || !/^carta-[a-f0-9-]{36}$/.test(body.id))) {
+      return NextResponse.json({ error: 'Revisá el número de WhatsApp con código de área.' }, { status: 400 })
+    }
+    if (body.productos.some((p: Record<string,unknown>) => !p || typeof p !== 'object' || 'canjeClub' in p || String(p.idCatalogo).startsWith('extra:'))) {
+      return NextResponse.json({ error: 'Elegí el extra desde Chefsitos.' }, { status: 400 })
+    }
+    const socio = extra ? await socioActual() : null
+    if (extra) {
+      if (!socio || socio.telefono !== telClub || alta) {
+        return NextResponse.json({ error:'Usá la sesión y el WhatsApp del mismo socio para canjear.' }, { status:403 })
+      }
+      if (!esPinValido(extra.pin) || typeof extra.id !== 'string' || !extra.id.startsWith('extra:') ||
+          !Number.isSafeInteger(extra.puntos) || !Number.isInteger(extra.indice) || !body.productos[extra.indice]?.idCatalogo) {
+        return NextResponse.json({ error:'Revisá el extra, el plato y el PIN.' }, { status:400 })
+      }
+      if (!verificarRateLimit('puntos-canje-tel:' + telClub,8,600).permitido) {
+        return NextResponse.json({ error:'Esperá unos minutos para volver a canjear.' }, { status:429 })
+      }
+    }
     const supabaseAdmin = obtenerSupabaseAdmin()
 
     // ── 2B. CANDADO DE EMERGENCIA DE /carta: si el admin lo cerró, no entra
@@ -137,13 +188,14 @@ export async function POST(request: Request) {
     const pedidoId = String(body.id).trim()
     const { data: pedidoExistente } = await supabaseAdmin
       .from('pedidos')
-      .select('id, total, estado')
+      .select('id')
       .eq('id', pedidoId)
       .maybeSingle()
 
-    if (pedidoExistente) {
+    if (pedidoExistente && !extra) {
       // El pedido ya fue insertado previamente con éxito: responder OK sin duplicar
-      return NextResponse.json({ ok: true, id: pedidoExistente.id, yaProcesado: true })
+      const referencia = alta && telClub ? await prepararAlta(pedidoId, telClub) : null
+      return NextResponse.json({ ok: true, id: pedidoExistente.id, yaProcesado:true, referencia })
     }
 
     // ── 4. BLINDAJE DE TURNOS: Verificar en tiempo real que el local esté ABIERTO
@@ -222,7 +274,7 @@ export async function POST(request: Request) {
 
     if (countError) {
       console.error('[API Pedido] Error al verificar pedidos activos:', countError.message)
-    } else if ((count ?? 0) >= MAX_PEDIDOS_POR_SESION) {
+    } else if (!pedidoExistente && (count ?? 0) >= MAX_PEDIDOS_POR_SESION) {
       console.warn(`[API Pedido] Límite de pedidos activos alcanzado para tel: ${telefono}`)
       return NextResponse.json(
         { error: `Tenés ${count} pedidos activos. Esperá que sean entregados antes de hacer uno nuevo.` },
@@ -430,14 +482,7 @@ export async function POST(request: Request) {
       costoEnvioCalculado = 0
     }
 
-    // ── 8. Validación de Saldo de Puntos del Cliente ─────────────────────────
-    // El pago con puntos en el carrito se elimino junto con la economia
-    // vieja (clientes.puntos_actuales). Chefsitos se canjea desde
-    // /chefsitos, donde el PIN protege el canje.
-    //
-    // puntos_gastados queda en 0 en los pedidos de la tienda: un canje
-    // de Chefsitos es un pedido de $0 con metodoPago "puntos", que se
-    // crea desde otro lado.
+    // Solo club_pedido_carta puede descontar puntos al adjuntar un extra.
     const totalPuntosAGastar = 0
 
     // ── 9. Comparación Final y Detección de Discrepancias ────────────────────
@@ -501,20 +546,37 @@ export async function POST(request: Request) {
     payload.turno_tipo = String(turnoData?.tipo_turno ?? 'noche')
     payload.es_prueba = esPedidoPrueba
     // El id de la cuenta no se acepta del cliente: o sale del token, o no hay.
-    payload.cliente_id = clienteId,
+    payload.cliente_id = clienteId
     // `origen` es una marca de origen que viaja en el body (ej. "carta") para
     // el candado de arriba. No es columna de `pedidos`: insertarla daba
     // "Could not find the 'origen' column of 'pedidos' in the schema cache"
     // y ningún pedido de la carta entraba.
     delete payload.origen
 
-    const { error: insertError } = await supabaseAdmin.from('pedidos').insert(payload)
+    let recompensa = null
+    if (extra && socio) {
+      const { data, error } = await supabaseAdmin.rpc('club_pedido_carta', {
+        datos: payload, tel: socio.telefono, version_socio: socio.version, pin: extra.pin,
+        premio: extra.id, precio_pts: extra.puntos, indice: extra.indice,
+      })
+      if (error || !data) {
+        const mensaje = error?.message === 'EXTRA_INCOMPATIBLE' ? 'Este extra no está disponible para ese plato.'
+          : error?.message === 'SESION' ? 'Volvé a iniciar sesión para canjear.'
+          : error?.message === 'PEDIDO_INVALIDO' ? 'Este pedido no admite el extra. Revisá el carrito.'
+          : error?.message === 'PREMIO_NO_DISPONIBLE' ? 'El premio cambió. Actualizá el carrito.'
+          : error ? traducirErrorPuntos(error).mensaje : 'No pudimos confirmar el canje.'
+        return NextResponse.json({ error: mensaje }, { status: error?.code==='P0001' ? 409 : 503 })
+      }
+      recompensa = data
+    } else {
+      const { error: insertError } = await supabaseAdmin.from('pedidos').insert(payload)
 
-    if (insertError) {
-      console.error('[API Pedido] Error al insertar:', insertError.message)
-      return NextResponse.json({ error: insertError.message }, { status: 500 })
+      if (insertError) {
+        console.error('[API Pedido] Error al insertar:', insertError.message)
+        return NextResponse.json({ error: insertError.message }, { status: 500 })
+      }
     }
-
+    const referencia = alta && telClub && !esPedidoPrueba ? await prepararAlta(pedidoId, telClub) : null
 
     // Si este pedido incluyó Burger Cheese de la Promo Flash, verificamos si se alcanzó
     // el tope configurado para desactivarla automáticamente en la base de datos.
@@ -531,6 +593,7 @@ export async function POST(request: Request) {
       id: pedidoId,
       total: totalCalculado,
       puntosGanados: 0,
+      referencia, recompensa,
     })
   } catch (err: any) {
     console.error('[API Pedido] Error inesperado:', err)

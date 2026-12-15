@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { Coordenadas } from '@/tipos'
 import {
@@ -44,6 +44,8 @@ export default function ModalSelectorUbicacion({
   const [coordenadasSeleccionadas, setCoordenadasSeleccionadas] = useState<Coordenadas | null>(
     coordenadasIniciales
   )
+  const version = useRef(0)
+  const busqueda = useRef<AbortController | null>(null)
   const [cargando, setCargando] = useState(false)
   const [mensaje, setMensaje] = useState('')
 
@@ -52,6 +54,10 @@ export default function ModalSelectorUbicacion({
   useEffect(() => {
     if (!abierto) return
 
+    const actual = ++version.current
+    const controller = new AbortController()
+    busqueda.current = controller
+    setCargando(false)
     setMensaje('')
     setCoordenadasSeleccionadas(coordenadasIniciales)
 
@@ -63,7 +69,8 @@ export default function ModalSelectorUbicacion({
 
       if (direccion.trim()) {
         setCargando(true)
-        const encontradas = await buscarCoordenadasPorDireccion(direccion)
+        const encontradas = await buscarCoordenadasPorDireccion(direccion, controller.signal)
+        if (actual !== version.current) return
         setCargando(false)
 
         if (encontradas) {
@@ -79,22 +86,30 @@ export default function ModalSelectorUbicacion({
       setCentroMapa(CENTRO_POR_DEFECTO)
     }
 
-    centrarMapa()
+    void centrarMapa()
+    return () => {
+      version.current++
+      busqueda.current?.abort()
+    }
   }, [abierto, direccion, coordenadasIniciales])
 
   const manejarGps = async () => {
+    busqueda.current?.abort()
+    const actual = ++version.current
     setMensaje('')
     setCargando(true)
 
     try {
       const ubicacion = await obtenerUbicacionActual()
+      if (actual !== version.current) return
       setCentroMapa(ubicacion)
       setCoordenadasSeleccionadas(ubicacion)
       setMensaje('Ubicación GPS obtenida. ¡VERIFICA QUE LA UBICACIÓN SEA CORRECTA!')
     } catch (error) {
+      if (actual !== version.current) return
       setMensaje(error instanceof Error ? error.message : 'Error al usar GPS.')
     } finally {
-      setCargando(false)
+      if (actual === version.current) setCargando(false)
     }
   }
 
@@ -105,14 +120,23 @@ export default function ModalSelectorUbicacion({
     }
     
     setCargando(true)
+    const actual = ++version.current
     setMensaje('Obteniendo dirección...')
-    const direccionInversa = await buscarDireccionPorCoordenadas(coordenadasSeleccionadas)
+    busqueda.current?.abort()
+    const controller = new AbortController()
+    busqueda.current = controller
+    const direccionInversa = await buscarDireccionPorCoordenadas(coordenadasSeleccionadas, controller.signal)
+    if (actual !== version.current) return
     setCargando(false)
     
     onConfirmar(coordenadasSeleccionadas, direccionInversa || undefined)
   }
 
   const manejarCoordenadasChange = useCallback((nuevas: Coordenadas) => {
+    version.current++
+    busqueda.current?.abort()
+    setCargando(false)
+    setMensaje('')
     setCoordenadasSeleccionadas(nuevas)
   }, [])
 
@@ -152,8 +176,8 @@ export default function ModalSelectorUbicacion({
           </button>
 
           <MapaSelector
-            key={`${centroMapa.latitud}-${centroMapa.longitud}`}
             centro={centroMapa}
+            seleccionarCentroInicial={!direccion.trim()}
             coordenadas={coordenadasSeleccionadas}
             onCoordenadasChange={manejarCoordenadasChange}
           />
@@ -182,6 +206,7 @@ export default function ModalSelectorUbicacion({
           <button
             type="button"
             onClick={manejarConfirmar}
+            disabled={cargando}
             className="flex-1 bg-chefsy text-white px-4 py-2 rounded-md text-sm font-medium hover:bg-chefsy-700"
           >
             Confirmar ubicación

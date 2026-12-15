@@ -1,0 +1,37 @@
+.club,.cargando {
+  margin:12px 0 0;
+  padding:14px;
+  border-radius:18px;
+  background:#fffaed;
+  border:1px solid #efdbab;
+  color:#392b17;
+  text-align:left;
+}
+.cargando {font-size:12px}
+.fila,.perfil,.alta,.reintentar,.extras h4,.extras button {display:flex;align-items:center;gap:9px}
+.moneda {
+  display:grid;place-items:center;flex:0 0 36px;height:36px;
+  border:2px solid #e8a12d;border-radius:50%;
+  background:linear-gradient(140deg,#ffe289,#ffbc35);
+  box-shadow:inset 0 0 0 2px #fff1b4,0 2px 0 #c98620;
+  color:#733b08;font:900 21px/1 system-ui;transform:rotate(-10deg);
+}
+.fila strong {display:block;font-size:16px;font-weight:900;letter-spacing:-.035em;line-height:1.15}
+.club p,.extras small {font-size:12px;line-height:1.45;color:#705635;margin:4px 0 0;font-weight:500}
+.club a {font-weight:800;text-decoration:underline;text-underline-offset:2px;color:#22573e}
+.club .perfil {font-size:12px;gap:1px;min-height:40px;text-decoration:none;white-space:nowrap}
+.club button {cursor:pointer;text-align:left}
+.club button:focus-visible,.club a:focus-visible,.plato select:focus-visible {outline:3px solid #27654a;outline-offset:2px}
+.alta,.extras {margin-top:12px;border-top:1px solid #eedcb7}
+.alta {padding-top:10px;min-height:40px;width:100%;font-size:13px;line-height:1.3;font-weight:800}
+.alta span {display:grid;place-items:center;flex:0 0 20px;height:20px;background:white;border:1.5px solid #ba965b;border-radius:6px}
+.alta[aria-pressed=true] span {background:#245a40;color:white;border-color:#245a40}
+.extras h4 {font-size:13px;font-weight:800;margin:12px 0 6px}
+.extras button,.plato select {font-size:13px;background:white;border:1px solid #ebdbba;width:100%;min-height:44px;margin-top:6px;border-radius:12px;padding:9px 11px;color:#362813}
+.extras button span {flex:1;min-width:0;font-weight:700;overflow-wrap:anywhere}
+.extras button b {font-size:12px;white-space:nowrap}
+.extras button[aria-pressed=true] {background:#e4f2e8;border-color:#317854;color:#1a5035}
+.extras button:disabled {cursor:default;background:transparent;color:#79654c}
+.extras small {display:block}
+.plato {display:block;margin-top:12px;font-size:12px;font-weight:700}
+.reintentar {font-size:12px;font-weight:700;color:#7c3c1d;min-height:42px}
