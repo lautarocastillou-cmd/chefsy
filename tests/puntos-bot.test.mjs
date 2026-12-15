@@ -18,6 +18,23 @@ test('el bot responde solo al remitente de una solicitud válida', async () => {
   assert.deepEqual(respuestas, [[mensaje.from,'respuesta']])
 })
 
+test('el bot acepta el mensaje con el enlace de autorizacion del local', async () => {
+  const conEnlace = construirMensajePinWhatsApp({
+    telefono, codigo: referencia,
+    enlaceAutorizacion: 'https://chefsy.xyz/chefsitos/autorizar?r=ABCD-23&tel=3834567890&t=abc123',
+  })
+  const respuestas = []
+  const client = { sendMessage: (destino, texto) => respuestas.push([destino, texto]) }
+  await responder(client, {...mensaje, body: conEnlace}, async datos => {
+    assert.deepEqual(datos, { telefono, referencia })
+    return 'respuesta'
+  })
+  assert.deepEqual(respuestas, [[mensaje.from, 'respuesta']])
+  for (const body of [conEnlace + ' otro texto', conEnlace.replace('https://chefsy.xyz', 'https://chefsy .xyz')]) {
+    await responder({}, {...mensaje, body}, assert.fail)
+  }
+})
+
 test('el bot ignora grupos, reenvíos, texto ajeno y números que no coinciden', async () => {
   for (const cambio of [{from:'5493834567890@g.us'}, {from:'5493834567891@c.us'}, {fromMe:true},
     {body:'hola'}, {body:body + ' otro texto'}, {broadcast:true}, {isForwarded:true}, {hasMedia:true}]) {

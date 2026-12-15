@@ -4,7 +4,7 @@ El envío manual funciona sin el bot. Para el lanzamiento, probá primero con un
 
 ## Preparación
 
-1. Validá el workflow Chefsitos con una base de prueba y aplicá las migraciones hasta [028](../supabase/migrations/028_chefsitos_carta.sql) antes de usar el nuevo servidor. Verificá también las [instrucciones de despliegue](../docs/handoff-chefsitos.md). Las solicitudes pendientes anteriores quedan cerradas.
+1. Validá el workflow Chefsitos con una base de prueba y aplicá las migraciones hasta [029](../supabase/migrations/029_autorizacion_admin_chefsitos.sql) antes de usar el nuevo servidor. Verificá también las [instrucciones de despliegue](../docs/handoff-chefsitos.md). Las solicitudes pendientes anteriores quedan cerradas.
 2. En Windows con Node.js 22 o superior, abrí [Iniciar.cmd](Iniciar.cmd). En la primera ejecución ingresá la URL HTTPS de Chefsy sin rutas, o pulsá Enter para probar en localhost. Se genera un archivo privado `.env` en esta carpeta.
 3. Copiá la variable `CHEFSITOS_BOT_TOKEN` desde ese archivo a las variables privadas del servidor de Chefsy. Para desarrollo local, al archivo `.env.local` de la raíz. Mantené esa clave fuera de Git, chats y variables públicas. El bot solo necesita su clave propia y la URL. No le entregues las credenciales de Supabase ni la clave JWT.
 4. Configurá `NEXT_PUBLIC_CHEFSITOS_WHATSAPP` en la aplicación con la línea que vas a vincular, en formato internacional, por ejemplo 549 seguido de los diez dígitos argentinos. Si se omite, se usa el WhatsApp de la tienda. Reiniciá el servidor de desarrollo o recompilá y desplegá la aplicación.
@@ -26,4 +26,4 @@ Al marcar **Registrarme después de comprar**, la solicitud y su referencia apar
 
 ## Envío manual
 
-Si la PC está apagada o la respuesta falla, desde **Chefsitos → Solicitudes** compará el remitente del chat y la referencia, elegí **Preparar código** y luego **Abrir WhatsApp y enviar**. Confirmá el envío en WhatsApp al número indicado. Preparar el texto no confirma la entrega. El operador puede ver el código en el mensaje y debe manejarlo como información privada. No copies el código a otro destinatario. El cliente elige el PIN en su navegador. Nunca lo pidas por chat.
+Si la PC está apagada o la respuesta falla, el mensaje del cliente trae un **enlace de autorización**: tocalo desde el chat (con sesión de administrador iniciada en ese navegador) y confirmá que el remitente sea el número de la solicitud. El cliente pasa a elegir su PIN sin código y su pantalla se actualiza sola. También podés hacerlo desde **Chefsitos → Solicitudes → Autorizar sin código**. Si preferís el código de 6 dígitos, elegí **Preparar código** y luego **Abrir WhatsApp y enviar**. Confirmá el envío en WhatsApp al número indicado. Preparar el texto no confirma la entrega. El operador puede ver el código en el mensaje y debe manejarlo como información privada. No copies el código a otro destinatario. El cliente elige el PIN en su navegador. Nunca lo pidas por chat.

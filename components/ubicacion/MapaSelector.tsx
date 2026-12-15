@@ -10,8 +10,11 @@ import { Coordenadas } from '@/tipos'
 import { CARTO_VOYAGER_URL, CARTO_ATTRIBUTION } from '@/lib/ubicacion'
 
 // Los tres consumidores ya cargan este componente con dynamic y ssr: false.
+// En el build de producción el import de PNG devuelve la URL como texto (no
+// el objeto con .src): sin esto el pin nace sin iconUrl y Leaflet explota.
+const srcImagen = (img: unknown): string => typeof img === 'string' ? img : (img as { src: string }).src
 const icono = L.icon({
-  iconUrl: pin.src, iconRetinaUrl: pinRetina.src, shadowUrl: sombra.src,
+  iconUrl: srcImagen(pin), iconRetinaUrl: srcImagen(pinRetina), shadowUrl: srcImagen(sombra),
   iconSize: [25, 41], iconAnchor: [12, 41], shadowSize: [41, 41],
 })
 

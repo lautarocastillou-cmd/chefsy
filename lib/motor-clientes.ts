@@ -97,6 +97,28 @@ export function normalizarTelefonoArgentino(tel: string | null | undefined): str
 }
 
 /**
+ * Nombre visible para cada teléfono buscado. Las filas deben venir ordenadas
+ * de más reciente a más vieja: la primera coincidencia gana (es el nombre
+ * que muestra /clientes para ese número). Matchea por teléfono normalizado,
+ * así da igual el formato guardado (+54 9…, 0…, 15…).
+ */
+export function nombresPorTelefono(
+  filas: Array<{ nombre?: string | null; telefono?: string | null }>,
+  telefonos: string[],
+): Map<string, string> {
+  const buscados = new Set(telefonos.map(t => normalizarTelefonoArgentino(t)).filter(Boolean))
+  const encontrados = new Map<string, string>()
+  for (const fila of filas) {
+    if (encontrados.size >= buscados.size) break
+    const tel = normalizarTelefonoArgentino(fila?.telefono)
+    const nombre = String(fila?.nombre ?? '').trim().replace(/\s+/g, ' ')
+    if (!tel || !buscados.has(tel) || encontrados.has(tel) || nombre.length < 2) continue
+    encontrados.set(tel, nombre)
+  }
+  return encontrados
+}
+
+/**
  * Formatea un teléfono normalizado de 10 dígitos para mostrarlo amigablemente.
  * Ejemplo: "3834112233" -> "383 411-2233"
  */

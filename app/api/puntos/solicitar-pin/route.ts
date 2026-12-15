@@ -1,7 +1,7 @@
 import { randomInt } from 'node:crypto'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { obtenerIpCliente, verificarRateLimit } from '@/lib/rate-limit'
-import { huellaSolicitud, nuevoNavegador, leerSolicitud, recordarSolicitud, resumenCodigo } from '@/lib/chefsitos-acceso'
+import { huellaSolicitud, nuevoNavegador, leerSolicitud, recordarSolicitud, resumenCodigo, enlaceAutorizacion } from '@/lib/chefsitos-acceso'
 import { esPinValido, esCodigoValido, telefonoSocio, generarCodigoActivacion, nombreSocio } from '@/lib/puntos-pin'
 
 const headers = { 'Cache-Control': 'private, no-store' }
@@ -36,7 +36,9 @@ export async function POST(request: Request) {
         if (error?.message === 'LIMITE') return fallo('Hay una solicitud reciente. Continuá en el navegador original o esperá 10 minutos.', 429)
         if (error) throw error
         await recordarSolicitud(secreto)
-        return Response.json({ codigo: referencia, telefono, estado: 'pendiente' }, { headers })
+        let enlaceAutorizacionCliente: string | undefined
+        try { enlaceAutorizacionCliente = enlaceAutorizacion(referencia, telefono) } catch { /* sin enlace: sigue el código de 6 dígitos */ }
+        return Response.json({ codigo: referencia, telefono, estado: 'pendiente', enlaceAutorizacion: enlaceAutorizacionCliente }, { headers })
       }
       return fallo('No pudimos iniciar la solicitud. Intentá de nuevo.', 503)
     }

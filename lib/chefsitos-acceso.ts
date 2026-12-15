@@ -1,9 +1,10 @@
-import { createHash, createHmac, randomBytes, randomInt } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 import { SignJWT, jwtVerify } from 'jose'
 import { cookies } from 'next/headers'
 import { obtenerEstadoHorarioLocal } from '@/lib/tiempo'
 import { obtenerSesion } from '@/lib/auth-server'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
+import { nombresPorTelefono } from '@/lib/motor-clientes'
 
 export async function chefsitosHabilitadoParaSesion() {
   return (await obtenerSesion())?.rol === 'admin'
@@ -78,11 +79,58 @@ export async function leerSolicitud() {
   if (!huella) return null
   const { data, error } = await obtenerSupabaseAdmin().rpc('club_estado_verificacion', { huella })
   if (error) throw error
+  // Con la solicitud pendiente, el cliente puede incluir en su mensaje de
+  // WhatsApp el enlace para que el local la autorice con sesión de admin.
+  if (data?.codigo && data?.telefono && data.estado === 'pendiente') {
+    try { data.enlaceAutorizacion = enlaceAutorizacion(data.codigo, data.telefono) } catch { /* sin enlace: sigue el código de 6 dígitos */ }
+  }
   return data
 }
 
 export function resumenCodigo(referencia: string, codigo: string) {
   return createHmac('sha256', clave()).update('whatsapp:' + referencia + ':' + codigo).digest('hex')
+}
+
+function origenChefsitos() {
+  const origen = new URL(process.env.CHEFSITOS_URL || 'https://chefsy.xyz')
+  if (origen.protocol !== 'https:' && !['localhost','127.0.0.1'].includes(origen.hostname)) throw new Error('URL inválida')
+  return origen
+}
+
+/**
+ * Firma del enlace de autorización que el cliente incluye en su mensaje de
+ * WhatsApp. Es determinista por solicitud (referencia + teléfono): no se
+ * guarda en la base y no se puede fabricar para otra solicitud sin el
+ * secreto del servidor. El vencimiento real lo impone la base: la solicitud
+ * solo se puede autorizar mientras siga pendiente y dentro de las 24 h.
+ * La firma sola no autoriza nada: hace falta la sesión de administrador.
+ */
+export function firmaAutorizacion(referencia: string, telefono: string) {
+  return createHmac('sha256', clave()).update('autorizar:' + referencia + ':' + telefono).digest('hex')
+}
+
+export function autorizacionValida(referencia: unknown, telefono: unknown, token: unknown): boolean {
+  if (typeof referencia !== 'string' || typeof telefono !== 'string' || typeof token !== 'string') return false
+  if (!/^[a-f0-9]{64}$/.test(token)) return false
+  const esperada = Buffer.from(firmaAutorizacion(referencia, telefono), 'hex')
+  const recibida = Buffer.from(token, 'hex')
+  return esperada.length === recibida.length && timingSafeEqual(esperada, recibida)
+}
+
+/** Enlace absoluto (para el chat) que lleva al local a autorizar la solicitud. */
+export function enlaceAutorizacion(referencia: string, telefono: string): string {
+  return origenChefsitos().origin + '/chefsitos/autorizar?r=' + encodeURIComponent(referencia) +
+    '&tel=' + encodeURIComponent(telefono) + '&t=' + firmaAutorizacion(referencia, telefono)
+}
+
+/**
+ * Autoriza la solicitud sin código de 6 dígitos. Solo debe llamarse con la
+ * sesión de administrador ya verificada por el endpoint que lo invoca.
+ */
+export async function autorizarSolicitudAdmin(telefono: string, referencia: string, actor: string): Promise<boolean> {
+  const { data, error } = await obtenerSupabaseAdmin().rpc('club_autorizar_solicitud', { tel: telefono, referencia, actor })
+  if (error) throw error
+  return data === true
 }
 
 export async function emitirCodigo(tel: string, referencia: string, actor: string) {
@@ -98,12 +146,54 @@ export async function emitirCodigo(tel: string, referencia: string, actor: strin
   })
   if (error) throw error
   if (data === true && enlace) {
-    const origen = new URL(process.env.CHEFSITOS_URL || 'https://chefsy.xyz')
-    if (origen.protocol !== 'https:' && !['localhost','127.0.0.1'].includes(origen.hostname)) throw new Error('URL inválida')
     return '¡Gracias por tu pedido! Completá tu registro en Chefsitos desde este enlace personal de un solo uso. Vence en 10 minutos. No lo compartas.\n' +
-      origen.origin + '/chefsitos#alta=' + referencia + '.' + codigo
+      origenChefsitos().origin + '/chefsitos#alta=' + referencia + '.' + codigo
   }
   return data === true ? 'Chefsitos · Tu código es ' + codigo + '. Vence en 10 minutos. Ingresalo solo en Chefsy. Nunca lo compartas. Si no lo pediste, ignorá este mensaje.' : null
+}
+
+/**
+ * Nombre con el que el local ya conoce a cada número: el del pedido más
+ * reciente (así se arma /clientes) o el de su cuenta de cliente. Sirve para
+ * que al verificar un WhatsApp se vea si quien se registra ya es cliente.
+ * Nunca lanza: si la búsqueda falla, la solicitud se muestra sin nombre.
+ */
+export async function nombresDeClientes(telefonos: string[]): Promise<Map<string, string>> {
+  const buscados = [...new Set(telefonos.filter(Boolean))]
+  const encontrados = new Map<string, string>()
+  if (!buscados.length) return encontrados
+  const db = obtenerSupabaseAdmin()
+  try {
+    const tamano = 1000
+    for (let desde = 0; desde < tamano * 10 && encontrados.size < buscados.length; desde += tamano) {
+      const { data, error } = await db.from('pedidos')
+        .select('cliente, telefono')
+        .not('es_prueba', 'is', true)
+        .or('turno_tipo.is.null,turno_tipo.neq.prueba')
+        .order('created_at', { ascending: false })
+        .range(desde, desde + tamano - 1)
+      if (error) throw error
+      if (!data?.length) break
+      const faltantes = buscados.filter(t => !encontrados.has(t))
+      for (const [tel, nombre] of nombresPorTelefono(
+        data.map(p => ({ nombre: p.cliente, telefono: p.telefono })), faltantes)) {
+        encontrados.set(tel, nombre)
+      }
+      if (data.length < tamano) break
+    }
+  } catch { /* sin pedidos: se sigue con las cuentas de clientes */ }
+  if (encontrados.size < buscados.length) {
+    try {
+      const { data, error } = await db.from('clientes')
+        .select('nombre, telefono')
+        .order('created_at', { ascending: false })
+      if (!error && data) {
+        const faltantes = buscados.filter(t => !encontrados.has(t))
+        for (const [tel, nombre] of nombresPorTelefono(data, faltantes)) encontrados.set(tel, nombre)
+      }
+    } catch { /* opcional: sin nombre, la pantalla muestra solo el número */ }
+  }
+  return encontrados
 }
 
 export async function socioActual() {

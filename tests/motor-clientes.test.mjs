@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buscarClientesPorCampo } from '../lib/motor-clientes.ts'
+import { buscarClientesPorCampo, nombresPorTelefono } from '../lib/motor-clientes.ts'
 
 const cliente = (nombre, telefono, direccion = '') => ({
   nombre,
@@ -49,3 +49,18 @@ test('tolera un error pequeño de escritura sin buscar en otros campos', () => {
 
   assert.deepEqual(resultados.map(c => c.nombre), ['Susana Gómez'])
 })
+test('nombresPorTelefono cruza formatos y conserva el nombre mas reciente', () => {
+  const filas = [
+    { nombre: 'Reciente Uno', telefono: '+54 9 383 456-7890' },
+    { nombre: 'Viejo Uno', telefono: '38334567890' },
+    { nombre: 'Segunda', telefono: '0381-15-555-1111' },
+    { nombre: '', telefono: '3815559999' },
+    { nombre: 'Otro numero', telefono: '3834000000' },
+  ]
+  const encontrados = nombresPorTelefono(filas, ['3834567890', '3815551111', '3815559999'])
+  assert.equal(encontrados.get('3834567890'), 'Reciente Uno')
+  assert.equal(encontrados.get('3815551111'), 'Segunda')
+  assert.equal(encontrados.has('3815559999'), false)
+  assert.equal(encontrados.size, 2)
+})
+

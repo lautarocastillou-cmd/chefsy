@@ -27,6 +27,22 @@ test('el mensaje lleva el codigo y el telefono del cliente', () => {
   assert.match(mensaje, /Bian/)
 })
 
+test('con enlace de autorizacion, el mensaje lo incluye para el local', () => {
+  const mensaje = construirMensajePinWhatsApp({
+    codigo: 'AB12-34',
+    telefono: '3815554444',
+    enlaceAutorizacion: 'https://chefsy.xyz/chefsitos/autorizar?r=AB12-34&tel=3815554444&t=abc',
+  })
+  assert.match(mensaje, /Autorización del local: https:\/\/chefsy\.xyz\/chefsitos\/autorizar\?r=AB12-34/)
+  assert.match(mensaje, /Solicitud Chefsitos: AB12-34/)
+})
+
+test('sin enlace, el formato clasico queda intacto para el bot', () => {
+  const mensaje = construirMensajePinWhatsApp({ codigo: 'AB12-34', telefono: '3815554444' })
+  assert.equal(mensaje.includes('Autorización'), false)
+  assert.equal(mensaje.endsWith('Gracias!'), true)
+})
+
 test('el mensaje NO lleva el PIN', () => {
   // El PIN no tiene que viajar por el chat: el local lo activa y se lo dice
   // al cliente. Si el PIN viajara, cualquiera que viera el chat lo tendria.

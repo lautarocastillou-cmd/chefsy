@@ -8,6 +8,13 @@ export interface ParamsMensajePinWhatsApp {
   nombre?: string | null
   /** Nombre del local, para que el mensaje sea claro. */
   nombreNegocio?: string | null
+  /**
+   * Enlace de autorización para el local (panel admin con sesión iniciada).
+   * Viaja en el propio mensaje: el local lo abre desde el chat, confirma que
+   * el remitente es el número de la solicitud y autoriza sin dictar un código.
+   * Sin sesión de administrador el enlace no autoriza nada.
+   */
+  enlaceAutorizacion?: string | null
 }
 
 /**
@@ -17,14 +24,16 @@ export function construirMensajePinWhatsApp(params: ParamsMensajePinWhatsApp): s
   const nombre = params.nombre?.trim()
   const saludo = nombre ? `Hola, soy ${nombre} y` : 'Hola,'
 
-  return [
+  const lineas = [
     `${saludo} quiero verificar mi WhatsApp en Chefsitos.`,
     '',
     `Solicitud Chefsitos: ${params.codigo}`,
     `Teléfono: ${params.telefono}`,
-    '',
-    'Gracias!',
-  ].join('\n')
+  ]
+  const enlace = params.enlaceAutorizacion?.trim()
+  if (enlace) lineas.push(`Autorización del local: ${enlace}`)
+  lineas.push('', 'Gracias!')
+  return lineas.join('\n')
 }
 
 /**

@@ -4,7 +4,7 @@ export async function responder(client, msg, emitir) {
       msg.hasQuotedMsg || msg.hasMedia || typeof msg.body !== 'string' || msg.body.length > 12000) return
   const texto = msg.body.trim().replaceAll('\r\n','\n')
   const compra = /\n\n¡Hola! Quiero registrarme en Chefsitos\.\nSolicitud Chefsitos: ([A-Z0-9]{4}-[0-9]{2})$/.exec(texto)
-  const solicitud = /^Hola, quiero verificar mi WhatsApp en Chefsitos\.\n\nSolicitud Chefsitos: ([A-Z0-9]{4}-[0-9]{2})\nTeléfono: (\d{10})\n\nGracias!$/.exec(texto)
+  const solicitud = /^Hola, quiero verificar mi WhatsApp en Chefsitos\.\n\nSolicitud Chefsitos: ([A-Z0-9]{4}-[0-9]{2})\nTeléfono: (\d{10})(?:\nAutorización del local: https?:\/\/\S+)?\n\nGracias!$/.exec(texto)
   if (!solicitud && !compra) return
   let origen = msg.from
   if (/^\d+@lid$/.test(origen)) {

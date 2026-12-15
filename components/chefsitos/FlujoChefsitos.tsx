@@ -126,6 +126,26 @@ export default function FlujoChefsitos() {
     return () => { vigente = false }
   }, [telefono, revision, olvidar])
 
+  // Mientras espera el código, la pantalla consulta si el local ya autorizó
+  // la solicitud desde el enlace del mensaje: sola pasa al paso 3 (5 min).
+  useEffect(() => {
+    if (solicitud?.estado !== 'pendiente') return
+    let vigente = true
+    const id = setInterval(() => {
+      if (document.visibilityState === 'hidden') return
+      solicitar<Estado>({ accion: 'sesion' }).then(datos => {
+        if (!vigente || datos.cuenta) return
+        if (datos.solicitud?.estado === 'verificada') {
+          actualizar(prev => prev ? { ...prev, solicitud: datos.solicitud } : prev)
+          avisar('Tu WhatsApp fue autorizado por el local. Elegí tu PIN para terminar.')
+        } else if (!datos.solicitud) {
+          actualizar(prev => prev ? { ...prev, solicitud: null } : prev)
+        }
+      }).catch(() => { /* el próximo ciclo reintenta */ })
+    }, 7000)
+    return () => { vigente = false; clearInterval(id) }
+  }, [solicitud?.codigo, solicitud?.estado])
+
   useEffect(() => {
     const canal = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('chefsitos') : null
     canalSesion.current = canal
