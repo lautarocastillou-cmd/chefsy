@@ -81,7 +81,8 @@ export default function AccesoClub({ ultimoTelefono, regla, solicitud, enviar, o
             <p className="cf-ayuda">Para confirmar que el número <b className="text-white">{solicitud.telefono}</b> es tuyo, abrí WhatsApp y enviá el mensaje preparado sin modificarlo. Después volvé a esta pantalla.</p>
             <a className="cf-boton cf-boton-verde cf-accion" target="_blank" rel="noopener noreferrer"
               href={construirEnlaceWhatsAppPin(negocio, solicitud)}>
-              <MessageCircle size={19}/> Abrir WhatsApp y enviar mensaje
+              <Image src="/whatsapp-oficial.svg" alt="" width={24} height={24} aria-hidden="true" className="shrink-0"/>
+              <span className="text-center leading-tight">Abrir WhatsApp y enviar mensaje de verificación</span>
             </a>
             <label className="block"><span className="cf-label">Código de verificación</span>
               <input className="cf-input text-center font-mono text-xl tracking-[.3em]" type="text" name="codigo"
