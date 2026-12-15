@@ -4,7 +4,7 @@ import { obtenerPedidosHistoricos } from '@/servicios/supabase/pedidos'
 import {
   normalizarTelefonoArgentino,
   limpiarNombre, problemaNombre, problemaTelefono, claveAgenda, calcularSimilitudNombres,
-  detectarGruposDuplicados,
+  actualizarAgenda, type CambioAgenda, detectarGruposDuplicados,
   GrupoDuplicado,
   obtenerFirmaGrupo,
   obtenerFirmasOmitidas,
@@ -45,7 +45,13 @@ export function useAgendaClientes() {
   const [busqueda, setBusqueda] = useState('')
   const [segmentoActivo, setSegmentoActivo] = useState<TipoSegmentoCliente>('todos')
   const [criterioOrden, setCriterioOrden] = useState<CriterioOrdenCliente>('pedidos_desc')
-  const [clienteSeleccionado, setClienteSeleccionado] = useState<ClienteAgrupado | null>(null)
+  const [pedidoSeleccionado, setPedidoSeleccionado] = useState<string>()
+  function setClienteSeleccionado(cliente: ClienteAgrupado | null) {
+    setPedidoSeleccionado(cliente?.pedidosHistoricos[0]?.id)
+  }
+  const aplicarCambio = useCallback((cambio: CambioAgenda) => {
+    setPedidosHistoricos(actual => actualizarAgenda(actual, cambio))
+  }, [])
   const [error, setError] = useState<string | null>(null)
 
   const cargarPedidos = useCallback(async () => {
@@ -163,6 +169,10 @@ export function useAgendaClientes() {
 
     return listaClientes
   }, [pedidosHistoricos])
+
+  const clienteSeleccionado = pedidoSeleccionado
+    ? clientesAgrupados.find(c => c.pedidosHistoricos.some(p => p.id === pedidoSeleccionado)) ?? null
+    : null
 
   // Control de casos duplicados omitidos/ignorados
   const [firmasOmitidas, setFirmasOmitidas] = useState<string[]>([])
@@ -308,6 +318,6 @@ export function useAgendaClientes() {
     totalOmitidos: firmasOmitidas.length,
     omitirGrupo,
     restablecerOmitidos,
-    refrescar: cargarPedidos
+    aplicarCambio
   }
 }

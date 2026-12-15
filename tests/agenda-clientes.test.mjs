@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  aplicarCorreccion, claveAgenda, problemaNombre, problemaTelefono,
+  actualizarAgenda, principalRecomendada, aplicarCorreccion, claveAgenda, problemaNombre, problemaTelefono,
   detectarGruposDuplicados, consolidarSugerenciasClientes, obtenerFirmaGrupo,
 } from '../lib/motor-clientes.ts'
 
@@ -55,4 +55,24 @@ test('el autocompletado no cruza domicilios de personas con el mismo teléfono',
   const datos = consolidarSugerenciasClientes([], ['Ana','Lucas'].map(cliente=>({cliente,telefono:a.telefono,direccion:cliente+' 100'})))
   assert.equal(datos.length,2)
   for (const c of datos) assert.equal(c.direccion,c.nombre+' 100')
+})
+
+test('prefiere un nombre real aunque el número como nombre acumule más pedidos', () => {
+  const [grupo] = detectarGruposDuplicados([
+    {...ficha('+54 9 3834567890', a.telefono), totalPedidos: 5}, a,
+  ])
+  assert.equal(grupo.clientes[principalRecomendada(grupo)].nombre, a.nombre)
+})
+
+test('actualiza solo la selección y mantiene el identificador del siguiente caso al reagrupar', () => {
+  const filas = [a, ficha('María G', a.telefono), ficha('Pedro', '3834567881'), ficha('Lucas', '3834567881')]
+  const pedidos = filas.map((f,i) => ({id:String(i), cliente:f.nombre, telefono:f.telefono}))
+  const [primero, segundo] = detectarGruposDuplicados(filas)
+  const corregidos = actualizarAgenda(pedidos, {nombrePrincipal:' María   Gómez ', telefonoPrincipal:'+54 9 3834567890', pedidoIds:['0','1']})
+  assert.equal(claveAgenda(corregidos[0]), claveAgenda(corregidos[1]))
+  assert.notEqual(claveAgenda(pedidos[0]), claveAgenda(pedidos[1]))
+  assert.equal(corregidos[2], pedidos[2])
+  const [restante] = detectarGruposDuplicados(filas.slice(2))
+  assert.equal(restante.idGrupo, segundo.idGrupo)
+  assert.notEqual(primero.idGrupo, restante.idGrupo)
 })

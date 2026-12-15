@@ -1,6 +1,6 @@
 'use client'
 
-import { normalizarTelefonoArgentino, problemaNombre, problemaTelefono } from "@/lib/motor-clientes"
+import { type CambioAgenda, normalizarTelefonoArgentino, problemaNombre, problemaTelefono } from "@/lib/motor-clientes"
 import React, { useState } from 'react'
 import { formatearPrecio } from '@/lib/utils'
 import AdministradorCuentasClientes from '@/components/clientes/AdministradorCuentasClientes'
@@ -86,7 +86,7 @@ export default function PaginaAgendaClientes() {
     totalOmitidos,
     omitirGrupo,
     restablecerOmitidos,
-    refrescar
+    aplicarCambio
   } = useAgendaClientes()
 
   const [pestaña, setPestaña] = useState<'agenda' | 'cuentas'>('agenda')
@@ -451,7 +451,7 @@ export default function PaginaAgendaClientes() {
                     setClienteSeleccionado(null)
                     setModalFusionAbierto(true)
                   }}>Comparar esta ficha</button>}
-                  <Correccion key={clienteSeleccionado.clave} cliente={clienteSeleccionado} alGuardar={()=>{setClienteSeleccionado(null); void refrescar()}}/>
+                  <Correccion key={clienteSeleccionado.clave} cliente={clienteSeleccionado} alGuardar={aplicarCambio}/>
                   {/* Acciones Rápidas de WhatsApp / Campañas de Fidelización */}
                   {!clienteSeleccionado.alertaNombre && !clienteSeleccionado.alertaTelefono && <div className="space-y-2.5">
                     <h4 className="text-[10px] font-bold text-slate-400 dark:text-slate-400 uppercase tracking-widest flex items-center gap-1.5">
@@ -615,9 +615,7 @@ export default function PaginaAgendaClientes() {
         onClose={() => setModalFusionAbierto(false)}
         key={caso}
         grupos={caso ? gruposDuplicados.filter(g=>g.clientes.some(c=>c.pedidoIds.includes(caso))) : gruposDuplicados}
-        onFusionCompletada={() => {
-          refrescar()
-        }}
+        onFusionCompletada={aplicarCambio}
         onOmitir={omitirGrupo}
         totalOmitidos={totalOmitidos}
         onRestablecerOmitidos={restablecerOmitidos}
@@ -626,23 +624,28 @@ export default function PaginaAgendaClientes() {
   )
 }
 
-function Correccion({cliente, alGuardar}: {cliente: ClienteAgrupado; alGuardar: () => void}) {
+function Correccion({cliente, alGuardar}: {cliente: ClienteAgrupado; alGuardar: (cambio: CambioAgenda) => void}) {
   const [nombre, setNombre] = useState(cliente.nombre)
   const [telefono, setTelefono] = useState(cliente.telefono === 'Sin especificar' ? '' : cliente.telefono)
   const [error, setError] = useState('')
   const [guardando, setGuardando] = useState(false)
+  const sinCambios = nombre === cliente.nombre && telefono === cliente.telefono
   const problema = problemaNombre(nombre) || problemaTelefono(telefono)
   async function guardar() {
-    if (problema || guardando || !window.confirm('¿Actualizar nombre y teléfono en ' + cliente.totalPedidos + ' pedidos? Las cuentas y direcciones se conservan.')) return
+    if (problema || guardando || sinCambios) return
+    const cambio = {nombrePrincipal:nombre, telefonoPrincipal:telefono, pedidoIds:cliente.pedidosHistoricos.map(p=>p.id)}
     setGuardando(true)
     try {
       const res = await fetch('/api/admin/clientes-fusion', {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({nombrePrincipal:nombre, telefonoPrincipal:telefono, pedidoIds:cliente.pedidosHistoricos.map(p=>p.id)}),
+        body:JSON.stringify(cambio),
       })
       const datos = await res.json()
       if (!res.ok) throw new Error(datos.error)
-      alGuardar()
+      if (!datos.ok) throw new Error("No se confirmó el cambio")
+      alGuardar(cambio)
+      setGuardando(false)
+      setError("")
     } catch (e) {
       setError(e instanceof Error ? e.message : 'No se pudo guardar')
       setGuardando(false)
@@ -652,7 +655,7 @@ function Correccion({cliente, alGuardar}: {cliente: ClienteAgrupado; alGuardar: 
     <summary className="cursor-pointer font-bold">Corregir ficha</summary>
     <label className="mt-3 block">Nombre<input maxLength={120} className="mt-1 block w-full rounded-lg bg-white p-2 dark:bg-slate-900" value={nombre} onChange={e=>setNombre(e.target.value)}/></label>
     <label className="mt-3 block">Teléfono con código de área<input maxLength={40} type="tel" className="mt-1 block w-full rounded-lg bg-white p-2 dark:bg-slate-900" value={telefono} onChange={e=>setTelefono(e.target.value)}/></label>
-    <p role="status" className="my-3 text-xs">{problema || error || 'Se actualizarán los pedidos de esta ficha.'}</p>
-    <button disabled={!!problema || guardando} onClick={guardar} className="w-full rounded-lg bg-chefsy-600 p-3 font-bold text-white disabled:opacity-50">{guardando ? 'Guardando…' : 'Guardar corrección'}</button>
+    <p role="status" className="my-3 text-xs">{problema || error || 'Solo cambia la agenda. Se conservan los pedidos originales.'}</p>
+    <button disabled={sinCambios || !!problema || guardando} onClick={guardar} className="w-full rounded-lg bg-chefsy-600 p-3 font-bold text-white disabled:opacity-50">{guardando ? 'Guardando…' : 'Guardar corrección'}</button>
   </details>
 }

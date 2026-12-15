@@ -1122,7 +1122,7 @@ export function detectarGruposDuplicados(
       ].filter(Boolean).join(' · ')
       if (++pares > 8) break
       grupos.push({
-        idGrupo: i + ':' + j,
+        idGrupo: JSON.stringify([j,i].map(k => clientes[k].pedidosHistoricos?.[0]?.id ?? k)),
         motivo: mismoTel ? 'mismo_telefono' : mismaDir ? 'nombre_y_direccion' : 'nombre_similar',
         evidencia,
         confianza: mismoTel && parecidos ? 95 : !parecidos ? 35 : mismaDir ? 90 : telCercano ? 80 : 50,
@@ -1235,4 +1235,26 @@ export type ConCorreccion<T> = T & { agenda_correcciones?: { nombre: string; tel
 export function aplicarCorreccion<T extends { cliente?: string | null; telefono?: string | null }>(fila: ConCorreccion<T>) {
   const { agenda_correcciones: datos, ...pedido } = fila
   return datos ? { ...pedido, cliente: datos.nombre, telefono: datos.telefono } : pedido
+}
+
+export function principalRecomendada(grupo: GrupoDuplicado) {
+  const calidad = (c: GrupoDuplicado['clientes'][number]) =>
+    (problemaNombre(c.nombre) ? 0 : 2) + (problemaTelefono(c.telefono) ? 0 : 1)
+  return grupo.clientes.reduce((mejor, c, i, lista) => {
+    const diferencia = calidad(c) - calidad(lista[mejor])
+    return diferencia > 0 || (diferencia === 0 && c.totalPedidos > lista[mejor].totalPedidos) ? i : mejor
+  }, 0)
+}
+
+export interface CambioAgenda {
+  nombrePrincipal: string
+  telefonoPrincipal: string
+  pedidoIds: string[]
+}
+
+export function actualizarAgenda<T extends {id: string; cliente: string; telefono: string}>(pedidos: T[], cambio: CambioAgenda) {
+  const ids = new Set(cambio.pedidoIds)
+  const cliente = cambio.nombrePrincipal.trim().replace(/\s+/g, ' ')
+  const telefono = normalizarTelefonoArgentino(cambio.telefonoPrincipal)
+  return pedidos.map(p => ids.has(p.id) ? {...p, cliente, telefono} : p)
 }
