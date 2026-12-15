@@ -7,6 +7,7 @@ if not exist ".env" (
   exit /b
 )
 if not exist "node_modules\whatsapp-web.js\package.json" (
+  set "PUPPETEER_SKIP_DOWNLOAD=true"
   call npm.cmd install --omit=dev --no-audit --no-fund
   if errorlevel 1 (
     pause

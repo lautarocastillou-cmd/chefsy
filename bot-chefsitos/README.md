@@ -27,3 +27,20 @@ Al marcar **Registrarme después de comprar**, la solicitud y su referencia apar
 ## Envío manual
 
 Si la PC está apagada o la respuesta falla, el mensaje del cliente trae un **enlace de autorización**: tocalo desde el chat (con sesión de administrador iniciada en ese navegador) y confirmá que el remitente sea el número de la solicitud. El cliente pasa a elegir su PIN sin código y su pantalla se actualiza sola. También podés hacerlo desde **Chefsitos → Solicitudes → Autorizar sin código**. Si preferís el código de 6 dígitos, elegí **Preparar código** y luego **Abrir WhatsApp y enviar**. Confirmá el envío en WhatsApp al número indicado. Preparar el texto no confirma la entrega. El operador puede ver el código en el mensaje y debe manejarlo como información privada. No copies el código a otro destinatario. El cliente elige el PIN en su navegador. Nunca lo pidas por chat.
+
+## Comprobación local sin línea vinculada
+
+Desde la raíz del proyecto:
+
+    node --env-file=bot-chefsitos/.env bot-chefsitos/comprobar.mjs
+
+Comprueba la conexión al servidor y la clave privada sin enviar mensajes.
+La configuración local usa http://localhost:3000. Para producción, configurar
+CHEFSITOS_URL con el origen HTTPS público en el .env del bot y configurar
+CHEFSITOS_BOT_TOKEN en el servidor desplegado con el mismo valor privado.
+Reiniciar el servidor después de cambiar sus variables.
+
+El bot detecta Chrome o Edge instalados en Windows. Se puede indicar otra
+ruta con CHEFSITOS_BROWSER_PATH. Para iniciar y vincular la línea cuando esté
+disponible, ejecutar Iniciar.cmd. El registro automático requiere el bot
+conectado y las migraciones de Supabase aplicadas.

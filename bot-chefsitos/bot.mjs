@@ -1,16 +1,23 @@
 import whatsapp from 'whatsapp-web.js'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { existsSync } from 'node:fs'
 import { endpoint, responder } from './respuesta.mjs'
 
 const token = process.env.CHEFSITOS_BOT_TOKEN
 if (!token || token.length < 32) throw new Error('Configurá CHEFSITOS_BOT_TOKEN en el bot y el servidor.')
 const destino = endpoint(process.env.CHEFSITOS_URL)
 const carpeta = join(process.env.LOCALAPPDATA || homedir(), 'Chefsy', 'BotChefsitos')
+const navegadores = [
+  process.env.CHEFSITOS_BROWSER_PATH,
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+].filter(Boolean)
+const executablePath = navegadores.find(ruta => existsSync(ruta))
 const client = new whatsapp.Client({
   authStrategy: new whatsapp.LocalAuth({ dataPath: join(carpeta, 'perfil') }),
   webVersionCache: { type: 'local', path: join(carpeta, 'cache') },
-  puppeteer: { headless: false },
+  puppeteer: { headless: false, ...(executablePath ? { executablePath } : {}) },
 })
 
 async function emitir(datos) {

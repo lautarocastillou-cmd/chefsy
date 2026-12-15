@@ -137,7 +137,7 @@ export default function FlujoChefsitos() {
         if (!vigente || datos.cuenta) return
         if (datos.solicitud?.estado === 'verificada') {
           actualizar(prev => prev ? { ...prev, solicitud: datos.solicitud } : prev)
-          avisar('Tu WhatsApp fue autorizado por el local. Elegí tu PIN para terminar.')
+          avisar('Tu WhatsApp está verificado. Elegí tu PIN para terminar.')
         } else if (!datos.solicitud) {
           actualizar(prev => prev ? { ...prev, solicitud: null } : prev)
         }

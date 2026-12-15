@@ -78,17 +78,18 @@ export default function AccesoClub({ ultimoTelefono, regla, solicitud, enviar, o
           {solicitud.estado === 'pendiente' ? <>
             <p className="cf-kicker text-amber-300">Paso 2 de 3 · WhatsApp</p>
             <h2 className="cf-titulo text-3xl">Verificá tu número</h2>
-            <p className="cf-ayuda">Enviá el mensaje preparado desde el <b className="text-white">{solicitud.telefono}</b>. El local puede autorizar tu solicitud desde el enlace del mensaje: en ese caso pasás al paso 3 sin código. Si no, volvé acá con los 6 dígitos que recibas por WhatsApp.</p>
+            <p className="cf-ayuda">Para confirmar que el número <b className="text-white">{solicitud.telefono}</b> es tuyo, abrí WhatsApp y enviá el mensaje preparado sin modificarlo. Después volvé a esta pantalla.</p>
             <a className="cf-boton cf-boton-verde cf-accion" target="_blank" rel="noopener noreferrer"
               href={construirEnlaceWhatsAppPin(negocio, solicitud)}>
-              <MessageCircle size={19}/> Pedir por WhatsApp
+              <MessageCircle size={19}/> Abrir WhatsApp y enviar mensaje
             </a>
             <label className="block"><span className="cf-label">Código de verificación</span>
               <input className="cf-input text-center font-mono text-xl tracking-[.3em]" type="text" name="codigo"
                 inputMode="numeric" autoComplete="one-time-code" placeholder="000000" required pattern="[0-9]{6}"
                 onInput={e=>{e.currentTarget.value=e.currentTarget.value.replace(/\D/g,'').slice(0,6)}}/>
             </label>
-            <p className="cf-ayuda text-xs">Si el local autoriza tu solicitud, este paso se completa solo. El código de 6 dígitos vence en 10 minutos: si no llega, volvé a enviar el mensaje después de un minuto y solo sirve el último.</p>
+            <p className="cf-ayuda text-xs">El bot responde con un código de 6 dígitos. Ingresalo acá y tocá Verificar código. Vence en 10 minutos. Si no recibís respuesta, podés volver a abrir WhatsApp y reenviar el mensaje después de un minuto. También podés contactar al local para pedir ayuda.</p>
+            <p className="cf-ayuda text-xs">Si el local autoriza la solicitud desde el chat, esta pantalla avanzará sola para que elijas tu PIN.</p>
           </> : <>
             <p className="cf-kicker text-amber-300">Paso 3 de 3 · Acceso</p>
             <h2 className="cf-titulo text-3xl">{solicitud.recuperacion ? 'Restablecé tu PIN' : 'Completá tu cuenta'}</h2>
