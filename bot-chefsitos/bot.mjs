@@ -42,7 +42,7 @@ process.once('SIGINT', async () => {
   await client.destroy()
   process.exit(0)
 })
-client.initialize().catch(() => {
-  console.error('No se pudo iniciar WhatsApp Web. Usá el envío manual.')
+client.initialize().catch(error => {
+  console.error('No se pudo iniciar WhatsApp Web. Usá el envío manual.', error?.stack || error?.message || error)
   process.exit(1)
 })
