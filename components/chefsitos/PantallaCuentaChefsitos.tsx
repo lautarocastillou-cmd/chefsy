@@ -7,7 +7,7 @@ import { organizarPremios } from '@/lib/premios-chefsitos'
 import { detallePremio, metales, objetivoVisible, type PerfilClub } from '@/lib/club-chefsitos'
 import { TarjetaClub, VidaClub } from './TarjetaClub'
 import Image from 'next/image'
-import { Check, Gift, History, Loader2, LogOut, RefreshCw, UserRound } from 'lucide-react'
+import { Check, Gift, History, Loader2, LogOut, RefreshCw, RotateCcw, UserRound } from 'lucide-react'
 
 import { CampoPin, type Regla } from './AccesoClub'
 
@@ -83,6 +83,7 @@ interface Props {
   limpiar: () => void
   gestionar: (datos: Record<string,unknown>) => Promise<void>
   onElegirPremio: (premio: Premio) => void
+  onReproducirBienvenida?: () => void
 }
 
 const secciones = [
@@ -92,7 +93,7 @@ const secciones = [
 ] as const
 
 export default function PantallaCuentaChefsitos({
-  cuenta, regla, premios, cargandoPremios, errorCatalogo, abierto, gestionar, ocupado, aviso, limpiar, onElegirPremio,
+  cuenta, regla, premios, cargandoPremios, errorCatalogo, abierto, gestionar, ocupado, aviso, limpiar, onElegirPremio, onReproducirBienvenida,
 }: Props) {
   const [vista, mostrar] = useState<string>('Premios')
   const [filtro, filtrar] = useState('Todos')
@@ -143,7 +144,7 @@ export default function PantallaCuentaChefsitos({
       {club?.opciones.tarjeta ? <>
         <h1 id="chefsitos-titulo" className="sr-only">Tus Chefsitos</h1>
         <TarjetaClub perfil={club} nombre={cuenta.nombre || 'Socio'} saldo={cuenta.saldo}/>
-      </> : <section className="cf-pase cf-socio" aria-label="Saldo disponible">
+      </> : <section data-pase-club className="cf-pase cf-socio" aria-label="Saldo disponible">
         <h1 id="chefsitos-titulo" className="cf-kicker">Tus Chefsitos</h1>
         <p className="cf-display cf-saldo" style={{ fontSize: Math.min(17, 117 / formatearChefsitos(cuenta.saldo).length) + 'cqi' }} key={cuenta.saldo}>
           {formatearChefsitos(cuenta.saldo)}
@@ -155,6 +156,10 @@ export default function PantallaCuentaChefsitos({
         </div>
       </section>}
 
+      {onReproducirBienvenida && <button type="button" onClick={onReproducirBienvenida} disabled={ocupado}
+        className="inline-flex items-center gap-1.5 px-1 text-xs font-bold text-[var(--cf-cheddar)] disabled:opacity-50">
+        <RotateCcw size={14}/> Reproducir bienvenida
+      </button>}
       <div className="flex items-center justify-between gap-3 px-1">
         <p className="cf-ayuda">{regla.activo ? '1 Chefsito cada $' + numero.format(regla.cadaPesos) + ' en pedidos entregados' : 'Acumulación y canjes en pausa'}</p>
         <button onClick={recargar} disabled={ocupado} className="cf-refrescar" aria-label="Actualizar saldo y premios"><RefreshCw size={16} className={ocupado ? 'animate-spin' : ''}/></button>

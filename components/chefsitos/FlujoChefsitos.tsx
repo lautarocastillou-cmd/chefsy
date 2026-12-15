@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { elegirEnCarta, tienePedidoCarta } from '@/lib/club-carta'
 import { ArrowLeft, CheckCircle2, Loader2, Store, Truck } from 'lucide-react'
 import AccesoClub, { CampoPin, type Regla, type Solicitud } from './AccesoClub'
+import BienvenidaClub from './BienvenidaClub'
 import PantallaCuentaChefsitos, { type Cuenta, type Premio } from './PantallaCuentaChefsitos'
 
 type Estado = { cuenta: Cuenta | null; regla: Regla; solicitud?: Solicitud | null }
@@ -64,6 +65,22 @@ export default function FlujoChefsitos() {
   const [recibo, confirmar] = useState<Recibo | null>(null)
   const [revision, refrescar] = useState(0)
   const [ultimoTelefono, recordarTelefono] = useState('')
+  const [bienvenida, mostrarBienvenida] = useState(false)
+  const [replayBienvenida, setReplayBienvenida] = useState(0)
+  // La animación automática sale una sola vez, recién después del registro:
+  // queda pendiente al completar el alta y se consume al mostrarla.
+  const bienvenidaPendiente = useRef(false)
+  const bienvenidaVista = useRef(false)
+  function mostrarBienvenidaUnaVez() {
+    if (bienvenidaVista.current) return
+    bienvenidaVista.current = true
+    bienvenidaPendiente.current = false
+    mostrarBienvenida(true)
+  }
+  function reproducirBienvenida() {
+    setReplayBienvenida(r => r + 1)
+    mostrarBienvenida(true)
+  }
   const enCurso = useRef(false)
   const canalSesion = useRef<BroadcastChannel | null>(null)
   const cuenta = estado?.cuenta
@@ -72,6 +89,9 @@ export default function FlujoChefsitos() {
   const limpiar = () => { fallar(''); avisar('') }
   const volver = () => window.scrollTo({ top: 0, behavior: 'instant' })
   const olvidar = useCallback(() => {
+    mostrarBienvenida(false)
+    bienvenidaPendiente.current = false
+    bienvenidaVista.current = false
     elegir(null); confirmar(null); bloquear(false); catalogo(null); conservar(null)
     try { sessionStorage.removeItem(elegirEnCarta) } catch { /* sin almacenamiento */ }
     actualizar(prev => prev ? { cuenta: null, regla: prev.regla } : null)
@@ -83,6 +103,13 @@ export default function FlujoChefsitos() {
       const datos = await solicitar<Estado>({accion:'sesion'})
       if (!vigente) return
       mostrarBandeja(tienePedidoCarta())
+      const recuperarPin = window.location.hash === '#recuperar-pin'
+      if (recuperarPin && datos.cuenta) {
+        recordarTelefono(datos.cuenta.telefono)
+        await solicitar({ accion: 'salir' })
+        datos.cuenta = null
+        datos.solicitud = null
+      }
       const enlace = /^#alta=([A-Z0-9]{4}-[0-9]{2})\.([a-f0-9]{64})$/.exec(window.location.hash)
       if (enlace && datos.cuenta) {
         window.history.replaceState(window.history.state,'',window.location.pathname)
@@ -170,19 +197,46 @@ export default function FlujoChefsitos() {
     } finally { esperar(false); enCurso.current = false }
   }
 
+  function volverAPedido() {
+    if (tienePedidoCarta() && new URLSearchParams(window.location.search).get('volver')==='carta') router.replace('/carta?pedido=1')
+  }
+
+  async function ingresar(datos: object) {
+    await solicitar(datos)
+    sincronizar()
+    const nuevo = await solicitar<Estado>({ accion: 'sesion' })
+    if (!nuevo.cuenta) throw new Error('No se pudo mantener la sesión. Habilitá las cookies e intentá nuevamente.')
+    actualizar(nuevo)
+    recordarTelefono('')
+  }
+
   function acceso(datos: Record<string, unknown>) {
     void ejecutar(async () => {
       if (datos.accion === 'ingresar') {
-        await solicitar(datos)
-        sincronizar()
-        const nuevo = await solicitar<Estado>({ accion: 'sesion' })
-        actualizar(nuevo)
-        if (!nuevo.cuenta) throw new Error('No se pudo mantener la sesión. Habilitá las cookies e intentá nuevamente.')
-        recordarTelefono('')
-        if (tienePedidoCarta() && new URLSearchParams(window.location.search).get('volver')==='carta') router.replace('/carta?pedido=1')
+        await ingresar(datos)
+        if (bienvenidaPendiente.current) mostrarBienvenidaUnaVez()
+        volverAPedido()
       } else if (datos.accion === 'completar' || datos.accion === 'cancelar') {
-        if (datos.accion === 'completar' && datos.pin !== datos.repetir) throw new Error('Los PIN no coinciden. Revisalos.')
+        if (datos.accion === 'completar') {
+          if (!solicitud?.recuperacion && (typeof datos.nombre !== 'string' || datos.nombre.trim().length < 2)) {
+            throw new Error('Ingresá tu nombre y apellido.')
+          }
+          if (!/^\d{4}$/.test(String(datos.pin ?? ''))) throw new Error('Ingresá un PIN de 4 dígitos.')
+          if (!/^\d{4}$/.test(String(datos.repetir ?? ''))) throw new Error('Repetí el PIN de 4 dígitos.')
+          if (datos.pin !== datos.repetir) throw new Error('Los PIN no coinciden. Revisalos e ingresalos de nuevo.')
+        }
         await solicitar({ ...datos, referencia: solicitud?.codigo }, 'solicitar-pin')
+        if (datos.accion === 'completar' && solicitud && !solicitud.recuperacion) {
+          bienvenidaPendiente.current = true
+          try {
+            await ingresar({ accion: 'ingresar', telefono: solicitud.telefono, pin: datos.pin })
+            mostrarBienvenidaUnaVez()
+            volver()
+            return
+          } catch {
+            // El alta ya se confirmó. Si falla la sesión, ofrecer el ingreso manual.
+          }
+        }
         recordarTelefono(solicitud?.telefono ?? '')
         actualizar(prev => prev && { ...prev, solicitud: null })
         if (datos.accion === 'completar') {
@@ -190,6 +244,9 @@ export default function FlujoChefsitos() {
           sincronizar()
         }
       } else {
+        if (datos.accion === 'verificar' && !/^\d{6}$/.test(String(datos.codigo ?? ''))) {
+          throw new Error('Ingresá los 6 dígitos del mensaje.')
+        }
         const paso = await solicitar<Solicitud>({ ...datos, referencia: solicitud?.codigo }, 'solicitar-pin')
         actualizar(prev => prev && { ...prev, solicitud: paso })
       }
@@ -245,13 +302,20 @@ export default function FlujoChefsitos() {
     {error ? <>{aviso}<button className="cf-link" onClick={()=>window.location.reload()}>Reintentar</button></> :
       <p role="status" className="cf-accion"><Loader2 className="animate-spin" size={18}/> Cargando el club…</p>}
   </div>
-  if (!cuenta) return <AccesoClub key={(solicitud?.codigo ?? '') + solicitud?.estado} regla={estado.regla}
-    ultimoTelefono={ultimoTelefono} solicitud={solicitud ?? null} ocupado={ocupado} enviar={acceso} limpiar={limpiar} aviso={aviso}/>
+  if (!cuenta) return <>
+    {bienvenida && <BienvenidaClub key={replayBienvenida} nombre={null} terminar={() => mostrarBienvenida(false)}/>}
+    <AccesoClub key={(solicitud?.codigo ?? '') + solicitud?.estado} regla={estado.regla}
+    ultimoTelefono={ultimoTelefono} solicitud={solicitud ?? null} ocupado={ocupado} enviar={acceso} limpiar={limpiar} aviso={aviso} onReproducirBienvenida={reproducirBienvenida}/>
+  </>
   if (!intento) return <>
+    {bienvenida && <BienvenidaClub key={replayBienvenida} nombre={cuenta.nombre} terminar={() => {
+      mostrarBienvenida(false)
+      volverAPedido()
+    }}/>}
     {bandeja && <button className="cf-boton cf-boton-cheddar cf-accion mb-4" onClick={()=>router.push('/carta?pedido=1')}>Volver a mi pedido</button>}
     <PantallaCuentaChefsitos cuenta={cuenta} premios={premios ?? []} regla={estado.regla}
     cargandoPremios={premios === null} errorCatalogo={errorCatalogo} abierto={abierto} gestionar={gestionar} ocupado={ocupado}
-    aviso={aviso} limpiar={limpiar} onElegirPremio={premio=>{
+    aviso={aviso} limpiar={limpiar} onReproducirBienvenida={reproducirBienvenida} onElegirPremio={premio=>{
       if (premio.id.startsWith('extra:')) {
         try { sessionStorage.setItem(elegirEnCarta,JSON.stringify({id:premio.id,nombre:premio.nombre,compatibles:premio.compatibles,telefono:cuenta.telefono,vence:Date.now()+7200000})) } catch { /* selección en la carta */ }
         router.push('/carta?pedido=1')

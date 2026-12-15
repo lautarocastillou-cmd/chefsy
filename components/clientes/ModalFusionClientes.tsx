@@ -1,26 +1,16 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import {
-  X,
-  Sparkles,
-  CheckCircle,
-  AlertTriangle,
-  Phone,
-  MapPin,
-  ShoppingBag,
-  Loader2,
-  EyeOff,
-  RotateCcw,
-  Crown,
-  CheckSquare,
-  Square
+  AlertTriangle, CalendarDays, Check, Crown, EyeOff, GitMerge,
+  Loader2, MapPin, Phone, RotateCcw, ShoppingBag, Users, X,
 } from 'lucide-react'
-import { GrupoDuplicado } from '@/lib/motor-clientes'
-import { formatearTelefonoArgentino } from '@/lib/motor-clientes'
-import { notificarExito, notificarError } from '@/lib/notificaciones'
+import { GrupoDuplicado, problemaNombre, problemaTelefono, formatearTelefonoArgentino } from '@/lib/motor-clientes'
+import { formatearPrecio } from '@/lib/utils'
+import { notificarError, notificarExito } from '@/lib/notificaciones'
+import css from './ModalFusionClientes.module.css'
 
-interface PropsModalFusionClientes {
+interface Props {
   isOpen: boolean
   onClose: () => void
   grupos: GrupoDuplicado[]
@@ -30,524 +20,228 @@ interface PropsModalFusionClientes {
   onRestablecerOmitidos?: () => void
 }
 
-export default function ModalFusionClientes({
-  isOpen,
-  onClose,
-  grupos,
-  onFusionCompletada,
-  onOmitir,
-  totalOmitidos = 0,
-  onRestablecerOmitidos
-}: PropsModalFusionClientes) {
-  const [grupoSeleccionadoIdx, setGrupoSeleccionadoIdx] = useState(0)
-  const [clientePrincipalIdx, setClientePrincipalIdx] = useState<number>(0)
-  const [indicesAFusionar, setIndicesAFusionar] = useState<Set<number>>(new Set())
-  const [nombreElegido, setNombreElegido] = useState<string>('')
-  const [telefonoElegido, setTelefonoElegido] = useState<string>('')
-  const [direccionElegida, setDireccionElegida] = useState<string>('')
+function principalInicial(grupo: GrupoDuplicado) {
+  return grupo.clientes.reduce((mejor, cliente, indice, clientes) =>
+    cliente.totalPedidos > clientes[mejor].totalPedidos ? indice : mejor, 0)
+}
+
+function fechaCorta(valor: string) {
+  if (!valor) return 'Sin pedidos registrados'
+  const fecha = new Date(valor.length === 10 ? valor + 'T12:00:00' : valor)
+  return Number.isNaN(fecha.valueOf()) ? valor : fecha.toLocaleDateString('es-AR', { dateStyle: 'medium' })
+}
+
+function ModalCaso({
+  grupo, cantidadCasos, indiceCaso, cambiarCaso, onClose, onOmitir, onFusionCompletada,
+}: {
+  grupo: GrupoDuplicado
+  cantidadCasos: number
+  indiceCaso: number
+  cambiarCaso: (indice: number) => void
+  onClose: () => void
+  onOmitir: () => void
+  onFusionCompletada: () => void
+}) {
+  const dialogo = useRef<HTMLDialogElement>(null)
+  const [principal, setPrincipal] = useState(() => principalInicial(grupo))
+  const [fusionar, setFusionar] = useState<Set<number>>(() =>
+    new Set(grupo.clientes.map((_, indice) => indice).filter(indice => indice !== principalInicial(grupo))),
+  )
+  const [nombre, setNombre] = useState(grupo.clientes[principalInicial(grupo)]?.nombre ?? '')
+  const [telefono, setTelefono] = useState(() => {
+    const recomendado = grupo.clientes[principalInicial(grupo)]
+    return recomendado?.telefono && recomendado.telefono !== 'Sin especificar'
+      ? recomendado.telefono
+      : grupo.clientes.find(cliente => cliente.telefono && cliente.telefono !== 'Sin especificar')?.telefono ?? ''
+  })
   const [procesando, setProcesando] = useState(false)
-
-  // Mantener el índice dentro de los límites válidos
-  const safeIdx = Math.min(grupoSeleccionadoIdx, Math.max(0, grupos.length - 1))
-  const grupoActual = grupos[safeIdx]
-
-  // Inicializar o sincronizar el caso actual
   useEffect(() => {
-    if (grupoActual && Array.isArray(grupoActual.clientes) && grupoActual.clientes.length > 0) {
-      // Por defecto, la ficha con más pedidos es la principal
-      let mejorIdx = 0
-      let maxPedidos = -1
-      grupoActual.clientes.forEach((c, idx) => {
-        if ((c.totalPedidos || 0) > maxPedidos) {
-          maxPedidos = c.totalPedidos || 0
-          mejorIdx = idx
-        }
-      })
+    const elemento = dialogo.current
+    if (!elemento) return
+    elemento.showModal()
+    return () => { if (elemento.open) elemento.close() }
+  }, [])
+  const secundarios = Array.from(fusionar).filter(indice => indice !== principal)
+  const cantidadClientes = grupo.clientes.length
 
-      setClientePrincipalIdx(mejorIdx)
-
-      // Todas las demás fichas quedan preseleccionadas para fusionarse
-      const secSet = new Set<number>()
-      grupoActual.clientes.forEach((_, idx) => {
-        if (idx !== mejorIdx) secSet.add(idx)
-      })
-      setIndicesAFusionar(secSet)
-
-      const principal = grupoActual.clientes[mejorIdx]
-      setNombreElegido(principal?.nombre || '')
-
-      // Buscar el mejor teléfono disponible (del principal o del grupo)
-      const telValido = (principal?.telefono && principal.telefono !== 'Sin especificar')
-        ? principal.telefono
-        : (grupoActual.clientes.find(c => c.telefono && c.telefono !== 'Sin especificar')?.telefono || '')
-      setTelefonoElegido(telValido)
-
-      // Buscar la mejor dirección disponible
-      const dirValida = (principal?.direccion && principal.direccion !== 'Retiro / Consumo Local')
-        ? principal.direccion
-        : (grupoActual.clientes.find(c => c.direccion && c.direccion !== 'Retiro / Consumo Local')?.direccion || '')
-      setDireccionElegida(dirValida)
-    } else {
-      setClientePrincipalIdx(0)
-      setIndicesAFusionar(new Set())
-      setNombreElegido('')
-      setTelefonoElegido('')
-      setDireccionElegida('')
-    }
-  }, [safeIdx, grupoActual])
-
-  if (!isOpen) return null
-
-  // Cambiar qué ficha es la Principal oficial
-  const elegirComoPrincipal = (idx: number) => {
-    if (!grupoActual) return
-    setClientePrincipalIdx(idx)
-
-    // El nuevo principal no se fusiona consigo mismo; el anterior principal pasa a fusionarse
-    const nuevoSet = new Set(indicesAFusionar)
-    nuevoSet.delete(idx)
-    nuevoSet.add(clientePrincipalIdx)
-    setIndicesAFusionar(nuevoSet)
-
-    const nuevoPrincipal = grupoActual.clientes[idx]
-    if (nuevoPrincipal) {
-      setNombreElegido(nuevoPrincipal.nombre)
-      if (nuevoPrincipal.telefono && nuevoPrincipal.telefono !== 'Sin especificar') {
-        setTelefonoElegido(nuevoPrincipal.telefono)
-      }
-      if (nuevoPrincipal.direccion && nuevoPrincipal.direccion !== 'Retiro / Consumo Local') {
-        setDireccionElegida(nuevoPrincipal.direccion)
-      }
-    }
+  function elegirPrincipal(indice: number) {
+    const anterior = principal
+    setPrincipal(indice)
+    setFusionar(actual => new Set([...actual, anterior].filter(item => item !== indice)))
+    setNombre(grupo.clientes[indice]?.nombre ?? '')
+    const nuevoTelefono = grupo.clientes[indice]?.telefono
+    if (nuevoTelefono && nuevoTelefono !== 'Sin especificar') setTelefono(nuevoTelefono)
   }
 
-  // Marcar/Desmarcar si una ficha secundaria se unifica o no
-  const toggleFusionarSecundario = (idx: number) => {
-    if (idx === clientePrincipalIdx) return
-    const nuevoSet = new Set(indicesAFusionar)
-    if (nuevoSet.has(idx)) {
-      nuevoSet.delete(idx)
-    } else {
-      nuevoSet.add(idx)
-    }
-    setIndicesAFusionar(nuevoSet)
+  function alternarFusion(indice: number) {
+    if (indice === principal) return
+    setFusionar(actual => {
+      const siguiente = new Set(actual)
+      if (siguiente.has(indice)) siguiente.delete(indice)
+      else siguiente.add(indice)
+      return siguiente
+    })
   }
 
-  const manejarOmitir = () => {
-    if (!grupoActual) return
-    onOmitir?.(grupoActual)
-    notificarExito('Caso omitido: se considerarán clientes distintos.')
-
-    if (grupoSeleccionadoIdx >= grupos.length - 1) {
-      setGrupoSeleccionadoIdx(Math.max(0, grupos.length - 2))
-    }
-  }
-
-  const ejecutarFusion = async () => {
-    if (!grupoActual || !nombreElegido) return
-
-    const secundarios = Array.from(indicesAFusionar)
-      .map(idx => grupoActual.clientes[idx])
-      .filter(Boolean)
-
-    if (secundarios.length === 0) {
-      notificarError('Marcá al menos una ficha secundaria para unificar con la principal.')
-      return
-    }
-
+  const pedidoIds = [principal, ...secundarios].flatMap(i => grupo.clientes[i].pedidoIds)
+  const problema = problemaNombre(nombre) || problemaTelefono(telefono)
+  async function ejecutarFusion() {
+    if (!nombre.trim() || secundarios.length === 0) return
+    if (problema || !window.confirm('¿Unificar ' + pedidoIds.length + ' pedidos en la agenda de ' + nombre + '?')) return
     setProcesando(true)
-
     try {
-      const res = await fetch('/api/admin/clientes-fusion', {
+      const respuesta = await fetch('/api/admin/clientes-fusion', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          nombrePrincipal: nombreElegido.trim(),
-          telefonoPrincipal: telefonoElegido.trim(),
-          direccionPrincipal: direccionElegida.trim(),
-          clientesSecundarios: secundarios.map(s => ({
-            nombre: s.nombre,
-            telefono: s.telefono || ''
-          }))
-        })
+          nombrePrincipal: nombre.trim(),
+          telefonoPrincipal: telefono.trim(),
+          pedidoIds,
+        }),
       })
-
-      const data = await res.json()
-      if (!res.ok) {
-        throw new Error(data.error || 'Error al fusionar clientes')
-      }
-
-      notificarExito(data.mensaje || '¡Clientes fusionados con éxito!')
+      const datos = await respuesta.json()
+      if (!respuesta.ok) throw new Error(datos.error || 'No se pudo completar la fusión.')
+      notificarExito(datos.mensaje || 'Clientes unificados.')
       onFusionCompletada()
-
-      if (grupos.length > 1) {
-        if (grupoSeleccionadoIdx >= grupos.length - 1) {
-          setGrupoSeleccionadoIdx(Math.max(0, grupos.length - 2))
-        }
-      } else {
-        onClose()
-      }
-    } catch (err: any) {
-      console.error('[ModalFusion] Error:', err)
-      notificarError(err.message || 'No se pudo completar la fusión')
+      dialogo.current?.close()
+    } catch (error) {
+      notificarError(error instanceof Error ? error.message : 'No se pudo completar la fusión.')
     } finally {
       setProcesando(false)
     }
   }
 
-  const cantidadSecundariosSeleccionados = indicesAFusionar.size
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 md:p-4 bg-black/80 animate-in fade-in duration-200">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-slate-800 shrink-0">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-2xl bg-amber-500/10 text-amber-500 flex items-center justify-center font-bold shrink-0">
-              <Sparkles size={18} />
-            </div>
-            <div>
-              <h2 className="text-base md:text-lg font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
-                Unificación Inteligente de Clientes
-              </h2>
-              <p className="text-xs text-slate-400">
-                {grupos.length > 0
-                  ? `Se detectaron ${grupos.length} ${grupos.length === 1 ? 'caso' : 'casos'} de clientes duplicados o semejantes`
-                  : 'Revisión de duplicados al día'}
-              </p>
-            </div>
+  return <dialog ref={dialogo} onClose={e=>{if (!e.currentTarget.open) onClose()}} aria-labelledby="comparador-clientes-titulo"
+      className={css.comparador + ' m-auto flex max-h-[94dvh] w-[calc(100%-1rem)] max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white p-0 text-left shadow-2xl backdrop:bg-slate-950/75 dark:border-slate-700 dark:bg-slate-900 sm:w-[calc(100%-2.5rem)]'}>
+      <header className="flex items-start justify-between gap-4 border-b border-slate-200 px-4 py-4 dark:border-slate-800 sm:px-6">
+        <div className="flex min-w-0 items-start gap-3">
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"><GitMerge size={19}/></span>
+          <div className="min-w-0">
+            <h2 id="comparador-clientes-titulo" className="text-base font-bold text-slate-900 dark:text-white sm:text-lg">Comparar fichas</h2>
+            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Elegí la ficha principal.</p>
           </div>
+        </div>
+        <button type="button" onClick={()=>dialogo.current?.close()} aria-label="Cerrar comparador" className="grid size-10 shrink-0 place-items-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"><X size={19}/></button>
+      </header>
 
-          <div className="flex items-center gap-2">
-            {totalOmitidos > 0 && onRestablecerOmitidos && (
-              <button
-                type="button"
-                onClick={() => {
-                  onRestablecerOmitidos()
-                  notificarExito('Casos omitidos restablecidos para revisión.')
-                }}
-                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-slate-500 hover:text-amber-600 dark:text-slate-400 dark:hover:text-amber-400 bg-slate-100 dark:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-                title="Volver a analizar clientes que marcaste como omitidos"
-              >
-                <RotateCcw size={11} />
-                <span>{totalOmitidos} omitidos</span>
-              </button>
-            )}
+      {cantidadCasos > 1 && <nav aria-label="Casos para revisar" className="flex gap-2 overflow-x-auto border-b border-slate-200 px-4 py-3 dark:border-slate-800 sm:px-6">
+        <button type="button" className="rounded-lg bg-chefsy-50 px-3 py-2 text-sm text-chefsy-800 disabled:opacity-40" disabled={!indiceCaso || procesando} onClick={()=>cambiarCaso(indiceCaso-1)}>Anterior</button>
+        <span className="my-auto flex-1 text-center text-sm dark:text-white">Caso {indiceCaso+1} de {cantidadCasos}</span>
+        <button type="button" className="rounded-lg bg-chefsy-50 px-3 py-2 text-sm text-chefsy-800 disabled:opacity-40" disabled={indiceCaso+1 === cantidadCasos || procesando} onClick={()=>cambiarCaso(indiceCaso+1)}>Siguiente</button>
+      </nav>}
 
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-            >
-              <X size={20} />
-            </button>
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4 sm:p-6">
+        <div className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm dark:border-amber-900/60 dark:bg-amber-950/30 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-2 text-amber-950 dark:text-amber-100">
+            <AlertTriangle size={17} className="mt-0.5 shrink-0"/>
+            <p>{grupo.evidencia}</p>
+          </div>
+          <div className="flex items-center justify-between gap-3 sm:justify-end">
+            <span className="rounded-full bg-white px-3 py-1 text-xs font-bold text-slate-700 dark:bg-slate-900 dark:text-slate-200">{grupo.confianza >= 80 ? 'Coincidencia fuerte' : 'Verificar identidad'}</span>
           </div>
         </div>
 
-        {/* Pestañas de Casos si hay más de 1 */}
-        {grupos.length > 1 && (
-          <div className="flex gap-2 px-6 pt-3 pb-2 overflow-x-auto border-b border-slate-100 dark:border-slate-800 shrink-0">
-            {grupos.map((g, idx) => (
-              <button
-                key={g.idGrupo || `grupo_${idx}`}
-                type="button"
-                onClick={() => setGrupoSeleccionadoIdx(idx)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
-                  idx === safeIdx
-                    ? 'bg-chefsy-500 text-slate-950 shadow-sm'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
-                }`}
-              >
-                Caso #{idx + 1}: {g.clientes[0]?.nombre || 'Cliente'} ({g.clientes.length} fichas)
-              </button>
-            ))}
+        <div>
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Datos para comparar</h3>
+            <span className="text-xs text-slate-500 dark:text-slate-400">Principal {principal + 1} de {cantidadClientes}</span>
           </div>
-        )}
-
-        {/* Cuerpo del Modal */}
-        <div className="p-6 overflow-y-auto space-y-6 flex-1">
-          {grupoActual ? (
-            <>
-              {/* Banner de Diagnóstico del Caso */}
-              <div className="flex items-center justify-between p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-300 text-xs gap-3">
-                <div className="flex items-center gap-2 font-medium min-w-0">
-                  <AlertTriangle size={16} className="shrink-0 text-amber-500" />
-                  <span className="truncate">
-                    {grupoActual.motivo === 'mismo_telefono'
-                      ? 'Mismo número de celular anotado con diferentes variaciones de nombre.'
-                      : 'Nombres iguales o muy semejantes detectados (mismo nombre o sin teléfono).'}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className="font-black px-2 py-0.5 rounded-lg bg-amber-500/20">
-                    {grupoActual.confianza}% Coincidencia
-                  </span>
-                  <button
-                    type="button"
-                    onClick={manejarOmitir}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-200 transition-colors cursor-pointer"
-                    title="No unificar: omitir este caso y considerarlos clientes distintos"
-                  >
-                    <EyeOff size={12} />
-                    <span>Omitir caso</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Lista de Fichas del Caso */}
-              <div>
-                <div className="flex items-center justify-between mb-2.5">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                    Fichas detectadas en este grupo:
-                  </h4>
-                  <span className="text-[11px] text-slate-400">
-                    Elegí cuál es la <strong>Ficha Principal</strong>
-                  </span>
-                </div>
-
-                <div className="space-y-3">
-                  {grupoActual.clientes.map((c, i) => {
-                    const esPrincipal = clientePrincipalIdx === i
-                    const seFusiona = indicesAFusionar.has(i)
-
-                    return (
-                      <div
-                        key={`cliente_ficha_${i}`}
-                        className={`p-4 rounded-2xl border transition-all ${
-                          esPrincipal
-                            ? 'bg-amber-50/40 dark:bg-amber-950/20 border-amber-400 dark:border-amber-700 shadow-xs ring-1 ring-amber-400/50'
-                            : seFusiona
-                            ? 'bg-blue-50/30 dark:bg-blue-950/20 border-blue-300 dark:border-blue-800'
-                            : 'bg-slate-50/50 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800 opacity-60'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="flex items-start gap-3 min-w-0">
-                            {/* Selector de Principal o Checkbox de Fusión */}
-                            {esPrincipal ? (
-                              <div
-                                className="w-6 h-6 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center shrink-0 mt-0.5 shadow-xs"
-                                title="Ficha Principal (Oficial)"
-                              >
-                                <Crown size={14} className="stroke-[2.5]" />
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => toggleFusionarSecundario(i)}
-                                className="w-6 h-6 rounded-xl flex items-center justify-center shrink-0 mt-0.5 text-blue-600 dark:text-blue-400 cursor-pointer"
-                                title={seFusiona ? 'Desmarcar fusión' : 'Marcar para fusionar'}
-                              >
-                                {seFusiona ? <CheckSquare size={20} /> : <Square size={20} className="text-slate-400" />}
-                              </button>
-                            )}
-
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="text-sm font-bold text-slate-800 dark:text-slate-100">
-                                  {c.nombre}
-                                </span>
-                                {esPrincipal ? (
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300">
-                                    <Crown size={10} /> Principal
-                                  </span>
-                                ) : seFusiona ? (
-                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-700 dark:text-blue-300">
-                                    Se unificará
-                                  </span>
-                                ) : (
-                                  <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-400">
-                                    Se conservará separada
-                                  </span>
-                                )}
-                              </div>
-
-                              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1 text-xs text-slate-500 dark:text-slate-400">
-                                <span className="flex items-center gap-1 font-mono">
-                                  <Phone size={12} className="text-slate-400" />
-                                  {c.telefono && c.telefono !== 'Sin especificar'
-                                    ? formatearTelefonoArgentino(c.telefono)
-                                    : 'Sin teléfono'}
-                                </span>
-                                {c.direccion && c.direccion !== 'Retiro / Consumo Local' && (
-                                  <span className="flex items-center gap-1 truncate max-w-xs" title={c.direccion}>
-                                    <MapPin size={12} className="text-slate-400 shrink-0" />
-                                    {c.direccion}
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Estadísticas de la ficha y botón de hacer principal */}
-                          <div className="flex flex-col items-end gap-1.5 shrink-0">
-                            <span className="inline-flex items-center gap-1 font-bold text-xs bg-slate-200/60 dark:bg-slate-700/60 px-2 py-0.5 rounded-lg text-slate-700 dark:text-slate-300">
-                              <ShoppingBag size={12} /> {c.totalPedidos} {c.totalPedidos === 1 ? 'ped.' : 'peds.'}
-                            </span>
-                            {!esPrincipal && (
-                              <button
-                                type="button"
-                                onClick={() => elegirComoPrincipal(i)}
-                                className="text-[10px] font-bold text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
-                              >
-                                Hacer Principal
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              </div>
-
-              {/* Datos Oficiales que Prevalecerán */}
-              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-700/80 space-y-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                    Datos finales de la ficha unificada:
-                  </h4>
-                  <span className="text-[10px] text-slate-400">Podés modificarlos si deseás</span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">
-                      Nombre Oficial
-                    </label>
-                    <input
-                      type="text"
-                      value={nombreElegido}
-                      onChange={(e) => setNombreElegido(e.target.value)}
-                      placeholder="Nombre del cliente"
-                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-semibold text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-chefsy/50"
-                    />
+          <div className="overflow-x-auto pb-2" role="region" aria-label="Comparación de fichas de clientes" tabIndex={0}>
+            <div className="grid min-w-max gap-3" style={{ gridTemplateColumns: `repeat(${cantidadClientes}, minmax(230px, 1fr))` } as CSSProperties}>
+              {grupo.clientes.map((cliente, indice) => {
+                const esPrincipal = indice === principal
+                const seFusiona = fusionar.has(indice) && !esPrincipal
+                return <article key={indice} className={'w-[min(76vw,290px)] rounded-xl border p-4 ' + (esPrincipal ? 'border-amber-400 bg-amber-50/60 ring-1 ring-amber-300 dark:border-amber-700 dark:bg-amber-950/20' : seFusiona ? 'border-blue-300 bg-blue-50/50 dark:border-blue-800 dark:bg-blue-950/20' : 'border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900')}>
+                  <div className="mb-4 flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Ficha {indice + 1}</span>
+                      <h4 className="mt-1 break-words text-base font-bold text-slate-900 dark:text-white">{cliente.nombre || 'Sin nombre'}</h4>
+                    </div>
+                    <span className={'grid size-8 shrink-0 place-items-center rounded-lg ' + (esPrincipal ? 'bg-amber-500 text-white' : 'bg-slate-100 text-slate-500 dark:bg-slate-800')}>
+                      {esPrincipal ? <Crown size={16}/> : <Users size={16}/>}
+                    </span>
                   </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">
-                      Celular Oficial
+                  <dl className="space-y-3 text-sm">
+                    <div><dt className="text-[11px] font-medium text-slate-500">Teléfono</dt><dd className="mt-0.5 flex items-start gap-2 break-all font-medium text-slate-800 dark:text-slate-200"><Phone size={14} className="mt-0.5 shrink-0 text-slate-400"/>{cliente.telefono && cliente.telefono !== 'Sin especificar' ? formatearTelefonoArgentino(cliente.telefono) : 'Sin teléfono'}</dd></div>
+                    <div><dt className="text-[11px] font-medium text-slate-500">Dirección</dt><dd className="mt-0.5 flex items-start gap-2 break-words text-slate-800 dark:text-slate-200"><MapPin size={14} className="mt-0.5 shrink-0 text-slate-400"/>{cliente.direccion && cliente.direccion !== 'Retiro / Consumo Local' ? cliente.direccion : 'Sin dirección guardada'}</dd></div>
+                    <div className="grid grid-cols-2 gap-2 border-y border-slate-200 py-3 dark:border-slate-700">
+                      <div><dt className="text-[11px] font-medium text-slate-500">Pedidos</dt><dd className="mt-1 flex items-center gap-1.5 font-bold text-slate-900 dark:text-white"><ShoppingBag size={14} className="text-slate-400"/>{cliente.totalPedidos}</dd></div>
+                      <div><dt className="text-[11px] font-medium text-slate-500">Consumo</dt><dd className="mt-1 font-bold text-slate-900 dark:text-white">{formatearPrecio(cliente.totalGastado)}</dd></div>
+                    </div>
+                    <div><dt className="text-[11px] font-medium text-slate-500">Último pedido</dt><dd className="mt-0.5 flex items-center gap-2 text-slate-700 dark:text-slate-300"><CalendarDays size={14} className="shrink-0 text-slate-400"/>{fechaCorta(cliente.ultimoPedidoFecha)}</dd></div>
+                  </dl>
+                  <div className="mt-4 border-t border-slate-200 pt-3 dark:border-slate-700">
+                    <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-semibold text-slate-800 dark:text-slate-100">
+                      <input type="radio" name={'principal-' + grupo.idGrupo} checked={esPrincipal} onChange={() => elegirPrincipal(indice)} className="size-4 accent-amber-500"/>
+                      Conservar como principal
                     </label>
-                    <input
-                      type="text"
-                      value={telefonoElegido}
-                      onChange={(e) => setTelefonoElegido(e.target.value)}
-                      placeholder="Ej: 3834112233"
-                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono font-semibold text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-chefsy/50"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">
-                      Dirección Frecuente Oficial
+                    <label className={'flex min-h-11 cursor-pointer items-center gap-2 text-sm font-medium ' + (esPrincipal ? 'text-slate-400' : 'text-slate-700 dark:text-slate-300')}>
+                      <input type="checkbox" checked={seFusiona} disabled={esPrincipal} onChange={() => alternarFusion(indice)} className="size-4 accent-blue-600"/>
+                      Fusionar esta ficha
                     </label>
-                    <input
-                      type="text"
-                      value={direccionElegida}
-                      onChange={(e) => setDireccionElegida(e.target.value)}
-                      placeholder="Ej: Calle Principal 123"
-                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-medium text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-chefsy/50"
-                    />
                   </div>
-                </div>
-
-                <div className="pt-1 text-[11px] text-slate-400 space-y-0.5">
-                  <p>• Los pedidos de las fichas marcadas se reasignarán a <strong>{nombreElegido || 'la ficha oficial'}</strong>.</p>
-                  <p>• Los puntos de fidelidad y estadísticas de consumo se sumarán en una sola cuenta.</p>
-                </div>
-              </div>
-            </>
-          ) : (
-            <div className="text-center py-12 text-slate-400 space-y-4">
-              <CheckCircle size={44} className="mx-auto text-emerald-500 opacity-90" />
-              <div>
-                <p className="font-bold text-base text-slate-700 dark:text-slate-200">¡Agenda al día!</p>
-                <p className="text-xs mt-1 text-slate-500 dark:text-slate-400">
-                  No hay sugerencias de duplicados pendientes para revisar.
-                </p>
-                {totalOmitidos > 0 && (
-                  <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-2">
-                    Tenés {totalOmitidos} {totalOmitidos === 1 ? 'caso omitido' : 'casos omitidos'} (tratados como clientes distintos).
-                  </p>
-                )}
-              </div>
-
-              {totalOmitidos > 0 && onRestablecerOmitidos && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onRestablecerOmitidos()
-                    notificarExito('Casos omitidos restablecidos para revisión.')
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 border border-amber-200/60 dark:border-amber-900/40 rounded-xl hover:bg-amber-100 dark:hover:bg-amber-950/60 transition-colors cursor-pointer"
-                >
-                  <RotateCcw size={13} />
-                  <span>Volver a revisar casos omitidos</span>
-                </button>
-              )}
+                </article>
+              })}
             </div>
-          )}
+          </div>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Deslizá horizontalmente para comparar más fichas. La ficha principal queda como referencia.</p>
         </div>
 
-        {/* Footer */}
-        {grupoActual ? (
-          <div className="px-6 py-4 bg-slate-50 dark:bg-slate-800/40 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
-            <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-start">
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-3.5 py-2 text-xs font-bold text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 cursor-pointer rounded-xl hover:bg-slate-200/50 dark:hover:bg-slate-700/50 transition-colors"
-              >
-                Cerrar
-              </button>
-
-              <button
-                type="button"
-                onClick={manejarOmitir}
-                disabled={procesando}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 bg-slate-200/70 dark:bg-slate-700/70 hover:bg-slate-300 dark:hover:bg-slate-600 transition-all cursor-pointer disabled:opacity-50"
-                title="Marcar como personas distintas y no volver a sugerir este grupo"
-              >
-                <EyeOff size={14} className="text-slate-500 dark:text-slate-400" />
-                <span>Omitir (Son distintos)</span>
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={ejecutarFusion}
-              disabled={procesando || !nombreElegido || cantidadSecundariosSeleccionados === 0}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-chefsy-500 hover:bg-chefsy-400 active:scale-95 text-slate-950 font-bold text-xs transition-all shadow-md cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {procesando ? (
-                <>
-                  <Loader2 size={14} className="animate-spin" />
-                  <span>Unificando pedidos...</span>
-                </>
-              ) : cantidadSecundariosSeleccionados === 0 ? (
-                <span>Seleccioná al menos 1 ficha</span>
-              ) : (
-                <>
-                  <CheckCircle size={14} />
-                  <span>
-                    Unificar {cantidadSecundariosSeleccionados} {cantidadSecundariosSeleccionados === 1 ? 'ficha' : 'fichas'} en &quot;{nombreElegido}&quot;
-                  </span>
-                </>
-              )}
-            </button>
+        <section aria-labelledby="datos-finales-titulo" className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800/50">
+          <div className="mb-3">
+            <h3 id="datos-finales-titulo" className="text-sm font-bold text-slate-900 dark:text-white">Datos que quedarán en la ficha final</h3>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Solo se actualiza la agenda. Se conservan pedidos originales, direcciones, puntos y cuentas.</p>
           </div>
-        ) : (
-          <div className="px-6 py-4 bg-slate-50 dark:bg-slate-800/40 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end shrink-0">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 bg-slate-200 dark:bg-slate-700 rounded-xl hover:bg-slate-300 dark:hover:bg-slate-600 transition-colors cursor-pointer"
-            >
-              Cerrar
-            </button>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">Nombre
+              <input value={nombre} onChange={evento => setNombre(evento.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-900 outline-none focus-visible:ring-2 focus-visible:ring-chefsy-500 dark:border-slate-600 dark:bg-slate-900 dark:text-white"/>
+            </label>
+            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">Teléfono
+              <input value={telefono} onChange={evento => setTelefono(evento.target.value)} inputMode="tel" className="mt-1 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-900 outline-none focus-visible:ring-2 focus-visible:ring-chefsy-500 dark:border-slate-600 dark:bg-slate-900 dark:text-white"/>
+            </label>
+
           </div>
-        )}
+          <p className="mt-3 text-xs text-slate-600 dark:text-slate-300">{problema || ('Se mostrarán ' + pedidoIds.length + ' pedidos bajo esta ficha.')}</p>
+        </section>
       </div>
-    </div>
-  )
+
+      <footer className="flex flex-col gap-3 border-t border-slate-200 bg-white px-4 py-4 dark:border-slate-800 dark:bg-slate-900 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+        <button type="button" onClick={onOmitir} disabled={procesando} className="inline-flex min-h-10 items-center justify-center gap-2 self-center rounded-lg px-3 text-sm font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800"><EyeOff size={15}/> Mantener separadas</button>
+        <div className="flex justify-between gap-2">
+          <button type="button" onClick={()=>dialogo.current?.close()} disabled={procesando} className="min-h-11 rounded-lg px-4 text-sm font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">Cancelar</button>
+          <button type="button" onClick={()=>void ejecutarFusion()} disabled={procesando || !!problema || secundarios.length === 0}
+            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-chefsy-600 px-4 text-sm font-bold text-white hover:bg-chefsy-700 disabled:cursor-not-allowed disabled:opacity-50">
+            {procesando ? <><Loader2 size={16} className="animate-spin"/> Unificando…</> : <><Check size={16}/> Unificar {1 + secundarios.length} fichas</>}
+          </button>
+        </div>
+      </footer>
+  </dialog>
+}
+
+export default function ModalFusionClientes(props: Props) {
+  const { isOpen, onClose, grupos, onOmitir, onFusionCompletada, totalOmitidos = 0, onRestablecerOmitidos } = props
+  const [indiceCaso, setIndiceCaso] = useState(0)
+  if (!isOpen) return null
+
+  const indiceSeguro = Math.min(indiceCaso, Math.max(0, grupos.length - 1))
+  const grupo = grupos[indiceSeguro]
+  function omitirCaso() {
+    if (!grupo) return
+    onOmitir?.(grupo)
+    notificarExito('Caso omitido. Las fichas se mantendrán separadas.')
+    setIndiceCaso(actual => Math.max(0, Math.min(actual, grupos.length - 2)))
+  }
+
+  if (!grupo) return <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/75 p-4">
+    <section role="dialog" aria-modal="true" aria-labelledby="comparador-vacio-titulo" className="w-full max-w-lg rounded-2xl bg-white p-6 text-center shadow-2xl dark:bg-slate-900">
+      <div className="mx-auto grid size-12 place-items-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"><Check size={22}/></div>
+      <h2 id="comparador-vacio-titulo" className="mt-3 text-lg font-bold text-slate-900 dark:text-white">No hay casos para revisar</h2>
+      <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">No encontramos posibles duplicados pendientes.</p>
+      {totalOmitidos > 0 && onRestablecerOmitidos && <button type="button" onClick={()=>{onRestablecerOmitidos();notificarExito('Casos omitidos disponibles para revisar de nuevo.')}} className="mx-auto mt-4 inline-flex min-h-10 items-center gap-2 rounded-lg border px-3 text-sm font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"><RotateCcw size={15}/> Revisar {totalOmitidos} omitidos</button>}
+      <button type="button" onClick={onClose} className="mt-5 block min-h-11 w-full rounded-lg bg-slate-900 px-4 text-sm font-bold text-white dark:bg-white dark:text-slate-900">Cerrar</button>
+    </section>
+  </div>
+
+  return <ModalCaso key={grupo.idGrupo} grupo={grupo} cantidadCasos={grupos.length} indiceCaso={indiceSeguro}
+    cambiarCaso={setIndiceCaso} onClose={onClose} onOmitir={omitirCaso} onFusionCompletada={onFusionCompletada}/>
 }

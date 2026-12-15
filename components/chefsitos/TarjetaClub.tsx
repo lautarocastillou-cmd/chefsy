@@ -29,7 +29,7 @@ export function TarjetaClub({perfil,nombre,saldo}:{perfil:Datos;nombre:string;sa
   const numero = perfil.numero.match(/.{1,4}/g)?.join(' ')
   return <div className={css.marco} onPointerMove={inclinar} onPointerDown={inclinar}
     onPointerCancel={centrar} onPointerLeave={centrar} onPointerUp={centrar}>
-    <section className={css.tarjeta} data-metal={perfil.opciones.niveles ? nivel : 2} aria-label="Tarjeta de socio">
+    <section className={css.tarjeta} data-pase-club data-metal={perfil.opciones.niveles ? nivel : 2} aria-label="Tarjeta de socio">
       <div className={css.fila}>
         <b>Chefsy Club</b><span>{perfil.opciones.niveles ? metales[nivel] : 'Socio'}</span>
       </div>

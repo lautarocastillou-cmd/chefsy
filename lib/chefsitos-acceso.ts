@@ -24,11 +24,13 @@ function clave() {
   return new TextEncoder().encode(secreto + ':chefsitos')
 }
 
-/** La sesion del club dura siete dias desde el ultimo uso. */
+/** La sesión vence tras siete días sin actividad y, como máximo, a los 90 días. */
 const DIAS_SESION_CLUB = 7
+const DIAS_MAXIMOS_SESION_CLUB = 90
+const SEGUNDOS_DIA = 86400
 
-async function firmarClub(telefono: string, version: string) {
-  return await new SignJWT({ version }).setSubject(telefono)
+async function firmarClub(telefono: string, version: string, inicioSesion = Math.floor(Date.now() / 1000)) {
+  return await new SignJWT({ version, inicioSesion }).setSubject(telefono)
     .setProtectedHeader({ alg: 'HS256' }).setAudience(audiencia)
     .setIssuedAt().setExpirationTime(`${DIAS_SESION_CLUB}d`).sign(clave())
 }
@@ -36,7 +38,7 @@ async function firmarClub(telefono: string, version: string) {
 export async function iniciarClub(telefono: string, version: string) {
   const token = await firmarClub(telefono, version)
   const jar = await cookies()
-  jar.set(sesion, token, { ...opciones, maxAge: DIAS_SESION_CLUB * 86400 })
+  jar.set(sesion, token, { ...opciones, maxAge: DIAS_SESION_CLUB * SEGUNDOS_DIA })
   jar.set(solicitud, '', { ...opciones, maxAge: 0 })
 }
 
@@ -44,14 +46,19 @@ export async function iniciarClub(telefono: string, version: string) {
  * Renueva la cookie cuando el socio sigue usando el club.
  *
  * Sin esto la sesion vence a los siete dias del ingreso, por mas que el
- * cliente entre todos los dias: el token lleva una expiracion fija y
- * nadie lo reemitia. Con la renovacion, los siete dias se cuentan desde
- * el ultimo uso.
+ * cliente entre todos los días. La fecha de inicio original se conserva
+ * para aplicar también el límite absoluto de 90 días.
  */
-export async function renovarClub(telefono: string, version: string) {
-  const token = await firmarClub(telefono, version)
+export async function renovarClub(telefono: string, version: string, inicioSesion: number) {
+  const token = await firmarClub(telefono, version, inicioSesion)
   const jar = await cookies()
-  jar.set(sesion, token, { ...opciones, maxAge: DIAS_SESION_CLUB * 86400 })
+  const restante = inicioSesion + DIAS_MAXIMOS_SESION_CLUB * SEGUNDOS_DIA - Math.floor(Date.now() / 1000)
+  jar.set(sesion, token, { ...opciones, maxAge: Math.min(DIAS_SESION_CLUB * SEGUNDOS_DIA, restante) })
+}
+
+async function expirarSesionClub() {
+  const jar = await cookies()
+  jar.set(sesion, '', { ...opciones, maxAge: 0 })
 }
 
 export async function cerrarClub() {
@@ -145,11 +152,20 @@ export async function emitirCodigo(tel: string, referencia: string, actor: strin
     tel, referencia, actor, resumen: resumenCodigo(referencia, codigo),
   })
   if (error) throw error
-  if (data === true && enlace) {
-    return '¡Gracias por tu pedido! Completá tu registro en Chefsitos desde este enlace personal de un solo uso. Vence en 10 minutos. No lo compartas.\n' +
+  if (data !== true) return null
+  const mensaje = enlace
+    ? '¡Gracias por tu pedido! Completá tu registro en Chefsitos desde este enlace personal de un solo uso. Vence en 10 minutos. No lo compartas.\n' +
       origenChefsitos().origin + '/chefsitos#alta=' + referencia + '.' + codigo
-  }
-  return data === true ? 'Chefsitos · Tu código es ' + codigo + '. Vence en 10 minutos. Ingresalo solo en Chefsy. Nunca lo compartas. Si no lo pediste, ignorá este mensaje.' : null
+    : 'Chefsitos · Tu código es ' + codigo + '. Vence en 10 minutos. Ingresalo solo en Chefsy. Nunca lo compartas. Si no lo pediste, ignorá este mensaje.'
+  // Registro para el panel de mensajes: best-effort, nunca corta la respuesta.
+  try {
+    const { error: registro } = await db.from('mensajes_bot').insert({
+      telefono: tel, referencia, texto: mensaje,
+      origen: actor === 'Bot del local' ? 'bot' : 'admin', actor,
+    })
+    if (registro) console.error('[Chefsitos] No se registró el mensaje', registro.code)
+  } catch { /* sin registro: el mensaje igual se devuelve */ }
+  return mensaje
 }
 
 /**
@@ -200,16 +216,32 @@ export async function socioActual() {
   const token = (await cookies()).get(sesion)?.value
   if (!token) return null
   const jwt = await jwtVerify(token, clave(), { audience: audiencia, algorithms: ['HS256'] }).catch(() => null)
+  if (!jwt) {
+    await expirarSesionClub()
+    return null
+  }
   const telefono = jwt?.payload.sub
   const version = jwt?.payload.version
-  if (!telefono || !/^\d{10}$/.test(telefono) || typeof version !== 'string') return null
+  // Los tokens anteriores al límite absoluto usan su emisión más reciente
+  // como inicio, así se mantienen compatibles durante la actualización.
+  const inicioSesion = jwt.payload.inicioSesion ?? jwt.payload.iat
+  if (!telefono || !/^\d{10}$/.test(telefono) || typeof version !== 'string' ||
+      typeof inicioSesion !== 'number' || !Number.isSafeInteger(inicioSesion)) {
+    await expirarSesionClub()
+    return null
+  }
+  if (Math.floor(Date.now() / 1000) >= inicioSesion + DIAS_MAXIMOS_SESION_CLUB * SEGUNDOS_DIA) {
+    await expirarSesionClub()
+    return null
+  }
   // El filtro por version_pin es lo que invalida la sesion cuando el PIN
   // cambia: si no coincide, no hay fila y el socio no existe.
   const { data, error } = await obtenerSupabaseAdmin().from('puntos_cuentas')
     .select('telefono, nombre, creado_en').eq('telefono', telefono).eq('version_pin', version).maybeSingle()
   if (error) throw error
   if (!data) return null
-  return { ...data, version }
+  await renovarClub(telefono, version, inicioSesion)
+  return { ...data, version, inicioSesion }
 }
 
 export async function localAbiertoParaCanjes() {

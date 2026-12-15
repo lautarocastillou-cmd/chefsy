@@ -1,10 +1,10 @@
 'use client'
 
+import { problemaNombre, problemaTelefono, limpiarNombre, normalizarTelefonoArgentino } from '@/lib/motor-clientes'
 import React, { useState, useEffect, useMemo } from 'react'
 import {
-  Search, Plus, Key, Edit2, Trash2, X, Check, AlertTriangle, User, Phone, Coins, ShieldAlert
+  Search, Plus, Key, Edit2, Trash2, X, AlertTriangle, User, Phone, ShieldAlert
 } from 'lucide-react'
-import { formatearPrecio } from '@/lib/utils'
 import { notificarExito, notificarError } from '@/lib/notificaciones'
 
 interface CuentaCliente {
@@ -188,15 +188,25 @@ export default function AdministradorCuentasClientes() {
     }
   }
 
+  const [soloRevision, setSoloRevision] = useState(false)
+  const alertas = useMemo(() => {
+    const numeros = new Map<string, number>()
+    for (const c of clientes) {
+      const tel = normalizarTelefonoArgentino(c.telefono)
+      numeros.set(tel, (numeros.get(tel) || 0) + 1)
+    }
+    return new Map(clientes.map(c => [c.id, problemaNombre(c.nombre) || problemaTelefono(c.telefono) ||
+      ((numeros.get(normalizarTelefonoArgentino(c.telefono)) || 0) > 1 ? 'Teléfono compartido' : '')]))
+  }, [clientes])
   const filtrados = useMemo(() => {
-    const q = (busqueda || '').toLowerCase()
+    const q = limpiarNombre(busqueda)
     return (Array.isArray(clientes) ? clientes : []).filter(c => {
       if (!c) return false
-      const nom = (c.nombre || '').toString().toLowerCase()
-      const tel = (c.telefono || '').toString().toLowerCase()
-      return nom.includes(q) || tel.includes(q)
+      if (soloRevision && !alertas.get(c.id)) return false
+      return limpiarNombre(c.nombre).includes(q) || c.telefono?.includes(q) ||
+        (!!normalizarTelefonoArgentino(busqueda) && normalizarTelefonoArgentino(c.telefono).includes(normalizarTelefonoArgentino(busqueda)))
     })
-  }, [clientes, busqueda])
+  }, [clientes, busqueda, soloRevision, alertas])
 
   return (
     <div className="space-y-6">
@@ -218,6 +228,7 @@ export default function AdministradorCuentasClientes() {
           )}
         </div>
 
+        <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={soloRevision} onChange={e=>setSoloRevision(e.target.checked)}/>Para revisar ({Array.from(alertas.values()).filter(Boolean).length})</label>
         <button
           onClick={abrirCrear}
           className="flex items-center justify-center gap-2 bg-chefsy hover:bg-chefsy-600 text-white font-bold px-5 py-2.5 rounded-xl shadow-md transition-all active:scale-95 text-sm shrink-0"
@@ -269,6 +280,7 @@ export default function AdministradorCuentasClientes() {
                       </div>
                       <div>
                         <p>{c.nombre || 'Sin Nombre'}</p>
+                        {alertas.get(c.id) && <p className="text-xs text-amber-800 dark:text-amber-300">{alertas.get(c.id)}</p>}
                         <p className="text-xs font-normal text-slate-400">ID: {(c.id || '').toString().slice(0, 8)}...</p>
                       </div>
                     </td>
@@ -285,7 +297,7 @@ export default function AdministradorCuentasClientes() {
                       <button
                         onClick={() => abrirClave(c)}
                         title="Restablecer Contraseña"
-                        className="p-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-600 dark:bg-blue-950/40 dark:hover:bg-blue-900/60 dark:text-blue-400 transition-colors"
+                        className="p-2 rounded-xl bg-chefsy-50 hover:bg-chefsy-100 text-chefsy-600 dark:bg-chefsy-900/40 dark:hover:bg-chefsy-900/60 dark:text-chefsy-400 transition-colors"
                       >
                         <Key size={16} />
                       </button>
@@ -413,7 +425,7 @@ export default function AdministradorCuentasClientes() {
                   placeholder="Escribí la nueva clave aquí..."
                   value={formClave}
                   onChange={(e) => setFormClave(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                  className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-chefsy-500 font-mono"
                 />
               </div>
 
@@ -434,7 +446,7 @@ export default function AdministradorCuentasClientes() {
                 <button
                   type="submit"
                   disabled={guardando}
-                  className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-5 py-2.5 rounded-xl shadow-md transition-all active:scale-95 text-sm disabled:opacity-50"
+                  className="bg-chefsy-600 hover:bg-chefsy-700 text-white font-bold px-5 py-2.5 rounded-xl shadow-md transition-all active:scale-95 text-sm disabled:opacity-50"
                 >
                   {guardando ? 'Guardando...' : 'Actualizar Clave'}
                 </button>

@@ -1,3 +1,5 @@
+import type { Pedido } from '@/tipos'
+import { type ConCorreccion, aplicarCorreccion, relacionAgenda } from '@/lib/motor-clientes'
 import { unirConsultas } from '@/lib/consumo'
 // ─────────────────────────────────────────────────────
 // app/api/admin/pedidos/route.ts
@@ -190,6 +192,7 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url)
     const soloActivos = searchParams.get('activos') === '1'
     const fecha = searchParams.get('fecha')
+    const agenda = searchParams.get('agenda') === '1' && ['admin','cajero'].includes(sesion.rol)
     const limiteParam = parseInt(searchParams.get('limite') || '', 10)
 
     // Valida que sea una fecha real, no solo que tenga 4-2-2 dígitos:
@@ -208,31 +211,37 @@ export async function GET(request: Request) {
       : 2000
 
     const propio=sesion.rol==='cadete'?sesion.usuario.trim().toLowerCase():null
-    const clave=JSON.stringify([soloActivos,fecha,limite,propio])
+    const clave=JSON.stringify([soloActivos,fecha,limite,propio,agenda])
     const {pedidos,etag}=await consultasLista(clave,async()=>{
       const supabase = obtenerSupabaseAdmin()
 
-      let query = supabase
-        .from('pedidos')
-        .select(COLUMNAS_LISTA)
-        .not('es_prueba', 'is', true)
-        .or('turno_tipo.is.null,turno_tipo.neq.prueba')
+      function consultar(conCorrecciones: boolean) {
+        let query = supabase
+          .from('pedidos')
+          .select(COLUMNAS_LISTA + (conCorrecciones ? relacionAgenda : ''))
+          .not('es_prueba', 'is', true)
+          .or('turno_tipo.is.null,turno_tipo.neq.prueba')
 
-      if(propio!==null)query=query.ilike('cadete_id',propio.replace(/[\\%_]/g,'\\$&')).eq('tipoEntrega','delivery').eq('archivado',false)
-      if (soloActivos) {
-        query = query.eq('archivado', false)
-      }
-      if (fecha) {
-        query = query.eq('fecha', fecha)
-      }
+        if(propio!==null)query=query.ilike('cadete_id',propio.replace(/[\\%_]/g,'\\$&')).eq('tipoEntrega','delivery').eq('archivado',false)
+        if (soloActivos) {
+          query = query.eq('archivado', false)
+        }
+        if (fecha) {
+          query = query.eq('fecha', fecha)
+        }
 
-      const { data, error } = await query
-        .order('created_at', { ascending: false })
-        .limit(limite)
+        return query
+          .order('created_at', { ascending: false })
+          .limit(limite)
+          .overrideTypes<ConCorreccion<Pedido>[], {merge:false}>()
+      }
+      let resultado = await consultar(agenda)
+      if (agenda && resultado.error?.code === "PGRST200") resultado = await consultar(false)
+      const { data, error } = resultado
 
       if (error) throw error
 
-      const pedidos = data || []
+      const pedidos = agenda ? (data || []).map(aplicarCorreccion) : data || []
       const etag = crearEtag(pedidos)
       return {pedidos,etag}
     })

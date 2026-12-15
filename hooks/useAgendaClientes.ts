@@ -3,7 +3,7 @@ import { Pedido } from '@/tipos'
 import { obtenerPedidosHistoricos } from '@/servicios/supabase/pedidos'
 import {
   normalizarTelefonoArgentino,
-  limpiarNombre,
+  limpiarNombre, problemaNombre, problemaTelefono, claveAgenda, calcularSimilitudNombres,
   detectarGruposDuplicados,
   GrupoDuplicado,
   obtenerFirmaGrupo,
@@ -17,7 +17,11 @@ export type { GrupoDuplicado } from '@/lib/motor-clientes'
 export type TipoSegmentoCliente = 'todos' | 'vip' | 'en_riesgo' | 'nuevos' | 'top_ticket'
 export type CriterioOrdenCliente = 'pedidos_desc' | 'gasto_desc' | 'reciente_desc' | 'nombre_asc' | 'ticket_desc'
 
+export type Calidad = 'agenda' | 'revisar' | 'nombre' | 'telefono' | 'duplicados' | 'todos'
 export interface ClienteAgrupado {
+  clave: string
+  alertaNombre: string
+  alertaTelefono: string
   telefono: string
   nombre: string
   direccionMasReciente: string
@@ -37,6 +41,7 @@ export interface ClienteAgrupado {
 export function useAgendaClientes() {
   const [pedidosHistoricos, setPedidosHistoricos] = useState<Pedido[]>([])
   const [cargando, setCargando] = useState(true)
+  const [calidad, setCalidad] = useState<Calidad>('agenda')
   const [busqueda, setBusqueda] = useState('')
   const [segmentoActivo, setSegmentoActivo] = useState<TipoSegmentoCliente>('todos')
   const [criterioOrden, setCriterioOrden] = useState<CriterioOrdenCliente>('pedidos_desc')
@@ -46,7 +51,7 @@ export function useAgendaClientes() {
   const cargarPedidos = useCallback(async () => {
     try {
       setError(null)
-      const data = await obtenerPedidosHistoricos()
+      const data = await obtenerPedidosHistoricos(undefined, undefined, true)
       setPedidosHistoricos(data)
     } catch (err: unknown) {
       const mensaje = err instanceof Error ? err.message : 'Error al cargar clientes'
@@ -68,17 +73,8 @@ export function useAgendaClientes() {
 
     // Agrupar pedidos por teléfono normalizado canónico (o nombre limpio si no hay celular)
     pedidosHistoricos.forEach((p) => {
-      if (!p) return
-      const telNorm = normalizarTelefonoArgentino(p.telefono)
-      const nomLimpio = limpiarNombre(p.cliente)
-
-      let clave = telNorm
-      if (!clave && nomLimpio && nomLimpio.length >= 3) {
-        clave = `nom_${nomLimpio}`
-      }
-
-      if (!clave) return
-
+      if (!p || p.es_prueba || p.estado === 'cancelado') return
+      const clave = claveAgenda(p)
       if (!grupos[clave]) {
         grupos[clave] = []
       }
@@ -97,11 +93,11 @@ export function useAgendaClientes() {
       })
 
       const ultimoPedido = ordenados[0] || {}
-      const nombre = (ultimoPedido.cliente || 'Cliente Anónimo').toString()
-      const telefono = ordenados.find(p => Boolean(p.telefono && normalizarTelefonoArgentino(p.telefono)))?.telefono || ultimoPedido.telefono || 'Sin especificar'
+      const nombre = ultimoPedido.cliente?.trim().replace(/\s+/g, ' ') || 'Sin nombre'
+      const telefono = ultimoPedido.telefono?.trim() || 'Sin especificar'
 
       // Buscar la dirección más reciente
-      const ultimoDelivery = ordenados.find((p) => p?.tipoEntrega === 'delivery')
+      const ultimoDelivery = ordenados.find((p) => p?.tipoEntrega === 'delivery' && p.direccion?.trim())
       const direccionMasReciente = (ultimoDelivery?.direccion || 'Retiro / Consumo Local').toString()
 
       // Contar pedidos válidos para gasto total
@@ -147,6 +143,7 @@ export function useAgendaClientes() {
       const esTopTicket = ticketPromedio >= 18000
 
       return {
+        clave, alertaNombre: problemaNombre(ultimoPedido.cliente), alertaTelefono: problemaTelefono(telefono),
         telefono,
         nombre,
         direccionMasReciente,
@@ -167,9 +164,44 @@ export function useAgendaClientes() {
     return listaClientes
   }, [pedidosHistoricos])
 
+  // Control de casos duplicados omitidos/ignorados
+  const [firmasOmitidas, setFirmasOmitidas] = useState<string[]>([])
+
+  useEffect(() => {
+    setFirmasOmitidas(obtenerFirmasOmitidas())
+  }, [])
+
+  const omitirGrupo = useCallback((grupo: GrupoDuplicado) => {
+    const firma = obtenerFirmaGrupo(grupo)
+    if (!firma) return
+    const actualizadas = guardarFirmaOmitida(firma)
+    setFirmasOmitidas(actualizadas)
+  }, [])
+
+  const restablecerOmitidos = useCallback(() => {
+    restablecerFirmasOmitidas()
+    setFirmasOmitidas([])
+  }, [])
+
+  // Detección automática de duplicados por motor de semejanzas (excluyendo omitidos)
+  const todos = useMemo(() => detectarGruposDuplicados(clientesAgrupados), [clientesAgrupados])
+  const gruposDuplicados = useMemo(() => {
+    const setOmitidas = new Set(firmasOmitidas)
+    return todos.filter(g => !setOmitidas.has(obtenerFirmaGrupo(g)))
+  }, [todos, firmasOmitidas])
+
+  const pendientes = useMemo(() => new Set(gruposDuplicados.flatMap(g => g.clientes.map(c => c.pedidoIds[0]))), [gruposDuplicados])
+  const agenda = useMemo(() => clientesAgrupados.filter(c => !c.alertaNombre && !c.alertaTelefono), [clientesAgrupados])
+  const conteos = {
+    agenda: agenda.length, revisar: clientesAgrupados.length - agenda.length,
+    nombre: clientesAgrupados.filter(c => c.alertaNombre).length,
+    telefono: clientesAgrupados.filter(c => c.alertaTelefono).length,
+    duplicados: pendientes.size, todos: clientesAgrupados.length,
+  }
+
   // Métricas Macro y Conteo por Segmentos
   const metricas = useMemo(() => {
-    const totalClientes = clientesAgrupados.length
+    const totalClientes = agenda.length
     
     let clienteEstrella = 'N/A'
     let maxPedidos = 0
@@ -181,7 +213,7 @@ export function useAgendaClientes() {
     let conteoNuevos = 0
     let conteoTopTicket = 0
 
-    clientesAgrupados.forEach((c) => {
+    agenda.forEach((c) => {
       if (!c) return
       if (c.esVip) conteoVip++
       if (c.enRiesgo) conteoEnRiesgo++
@@ -209,19 +241,24 @@ export function useAgendaClientes() {
       conteoNuevos,
       conteoTopTicket,
     }
-  }, [clientesAgrupados])
+  }, [agenda])
 
   // Filtrar y ordenar clientes
   const clientesFiltrados = useMemo(() => {
     if (!Array.isArray(clientesAgrupados)) return []
-    const query = (busqueda || '').toLowerCase()
-
-    const resultado = clientesAgrupados.filter((c) => {
-      if (!c) return false
-      const nom = (c.nombre || '').toLowerCase()
-      const tel = (c.telefono || '').toLowerCase()
-      const coincideBusqueda = nom.includes(query) || tel.includes(query)
-      if (!coincideBusqueda) return false
+    const query = limpiarNombre(busqueda)
+    const digitos = /^[+()\s.\d-]+$/.test(busqueda) ? normalizarTelefonoArgentino(busqueda) || busqueda.replace(/\D/g,'') : ''
+    const resultado = clientesAgrupados.filter(c => {
+      const dudoso = c.alertaNombre || c.alertaTelefono
+      if (calidad === 'agenda' && dudoso) return false
+      if (calidad === 'revisar' && !dudoso) return false
+      if (calidad === 'nombre' && !c.alertaNombre) return false
+      if (calidad === 'telefono' && !c.alertaTelefono) return false
+      if (calidad === 'duplicados' && !pendientes.has(c.pedidosHistoricos[0].id)) return false
+      if (digitos) {
+        if (!(normalizarTelefonoArgentino(c.telefono) || c.telefono.replace(/\D/g,'')).includes(digitos)) return false
+      } else if (query && !limpiarNombre(c.nombre).includes(query) && !limpiarNombre(c.direccionMasReciente).includes(query) &&
+          (query.length < 4 || query.length > 64 || calcularSimilitudNombres(query, c.nombre) < 0.77)) return false
 
       if (segmentoActivo === 'vip') return c.esVip
       if (segmentoActivo === 'en_riesgo') return c.enRiesgo
@@ -251,35 +288,10 @@ export function useAgendaClientes() {
     })
 
     return resultado
-  }, [clientesAgrupados, busqueda, segmentoActivo, criterioOrden])
-
-  // Control de casos duplicados omitidos/ignorados
-  const [firmasOmitidas, setFirmasOmitidas] = useState<string[]>([])
-
-  useEffect(() => {
-    setFirmasOmitidas(obtenerFirmasOmitidas())
-  }, [])
-
-  const omitirGrupo = useCallback((grupo: GrupoDuplicado) => {
-    const firma = obtenerFirmaGrupo(grupo)
-    if (!firma) return
-    const actualizadas = guardarFirmaOmitida(firma)
-    setFirmasOmitidas(actualizadas)
-  }, [])
-
-  const restablecerOmitidos = useCallback(() => {
-    restablecerFirmasOmitidas()
-    setFirmasOmitidas([])
-  }, [])
-
-  // Detección automática de duplicados por motor de semejanzas (excluyendo omitidos)
-  const gruposDuplicados = useMemo(() => {
-    const todos = detectarGruposDuplicados(clientesAgrupados)
-    const setOmitidas = new Set(firmasOmitidas)
-    return todos.filter(g => !setOmitidas.has(obtenerFirmaGrupo(g)))
-  }, [clientesAgrupados, firmasOmitidas])
+  }, [clientesAgrupados, busqueda, segmentoActivo, criterioOrden, calidad, pendientes])
 
   return {
+    calidad, setCalidad, conteos, pendientes,
     cargando,
     error,
     busqueda,

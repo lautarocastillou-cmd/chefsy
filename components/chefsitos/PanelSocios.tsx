@@ -108,7 +108,7 @@ export default function PanelSocios({solicitar,recarga,actualizar,solicitudes,fi
         } catch(err){fallo(err instanceof Error?err.message:'No se pudo crear el socio.')}
         finally {esperar(false)}
       }}>
-        <p>Se va a registrar tu usuario y la fecha del alta. No se genera un código ni se marca al titular como verificado.</p>
+        <p>Se va a registrar tu usuario y la fecha del alta. No se genera un código ni se marca WhatsApp como verificado.</p>
         <div className={css.campos}>
           <label>Nombre y apellido<input name="nombre" required minLength={2} maxLength={60} disabled={ocupado} autoComplete="off"/></label>
           <label>WhatsApp con código de área<input name="telefono" type="tel" required maxLength={30} disabled={ocupado} placeholder="Ej. 11 2345 6789" autoComplete="off" onChange={()=>existente('')}/></label>
@@ -134,7 +134,7 @@ export default function PanelSocios({solicitar,recarga,actualizar,solicitudes,fi
           {!lista.total && vigente && <p>No hay coincidencias. Probá con otro nombre o con los últimos números del WhatsApp.</p>}
           {lista.socios.map(s=><button key={s.numero} className={css.filaSocio} disabled={!vigente} onClick={()=>{mostrar(undefined);seleccionar(s.numero)}}>
             <span><b>{s.nombre||(s.nombrePendiente?s.nombrePendiente+' (sin confirmar)':'Sin nombre')}</b> · {s.telefono}<small>{s.numero}{s.desde && ' · '+(s.altaPor?'Alta manual':'Alta')+' '+fecha(s.desde)}</small></span>
-            <span><b>{puntos(s.saldo)}</b><small>{[acceso(s),s.verificado?'Titular verificado':'Titular sin verificar'].filter(Boolean).join(' · ')}</small></span>
+            <span><b>{puntos(s.saldo)}</b><small>{[acceso(s),s.verificado?'WhatsApp verificado':'WhatsApp sin verificar'].filter(Boolean).join(' · ')}</small></span>
           </button>)}
           {lista.total>40 && <div className="flex items-center justify-between">
             <Button variant="outline" aria-label="Página anterior" disabled={!vigente||!consulta.pagina} onClick={()=>consultar({...consulta,pagina:consulta.pagina-1,demora:0})}><ChevronLeft/></Button>
@@ -143,7 +143,7 @@ export default function PanelSocios({solicitar,recarga,actualizar,solicitudes,fi
           </div>}
         </div>}
         {socio && !error && <>
-          <div><b>{socio.nombre||(socio.solicitud?.estado==='pendiente' && socio.solicitud.nombre?socio.solicitud.nombre+' (sin confirmar)':'Sin nombre')} · {socio.telefono}</b><small>N.º {socio.numero} · {socio.verificado?'Titular verificado en el local':'Titular sin verificar en el local'}</small></div>
+          <div><b>{socio.nombre||(socio.solicitud?.estado==='pendiente' && socio.solicitud.nombre?socio.solicitud.nombre+' (sin confirmar)':'Sin nombre')} · {socio.telefono}</b><small>N.º {socio.numero} · {socio.verificado?'WhatsApp verificado':'WhatsApp sin verificar'}</small></div>
           {socio.desde && <div className={css.campos}>
             <div className={css.info}><b>{socio.altaPor?'Alta manual por '+socio.altaPor:'Cuenta creada'}</b><small>{fecha(socio.desde)} · Hora argentina</small></div>
             <div className={css.info}><b>{acceso(socio)}</b><small>{socio.pinFecha ? 'Última asignación en el local '+fecha(socio.pinFecha)+(socio.pinActor?' · '+socio.pinActor:'') : 'El canje requiere PIN.'}</small></div>

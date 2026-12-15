@@ -3,7 +3,7 @@ import { inicial } from '@/lib/club-chefsitos'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { obtenerIpCliente, verificarRateLimit } from '@/lib/rate-limit'
 import { obtenerConfigPuntos, traducirErrorPuntos } from '@/lib/puntos-servidor'
-import { cerrarClub, iniciarClub, leerSolicitud, renovarClub, socioActual } from '@/lib/chefsitos-acceso'
+import { cerrarClub, iniciarClub, leerSolicitud, socioActual } from '@/lib/chefsitos-acceso'
 import { esPinValido, telefonoSocio, nombreSocio } from '@/lib/puntos-pin'
 
 const headers = { 'Cache-Control': 'private, no-store' }
@@ -56,9 +56,6 @@ export async function POST(request: Request) {
       return respuesta({ error: 'Volvé a iniciar sesión.', codigo: 'SESION' }, 401)
     }
     const telefono = socio.telefono
-    // El socio sigue usando el club: la sesion se renueva por si sola.
-    await renovarClub(telefono, socio.version)
-
     if (accion === 'pin') {
       if (!esPinValido(body.pin) || !esPinValido(body.pinActual)) return fallo('El PIN debe tener 4 dígitos.')
       if (body.pin === body.pinActual) return fallo('Elegí un PIN distinto al actual.')

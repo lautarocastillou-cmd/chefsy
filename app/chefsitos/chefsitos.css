@@ -458,6 +458,17 @@ body:has(.chefsitos-root) {
   letter-spacing: .09em;
   text-transform: uppercase;
 }
+/* Pasos del registro: linea dividida en 3, el tramo actual se llena con transform (GPU, sin JS) */
+.cf-pasos { display:flex; gap:.4rem; }
+.cf-paso { flex:1; height:5px; border-radius:999px; background:#ffffff21; overflow:hidden; }
+.cf-paso i { display:block; height:100%; border-radius:inherit; background:var(--cf-cheddar); transform:scaleX(0); transform-origin:left center; transition:transform .5s cubic-bezier(.22,1,.36,1); }
+.cf-paso.completa i { transform:scaleX(1); }
+.cf-paso.actual i { animation:cf-paso-llena .7s cubic-bezier(.22,1,.36,1) both; }
+@keyframes cf-paso-llena { from { transform:scaleX(0); } to { transform:scaleX(1); } }
+@media (prefers-reduced-motion: reduce) {
+  .cf-paso i { transition:none; }
+  .cf-paso.actual i { animation:none; transform:scaleX(1); }
+}
 .cf-portada h1 { font-size: 16cqi; line-height: 1.02; margin-block: .85rem; letter-spacing: -.015em; }
 .cf-bajada { font-weight: 700; font-size: clamp(.72rem, 4cqi, .9rem); line-height: 1.45; }
 .cf-socio img { width: 35%; right: -4%; bottom: 29%; }

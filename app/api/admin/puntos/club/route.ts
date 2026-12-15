@@ -93,7 +93,7 @@ export async function POST(request: Request) {
         motivo.trim().length<3 || motivo.length>180) return fallo('Revisá la ficha y el motivo.')
       const {error} = await db.rpc('club_ficha',{num:numero,cumpleanos:cumple||null,invita:invita||null,
         confirmado:verificado,actor,motivo:motivo.trim()})
-      if (error?.message==='INVITACION') return fallo('Usá un socio verificado, antes de la primera compra. La invitación se registra una sola vez.')
+      if (error?.message==='INVITACION') return fallo('Usá un socio con WhatsApp verificado, antes de la primera compra. La invitación se registra una sola vez.')
       if (error) throw error
       return responder({ok:true})
     }

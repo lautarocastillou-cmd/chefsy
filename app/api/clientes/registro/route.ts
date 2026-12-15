@@ -1,3 +1,4 @@
+import { problemaNombre, problemaTelefono } from '@/lib/motor-clientes'
 // app/api/clientes/registro/route.ts
 // Registro de nuevo cliente con nombre, teléfono y contraseña.
 // Seguridad: bcrypt, validación estricta, unicidad de teléfono.
@@ -46,6 +47,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'El teléfono es obligatorio.' }, { status: 400 })
     }
     // Solo dígitos, largo entre 8 y 15
+    if (typeof nombre !== 'string' || nombre.length > 120 || problemaNombre(nombre) ||
+        typeof telefono !== 'string' || telefono.length > 40 || problemaTelefono(telefono)) {
+      return NextResponse.json({error: 'Ingresá un nombre real y un teléfono argentino con código de área.'}, {status: 400})
+    }
     const telLimpio = telefono.replace(/\D/g, '')
     if (telLimpio.length < 8 || telLimpio.length > 15) {
       return NextResponse.json({ error: 'Ingresá un número de teléfono válido (8-15 dígitos).' }, { status: 400 })

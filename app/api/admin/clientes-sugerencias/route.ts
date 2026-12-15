@@ -3,7 +3,7 @@ import { unirConsultas } from '@/lib/consumo'
 import { obtenerSesion } from '@/lib/auth-server'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import {
-  consolidarSugerenciasClientes,
+  type ConCorreccion, problemaNombre, problemaTelefono, aplicarCorreccion, relacionAgenda, consolidarSugerenciasClientes,
   CuentaClienteFuente,
   PedidoClienteFuente,
 } from '@/lib/motor-clientes'
@@ -42,11 +42,18 @@ async function cargarSugerencias() {
   const supabase = obtenerSupabaseAdmin()
 
   // El CRM necesita el historial completo para no perder clientes antiguos.
+  async function cargarPedidos(extra = relacionAgenda) {
+    const resultado = await supabase.from('pedidos')
+      .select('cliente, telefono, direccion, coordenadas, metodoPago, tipoEntrega, total, observaciones, productos, estado, created_at' + extra)
+      .not('es_prueba', 'is', true)
+      .or('turno_tipo.is.null,turno_tipo.neq.prueba')
+      .order('created_at', { ascending: false })
+      .overrideTypes<ConCorreccion<PedidoClienteFuente>[], {merge:false}>()
+    if (extra && resultado.error?.code === 'PGRST200') return cargarPedidos('')
+    return resultado
+  }
   const [resPedidos, resCuentas, notasMap] = await Promise.all([
-    supabase
-      .from('pedidos')
-      .select('cliente, telefono, direccion, coordenadas, metodoPago, tipoEntrega, total, observaciones, productos, estado, created_at')
-      .order('created_at', { ascending: false }),
+    cargarPedidos(),
     supabase
       .from('clientes')
       .select('id, nombre, telefono'),
@@ -71,7 +78,7 @@ async function cargarSugerencias() {
 
   const resultado = JSON.stringify(consolidarSugerenciasClientes(
     (cuentasClientes || []) as CuentaClienteFuente[],
-    (pedidos || []) as PedidoClienteFuente[],
+    (pedidos || []).map(aplicarCorreccion).filter(p => !problemaNombre(p.cliente) && !problemaTelefono(p.telefono)),
     notasMap,
   ))
 

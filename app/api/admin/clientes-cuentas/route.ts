@@ -1,3 +1,4 @@
+import { problemaNombre, problemaTelefono } from '@/lib/motor-clientes'
 import { NextResponse } from 'next/server'
 import { randomUUID } from 'crypto'
 import { obtenerSesion } from '@/lib/auth-server'
@@ -46,6 +47,10 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: 'Nombre, teléfono y contraseña son obligatorios' }, { status: 400 })
       }
 
+      if (typeof nombre !== 'string' || nombre.length > 120 || problemaNombre(nombre) ||
+          typeof telefono !== 'string' || telefono.length > 40 || problemaTelefono(telefono)) {
+        return NextResponse.json({error: 'Ingresá un nombre real y un teléfono argentino con código de área.'}, {status: 400})
+      }
       const telLimpio = telefono.replace(/\D/g, '')
       if (telLimpio.length < 8) {
         return NextResponse.json({ error: 'El número de teléfono no es válido' }, { status: 400 })
@@ -108,6 +113,10 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: 'Datos incompletos' }, { status: 400 })
       }
 
+      if (typeof nombre !== 'string' || nombre.length > 120 || problemaNombre(nombre) ||
+          typeof telefono !== 'string' || telefono.length > 40 || problemaTelefono(telefono)) {
+        return NextResponse.json({error: 'Ingresá un nombre real y un teléfono argentino con código de área.'}, {status: 400})
+      }
       const telLimpio = telefono.replace(/\D/g, '')
 
       // Verificar si el teléfono ya lo usa otro cliente

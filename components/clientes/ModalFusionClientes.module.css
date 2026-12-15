@@ -1,0 +1,8 @@
+.comparador:modal {
+  overscroll-behavior: contain;
+}
+
+.comparador::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}

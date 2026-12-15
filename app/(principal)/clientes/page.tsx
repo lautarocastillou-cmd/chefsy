@@ -1,5 +1,6 @@
 'use client'
 
+import { normalizarTelefonoArgentino, problemaNombre, problemaTelefono } from "@/lib/motor-clientes"
 import React, { useState } from 'react'
 import { formatearPrecio } from '@/lib/utils'
 import AdministradorCuentasClientes from '@/components/clientes/AdministradorCuentasClientes'
@@ -12,14 +13,8 @@ import {
   Calendar,
   X,
   User,
-  Users,
-  Award,
-  DollarSign,
   ChevronRight,
   Star,
-  AlertTriangle,
-  Sparkles,
-  Gem,
   ArrowUpDown,
   ExternalLink,
   Send,
@@ -28,7 +23,7 @@ import {
   Clock,
   GitMerge
 } from 'lucide-react'
-import { useAgendaClientes, ClienteAgrupado, TipoSegmentoCliente, CriterioOrdenCliente } from '@/hooks/useAgendaClientes'
+import { useAgendaClientes, ClienteAgrupado } from '@/hooks/useAgendaClientes'
 
 // Componente para renderizar direcciones o badges de GPS limpios
 function DireccionBadge({ direccion }: { direccion: string }) {
@@ -47,10 +42,10 @@ function DireccionBadge({ direccion }: { direccion: string }) {
         target="_blank"
         rel="noopener noreferrer"
         onClick={(e) => e.stopPropagation()}
-        className="inline-flex items-center gap-1.5 text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/50 border border-blue-200/80 dark:border-blue-800/60 px-2.5 py-1 rounded-lg font-bold text-[11px] hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-all shadow-xs group shrink-0"
+        className="inline-flex items-center gap-1.5 text-chefsy-700 dark:text-chefsy-300 bg-chefsy-50 dark:bg-chefsy-900/50 border border-chefsy-200/80 dark:border-chefsy-800/60 px-2.5 py-1 rounded-lg font-bold text-[11px] hover:bg-chefsy-100 dark:hover:bg-chefsy-900/60 transition-all shadow-xs group shrink-0"
         title="Abrir en Google Maps"
       >
-        <MapPin size={12} className="text-blue-600 dark:text-blue-400 shrink-0" />
+        <MapPin size={12} className="text-chefsy-600 dark:text-chefsy-400 shrink-0" />
         <span>Ubicación GPS (Ver Mapa)</span>
         <ExternalLink size={11} className="opacity-60 group-hover:opacity-100 transition-opacity" />
       </a>
@@ -74,6 +69,7 @@ function DireccionBadge({ direccion }: { direccion: string }) {
 
 export default function PaginaAgendaClientes() {
   const {
+    calidad, setCalidad, conteos, pendientes,
     cargando,
     error,
     busqueda,
@@ -96,10 +92,20 @@ export default function PaginaAgendaClientes() {
   const [pestaña, setPestaña] = useState<'agenda' | 'cuentas'>('agenda')
   const [modalFusionAbierto, setModalFusionAbierto] = useState(false)
 
+  const [limite, setLimite] = useState(40)
+  const [caso, setCaso] = useState('')
+  const filtrosCalidad = ([['agenda','Completas'],['revisar','Para revisar'],['nombre','Nombre dudoso'],['telefono','Teléfono dudoso o ausente'],['duplicados','Posibles duplicados'],['todos','Todas']] as const)
+  const visibles = clientesFiltrados.slice(0, limite)
+  const estado = (c: ClienteAgrupado) => {
+    const alertas = [c.alertaNombre, c.alertaTelefono, pendientes.has(c.pedidosHistoricos[0].id) && 'Comparar'].filter(Boolean)
+    return alertas.length ? <p className="mt-1 text-xs font-semibold text-amber-800 dark:text-amber-300">{alertas.join(' · ')}</p> : null
+  }
+
   // Enviar mensaje de WhatsApp con plantillas estratégicas
   const enviarWhatsAppPlantilla = (cliente: ClienteAgrupado, tipo: 'saludo' | 'vip' | 'rescate' | 'favorito') => {
     if (!cliente) return
-    const tel = (cliente.telefono || '').toString().replace(/\D/g, '')
+    if (cliente.alertaTelefono || cliente.alertaNombre) return
+    const tel = '549' + normalizarTelefonoArgentino(cliente.telefono)
     const nombre = (cliente.nombre || 'amigo').split(' ')[0]
     
     let mensaje = `Hola ${nombre}, te saludamos de Chefsy.`
@@ -132,66 +138,32 @@ export default function PaginaAgendaClientes() {
   return (
     <div className="space-y-6 max-w-6xl pb-10">
       
-      {/* Cabecera Principal */}
-      <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors">
-        <div className="flex items-center gap-3.5">
-          <div className="p-2.5 bg-blue-500/10 dark:bg-blue-500/20 text-blue-600 dark:text-blue-400 rounded-2xl shrink-0">
-            <Users size={22} />
-          </div>
+      <header className="rounded-3xl bg-chefsy-700 text-white p-4 sm:p-7">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h1 className="text-xl font-bold text-gray-800 dark:text-slate-100 leading-tight">Gestión de Clientes</h1>
-            <p className="text-xs text-gray-400 dark:text-slate-400">
-              Administrá cuentas de soporte y analizá métricas de consumo de tus clientes
-            </p>
+            <h1 className="chefsy-titulo text-2xl sm:text-4xl tracking-wide">Clientes</h1>
+            <p className="hidden sm:block mt-2 text-sm text-white/80">Historial de compras y calidad de los datos</p>
           </div>
+          <nav className="flex gap-1 rounded-xl bg-black/20 p-1">
+            {(['agenda','cuentas'] as const).map(t => <button key={t} aria-pressed={pestaña === t} onClick={() => setPestaña(t)}
+              className={`rounded-lg px-2 sm:px-4 py-2.5 text-xs sm:text-sm font-bold ${pestaña === t ? 'bg-[var(--chefsy-crema)] text-chefsy-800' : 'hover:bg-white/10'}`}>
+              {t === 'agenda' ? 'Agenda' : 'Cuentas'}
+            </button>)}
+          </nav>
         </div>
-
-        {/* Acciones y Pestañas de navegación */}
-        <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
-          {pestaña === 'agenda' && (
-            <button
-              onClick={() => setModalFusionAbierto(true)}
-              className="relative inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/60 text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/60 shadow-xs cursor-pointer"
-              title="Detectar clientes duplicados o nombres semejantes para unificarlos"
-            >
-              <GitMerge size={14} className="text-amber-600 dark:text-amber-400" />
-              <span>Semejanzas / Duplicados</span>
-              {gruposDuplicados.length > 0 ? (
-                <span className="bg-amber-500 text-white text-[10px] px-1.5 py-0.5 rounded-full font-mono font-bold animate-pulse">
-                  {gruposDuplicados.length}
-                </span>
-              ) : (
-                <span className="text-[10px] text-amber-600/70 dark:text-amber-400/70 font-mono">
-                  (0)
-                </span>
-              )}
-            </button>
-          )}
-
-          <div className="flex items-center gap-2 bg-slate-100 dark:bg-slate-800 p-1.5 rounded-xl self-start sm:self-center">
-            <button
-              onClick={() => setPestaña('agenda')}
-              className={`px-4 py-2 rounded-lg text-xs font-bold transition-all ${
-                pestaña === 'agenda'
-                  ? 'bg-white dark:bg-slate-900 text-chefsy shadow-sm'
-                  : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
-              }`}
-            >
-              Agenda y Métricas
-            </button>
-            <button
-              onClick={() => setPestaña('cuentas')}
-              className={`px-4 py-2 rounded-lg text-xs font-bold transition-all ${
-                pestaña === 'cuentas'
-                  ? 'bg-white dark:bg-slate-900 text-chefsy shadow-sm'
-                  : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
-              }`}
-            >
-              Administrar Cuentas
-            </button>
-          </div>
-        </div>
-      </div>
+        {pestaña === 'agenda' && !cargando && !error && <div className="mt-3 sm:mt-6 grid grid-cols-2 gap-3 border-t border-white/20 pt-3 sm:pt-5 sm:grid-cols-4">
+          {[
+            ['Datos completos', conteos.agenda, 'Fichas con nombre y teléfono'],
+            ['Para revisar', conteos.revisar, 'Fuera de las métricas'],
+            ['Más pedidos', metricas.clienteEstrella, metricas.maxPedidos + ' compras'],
+            ['Mayor consumo', metricas.clienteTopSpender, formatearPrecio(metricas.maxGasto)],
+          ].map(([titulo,valor,detalle]) => <div key={titulo} className={typeof valor === 'number' ? 'min-w-0' : 'hidden min-w-0 sm:block'}>
+            <p className="text-xs font-semibold text-white/75">{titulo}</p>
+            <p className="my-1 truncate text-xl font-extrabold" title={String(valor)}>{valor}</p>
+            <p className="hidden sm:block text-xs text-white/75">{detalle}</p>
+          </div>)}
+        </div>}
+      </header>
 
       {pestaña === 'cuentas' ? (
         <AdministradorCuentasClientes />
@@ -208,131 +180,42 @@ export default function PaginaAgendaClientes() {
       ) : (
         <div className="space-y-6">
 
-          {/* KPIs Macro */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {/* KPI 1 */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 shadow-sm rounded-2xl p-4 flex items-center gap-4 transition-colors">
-              <div className="bg-emerald-50 dark:bg-emerald-950/30 text-emerald-600 dark:text-emerald-400 p-3 rounded-xl">
-                <Users size={24} />
-              </div>
+          <section className="space-y-4 rounded-2xl border border-chefsy-100 bg-white p-4 dark:bg-slate-900 dark:border-slate-800">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <p className="text-[10px] text-gray-450 dark:text-slate-400 font-bold uppercase tracking-wider">Clientes Únicos</p>
-                <p className="text-xl font-bold text-gray-800 dark:text-slate-100">{metricas.totalClientes} clientes</p>
+                <h2 className="text-lg font-extrabold text-chefsy-800 dark:text-white">Revisión de fichas</h2>
+                <p className="text-xs text-slate-600 dark:text-slate-300">Hasta 2.000 pedidos recientes. Se excluyen pruebas y cancelaciones.</p>
               </div>
-            </div>
-
-            {/* KPI 2 */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 shadow-sm rounded-2xl p-4 flex items-center gap-4 transition-colors">
-              <div className="bg-blue-50 dark:bg-blue-950/30 text-blue-600 dark:text-blue-400 p-3 rounded-xl">
-                <Award size={24} />
-              </div>
-              <div>
-                <p className="text-[10px] text-gray-455 dark:text-slate-400 font-bold uppercase tracking-wider">Cliente Estrella</p>
-                <p className="text-sm font-bold text-gray-800 dark:text-slate-100 truncate max-w-[180px]">{metricas.clienteEstrella}</p>
-                <p className="text-[10px] text-slate-400 font-semibold mt-0.5">{metricas.maxPedidos} compras</p>
-              </div>
-            </div>
-
-            {/* KPI 3 */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 shadow-sm rounded-2xl p-4 flex items-center gap-4 transition-colors">
-              <div className="bg-amber-50 dark:bg-amber-950/30 text-amber-600 dark:text-amber-400 p-3 rounded-xl">
-                <DollarSign size={24} />
-              </div>
-              <div>
-                <p className="text-[10px] text-gray-455 dark:text-slate-400 font-bold uppercase tracking-wider">Mayor Comprador</p>
-                <p className="text-sm font-bold text-gray-800 dark:text-slate-100 truncate max-w-[180px]">{metricas.clienteTopSpender}</p>
-                <p className="text-[10px] text-slate-400 font-semibold mt-0.5">{formatearPrecio(metricas.maxGasto)} gastados</p>
-              </div>
-            </div>
-          </div>
-
-          {/* Barra de Segmentos Inteligentes y Buscador */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 p-4 rounded-2xl shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-            
-            {/* Filtros por Segmento */}
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 md:pb-0 scrollbar-hide text-xs">
-              <button
-                onClick={() => setSegmentoActivo('todos')}
-                className={`px-3 py-2 rounded-xl font-bold transition-all shrink-0 flex items-center gap-1.5 ${
-                  segmentoActivo === 'todos'
-                    ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-sm'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                }`}
-              >
-                <span>Todos</span>
-                <span className="text-[10px] opacity-75 font-mono">({metricas.totalClientes})</span>
-              </button>
-
-              <button
-                onClick={() => setSegmentoActivo('vip')}
-                className={`px-3 py-2 rounded-xl font-bold transition-all shrink-0 flex items-center gap-1.5 ${
-                  segmentoActivo === 'vip'
-                    ? 'bg-amber-500 text-white shadow-sm'
-                    : 'bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 border border-amber-200/60 dark:border-amber-900/40 hover:bg-amber-100 dark:hover:bg-amber-950/50'
-                }`}
-              >
-                <Star size={13} className={segmentoActivo === 'vip' ? 'fill-white' : 'fill-amber-500 text-amber-500'} />
-                <span>VIPs (+5)</span>
-                <span className="text-[10px] font-mono">({metricas.conteoVip})</span>
-              </button>
-
-              <button
-                onClick={() => setSegmentoActivo('en_riesgo')}
-                className={`px-3 py-2 rounded-xl font-bold transition-all shrink-0 flex items-center gap-1.5 ${
-                  segmentoActivo === 'en_riesgo'
-                    ? 'bg-red-500 text-white shadow-sm'
-                    : 'bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-300 border border-red-200/60 dark:border-red-900/40 hover:bg-red-100 dark:hover:bg-red-950/50'
-                }`}
-              >
-                <AlertTriangle size={13} />
-                <span>En Riesgo (+25d)</span>
-                <span className="text-[10px] font-mono">({metricas.conteoEnRiesgo})</span>
-              </button>
-
-              <button
-                onClick={() => setSegmentoActivo('nuevos')}
-                className={`px-3 py-2 rounded-xl font-bold transition-all shrink-0 flex items-center gap-1.5 ${
-                  segmentoActivo === 'nuevos'
-                    ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 border border-emerald-200/60 dark:border-emerald-900/40 hover:bg-emerald-100 dark:hover:bg-emerald-950/50'
-                }`}
-              >
-                <Sparkles size={13} />
-                <span>Nuevos</span>
-                <span className="text-[10px] font-mono">({metricas.conteoNuevos})</span>
-              </button>
-
-              <button
-                onClick={() => setSegmentoActivo('top_ticket')}
-                className={`px-3 py-2 rounded-xl font-bold transition-all shrink-0 flex items-center gap-1.5 ${
-                  segmentoActivo === 'top_ticket'
-                    ? 'bg-indigo-600 text-white shadow-sm'
-                    : 'bg-indigo-50 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-300 border border-indigo-200/60 dark:border-indigo-900/40 hover:bg-indigo-100 dark:hover:bg-indigo-950/50'
-                }`}
-              >
-                <Gem size={13} />
-                <span>Top Ticket</span>
-                <span className="text-[10px] font-mono">({metricas.conteoTopTicket})</span>
+              <button onClick={() => {setCaso(''); setModalFusionAbierto(true)}} className="inline-flex w-full sm:w-auto justify-center items-center gap-2 rounded-xl bg-[var(--chefsy-cheddar)] px-4 py-3 text-sm font-bold text-chefsy-900 hover:brightness-105">
+                <GitMerge size={16}/> Comparar duplicados · {gruposDuplicados.length}
               </button>
             </div>
-
-            {/* Buscador */}
-            <div className="w-full md:w-64 flex items-center gap-2 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 bg-slate-50 dark:bg-slate-800 shadow-xs focus-within:ring-2 focus-within:ring-chefsy/50 focus-within:bg-white dark:focus-within:bg-slate-900 transition-all">
-              <Search size={15} className="text-slate-400 dark:text-slate-500 shrink-0" />
-              <input
-                type="text"
-                placeholder="Buscar cliente o celular…"
-                value={busqueda}
-                onChange={(e) => setBusqueda(e.target.value)}
-                className="bg-transparent border-none text-xs outline-none text-slate-700 dark:text-slate-200 w-full placeholder:text-gray-400 dark:placeholder:text-slate-500"
-              />
-              {busqueda && (
-                <button onClick={() => setBusqueda('')} className="text-gray-400 hover:text-gray-600 dark:text-slate-500">
-                  <X size={13} />
-                </button>
-              )}
+            <select aria-label="Calidad de las fichas" className="w-full rounded-xl bg-chefsy-50 p-3 text-sm font-semibold text-chefsy-800 sm:hidden" value={calidad} onChange={e=>{setCalidad(e.target.value as typeof calidad);setLimite(40)}}>
+              {filtrosCalidad.map(([id,label]) => <option key={id} value={id}>{label} ({conteos[id]})</option>)}
+            </select>
+            <div className="hidden sm:flex flex-wrap gap-2">
+              {filtrosCalidad.map(([id,label]) =>
+                <button key={id} aria-pressed={calidad === id} onClick={() => {setCalidad(id);setLimite(40)}}
+                  className={`rounded-xl px-3 py-2.5 text-xs font-bold ${calidad === id ? 'bg-chefsy-600 text-white' : 'bg-chefsy-50 text-chefsy-800 hover:bg-chefsy-100 dark:bg-slate-800 dark:text-white'}`}>
+                  {label} <span className="ml-1 tabular-nums">{conteos[id]}</span>
+                </button>)}
             </div>
-          </div>
+            <div className="flex flex-wrap gap-2">
+              <label className="flex min-w-0 basis-full sm:basis-60 grow items-center gap-2 rounded-xl border border-slate-300 px-3 focus-within:ring-2 focus-within:ring-chefsy dark:border-slate-600">
+                <Search size={17}/><input type="search" aria-label="Buscar en las fichas filtradas" placeholder="Nombre, teléfono o dirección" value={busqueda} onChange={e => {setBusqueda(e.target.value);setLimite(40)}} className="min-w-0 w-full bg-transparent py-3 text-sm outline-none"/>
+              </label>
+              <select aria-label="Segmento" className="min-w-0 flex-1 sm:flex-none rounded-xl bg-slate-100 p-3 text-sm dark:bg-slate-800" value={segmentoActivo} onChange={e=>setSegmentoActivo(e.target.value as typeof segmentoActivo)}>
+                <option value="todos">Segmentos</option><option value="vip">VIP · 5 o más compras</option><option value="en_riesgo">Inactivos · 25 días o más</option><option value="nuevos">Nuevos · últimos 30 días</option><option value="top_ticket">Ticket desde $18.000</option>
+              </select>
+              <select aria-label="Ordenar" className="min-w-0 flex-1 sm:flex-none rounded-xl bg-slate-100 p-3 text-sm dark:bg-slate-800" value={criterioOrden} onChange={e=>setCriterioOrden(e.target.value as typeof criterioOrden)}>
+                <option value="pedidos_desc">Más pedidos</option><option value="gasto_desc">Mayor gasto</option><option value="ticket_desc">Mayor ticket</option><option value="reciente_desc">Más recientes</option><option value="nombre_asc">Nombre A–Z</option>
+              </select>
+            </div>
+            <div className="flex justify-between text-xs font-semibold">
+              <span>{visibles.length} de {clientesFiltrados.length} fichas</span>
+              <button className="text-chefsy-600 underline dark:text-chefsy-200" onClick={()=>{setCalidad('todos');setSegmentoActivo('todos');setBusqueda('');setLimite(40)}}>Limpiar filtros</button>
+            </div>
+          </section>
 
           {/* Tabla e interfaz responsiva */}
           <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 shadow-sm rounded-2xl overflow-hidden transition-colors">
@@ -381,9 +264,9 @@ export default function PaginaAgendaClientes() {
                       </td>
                     </tr>
                   ) : (
-                    clientesFiltrados.map((cliente) => (
+                    visibles.map((cliente) => (
                       <tr
-                        key={cliente.telefono}
+                        key={cliente.clave}
                         className="hover:bg-slate-50/60 dark:hover:bg-slate-800/20 transition-colors group"
                       >
                         <td className="px-5 py-3.5">
@@ -393,7 +276,7 @@ export default function PaginaAgendaClientes() {
                             </div>
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5">
-                                <span className="font-bold text-slate-800 dark:text-slate-100 truncate max-w-[150px]">{cliente.nombre}</span>
+                                <button type="button" onClick={()=>setClienteSeleccionado(cliente)} className="font-bold text-chefsy-700 dark:text-chefsy-100 hover:underline truncate max-w-[150px]">{cliente.nombre}</button>
                                 {cliente.esVip && (
                                   <span className="bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 text-[9px] font-extrabold px-1.5 py-0.2 rounded-md">
                                     VIP
@@ -405,11 +288,12 @@ export default function PaginaAgendaClientes() {
                                   </span>
                                 )}
                                 {cliente.esNuevo && (
-                                  <span className="bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 text-[9px] font-extrabold px-1.5 py-0.2 rounded-md">
+                                  <span className="bg-chefsy-100 text-chefsy-800 dark:bg-chefsy-900/60 dark:text-chefsy-300 text-[9px] font-extrabold px-1.5 py-0.2 rounded-md">
                                     Nuevo
                                   </span>
                                 )}
                               </div>
+                              {estado(cliente)}
                             </div>
                           </div>
                         </td>
@@ -427,9 +311,9 @@ export default function PaginaAgendaClientes() {
                         </td>
                         <td className="px-5 py-3.5 text-slate-500 dark:text-slate-400 font-medium">
                           {cliente.diasDesdeUltimoPedido === 0 
-                            ? <span className="text-emerald-600 dark:text-emerald-400 font-bold">Hoy</span>
+                            ? <span className="text-chefsy-600 dark:text-chefsy-400 font-bold">Hoy</span>
                             : cliente.diasDesdeUltimoPedido === 1 
-                            ? <span className="text-emerald-600 dark:text-emerald-400 font-bold">Ayer</span>
+                            ? <span className="text-chefsy-600 dark:text-chefsy-400 font-bold">Ayer</span>
                             : cliente.diasDesdeUltimoPedido >= 25 
                             ? <span className="text-red-500 dark:text-red-400 font-bold">Hace {cliente.diasDesdeUltimoPedido} días</span>
                             : `Hace ${cliente.diasDesdeUltimoPedido} días`}
@@ -463,9 +347,11 @@ export default function PaginaAgendaClientes() {
                   No se encontraron clientes.
                 </div>
               ) : (
-                clientesFiltrados.map((cliente) => (
+                visibles.map((cliente) => (
                   <div
-                    key={cliente.telefono}
+                    key={cliente.clave}
+                    role="button" tabIndex={0}
+                    onKeyDown={e=>{if(e.target===e.currentTarget && (e.key==='Enter'||e.key===' ')){e.preventDefault();setClienteSeleccionado(cliente)}}}
                     onClick={() => setClienteSeleccionado(cliente)}
                     className="p-4 flex items-center justify-between hover:bg-slate-50/50 dark:hover:bg-slate-800/10 active:bg-slate-50 cursor-pointer transition-colors"
                   >
@@ -488,6 +374,7 @@ export default function PaginaAgendaClientes() {
                           )}
                         </div>
                         <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">{cliente.telefono}</p>
+                        {estado(cliente)}
                         <div className="flex gap-2 items-center mt-1.5 flex-wrap">
                           <span className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 px-1.5 py-0.5 rounded text-[9px] font-bold">
                             {cliente.totalPedidos} ped.
@@ -513,6 +400,7 @@ export default function PaginaAgendaClientes() {
             </div>
           </div>
 
+          {visibles.length < clientesFiltrados.length && <button onClick={()=>setLimite(n=>n+40)} className="w-full rounded-xl bg-chefsy-600 p-3 text-sm font-bold text-white">Mostrar más fichas</button>}
           {/* Modal Lateral de Historial y Campañas de WhatsApp */}
           {clienteSeleccionado && (
             <div className="fixed inset-0 z-50 flex justify-end">
@@ -557,16 +445,23 @@ export default function PaginaAgendaClientes() {
                 {/* Cuerpo del Panel */}
                 <div className="flex-1 overflow-y-auto p-5 space-y-6">
 
+                  {estado(clienteSeleccionado)}
+                  {pendientes.has(clienteSeleccionado.pedidosHistoricos[0].id) && <button className="w-full rounded-xl bg-[var(--chefsy-cheddar)] p-3 text-sm font-bold text-chefsy-900" onClick={()=>{
+                    setCaso(clienteSeleccionado.pedidosHistoricos[0].id)
+                    setClienteSeleccionado(null)
+                    setModalFusionAbierto(true)
+                  }}>Comparar esta ficha</button>}
+                  <Correccion key={clienteSeleccionado.clave} cliente={clienteSeleccionado} alGuardar={()=>{setClienteSeleccionado(null); void refrescar()}}/>
                   {/* Acciones Rápidas de WhatsApp / Campañas de Fidelización */}
-                  <div className="space-y-2.5">
+                  {!clienteSeleccionado.alertaNombre && !clienteSeleccionado.alertaTelefono && <div className="space-y-2.5">
                     <h4 className="text-[10px] font-bold text-slate-400 dark:text-slate-400 uppercase tracking-widest flex items-center gap-1.5">
-                      <MessageCircle size={13} className="text-emerald-500" /> Plantillas de WhatsApp con 1 Clic
+                      <MessageCircle size={13} className="text-chefsy-500" /> Plantillas de WhatsApp con 1 Clic
                     </h4>
 
                     <div className="grid grid-cols-1 gap-2">
                       <button
                         onClick={() => enviarWhatsAppPlantilla(clienteSeleccionado, 'saludo')}
-                        className="w-full bg-emerald-50 dark:bg-emerald-950/20 hover:bg-emerald-100/60 dark:hover:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border border-emerald-200/60 dark:border-emerald-900/60 p-2.5 rounded-xl font-bold text-xs flex items-center justify-between transition-all shadow-xs active:scale-98 cursor-pointer"
+                        className="w-full bg-chefsy-50 dark:bg-chefsy-900/20 hover:bg-chefsy-100/60 dark:hover:bg-chefsy-900/40 text-chefsy-800 dark:text-chefsy-300 border border-chefsy-200/60 dark:border-chefsy-900/60 p-2.5 rounded-xl font-bold text-xs flex items-center justify-between transition-all shadow-xs active:scale-98 cursor-pointer"
                       >
                         <span className="flex items-center gap-2">
                           <Send size={13} /> Saludo Estándar
@@ -599,16 +494,16 @@ export default function PaginaAgendaClientes() {
                       ) : clienteSeleccionado.esVip ? (
                         <button
                           onClick={() => enviarWhatsAppPlantilla(clienteSeleccionado, 'vip')}
-                          className="w-full bg-blue-50 dark:bg-blue-950/20 hover:bg-blue-100/60 dark:hover:bg-blue-950/40 text-blue-800 dark:text-blue-300 border border-blue-200/60 dark:border-blue-900/60 p-2.5 rounded-xl font-bold text-xs flex items-center justify-between transition-all shadow-xs active:scale-98 cursor-pointer"
+                          className="w-full bg-chefsy-50 dark:bg-chefsy-900/20 hover:bg-chefsy-100/60 dark:hover:bg-chefsy-900/40 text-chefsy-800 dark:text-chefsy-300 border border-chefsy-200/60 dark:border-chefsy-900/60 p-2.5 rounded-xl font-bold text-xs flex items-center justify-between transition-all shadow-xs active:scale-98 cursor-pointer"
                         >
                           <span className="flex items-center gap-2">
-                            <Star size={13} className="text-blue-500 fill-blue-500" /> Beneficio Exclusivo VIP
+                            <Star size={13} className="text-chefsy-500 fill-chefsy-500" /> Beneficio Exclusivo VIP
                           </span>
                           <span className="text-[10px] opacity-75 font-normal">Premio Fidelidad</span>
                         </button>
                       ) : null}
                     </div>
-                  </div>
+                  </div>}
 
                   {/* Ficha Resumen */}
                   <div className="bg-slate-50 dark:bg-slate-800/30 border border-slate-150 dark:border-slate-800 rounded-2xl p-4 space-y-3.5">
@@ -658,10 +553,10 @@ export default function PaginaAgendaClientes() {
                     <div className="space-y-2.5">
                       {clienteSeleccionado.pedidosHistoricos.map((ped) => {
                         const statusColors: Record<string, string> = {
-                          nuevo: 'bg-blue-50 text-blue-700 border-blue-100 dark:bg-blue-950/20 dark:text-blue-300 dark:border-blue-900/60',
-                          en_cocina: 'bg-purple-50 text-purple-700 border-purple-100 dark:bg-purple-950/20 dark:text-purple-300 dark:border-purple-900/60',
+                          nuevo: 'bg-chefsy-50 text-chefsy-700 border-chefsy-100 dark:bg-chefsy-900/20 dark:text-chefsy-300 dark:border-chefsy-900/60',
+                          en_cocina: 'bg-chefsy-50 text-chefsy-700 border-chefsy-100 dark:bg-chefsy-900/20 dark:text-chefsy-300 dark:border-chefsy-900/60',
                           listo: 'bg-amber-50 text-amber-700 border-amber-100 dark:bg-amber-950/20 dark:text-amber-300 dark:border-amber-900/60',
-                          en_camino: 'bg-indigo-50 text-indigo-700 border-indigo-100 dark:bg-indigo-950/20 dark:text-indigo-300 dark:border-indigo-900/60',
+                          en_camino: 'bg-chefsy-50 text-chefsy-700 border-chefsy-100 dark:bg-chefsy-900/20 dark:text-chefsy-300 dark:border-chefsy-900/60',
                           entregado: 'bg-green-50 text-green-700 border-green-100 dark:bg-green-950/20 dark:text-green-300 dark:border-green-900/60',
                           cancelado: 'bg-red-50 text-red-700 border-red-100 dark:bg-red-950/20 dark:text-red-300 dark:border-red-900/60',
                         }
@@ -718,7 +613,8 @@ export default function PaginaAgendaClientes() {
       <ModalFusionClientes
         isOpen={modalFusionAbierto}
         onClose={() => setModalFusionAbierto(false)}
-        grupos={gruposDuplicados}
+        key={caso}
+        grupos={caso ? gruposDuplicados.filter(g=>g.clientes.some(c=>c.pedidoIds.includes(caso))) : gruposDuplicados}
         onFusionCompletada={() => {
           refrescar()
         }}
@@ -728,4 +624,35 @@ export default function PaginaAgendaClientes() {
       />
     </div>
   )
+}
+
+function Correccion({cliente, alGuardar}: {cliente: ClienteAgrupado; alGuardar: () => void}) {
+  const [nombre, setNombre] = useState(cliente.nombre)
+  const [telefono, setTelefono] = useState(cliente.telefono === 'Sin especificar' ? '' : cliente.telefono)
+  const [error, setError] = useState('')
+  const [guardando, setGuardando] = useState(false)
+  const problema = problemaNombre(nombre) || problemaTelefono(telefono)
+  async function guardar() {
+    if (problema || guardando || !window.confirm('¿Actualizar nombre y teléfono en ' + cliente.totalPedidos + ' pedidos? Las cuentas y direcciones se conservan.')) return
+    setGuardando(true)
+    try {
+      const res = await fetch('/api/admin/clientes-fusion', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({nombrePrincipal:nombre, telefonoPrincipal:telefono, pedidoIds:cliente.pedidosHistoricos.map(p=>p.id)}),
+      })
+      const datos = await res.json()
+      if (!res.ok) throw new Error(datos.error)
+      alGuardar()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo guardar')
+      setGuardando(false)
+    }
+  }
+  return <details className="rounded-xl bg-chefsy-50 p-4 text-sm dark:bg-slate-800" open={!!(cliente.alertaNombre || cliente.alertaTelefono)}>
+    <summary className="cursor-pointer font-bold">Corregir ficha</summary>
+    <label className="mt-3 block">Nombre<input maxLength={120} className="mt-1 block w-full rounded-lg bg-white p-2 dark:bg-slate-900" value={nombre} onChange={e=>setNombre(e.target.value)}/></label>
+    <label className="mt-3 block">Teléfono con código de área<input maxLength={40} type="tel" className="mt-1 block w-full rounded-lg bg-white p-2 dark:bg-slate-900" value={telefono} onChange={e=>setTelefono(e.target.value)}/></label>
+    <p role="status" className="my-3 text-xs">{problema || error || 'Se actualizarán los pedidos de esta ficha.'}</p>
+    <button disabled={!!problema || guardando} onClick={guardar} className="w-full rounded-lg bg-chefsy-600 p-3 font-bold text-white disabled:opacity-50">{guardando ? 'Guardando…' : 'Guardar corrección'}</button>
+  </details>
 }

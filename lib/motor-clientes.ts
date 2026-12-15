@@ -25,7 +25,8 @@ export interface SugerenciaCliente {
 export interface GrupoDuplicado {
   idGrupo: string
   motivo: 'mismo_telefono' | 'nombre_similar' | 'nombre_y_direccion'
-  confianza: number // 0 a 100
+  confianza: number
+  evidencia: string
   clientes: {
     nombre: string
     telefono: string
@@ -33,6 +34,7 @@ export interface GrupoDuplicado {
     direccion: string
     totalPedidos: number
     totalGastado: number
+    pedidoIds: string[]
     ultimoPedidoFecha: string
   }[]
 }
@@ -552,7 +554,15 @@ export function consolidarSugerenciasClientes(
     const nombre = pedido.cliente!.trim()
     const telefono = pedido.telefono || ''
     const telefonoNormalizado = normalizarTelefonoArgentino(telefono)
-    const clavePedido = clave(nombre, telefono)
+    let clavePedido = clave(nombre, telefono)
+    const previa = mapa.get(clavePedido)
+    if (previa && telefonoNormalizado) {
+      const a = limpiarNombre(previa.nombre)
+      const b = limpiarNombre(nombre)
+      if (a !== b && !a.startsWith(b + ' ') && !b.startsWith(a + ' ')) {
+        clavePedido += ':' + b
+      }
+    }
     const esCancelado = pedido.estado === 'cancelado'
     const montoPedido = Number(pedido.total) || 0
     const obsLimpia = typeof pedido.observaciones === 'string' ? pedido.observaciones.trim() : ''
@@ -689,7 +699,7 @@ export function buscarClientesConFiltros(
  * React vuelva a ejecutar la búsqueda.
  */
 export function obtenerClaveCliente(cliente: SugerenciaCliente): string {
-  return cliente.id || normalizarTelefonoArgentino(cliente.telefono) || cliente.telefonoNormalizado || limpiarNombre(cliente.nombre)
+  return cliente.id || cliente.claveCliente || normalizarTelefonoArgentino(cliente.telefono) || cliente.telefonoNormalizado || limpiarNombre(cliente.nombre)
 }
 
 export function clienteCoincideConConfirmacion(
@@ -1050,117 +1060,117 @@ export function detectarGruposDuplicados(
     direccionMasReciente?: string
     totalPedidos: number
     totalGastado: number
+    pedidosHistoricos?: { id: string }[]
     fechaUltimoPedido?: string
   }>
 ): GrupoDuplicado[] {
   const grupos: GrupoDuplicado[] = []
-  const visitados = new Set<number>()
-
-  // 1. Detección por mismo teléfono normalizado con nombres distintos
-  const porTelefono = new Map<string, number[]>()
-  clientes.forEach((c, idx) => {
-    const telNorm = normalizarTelefonoArgentino(c.telefono)
-    if (telNorm && telNorm.length >= 8) {
-      const lista = porTelefono.get(telNorm) || []
-      lista.push(idx)
-      porTelefono.set(telNorm, lista)
-    }
+  const indice = new Map<string, number[]>()
+  const fichas = clientes.map(c => {
+    const nombre = limpiarNombre(c.nombre)
+    const tel = problemaTelefono(c.telefono) ? '' : normalizarTelefonoArgentino(c.telefono)
+    const dir = direccionComparable(c.direccionMasReciente)
+    const completo = nombre.split(' ').filter(t => t.length >= 2).length >= 2
+    return { nombre, tel, dir, completo, valido: !problemaNombre(c.nombre) }
   })
 
-  porTelefono.forEach((indices, telNorm) => {
-    if (indices.length > 1) {
-      // Verificar si los nombres tienen alguna variación
-      const nombresDistintos = new Set(indices.map(i => limpiarNombre(clientes[i].nombre)))
-      if (nombresDistintos.size > 1) {
-        indices.forEach(i => visitados.add(i))
-        grupos.push({
-          idGrupo: `tel_${telNorm}`,
-          motivo: 'mismo_telefono',
-          confianza: 95,
-          clientes: indices.map(i => ({
-            nombre: clientes[i].nombre,
-            telefono: clientes[i].telefono,
-            telefonoNormalizado: telNorm,
-            direccion: clientes[i].direccionMasReciente || '',
-            totalPedidos: clientes[i].totalPedidos || 0,
-            totalGastado: clientes[i].totalGastado || 0,
-            ultimoPedidoFecha: clientes[i].fechaUltimoPedido || '',
-          }))
-        })
-      }
-    }
-  })
-
-  // 2. Detección por similitud alta de nombre (> 0.82)
-  for (let i = 0; i < clientes.length; i++) {
-    if (visitados.has(i)) continue
-    const cA = clientes[i]
-    const similares: number[] = [i]
-
-    for (let j = i + 1; j < clientes.length; j++) {
-      if (visitados.has(j)) continue
-      const cB = clientes[j]
-
-      const simNombre = calcularSimilitudNombres(cA.nombre, cB.nombre)
-      const telNormA = normalizarTelefonoArgentino(cA.telefono)
-      const telNormB = normalizarTelefonoArgentino(cB.telefono)
-
-      // Comprobar direcciones
-      const dirA = limpiarNombre(cA.direccionMasReciente)
-      const dirB = limpiarNombre(cB.direccionMasReciente)
-      const mismaDir = Boolean(dirA && dirB && dirA.length > 5 && dirA === dirB)
-
-      // Regla de descarte inteligente:
-      // Si ambos tienen celulares válidos y son DISTINTOS:
-      if (telNormA && telNormB && telNormA !== telNormB) {
-        const tokensA = limpiarNombre(cA.nombre).split(' ').filter(w => w.length > 1)
-        const tokensB = limpiarNombre(cB.nombre).split(' ').filter(w => w.length > 1)
-        // Nombres de una sola palabra (ej: "Lucas", "Agustin") con números distintos son personas distintas
-        if (tokensA.length <= 1 || tokensB.length <= 1) {
-          continue
-        }
-        // Si no comparten dirección ni tienen nombre casi idéntico (>0.94), descartar
-        if (!mismaDir && simNombre < 0.94) {
-          continue
+  // Una eliminación compartida permite encontrar letras omitidas, sustituidas o invertidas.
+  // Las coincidencias se verifican de a pares, sin fusionar por transitividad.
+  fichas.forEach((a, i) => {
+    const claves = new Set<string>()
+    if (a.tel) {
+      claves.add('t:' + a.tel)
+      if (a.valido) {
+        for (let k = 0; k < a.tel.length; k++) {
+          claves.add('p:' + a.nombre + ':' + a.tel.slice(0,k) + a.tel.slice(k+1))
         }
       }
-
-      // Si tienen nombres muy semejantes (ej: Lautaro Castillo vs Lautaro Castillou)
-      if (simNombre >= 0.82) {
-        const confianza = mismaDir 
-          ? 92 
-          : (telNormA && telNormB && telNormA === telNormB ? 95 : Math.round(simNombre * 90))
-
-        similares.push(j)
-        visitados.add(j)
+    }
+    if (a.valido && a.dir) claves.add('d:' + a.dir)
+    if (a.valido && a.completo && a.tel) {
+      const base = a.nombre.split(' ').sort().join(' ')
+      claves.add('n:' + base)
+      for (let k = 0; k < base.length && base.length <= 64; k++) {
+        claves.add('n:' + base.slice(0,k) + base.slice(k+1))
       }
     }
-
-    if (similares.length > 1) {
-      visitados.add(i)
-      const grupoClientes = similares.map(idx => ({
-        nombre: clientes[idx].nombre,
-        telefono: clientes[idx].telefono,
-        telefonoNormalizado: normalizarTelefonoArgentino(clientes[idx].telefono),
-        direccion: clientes[idx].direccionMasReciente || '',
-        totalPedidos: clientes[idx].totalPedidos || 0,
-        totalGastado: clientes[idx].totalGastado || 0,
-        ultimoPedidoFecha: clientes[idx].fechaUltimoPedido || '',
-      }))
-
+    const candidatos = new Set<number>()
+    for (const clave of claves) {
+      const lista = indice.get(clave) ?? []
+      for (const j of lista) candidatos.add(j)
+      lista.push(i)
+      indice.set(clave, lista)
+    }
+    // Limitar el trabajo por ficha ante nombres masivos repetidos.
+    let pares = 0
+    for (const j of candidatos) {
+      const b = fichas[j]
+      const mismoTel = !!a.tel && a.tel === b.tel
+      const mismaDir = !!a.dir && a.dir === b.dir
+      const iguales = a.nombre === b.nombre
+      const parecidos = a.valido && b.valido && (iguales ||
+        (Math.min(a.nombre.length,b.nombre.length) >= 5 && Math.max(a.nombre.length,b.nombre.length) <= 64 &&
+          (distanciaDamerauLevenshtein(a.nombre,b.nombre) <= 1 ||
+           a.nombre.split(' ').sort().join(' ') === b.nombre.split(' ').sort().join(' '))))
+      const telCercano = !mismoTel && a.tel && b.tel && distanciaDamerauLevenshtein(a.tel,b.tel) === 1
+      if (!mismoTel && !(parecidos && (mismaDir || (a.completo && b.completo) || (iguales && telCercano)))) continue
+      const evidencia = [
+        mismoTel ? 'Mismo teléfono' : telCercano ? 'Posible error de un dígito o inversión' :
+          a.tel && b.tel ? 'Teléfonos distintos' : 'Falta verificar un teléfono',
+        iguales ? 'mismo nombre' : parecidos ? 'nombres similares' : 'nombres distintos, puede ser un teléfono compartido',
+        mismaDir ? 'misma dirección' : a.dir && b.dir ? 'direcciones distintas' : '',
+      ].filter(Boolean).join(' · ')
+      if (++pares > 8) break
       grupos.push({
-        idGrupo: `nom_${i}`,
-        motivo: 'nombre_similar',
-        confianza: 85,
-        clientes: grupoClientes
+        idGrupo: i + ':' + j,
+        motivo: mismoTel ? 'mismo_telefono' : mismaDir ? 'nombre_y_direccion' : 'nombre_similar',
+        evidencia,
+        confianza: mismoTel && parecidos ? 95 : !parecidos ? 35 : mismaDir ? 90 : telCercano ? 80 : 50,
+        clientes: [j,i].map(idx => {
+          const c = clientes[idx]
+          return {
+            nombre: c.nombre, telefono: c.telefono, telefonoNormalizado: fichas[idx].tel,
+            direccion: c.direccionMasReciente || '', totalPedidos: c.totalPedidos,
+            totalGastado: c.totalGastado, ultimoPedidoFecha: c.fechaUltimoPedido || '',
+            pedidoIds: c.pedidosHistoricos?.map(p => p.id) ?? [],
+          }
+        }),
       })
     }
-  }
-
-  return grupos
+  })
+  return grupos.sort((a,b) => b.confianza - a.confianza)
 }
 
-// ── PERSISTENCIA DE CASOS OMITIDOS / DESCARTADOS ─────────────────────────────
+export function problemaNombre(valor?: string | null) {
+  const n = limpiarNombre(valor)
+  if (!n || n.replace(/[^a-z]/g,'').length < 2) return 'Nombre incompleto'
+  if (/^(cliente( anonimo)?|anonimo|sin (nombre|especificar)|consumidor final|mostrador|retiro|local|mesa( \d+)?|test|prueba|sesp|[as]s?df[a-z]*|qwerty[a-z]*|null|undefined|s n|nn)$/.test(n)) return 'Nombre genérico'
+  if (/\d|([a-z])\1{2,}|^[bcdfghjklmnpqrstvwxyz]{5,}$/.test(n) || /[<>{}@!?]/.test(valor || '')) return 'Revisar nombre'
+  return ''
+}
+
+export function problemaTelefono(valor?: string | null) {
+  if (!valor?.trim() || /^(sin especificar|sesp)$/i.test(valor.trim())) return 'Sin teléfono'
+  const tel = normalizarTelefonoArgentino(valor)
+  if (!/^[123]\d{9}$/.test(tel) || /[^\d\s()+.-]/.test(valor)) return 'Revisar teléfono'
+  if (/(\d)\1{6,}$|1234567890|0123456789/.test(tel)) return 'Teléfono sospechoso'
+  return ''
+}
+
+export function direccionComparable(valor?: string) {
+  if (!valor || /https?:|goo\.gl|maps\.app/i.test(valor)) return ''
+  const dir = limpiarNombre(valor).replace(/^avenida /,'av ')
+  return dir.length >= 6 && /\d/.test(dir) && /[a-z]/.test(dir) ? dir : ''
+}
+
+export function claveAgenda(p: {id: string; cliente?: string; telefono?: string; direccion?: string; tipoEntrega?: string}) {
+  const nombre = limpiarNombre(p.cliente)
+  if (!problemaTelefono(p.telefono) && nombre) return normalizarTelefonoArgentino(p.telefono) + ':' + nombre
+  const dir = p.tipoEntrega === 'delivery' && direccionComparable(p.direccion)
+  if (dir && !problemaNombre(nombre) && nombre.includes(' ') && !p.telefono?.replace(/\D/g,'')) return dir + ':' + nombre
+  return 'pedido:' + p.id
+}
+
 export const STORAGE_KEY_DUPLICADOS_OMITIDOS = 'chefsy_duplicados_omitidos'
 
 /**
@@ -1170,7 +1180,7 @@ export function obtenerFirmaGrupo(grupo: GrupoDuplicado): string {
   if (!grupo || !Array.isArray(grupo.clientes)) return ''
   const items = grupo.clientes.map(c => {
     const nom = limpiarNombre(c.nombre)
-    const tel = normalizarTelefonoArgentino(c.telefono) || 'sin_tel'
+    const tel = normalizarTelefonoArgentino(c.telefono) || c.pedidoIds[0] || 'sin_tel'
     return `${nom}:${tel}`
   })
   items.sort()
@@ -1216,4 +1226,13 @@ export function restablecerFirmasOmitidas(): void {
   try {
     localStorage.removeItem(STORAGE_KEY_DUPLICADOS_OMITIDOS)
   } catch {}
+}
+
+export const relacionAgenda = ',agenda_correcciones(nombre,telefono)'
+
+export type ConCorreccion<T> = T & { agenda_correcciones?: { nombre: string; telefono: string } | null }
+
+export function aplicarCorreccion<T extends { cliente?: string | null; telefono?: string | null }>(fila: ConCorreccion<T>) {
+  const { agenda_correcciones: datos, ...pedido } = fila
+  return datos ? { ...pedido, cliente: datos.nombre, telefono: datos.telefono } : pedido
 }

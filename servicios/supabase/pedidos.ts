@@ -43,8 +43,9 @@ async function pedirJson<T>(url: string, etiqueta: string, signal?: AbortSignal)
  * Obtiene pedidos históricos (más recientes primero), opcionalmente de una
  * fecha concreta. Excluye turnos de prueba.
  */
-export async function obtenerPedidosHistoricos(fecha?: string, signal?: AbortSignal): Promise<Pedido[]> {
+export async function obtenerPedidosHistoricos(fecha?: string, signal?: AbortSignal, agenda = false): Promise<Pedido[]> {
   const params = new URLSearchParams()
+  if (agenda) params.set('agenda', '1')
   if (fecha) params.set('fecha', fecha)
 
   const query = params.toString()

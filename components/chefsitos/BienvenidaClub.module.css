@@ -1,0 +1,90 @@
+.escena {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: none;
+  padding: 0;
+  overflow: hidden;
+  background: transparent;
+  color: #fff9ec;
+  text-align: center;
+  touch-action: none;
+}
+.escena::backdrop { background: transparent }
+.fondo {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at 50% 34%, #59300e, #211405 36%, #0b0b0b 75%);
+}
+.saludo {
+  position: absolute;
+  bottom: 48%;
+  width: 100%;
+  padding: 0 16px;
+}
+.gorro { position: relative; width: min(32vw, 18dvh, 145px); margin: 0 auto 1dvh }
+.gorro svg { width: 100%; filter: drop-shadow(0 10px 18px #ffad223d); transform: rotate(-9deg) }
+.gorro i { position: absolute; top: 50%; left: 50%; width: 6px; height: 12px; border-radius: 2px; opacity: 0 }
+.saludo h1 { font-size: min(8vw, 5dvh, 46px); line-height: 1.12; overflow-wrap: anywhere }
+.saludo b { color: #ffbf32 }
+.saludo p { margin: 1.4dvh 0 .3dvh; font-weight: 700; font-size: clamp(15px, 2.3dvh, 20px) }
+.saludo span { display: block; margin: auto; max-width: 32ch; font-size: clamp(12px, 1.8dvh, 16px); color: #e4cfb7 }
+.pase {
+  position: absolute;
+  top: 56%;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.pase img {
+  display: block;
+  width: min(72vw, 34dvh, 320px);
+  height: auto;
+  border-radius: 18px;
+  box-shadow: 0 18px 40px #00000066;
+}
+@media (max-height: 520px) {
+  .saludo { bottom: 51% }
+  .saludo span { display: none }
+  .gorro { width: 14dvh }
+}
+
+.escena > button {
+  position: absolute;
+  bottom: max(2%, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 12px 24px;
+  color: #ffe7bd;
+  font-size: 14px;
+  font-weight: 600;
+}
+@media (max-height: 520px) {
+  .escena > button { bottom: 4px; left: auto; right: 8px; transform: none }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fondo { animation: aparecer .45s both, salir .62s 3.15s forwards }
+  .saludo, .pase, .escena > button { animation: salir .35s 3.05s forwards }
+  .gorro svg { animation: caer .92s .2s both }
+  .gorro i { animation: lanzar 1.22s ease-out both }
+  .saludo h1, .saludo p, .saludo span { animation: subir .55s 1s both }
+  .saludo p { animation-delay: 1.16s }
+  .saludo span { animation-delay: 1.26s }
+}
+@keyframes aparecer { from { opacity: 0 } }
+@keyframes salir { to { opacity: 0 } }
+@keyframes subir { from { opacity: 0; transform: translateY(16px) } }
+@keyframes caer {
+  0% { opacity: 0; transform: translateY(-26vh) rotate(26deg) scale(.6) }
+  60% { opacity: 1; transform: translateY(6%) rotate(-14deg) scale(1.06,.94) }
+  80% { transform: translateY(-7%) rotate(-6deg) }
+}
+@keyframes lanzar {
+  0% { opacity: 0; transform: translateY(0) rotate(var(--angulo)) translateY(0) rotate(0deg) }
+  14%, 55% { opacity: 1 }
+  100% { opacity: 0; transform: translateY(52px) rotate(var(--angulo)) translateY(var(--radio)) rotate(430deg) }
+}

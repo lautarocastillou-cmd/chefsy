@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useRef, type ReactNode } from 'react'
 import Link from 'next/link'
-import { ArrowUpRight, ChevronRight, LockKeyhole, RefreshCw, Save } from 'lucide-react'
+import { ArrowUpRight, ChevronRight, ClipboardCopy, LockKeyhole, MessageCircle, RefreshCw, Save } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { usarCatalogo } from '@/contexto/CatalogoContexto'
 import { cambiosClub, completarClub, conceptoClub, claves, funciones, metales, tipos, retos, inicial, reglaBase, validarClub, type Club, type Socio, type PanelClub as Datos, type Fila } from '@/lib/club-chefsitos'
@@ -10,6 +10,7 @@ import PanelChefsitosConfig from '@/components/configuracion/PanelChefsitosConfi
 import PanelSocios from './PanelSocios'
 import PanelPremios from './PanelPremios'
 import PanelSolicitudesPin from './PanelSolicitudesPin'
+import PanelMensajesBot from './PanelMensajesBot'
 import { useSearchParams } from 'next/navigation'
 import AjusteManualPuntos from './AjusteManualPuntos'
 import { TarjetaClub } from './TarjetaClub'
@@ -17,7 +18,7 @@ import EstudioClub from './EstudioClub'
 import css from './PanelClub.module.css'
 
 const gruposPanel = {
-  Inicio:['Resumen','Socios','Públicos','Solicitudes'],
+  Inicio:['Resumen','Socios','Públicos','Solicitudes','Mensajes'],
   Beneficios:['Premios','Misiones','Temporadas','Niveles','Simulador'],
   Gestión:['Movimientos','Auditoría','Versiones','Configuración'],
 }
@@ -58,6 +59,15 @@ function Registros({filas}:{filas:Fila[]}) {
 function Ficha({socio,recargar}:{socio:Socio;recargar:()=>void}) {
   const [mensaje,informar] = useState('')
   const [ocupado,bloquear] = useState(false)
+  async function copiarEnlaceRecuperacion() {
+    const enlace = window.location.origin + '/chefsitos#recuperar-pin'
+    try {
+      await navigator.clipboard.writeText(enlace)
+      informar('Enlace copiado. El cliente deberá verificar su WhatsApp para elegir un PIN nuevo.')
+    } catch {
+      informar('No pudimos copiar el enlace. Compartí esta dirección: ' + enlace)
+    }
+  }
   return <Caja titulo={socio.nombre||'Socio '+socio.numero}>
     {socio.consumo!=null && <div className={css.campos}><b>Consumo {pesos(socio.consumo)}</b><b>Ticket medio {pesos(socio.ticket??0)}</b><b>{socio.invitados} invitados</b><b>{fmt(socio.ganados??0)} pts acreditados</b><b>{fmt(socio.canjeados??0)} pts canjeados</b><b>{socio.logros} misiones completadas</b><b>Favorito · {socio.favorito||'Sin datos'}</b></div>}
     <p>{metales[socio.nivel]} · {socio.compras} compras · {fmt(socio.saldo)} Chefsitos{socio.ultima && ' · Última compra '+socio.ultima.split('-').reverse().join('/')}</p>
@@ -67,7 +77,7 @@ function Ficha({socio,recargar}:{socio:Socio;recargar:()=>void}) {
       bloquear(true)
       try {
         await solicitar({accion:'ficha',numero:socio.numero,cumple:f.get('cumple'),invita:String(f.get('invita')??'').trim().toUpperCase(),
-          verificado:f.has('verificado'),motivo:f.get('motivo')})
+          verificado:socio.verificado,motivo:f.get('motivo')})
         informar('Ficha guardada.')
         recargar()
       } catch(err){informar(err instanceof Error ? err.message : 'No se guardó la ficha.')}
@@ -78,10 +88,23 @@ function Ficha({socio,recargar}:{socio:Socio;recargar:()=>void}) {
         <label>Número del socio que lo invitó<input name="invita" defaultValue={socio.invitadoPor??''} readOnly={!!socio.invitadoPor || socio.compras>0} maxLength={12}/></label>
         <label>Motivo del cambio<input name="motivo" required minLength={3} maxLength={180}/></label>
       </div>
-      <label className="flex items-center gap-2"><input name="verificado" type="checkbox" defaultChecked={socio.verificado}/> Titular comprobado en el local</label>
       <Button disabled={ocupado} variant="outline">Guardar ficha</Button>
       <p role="status">{mensaje}</p>
     </form>
+    <div className="mt-3 space-y-2 rounded-lg border p-3">
+      <b>PIN del cliente</b>
+      <p className="text-xs text-muted-foreground">Por seguridad no se puede ver el PIN actual. Compartile este enlace para que verifique su WhatsApp y elija uno nuevo.</p>
+      <Button type="button" variant="outline" onClick={()=>void copiarEnlaceRecuperacion()}>
+        <ClipboardCopy size={16}/> Copiar enlace para restablecer el PIN
+      </Button>
+      <Button type="button" variant="outline" className="ml-2"
+        onClick={()=>{
+          const texto='Hola'+(socio.nombre?' '+socio.nombre:'')+', te compartimos el enlace para restablecer tu PIN de Chefsitos. Verificá tu WhatsApp y elegí uno nuevo: '+window.location.origin+'/chefsitos#recuperar-pin'
+          window.open('https://wa.me/549'+socio.telefono+'?text='+encodeURIComponent(texto),'_blank','noopener,noreferrer')
+        }}>
+        <MessageCircle size={16}/> Preparar mensaje de WhatsApp
+      </Button>
+    </div>
     <AjusteManualPuntos onCambio={recargar} inicial={socio.telefono}/>
   </Caja>
 }
@@ -291,6 +314,7 @@ export default function PanelClub() {
     </>}
     {tab==='Resumen' && !datos && !cargando && <Caja titulo="Prepará tu club"><p>Podés probar las tarjetas y diseñar las reglas sin afectar los saldos. Para guardarlas necesitás la base del club disponible.</p><Button onClick={()=>abrir('Niveles')}>Ver tarjetas</Button></Caja>}
     {tab==='Solicitudes' && <PanelSolicitudesPin key={origen}/>}
+    {tab==='Mensajes' && <PanelMensajesBot key={origen}/>}
     {tab==='Socios' && <PanelSocios solicitar={solicitar} recarga={recarga} actualizar={actualizar}
       solicitudes={()=>abrir('Solicitudes')} ficha={(s,recargar)=><Ficha key={s.numero} socio={s} recargar={recargar}/>}/>}
     {tab==='Movimientos' && datos && <Caja titulo="Últimos 100 movimientos"><Registros filas={datos.movimientos}/></Caja>}
@@ -360,7 +384,7 @@ export default function PanelClub() {
               <label>Hasta<input type="date" value={m.hasta} onChange={e=>cambiar(c=>c.misiones[k].hasta=e.target.value)}/></label>
             </div>
             <progress max={Math.max(1,m.tope)} value={gasto} aria-label="Presupuesto usado"/>
-            <small>{fmt(gasto)} de {fmt(m.tope)} pts usados · {k==='cumple'?'Una vez al año, con titular verificado.':k==='referido'?'Primera entrega de cada invitado verificado.':k==='producto'?'Una vez por socio y producto.':k==='mes'?'Una vez por mes.':k==='primera'?'Una vez por socio.':'Por cada pedido que cumpla la condición.'}</small>
+            <small>{fmt(gasto)} de {fmt(m.tope)} pts usados · {k==='cumple'?'Una vez al año, con WhatsApp verificado.':k==='referido'?'Primera entrega de cada invitado con WhatsApp verificado.':k==='producto'?'Una vez por socio y producto.':k==='mes'?'Una vez por mes.':k==='primera'?'Una vez por socio.':'Por cada pedido que cumpla la condición.'}</small>
           </Caja>
         })}</div>
       </>}

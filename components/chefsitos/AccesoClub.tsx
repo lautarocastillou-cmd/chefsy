@@ -1,7 +1,7 @@
 'use client'
 
 import Image from 'next/image'
-import { useState, type FormEvent } from 'react'
+import { useState, useSyncExternalStore, type FormEvent } from 'react'
 import { ArrowRight, CheckCircle2, Eye, EyeOff, Gift, ShoppingBag } from 'lucide-react'
 import { usarConfiguracionTienda } from '@/contexto/ConfiguracionTiendaContexto'
 import { construirEnlaceWhatsAppPin, obtenerTelefonoNegocio } from '@/lib/whatsapp-pin'
@@ -18,6 +18,10 @@ export type Solicitud = {
 }
 export type Regla = { activo: boolean; cadaPesos: number }
 type Modo = 'ingresar' | 'registro' | 'recuperar'
+function suscribirHash(cambiar:()=>void) {
+  window.addEventListener('hashchange', cambiar)
+  return () => window.removeEventListener('hashchange', cambiar)
+}
 
 export function CampoPin({ etiqueta, nombre, nuevo = false }: { etiqueta: string; nombre: string; nuevo?: boolean }) {
   const [visible, mostrar] = useState(false)
@@ -37,7 +41,14 @@ export function CampoPin({ etiqueta, nombre, nuevo = false }: { etiqueta: string
   </div>
 }
 
-export default function AccesoClub({ ultimoTelefono, regla, solicitud, enviar, ocupado, aviso, limpiar }: {
+function Pasos({ paso, className = '' }: { paso: number; className?: string }) {
+  return <div className={'cf-pasos ' + className} role="progressbar" aria-valuemin={1} aria-valuemax={3} aria-valuenow={paso} aria-label={'Paso ' + paso + ' de 3'}>
+    {[1, 2, 3].map(n => <span key={n} className={'cf-paso' + (n < paso ? ' completa' : n === paso ? ' actual' : '')}><i/></span>)}
+    <span className="sr-only">Paso {paso} de 3</span>
+  </div>
+}
+
+export default function AccesoClub({ ultimoTelefono, regla, solicitud, enviar, ocupado, aviso, limpiar, onReproducirBienvenida }: {
   ultimoTelefono: string
   regla: Regla
   solicitud: Solicitud | null
@@ -45,23 +56,36 @@ export default function AccesoClub({ ultimoTelefono, regla, solicitud, enviar, o
   ocupado: boolean
   aviso: React.ReactNode
   limpiar: () => void
+  onReproducirBienvenida?: () => void
 }) {
   const { configuracion } = usarConfiguracionTienda()
+  const enlaceRecuperacion = useSyncExternalStore(
+    suscribirHash, () => window.location.hash === '#recuperar-pin', () => false,
+  )
   const negocio = process.env.NEXT_PUBLIC_CHEFSITOS_WHATSAPP || (configuracion as {telefono_negocio?:string} | null)?.telefono_negocio || process.env.NEXT_PUBLIC_WHATSAPP_NEGOCIO
-  const [modo, cambiar] = useState<Modo>('ingresar')
+  const [modoBase, cambiar] = useState<Modo>('ingresar')
+  const modo: Modo = enlaceRecuperacion ? 'recuperar' : modoBase
   const [tel, telefono] = useState(solicitud?.telefono ?? ultimoTelefono)
   const ingreso = modo === 'ingresar'
   const alta = modo === 'registro'
-  function ir(m: Modo) { limpiar(); cambiar(m) }
+  // TEMPORAL (sacar): atajo de UI para previsualizar el paso 3. Saltea el paso 2 solo en pantalla;
+  // el servidor sigue exigiendo la verificacion real (codigo o autorizacion del local).
+  const [saltear, setSaltear] = useState(false)
+  const paso3 = saltear || solicitud?.estado === 'verificada'
+  function ir(m: Modo) {
+    limpiar()
+    if (enlaceRecuperacion) window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
+    cambiar(m)
+  }
   function presentar(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     const datos = Object.fromEntries(new FormData(e.currentTarget))
-    enviar({ ...datos, accion: solicitud ? (solicitud.estado === 'verificada' ? 'completar' : 'verificar') : ingreso ? 'ingresar' : 'iniciar' })
+    enviar({ ...datos, accion: solicitud ? (paso3 ? 'completar' : 'verificar') : ingreso ? 'ingresar' : 'iniciar' })
   }
 
   return <div className="cf-acceso cf-entra">
     <div className="min-w-0">
-      <section className="cf-pase cf-portada">
+      <section data-pase-club className="cf-pase cf-portada">
         <p className="cf-kicker">Club de beneficios</p>
         <h1 className="cf-display">Mis<br/>Chefsitos</h1>
         <Image src="/burger-loca.webp" alt="" width={320} height={320} priority/>
@@ -75,8 +99,8 @@ export default function AccesoClub({ ultimoTelefono, regla, solicitud, enviar, o
     <section className="cf-tarjeta min-w-0 p-5 sm:p-7">
       {solicitud ? <form onSubmit={presentar} noValidate>
         <fieldset className="min-w-0 space-y-4" disabled={ocupado}>
-          {solicitud.estado === 'pendiente' ? <>
-            <p className="cf-kicker text-amber-300">Paso 2 de 3 · WhatsApp</p>
+          {!paso3 ? <>
+            <Pasos paso={2}/>
             <h2 className="cf-titulo text-3xl">Verificá tu número</h2>
             <p className="cf-ayuda">Para confirmar que el número <b className="text-white">{solicitud.telefono}</b> es tuyo, abrí WhatsApp y enviá el mensaje preparado sin modificarlo. Después volvé a esta pantalla.</p>
             <a className="cf-boton cf-boton-verde cf-accion" target="_blank" rel="noopener noreferrer"
@@ -89,34 +113,36 @@ export default function AccesoClub({ ultimoTelefono, regla, solicitud, enviar, o
                 inputMode="numeric" autoComplete="one-time-code" placeholder="000000" required pattern="[0-9]{6}"
                 onInput={e=>{e.currentTarget.value=e.currentTarget.value.replace(/\D/g,'').slice(0,6)}}/>
             </label>
+            {aviso}
             <p className="cf-ayuda text-xs">El bot responde con un código de 6 dígitos. Ingresalo acá y tocá Verificar código. Vence en 10 minutos. Si no recibís respuesta, podés volver a abrir WhatsApp y reenviar el mensaje después de un minuto. También podés contactar al local para pedir ayuda.</p>
             <p className="cf-ayuda text-xs">Si el local autoriza la solicitud desde el chat, esta pantalla avanzará sola para que elijas tu PIN.</p>
           </> : <>
-            <p className="cf-kicker text-amber-300">Paso 3 de 3 · Acceso</p>
+            <Pasos paso={3}/>
             <h2 className="cf-titulo text-3xl">{solicitud.recuperacion ? 'Restablecé tu PIN' : 'Completá tu cuenta'}</h2>
             <p className="cf-mensaje"><CheckCircle2 size={16}/> WhatsApp verificado · {solicitud.telefono}</p>
             <p className="cf-ayuda">Tenés 5 minutos para elegir tu PIN. {solicitud.recuperacion ? 'Se cerrarán tus sesiones anteriores.' : 'Lo vas a usar para ingresar y canjear.'}</p>
             {!solicitud.recuperacion && <label className="block"><span className="cf-label">Nombre y apellido</span>
-              <input name="nombre" defaultValue={solicitud.nombre ?? ''} className="cf-input" autoComplete="name" required minLength={2} maxLength={60} placeholder="Tu nombre"/></label>}
+              <input name="nombre" defaultValue={solicitud.nombre ?? ''} className="cf-input" autoComplete="off" required minLength={2} maxLength={60} placeholder="Tu nombre"/></label>}
             <CampoPin nombre="pin" etiqueta={solicitud.recuperacion ? 'Nuevo PIN' : 'Elegí tu PIN'} nuevo/>
             <CampoPin nombre="repetir" etiqueta="Repetí el PIN" nuevo/>
+            {aviso}
           </>}
-          {aviso}
           <button className="cf-boton cf-boton-cheddar cf-accion">
-            {ocupado ? 'Un momento…' : solicitud.estado === 'pendiente' ? 'Verificar código' : solicitud.recuperacion ? 'Guardar nuevo PIN' : 'Crear mi cuenta'} <ArrowRight size={18}/>
+            {ocupado ? 'Un momento…' : !paso3 ? 'Verificar código' : solicitud.recuperacion ? 'Guardar nuevo PIN' : 'Crear mi cuenta'} <ArrowRight size={18}/>
           </button>
           <button type="button" className="cf-link" onClick={()=>enviar({ accion:'cancelar' })}>Cancelar y volver al ingreso</button>
-          {solicitud.estado === 'pendiente' && <a className="cf-boton cf-boton-fantasma cf-accion" target="_blank" rel="noopener noreferrer"
+          {!paso3 && <a className="cf-boton cf-boton-fantasma cf-accion" target="_blank" rel="noopener noreferrer"
             href={'https://wa.me/' + obtenerTelefonoNegocio(negocio) + '?text=' + encodeURIComponent('Hola, necesito ayuda con el registro en Chefsitos Club.')}>
             Contactar al local
           </a>}
+          {!paso3 && <button type="button" className="cf-link" onClick={()=>setSaltear(true)}>Saltear este paso (temporal)</button>}
         </fieldset>
       </form> : <>
         {modo !== 'recuperar' && <div className="cf-tabs mb-5">
           <button disabled={ocupado} aria-pressed={ingreso} onClick={()=>ir('ingresar')}>Iniciar sesión</button>
           <button disabled={ocupado} aria-pressed={alta} onClick={()=>ir('registro')}>Crear cuenta</button>
         </div>}
-        {!ingreso && <p className="cf-kicker mb-3 text-amber-300">Paso 1 de 3 · Teléfono</p>}
+        {!ingreso && <Pasos paso={1} className="mb-3"/>}
         <h2 className="cf-titulo text-3xl">{ingreso ? 'Entrá al club' : alta ? 'Sumate al club' : 'Recuperá tu cuenta'}</h2>
         <p className="cf-ayuda mb-5 mt-2">{ingreso ? 'Usá tu número de WhatsApp y tu PIN de Chefsitos.' :
           alta ? 'Ingresá el WhatsApp que usás en tus pedidos. Vamos a verificarlo antes de crear tu cuenta.' :
@@ -138,6 +164,7 @@ export default function AccesoClub({ ultimoTelefono, regla, solicitud, enviar, o
         <button className="cf-link mt-2" disabled={ocupado} onClick={()=>ir(ingreso ? 'recuperar' : 'ingresar')}>
           {ingreso ? 'Olvidé mi PIN' : 'Volver al inicio de sesión'}
         </button>
+        {onReproducirBienvenida && <button type="button" className="cf-link mt-1" onClick={onReproducirBienvenida}>Reproducir bienvenida</button>}
       </>}
     </section>
   </div>
