@@ -11,6 +11,7 @@ import PanelSocios from './PanelSocios'
 import PanelPremios from './PanelPremios'
 import PanelSolicitudesPin from './PanelSolicitudesPin'
 import PanelMensajesBot from './PanelMensajesBot'
+import PanelBot from './PanelBot'
 import { useSearchParams } from 'next/navigation'
 import AjusteManualPuntos from './AjusteManualPuntos'
 import { TarjetaClub } from './TarjetaClub'
@@ -18,7 +19,7 @@ import EstudioClub from './EstudioClub'
 import css from './PanelClub.module.css'
 
 const gruposPanel = {
-  Inicio:['Resumen','Socios','Públicos','Solicitudes','Mensajes'],
+  Inicio:['Resumen','Socios','Públicos','Solicitudes','Mensajes','Bot'],
   Beneficios:['Premios','Misiones','Temporadas','Niveles','Simulador'],
   Gestión:['Movimientos','Auditoría','Versiones','Configuración'],
 }
@@ -315,6 +316,7 @@ export default function PanelClub() {
     {tab==='Resumen' && !datos && !cargando && <Caja titulo="Prepará tu club"><p>Podés probar las tarjetas y diseñar las reglas sin afectar los saldos. Para guardarlas necesitás la base del club disponible.</p><Button onClick={()=>abrir('Niveles')}>Ver tarjetas</Button></Caja>}
     {tab==='Solicitudes' && <PanelSolicitudesPin key={origen}/>}
     {tab==='Mensajes' && <PanelMensajesBot key={origen}/>}
+    {tab==='Bot' && <PanelBot key={origen}/>}
     {tab==='Socios' && <PanelSocios solicitar={solicitar} recarga={recarga} actualizar={actualizar}
       solicitudes={()=>abrir('Solicitudes')} ficha={(s,recargar)=><Ficha key={s.numero} socio={s} recargar={recargar}/>}/>}
     {tab==='Movimientos' && datos && <Caja titulo="Últimos 100 movimientos"><Registros filas={datos.movimientos}/></Caja>}

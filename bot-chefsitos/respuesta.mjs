@@ -1,10 +1,18 @@
 export function endpoint(origen) {
+  return direccion(origen, '/api/puntos/bot')
+}
+
+export function endpointEstado(origen) {
+  return direccion(origen, '/api/puntos/bot/estado')
+}
+
+function direccion(origen, ruta) {
   const url = new URL(origen)
   if (url.username || url.password || url.pathname !== '/' || url.search || url.hash ||
       !(url.protocol === 'https:' || (url.protocol === 'http:' && ['localhost','127.0.0.1'].includes(url.hostname)))) {
     throw new Error('Usá el origen HTTPS de Chefsy o localhost para pruebas.')
   }
-  return new URL('/api/puntos/bot', url)
+  return new URL(ruta, url)
 }
 
 export async function enviarSiguiente(client, api) {

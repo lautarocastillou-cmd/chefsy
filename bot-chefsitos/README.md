@@ -2,7 +2,7 @@
 
 El cliente solicita un enlace en Chefsitos o al confirmar un pedido. El bot consulta la cola cada cuatro segundos y envía el enlace al WhatsApp registrado. No hace falta escribirle al local. El mismo circuito permite recuperar el PIN.
 
-1. Aplicá las migraciones de Chefsitos hasta la 031 y luego 034_enlaces_bot.sql en Supabase. La 034 cancela solicitudes del circuito anterior. Actualizá juntos el servidor y el bot.
+1. Aplicá las migraciones de Chefsitos hasta la 031, luego 033_estado_bot.sql y 034_enlaces_bot.sql en Supabase. La 033 guarda el estado y los eventos del bot para el panel; la 034 cancela solicitudes del circuito anterior. Actualizá juntos el servidor y el bot.
 2. Definí CHEFSITOS_URL con el origen HTTPS público en el servidor y en bot-chefsitos/.env. Para desarrollo local se admite http://localhost:3000. Usá el mismo CHEFSITOS_BOT_TOKEN privado de al menos 32 caracteres en ambos. Reiniciá el servidor.
 3. Desde la raíz, comprobá la conexión sin tomar solicitudes con `node --env-file=bot-chefsitos/.env bot-chefsitos/comprobar.mjs`.
 4. Abrí Iniciar.cmd y vinculá la línea del local por QR. Mantené activas las dos ventanas. En Windows se usa Chrome o Edge, o la ruta indicada con CHEFSITOS_BROWSER_PATH.
@@ -10,3 +10,5 @@ El cliente solicita un enlace en Chefsitos o al confirmar un pedido. El bot cons
 Un enlace dura 10 minutos y se consume en el navegador que lo abre. Allí el cliente tiene 5 minutos para guardar el PIN. No pidas el enlace ni el PIN por chat.
 
 Si el bot no confirma el envío, la solicitud puede reintentarse después de 90 segundos. Se permiten hasta tres intentos. Solo sirve el último enlace. En Solicitudes se puede consultar el estado o cancelar el envío. Si el bot estuvo apagado más de 10 minutos, pedile al cliente que inicie otra solicitud.
+
+El bot envía un latido cada 45 segundos a `/api/puntos/bot/estado` con la línea vinculada, batería, estado y cantidad de mensajes enviados. Si se cae la conexión, reintenta solo (10 s, 30 s, 1 min, 2 min y 5 min). En la pestaña **Bot** del panel admin se ve el estado, el QR vigente si hace falta vincular, los últimos eventos y el botón **Reconectar bot** (el pedido se aplica en el siguiente latido).
