@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Check, Gift, Loader2 } from 'lucide-react'
+import { Check, Gift, Info, Loader2 } from 'lucide-react'
 import { CartelChefsitos } from '@/components/chefsitos/AnuncioChefsitos'
 import { CANTIDAD_ANUNCIO, textoAnuncio } from '@/lib/anuncio-chefsitos'
 import AjusteManualPuntos from '@/components/chefsitos/AjusteManualPuntos'
@@ -170,6 +170,13 @@ export default function PanelChefsitosConfig({ soloRegla = false }: { soloRegla?
               Con esta regla, un pedido de <span className="font-bold text-slate-700 dark:text-slate-200">$10.000</span> suma
               {' '}<span className="font-black text-chefsy dark:text-chefsy-400">{ejemplo.toLocaleString('es-AR')} Chefsitos</span>.
               {' '}El cálculo se redondea siempre hacia abajo.
+            </p>
+            <p className="flex items-start gap-1.5 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+              <Info size={13} className="mt-0.5 shrink-0" />
+              <span>
+                Los productos marcados como <span className="font-bold text-slate-700 dark:text-slate-200">combo o promo especial</span>{' '}
+                se cobran normalmente, pero no suman Chefsitos. Este descuento se aplica solo a esos ítems.
+              </span>
             </p>
           </div>
 

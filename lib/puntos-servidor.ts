@@ -10,6 +10,8 @@
 //   puntos = floor(total / cadaPesos)
 //   • cadaPesos 20  →  1 Chefsito cada $20
 //   • cadaPesos 100 →  1 Chefsito cada $100
+// Antes de dividir se descuenta el valor de los combos/promos (productos
+// marcados como es_combo): se cobran, pero no suman. Ver migración 035.
 //
 // Solo se guarda `cadaPesos`. Antes la regla tenía dos campos (porcentaje +
 // cada cuántos pesos) que definían lo mismo y confundían. Al leer se acepta

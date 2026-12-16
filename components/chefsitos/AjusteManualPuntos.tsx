@@ -2,8 +2,10 @@
 
 import { conceptoClub } from '@/lib/club-chefsitos'
 
-import { useState, type FormEvent } from 'react'
-import { Check, Clock, Loader2, Minus, Plus, Search, Wallet } from 'lucide-react'
+import { useMemo, useState, type FormEvent } from 'react'
+import { Banknote, Check, Clock, Hash, Loader2, Minus, Package, Plus, Search, Wallet } from 'lucide-react'
+import { usarCatalogo } from '@/contexto/CatalogoContexto'
+import { motivoPorMonto, motivoPorProducto, puntosPorMonto, puntosPorProducto } from '@/lib/puntos-producto'
 
 interface MovimientoAdmin {
   tipo: string
@@ -16,12 +18,18 @@ interface MovimientoAdmin {
   pedidoId: string | null
 }
 
+interface ReglaCuenta {
+  activo: boolean
+  cadaPesos: number
+}
+
 interface CuentaAdmin {
   telefono: string
   nombre: string | null
   existe: boolean
   tienePin: boolean
   saldo: number
+  regla: ReglaCuenta
   movimientos: MovimientoAdmin[]
 }
 
@@ -34,10 +42,17 @@ const ETIQUETAS_MOVIMIENTO: Record<string, string> = {
   ajuste_admin: 'Ajuste manual',
 }
 
+const REGLA_POR_DEFECTO: ReglaCuenta = { activo: true, cadaPesos: 20 }
+const MAX_CHEFSITOS = 100_000
+
 const numero = new Intl.NumberFormat('es-AR')
 
 function formatearChefsitos(valor: number): string {
   return numero.format(Math.round(Number(valor) || 0))
+}
+
+function formatearPesos(valor: number): string {
+  return '$' + numero.format(Math.max(0, Math.round(Number(valor) || 0)))
 }
 
 function formatearFecha(valor: string | null): string {
@@ -47,28 +62,103 @@ function formatearFecha(valor: string | null): string {
   return fecha.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: '2-digit' })
 }
 
+/** Búsqueda tolerante a mayúsculas y tildes. */
+function normalizarTexto(valor: string): string {
+  return valor
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+}
+
 function normalizarCuenta(data: Record<string, unknown> | null, telefono: string): CuentaAdmin {
   const movimientos = Array.isArray(data?.movimientos) ? (data.movimientos as MovimientoAdmin[]) : []
+  const reglaCruda = (data?.regla && typeof data.regla === 'object' ? data.regla : {}) as Record<string, unknown>
+  const cada = Math.floor(Number(reglaCruda.cadaPesos))
   return {
     telefono: typeof data?.telefono === 'string' ? data.telefono : telefono,
     nombre: typeof data?.nombre === 'string' ? data.nombre : null,
     existe: Boolean(data?.existe),
     tienePin: Boolean(data?.tienePin),
     saldo: Number(data?.saldo) || 0,
+    regla: {
+      activo: reglaCruda.activo !== false,
+      cadaPesos: Number.isFinite(cada) && cada >= 1 ? Math.min(MAX_CHEFSITOS, cada) : REGLA_POR_DEFECTO.cadaPesos,
+    },
     movimientos,
   }
 }
 
 export default function AjusteManualPuntos({ inicial = '', onCambio }: { inicial?: string; onCambio?:()=>void } = {}) {
+  const { productos, estaListoCatalogo } = usarCatalogo()
+
   const [telefono, setTelefono] = useState(inicial)
   const [cuenta, setCuenta] = useState<CuentaAdmin | null>(null)
   const [buscando, setBuscando] = useState(false)
   const [signo, setSigno] = useState<'sumar' | 'restar'>('sumar')
+  const [modo, setModo] = useState<'producto' | 'monto' | 'manual'>('producto')
+  const [productoId, setProductoId] = useState('')
+  const [busqueda, setBusqueda] = useState('')
+  const [cantidadProducto, setCantidadProducto] = useState('1')
+  const [monto, setMonto] = useState('')
   const [cantidad, setCantidad] = useState('')
   const [motivo, setMotivo] = useState('')
   const [aplicando, setAplicando] = useState(false)
   const [error, setError] = useState('')
   const [aviso, setAviso] = useState('')
+
+  const cadaPesos = cuenta?.regla.cadaPesos ?? REGLA_POR_DEFECTO.cadaPesos
+  const esModoProducto = signo === 'sumar' && modo === 'producto'
+  const esModoMonto = signo === 'sumar' && modo === 'monto'
+
+  const productosDisponibles = useMemo(
+    () => productos.filter((p) => p.activo !== false),
+    [productos]
+  )
+
+  const productoElegido = useMemo(
+    () => productosDisponibles.find((p) => p.id === productoId) ?? null,
+    [productosDisponibles, productoId]
+  )
+
+  const filtrados = useMemo(() => {
+    const q = normalizarTexto(busqueda)
+    const base = q
+      ? productosDisponibles.filter((p) => normalizarTexto(p.nombre).includes(q))
+      : productosDisponibles
+    return base.slice(0, 40)
+  }, [productosDisponibles, busqueda])
+
+  const cantidadElegida = Math.max(1, Math.floor(Number(cantidadProducto) || 1))
+  const puntosProducto = productoElegido
+    ? puntosPorProducto({
+        precio: productoElegido.precio,
+        cantidad: cantidadElegida,
+        cadaPesos,
+        esCombo: productoElegido.esCombo,
+      })
+    : 0
+
+  const montoNumero = Math.max(0, Number(monto) || 0)
+  const puntosMonto = puntosPorMonto({ monto: montoNumero, cadaPesos })
+  const puntosEfectivos = esModoProducto ? puntosProducto : esModoMonto ? puntosMonto : Number(cantidad) || 0
+
+  /** Completa el motivo solo si el admin no escribió uno propio. */
+  const sugerirMotivo = (texto: string) => {
+    setMotivo((actual) => (actual.trim() === '' || actual.startsWith('Pedido: ') ? texto : actual))
+  }
+
+  const elegirProducto = (id: string, nombre: string) => {
+    setProductoId(id)
+    setBusqueda('')
+    sugerirMotivo(motivoPorProducto(nombre, cantidadElegida))
+  }
+
+  const cambiarCantidadProducto = (valor: number, nombre: string) => {
+    const siguiente = Math.min(999, Math.max(1, Math.floor(Number(valor) || 1)))
+    setCantidadProducto(String(siguiente))
+    sugerirMotivo(motivoPorProducto(nombre, siguiente))
+  }
 
   const buscar = async (evento?: FormEvent) => {
     evento?.preventDefault()
@@ -105,13 +195,43 @@ export default function AjusteManualPuntos({ inicial = '', onCambio }: { inicial
       return
     }
 
-    const n = Number(cantidad)
-    if (!Number.isInteger(n) || n <= 0 || n > 100_000) {
+    const n = puntosEfectivos
+
+    if (esModoProducto) {
+      if (!productoElegido) {
+        setError('Elegí un producto del catálogo.')
+        return
+      }
+      if (productoElegido.esCombo) {
+        setError('Ese producto es combo/promo: se cobra, pero no suma Chefsitos. Si querés acreditarlos igual, usá Puntos manuales.')
+        return
+      }
+      if (!Number.isFinite(n) || n <= 0 || n > MAX_CHEFSITOS) {
+        setError(`Ese producto no alcanza para sumar Chefsitos (se suma 1 cada ${formatearPesos(cadaPesos)}).`)
+        return
+      }
+    } else if (esModoMonto) {
+      if (!Number.isFinite(montoNumero) || montoNumero <= 0) {
+        setError('Ingresá el monto que gastó el cliente.')
+        return
+      }
+      if (!Number.isFinite(n) || n <= 0 || n > MAX_CHEFSITOS) {
+        setError(`Ese monto no alcanza para sumar Chefsitos (se suma 1 cada ${formatearPesos(cadaPesos)}).`)
+        return
+      }
+    } else if (!Number.isInteger(n) || n <= 0 || n > MAX_CHEFSITOS) {
       setError('La cantidad tiene que ser un entero entre 1 y 100.000.')
       return
     }
 
-    const textoMotivo = motivo.trim()
+    const textoMotivo = (
+      motivo.trim() ||
+      (esModoProducto && productoElegido
+        ? motivoPorProducto(productoElegido.nombre, cantidadElegida)
+        : esModoMonto
+          ? motivoPorMonto(montoNumero)
+          : '')
+    ).trim()
     if (textoMotivo.length < 3 || textoMotivo.length > 200) {
       setError('Escribí un motivo de entre 3 y 200 caracteres.')
       return
@@ -124,8 +244,16 @@ export default function AjusteManualPuntos({ inicial = '', onCambio }: { inicial
     }
 
     const nombre = cuenta.nombre ? `de ${cuenta.nombre} (${cuenta.telefono})` : `del teléfono ${cuenta.telefono}`
+    const detalleProducto = esModoProducto && productoElegido
+      ? `${cantidadElegida} × ${productoElegido.nombre} (${formatearPesos(productoElegido.precio)} c/u)\n`
+      : ''
+    const detalleMonto = esModoMonto
+      ? `Monto gastado: ${formatearPesos(montoNumero)}\n`
+      : ''
     const confirmado = window.confirm(
       `Vas a ${signo} ${formatearChefsitos(n)} Chefsitos ${nombre}.\n` +
+        detalleProducto +
+        detalleMonto +
         `Saldo actual: ${formatearChefsitos(cuenta.saldo)}.\n` +
         `Motivo: ${textoMotivo}\n\n¿Confirmás?`
     )
@@ -155,8 +283,18 @@ export default function AjusteManualPuntos({ inicial = '', onCambio }: { inicial
       )
       onCambio?.()
       setCantidad('')
+      setMonto('')
       setMotivo('')
-      setAviso(`Ajuste aplicado. Saldo nuevo: ${formatearChefsitos(saldoNuevo)} Chefsitos.`)
+      setProductoId('')
+      setBusqueda('')
+      setCantidadProducto('1')
+      setAviso(
+        esModoProducto && productoElegido
+          ? `${productoElegido.nombre} acreditado. Saldo nuevo: ${formatearChefsitos(saldoNuevo)} Chefsitos.`
+          : esModoMonto
+            ? `${formatearChefsitos(n)} Chefsitos por ${formatearPesos(montoNumero)}. Saldo nuevo: ${formatearChefsitos(saldoNuevo)}.`
+            : `Ajuste aplicado. Saldo nuevo: ${formatearChefsitos(saldoNuevo)} Chefsitos.`
+      )
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No pudimos aplicar el ajuste.')
     } finally {
@@ -175,7 +313,7 @@ export default function AjusteManualPuntos({ inicial = '', onCambio }: { inicial
             Ajuste manual
           </h4>
           <p className="text-xs text-slate-400">
-            Acreditá o debitá Chefsitos con un motivo. Queda registrado en el historial.
+            Sumá Chefsitos por un producto, por el monto gastado o escribí la cantidad exacta. Queda registrado en el historial.
           </p>
         </div>
       </div>
@@ -268,7 +406,6 @@ export default function AjusteManualPuntos({ inicial = '', onCambio }: { inicial
         </div>
       )}
 
-
       {cuenta && (
         <form onSubmit={aplicar} className="space-y-3 rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
           <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-700 dark:bg-slate-900">
@@ -296,22 +433,264 @@ export default function AjusteManualPuntos({ inicial = '', onCambio }: { inicial
             </button>
           </div>
 
-          <div className="space-y-1">
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
-              Cantidad de Chefsitos
-            </label>
-            <input
-              type="number"
-              inputMode="numeric"
-              min="1"
-              max="100000"
-              step="1"
-              value={cantidad}
-              onChange={(e) => setCantidad(e.target.value)}
-              placeholder="Ej.: 100"
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-base text-slate-700 outline-none focus:border-chefsy focus:ring-2 focus:ring-chefsy/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 md:text-sm"
-            />
-          </div>
+          {signo === 'sumar' && (
+            <div className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-700 dark:bg-slate-900">
+              <button
+                type="button"
+                onClick={() => setModo('producto')}
+                className={`inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-bold transition-colors ${
+                  modo === 'producto'
+                    ? 'bg-chefsy text-white'
+                    : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
+                }`}
+              >
+                <Package size={12} /> Producto
+              </button>
+              <button
+                type="button"
+                onClick={() => setModo('monto')}
+                className={`inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-bold transition-colors ${
+                  modo === 'monto'
+                    ? 'bg-chefsy text-white'
+                    : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
+                }`}
+              >
+                <Banknote size={12} /> Monto
+              </button>
+              <button
+                type="button"
+                onClick={() => setModo('manual')}
+                className={`inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-bold transition-colors ${
+                  modo === 'manual'
+                    ? 'bg-chefsy text-white'
+                    : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
+                }`}
+              >
+                <Hash size={12} /> Manual
+              </button>
+            </div>
+          )}
+
+          {signo === 'sumar' && (
+            <p className="text-[11px] leading-snug text-slate-400">
+              {cuenta.regla.activo
+                ? 'Si el pedido ya está cargado con este teléfono, los Chefsitos se acreditan solos al entregarlo. Usá esta opción para un pedido que no está en el sistema.'
+                : 'La acumulación automática está en pausa; este ajuste manual sí se acredita.'}
+            </p>
+          )}
+
+          {esModoProducto ? (
+            <div className="space-y-2">
+              {productoElegido ? (
+                <div className="space-y-2.5 rounded-xl border border-chefsy/30 bg-white p-2.5 dark:border-chefsy/40 dark:bg-slate-900">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-bold text-slate-800 dark:text-slate-100">
+                        {productoElegido.nombre}
+                      </p>
+                      <p className="text-[11px] text-slate-400">
+                        {formatearPesos(productoElegido.precio)} c/u · 1 Chefsito cada {formatearPesos(cadaPesos)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProductoId('')
+                        setBusqueda('')
+                      }}
+                      className="shrink-0 text-[11px] font-bold text-chefsy hover:underline dark:text-chefsy-400"
+                    >
+                      Cambiar
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Cantidad</span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        aria-label="Restar uno"
+                        onClick={() => cambiarCantidadProducto(cantidadElegida - 1, productoElegido.nombre)}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                        disabled={cantidadElegida <= 1}
+                      >
+                        <Minus size={12} />
+                      </button>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min="1"
+                        max="999"
+                        step="1"
+                        aria-label="Cantidad del producto"
+                        value={cantidadProducto}
+                        onChange={(e) => setCantidadProducto(e.target.value.replace(/\D/g, '').slice(0, 3))}
+                        onBlur={() => setCantidadProducto(String(cantidadElegida))}
+                        className="w-14 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-center text-sm font-bold text-slate-700 outline-none focus:border-chefsy focus:ring-2 focus:ring-chefsy/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                      />
+                      <button
+                        type="button"
+                        aria-label="Sumar uno"
+                        onClick={() => cambiarCantidadProducto(cantidadElegida + 1, productoElegido.nombre)}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                        disabled={cantidadElegida >= 999}
+                      >
+                        <Plus size={12} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 rounded-lg bg-chefsy/5 px-2.5 py-1.5 dark:bg-chefsy/10">
+                    <span className="text-[11px] text-slate-500 dark:text-slate-300">
+                      {cantidadElegida} × {formatearPesos(productoElegido.precio)} = {formatearPesos(productoElegido.precio * cantidadElegida)}
+                    </span>
+                    <b className="shrink-0 text-xs text-chefsy dark:text-chefsy-400">
+                      +{formatearChefsitos(puntosProducto)} Chefsitos
+                    </b>
+                  </div>
+
+                  {productoElegido.esCombo ? (
+                    <p className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-700 dark:bg-amber-950/30 dark:text-amber-300">
+                      Es un combo/promo: se cobra normalmente, pero no suma Chefsitos.
+                    </p>
+                  ) : puntosProducto <= 0 ? (
+                    <p className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-700 dark:bg-amber-950/30 dark:text-amber-300">
+                      No alcanza para 1 Chefsito con la regla actual ({formatearPesos(cadaPesos)}). Probá con más cantidad o cargá los puntos a mano.
+                    </p>
+                  ) : null}
+                </div>
+              ) : (
+                <>
+                  <input
+                    type="search"
+                    aria-label="Buscar producto"
+                    value={busqueda}
+                    onChange={(e) => setBusqueda(e.target.value)}
+                    placeholder="Buscar producto por nombre..."
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-base text-slate-700 outline-none focus:border-chefsy focus:ring-2 focus:ring-chefsy/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 md:text-sm"
+                  />
+                  <div className="max-h-56 overflow-y-auto rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
+                    {productosDisponibles.length === 0 && !estaListoCatalogo ? (
+                      <p className="px-3 py-3 text-center text-xs text-slate-400">Cargando productos...</p>
+                    ) : filtrados.length === 0 ? (
+                      <p className="px-3 py-3 text-center text-xs text-slate-400">
+                        {productosDisponibles.length === 0
+                          ? 'Todavía no hay productos en el catálogo.'
+                          : 'No encontramos productos con ese nombre.'}
+                      </p>
+                    ) : (
+                      <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {filtrados.map((p) => {
+                          const puntos = puntosPorProducto({
+                            precio: p.precio,
+                            cantidad: 1,
+                            cadaPesos,
+                            esCombo: p.esCombo,
+                          })
+                          return (
+                            <li key={p.id}>
+                              <button
+                                type="button"
+                                onClick={() => elegirProducto(p.id, p.nombre)}
+                                className="flex w-full items-center justify-between gap-3 px-2.5 py-2 text-left transition-colors hover:bg-chefsy/5 dark:hover:bg-chefsy/10"
+                              >
+                                <span className="min-w-0">
+                                  <span className="block truncate text-xs font-bold text-slate-700 dark:text-slate-200">
+                                    {p.nombre}
+                                  </span>
+                                  <span className="block text-[11px] text-slate-400">{formatearPesos(p.precio)}</span>
+                                </span>
+                                <span
+                                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                    p.esCombo
+                                      ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
+                                      : 'bg-chefsy/10 text-chefsy dark:bg-chefsy/20 dark:text-chefsy-400'
+                                  }`}
+                                >
+                                  {p.esCombo ? 'No suma' : `+${formatearChefsitos(puntos)} pts`}
+                                </span>
+                              </button>
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    Se acredita 1 Chefsito cada {formatearPesos(cadaPesos)} del producto.
+                    {!busqueda && productosDisponibles.length > 40
+                      ? ' Mostrando los primeros 40; escribí para buscar el resto.'
+                      : ''}
+                  </p>
+                </>
+              )}
+            </div>
+          ) : esModoMonto ? (
+            <div className="space-y-2">
+              <div className="space-y-1">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Monto gastado
+                </label>
+                <div className="relative">
+                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-bold text-slate-400">
+                    $
+                  </span>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="1"
+                    aria-label="Monto gastado"
+                    value={monto}
+                    onChange={(e) => {
+                      const valor = e.target.value
+                      setMonto(valor)
+                      const numeroMonto = Number(valor) || 0
+                      sugerirMotivo(numeroMonto > 0 ? motivoPorMonto(numeroMonto) : '')
+                    }}
+                    placeholder="Ej.: 15000"
+                    className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-7 pr-3 text-base text-slate-700 outline-none focus:border-chefsy focus:ring-2 focus:ring-chefsy/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 md:text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 rounded-lg bg-chefsy/5 px-2.5 py-1.5 dark:bg-chefsy/10">
+                <span className="text-[11px] text-slate-500 dark:text-slate-300">
+                  {formatearPesos(montoNumero)} ÷ {formatearPesos(cadaPesos)}
+                </span>
+                <b className="shrink-0 text-xs text-chefsy dark:text-chefsy-400">
+                  +{formatearChefsitos(puntosMonto)} Chefsitos
+                </b>
+              </div>
+
+              <p className="text-[11px] leading-snug text-slate-400">
+                Se acredita 1 Chefsito cada {formatearPesos(cadaPesos)} gastados. Si el pedido incluye combos/promos, restalos del monto: no suman Chefsitos.
+              </p>
+
+              {montoNumero > 0 && puntosMonto <= 0 && (
+                <p className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-700 dark:bg-amber-950/30 dark:text-amber-300">
+                  No alcanza para 1 Chefsito con la regla actual ({formatearPesos(cadaPesos)}).
+                </p>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-1">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                Cantidad de Chefsitos
+              </label>
+              <input
+                type="number"
+                inputMode="numeric"
+                min="1"
+                max="100000"
+                step="1"
+                value={cantidad}
+                onChange={(e) => setCantidad(e.target.value)}
+                placeholder="Ej.: 100"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-base text-slate-700 outline-none focus:border-chefsy focus:ring-2 focus:ring-chefsy/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 md:text-sm"
+              />
+            </div>
+          )}
 
           <div className="space-y-1">
             <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
@@ -322,14 +701,14 @@ export default function AjusteManualPuntos({ inicial = '', onCambio }: { inicial
               maxLength={200}
               value={motivo}
               onChange={(e) => setMotivo(e.target.value)}
-              placeholder="Ej.: compensación por pedido demorado"
+              placeholder="Ej.: pedido de Juan"
               className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-base text-slate-700 outline-none focus:border-chefsy focus:ring-2 focus:ring-chefsy/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 md:text-sm"
             />
           </div>
 
           <button
             type="submit"
-            disabled={aplicando}
+            disabled={aplicando || (esModoProducto && (!productoElegido || puntosProducto <= 0)) || (esModoMonto && puntosMonto <= 0)}
             className={`w-full rounded-xl px-4 py-2.5 text-xs font-bold text-white shadow-sm transition-all active:scale-95 disabled:opacity-60 ${
               signo === 'sumar' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-red-600 hover:bg-red-700'
             }`}
@@ -339,7 +718,7 @@ export default function AjusteManualPuntos({ inicial = '', onCambio }: { inicial
                 <Loader2 size={14} className="animate-spin" /> Aplicando...
               </span>
             ) : (
-              `${signo === 'sumar' ? 'Sumar' : 'Restar'} ${cantidad || '0'} Chefsitos`
+              `${signo === 'sumar' ? 'Sumar' : 'Restar'} ${formatearChefsitos(puntosEfectivos)} Chefsitos`
             )}
           </button>
         </form>

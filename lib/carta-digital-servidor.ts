@@ -386,6 +386,7 @@ export async function obtenerProductosParaCartaServidor(
         descripcion: meta?.descripcion || descRespaldo,
         activo,
         sinStock: !activo || (stockNum !== null && stockNum <= 0),
+        esCombo: p.esCombo === true,
       }
     })
   } catch (err) {

@@ -9,7 +9,7 @@
 import { NextResponse } from 'next/server'
 import { obtenerSesion } from '@/lib/auth-server'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
-import { normalizarTelefono, MENSAJES_PUNTOS } from '@/lib/puntos-servidor'
+import { normalizarTelefono, MENSAJES_PUNTOS, obtenerConfigPuntos } from '@/lib/puntos-servidor'
 
 export const dynamic = 'force-dynamic'
 
@@ -49,6 +49,10 @@ export async function POST(request: Request) {
     if (errorSaldo) throw errorSaldo
     if (errorCuenta) throw errorCuenta
 
+    // La regla acompaña la cuenta para que el panel pueda acreditar por
+    // producto con la misma cifra que usa la base.
+    const regla = await obtenerConfigPuntos()
+
     return NextResponse.json(
       {
         telefono,
@@ -56,6 +60,7 @@ export async function POST(request: Request) {
         existe: Boolean(cuenta),
         tienePin: Boolean(cuenta?.pin_hash),
         saldo: Number(saldoReal) || 0,
+        regla: { activo: regla.activo, cadaPesos: regla.cadaPesos },
         movimientos: (movimientos ?? []).map((m) => ({
           tipo: m.tipo,
           concepto: m.concepto,

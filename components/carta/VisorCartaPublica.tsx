@@ -56,6 +56,7 @@ interface ItemBandejaCarta {
   imagenUrl?: string
   descripcion?: string
   recargoPrecio?: number
+  esCombo?: boolean
 }
 
 const CLAVE_PRIMER_PEDIDO_CARTA = 'chefsy_carta_primer_pedido'
@@ -187,6 +188,9 @@ export default function VisorCartaPublica({
         if (previo?.vence > Date.now() && Array.isArray(previo.items)) {
           const items = previo.items.filter((p:ItemBandejaCarta)=>p && typeof p.nombre==='string' &&
             typeof p.clave==='string' && Number.isInteger(p.cantidad) && p.cantidad>0 && p.cantidad<=50)
+            // El borrador puede ser viejo: la marca de combo se refresca con el
+            // catálogo actual para que la estimación de Chefsitos no mienta.
+            .map((p:ItemBandejaCarta)=>({ ...p, esCombo: p.productoId ? productosVinculadosIniciales[p.productoId]?.esCombo === true : false }))
           setBandeja(items)
           setNotaPedido(typeof previo.nota==='string' ? previo.nota.slice(0,140) : '')
           if (items.length && new URLSearchParams(location.search).get('pedido')==='1') setBandejaAbierta(true)
@@ -885,6 +889,7 @@ export default function VisorCartaPublica({
           recargoPrecio: recargoPrecio || undefined,
           imagenUrl: prod?.imagenUrl,
           descripcion: prod?.descripcion,
+          esCombo: prod?.esCombo === true,
         },
       ]
     })

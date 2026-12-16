@@ -19,5 +19,6 @@ CREATE TABLE public.pedidos (
   puntos_gastados integer, puntos_ganados integer, archivado boolean, es_prueba boolean DEFAULT false,
   turno_tipo text DEFAULT 'noche'
 );
-CREATE TABLE public.productos(id text PRIMARY KEY,activo boolean,modificadores_ids jsonb);
+CREATE TABLE public.productos(id text PRIMARY KEY,activo boolean,modificadores_ids jsonb,es_combo boolean DEFAULT false);
 CREATE TABLE public.modificadores(id text PRIMARY KEY,nombre text,precio_extra int);
+CREATE TABLE public.catalogo(id text PRIMARY KEY,productos jsonb,categorias jsonb,modificadores jsonb);

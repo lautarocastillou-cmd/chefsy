@@ -63,6 +63,7 @@ jobs:
             -f supabase/migrations/023_despacho.sql \
             -f supabase/migrations/024_acceso_chefsitos.sql \
             -f supabase/migrations/025_chefsitos_entrega.sql \
+            -f supabase/migrations/035_chefsitos_sin_combos.sql \
             -f supabase/migrations/026_socios.sql \
             -f supabase/tests/socios.sql \
             -f supabase/tests/acceso_chefsitos.sql \
@@ -76,6 +77,7 @@ jobs:
             -f supabase/tests/campanas.sql \
             -f supabase/tests/club_chefsitos.sql \
             -f supabase/tests/canje_atomico.sql \
+            -f supabase/tests/sin_combos.sql \
             -f supabase/operaciones/resguardar_saldos_legacy.sql \
             -f supabase/operaciones/conciliar_chefsitos.sql
       - name: Comprobar dos confirmaciones simultáneas de un único premio

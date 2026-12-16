@@ -58,6 +58,8 @@ export interface ProductoVinculadoCarta {
   descripcion?: string
   activo: boolean
   sinStock: boolean
+  /** Marcado como combo/promo: se cobra, pero no suma Chefsitos. */
+  esCombo?: boolean
 }
 
 export interface EstiloTituloCarta {

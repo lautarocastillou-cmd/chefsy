@@ -13,7 +13,7 @@ BEGIN
   INSERT INTO public.puntos_cuentas(telefono,pin_hash) VALUES(tel,public.hash_pin_puntos('0234')) RETURNING version_pin INTO v;
   INSERT INTO public.puntos_movimientos(telefono,tipo,concepto,puntos) VALUES(tel,'credito','prueba',500);
   INSERT INTO public.modificadores VALUES('papas','Papas',1000);
-  INSERT INTO public.productos VALUES('burger',true,'["papas"]'),('bebida',true,'[]');
+  INSERT INTO public.productos(id,activo,modificadores_ids) VALUES('burger',true,'["papas"]'),('bebida',true,'[]');
   INSERT INTO public.premios(id,producto_id,producto_nombre,precio_puntos,stock)
     VALUES('extra:papas','extra:papas','Papas',120,1);
   datos:=jsonb_build_object('id','carta-extra','cliente','Ana Luna','telefono',tel,'tipoEntrega','retiro',

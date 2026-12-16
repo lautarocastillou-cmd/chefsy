@@ -18,6 +18,7 @@ import { contarUnidadesPromoFlashEnItems } from '@/lib/promo-flash'
 import { verificarYAutoDesactivarPromoFlashServidor } from '@/lib/promo-flash-servidor'
 import { desglosarPagoPedido } from '@/lib/pagos-desglose'
 import { coincideIfNoneMatch, crearEtag } from '@/lib/http-etag'
+import { marcarItemsSinChefsitos } from '@/lib/puntos-combos-servidor'
 
 const TIPOS_ENTREGA_VALIDOS = ['delivery', 'retiro', 'mostrador', 'consumo_local']
 const METODOS_PAGO_VALIDOS = ['efectivo', 'tarjeta', 'transferencia', 'mixto', 'sin_especificar', 'puntos']
@@ -417,6 +418,10 @@ async function procesarPOST(request: Request) {
         // La base acredita al entregar, también si entrega un cadete.
         payload.es_prueba = esPedidoPrueba
         payload.puntos_ganados = 0
+        // Los combos/promos se cobran, pero no generan Chefsitos (migración 035).
+        if (Array.isArray(payload.productos)) {
+          payload.productos = await marcarItemsSinChefsitos(payload.productos)
+        }
 
         const { error } = await supabaseAdmin
           .from('pedidos')
@@ -505,6 +510,11 @@ async function procesarPOST(request: Request) {
 
         if (Object.keys(payload).length === 0) {
           return NextResponse.json({ error: 'No se enviaron campos válidos para actualizar.' }, { status: 400 })
+        }
+
+        // Si la edición cambia los productos, se vuelven a marcar los combos.
+        if (Array.isArray(payload.productos)) {
+          payload.productos = await marcarItemsSinChefsitos(payload.productos)
         }
 
         const { error } = await supabaseAdmin

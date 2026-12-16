@@ -23,6 +23,7 @@ import {
 } from '@/lib/promo-flash-servidor'
 import { obtenerCartaPedidosHabilitados } from '@/lib/carta-pedidos-bloqueo'
 import { obtenerSesionCliente } from '@/lib/auth-cliente-server'
+import { marcarItemsSinChefsitos } from '@/lib/puntos-combos-servidor'
 
 const MAX_PEDIDOS_POR_SESION = 3 // máximo 3 pedidos activos por teléfono
 
@@ -552,6 +553,9 @@ export async function POST(request: Request) {
     // "Could not find the 'origen' column of 'pedidos' in the schema cache"
     // y ningún pedido de la carta entraba.
     delete payload.origen
+    // Los combos/promos se cobran, pero no generan Chefsitos: la base mira
+    // esta marca al entregar (migración 035).
+    payload.productos = await marcarItemsSinChefsitos(payload.productos)
 
     let recompensa = null
     if (extra && socio) {

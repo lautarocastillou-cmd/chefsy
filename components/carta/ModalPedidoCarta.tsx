@@ -17,6 +17,7 @@ import { getCache, setCache } from '@/lib/localCache'
 import { useClubCompra } from '@/hooks/useClubCompra'
 import { telefonoSocio } from '@/lib/puntos-pin'
 import { borradorCarta, elegirEnCarta, estimarCompra, extrasParaPedido, type SeleccionExtra } from '@/lib/club-carta'
+import { totalBaseChefsitos } from '@/lib/puntos-combos'
 import ClubEnPedido from './ClubEnPedido'
 import {
   construirEnlaceWhatsAppPedido,
@@ -52,6 +53,7 @@ export interface ItemBandejaCartaPublica {
   imagenUrl?: string
   descripcion?: string
   recargoPrecio?: number
+  esCombo?: boolean
 }
 
 interface Props {
@@ -228,6 +230,8 @@ export default function ModalPedidoCarta({
   }, [tipoEntrega, coordenadas, distanciaKm])
 
   const totalActual = resumenPrecios.subtotal + costoEnvio
+  // Los combos/promos se cobran, pero no suman Chefsitos.
+  const totalChefsitos = totalBaseChefsitos(bandeja, costoEnvio)
   const opciones = useMemo(()=>extrasParaPedido(socio,club?.premios ?? [],bandeja,totalActual),[socio,club,bandeja,totalActual])
   const extra = opciones.find(p=>p.habilitado && p.id===seleccion?.id && seleccion.telefono===socio?.telefono &&
     seleccion.puntos===p.precioPuntos && p.platos.some(i=>i.clave===seleccion.clave))
@@ -563,7 +567,7 @@ export default function ModalPedidoCarta({
                   </div>
                 )}
 
-                <ClubEnPedido total={totalActual} parcial={resumenPrecios.sinPrecio>0} regla={club?.regla} socio={socio}
+                <ClubEnPedido total={totalChefsitos} parcial={resumenPrecios.sinPrecio>0} regla={club?.regla} socio={socio}
                   opciones={opciones} extra={extra} seleccion={seleccion} elegir={opcion=>{elegir(opcion);sugerir('')}} sugerido={sugerido}
                   alta={registro} cambiarAlta={cambiarAlta} error={errorClub} recargar={recargar}/>
                 <div className="mt-3">
@@ -850,7 +854,7 @@ export default function ModalPedidoCarta({
             )}
 
             {club?.regla.activo && <div className="rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs leading-relaxed text-amber-950">
-              <b>+{estimarCompra(totalActual,club.regla,socio?.club).toLocaleString('es-AR')} Chefsitos estimados al entregar</b>
+              <b>+{estimarCompra(totalChefsitos,club.regla,socio?.club).toLocaleString('es-AR')} Chefsitos estimados al entregar</b>
               {registro && <p>El bot te enviará el enlace de registro por WhatsApp.</p>}
               {extra && <label className="mt-2 block border-t border-amber-200 pt-2">
                 <b>{extra.nombre} · −{extra.precioPuntos} pts</b>
