@@ -12,3 +12,19 @@ Un enlace dura 10 minutos y se consume en el navegador que lo abre. Allí el cli
 Si el bot no confirma el envío, la solicitud puede reintentarse después de 90 segundos. Se permiten hasta tres intentos. Solo sirve el último enlace. En Solicitudes se puede consultar el estado o cancelar el envío. Si el bot estuvo apagado más de 10 minutos, pedile al cliente que inicie otra solicitud.
 
 El bot envía un latido cada 45 segundos a `/api/puntos/bot/estado` con la línea vinculada, batería, estado y cantidad de mensajes enviados. Si se cae la conexión, reintenta solo (10 s, 30 s, 1 min, 2 min y 5 min). En la pestaña **Bot** del panel admin se ve el estado, el QR vigente si hace falta vincular, los últimos eventos y el botón **Reconectar bot** (el pedido se aplica en el siguiente latido).
+
+## Arranque automático en Windows
+
+El bot puede quedar arrancando solo al iniciar sesión, sin ventana de consola. Una vez instalado:
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\Instalar-Autoarranque.ps1
+
+Eso deja:
+
+- **Inicio automático**: wscript.exe con Iniciar-oculto.vbs en la carpeta Inicio del usuario. No pide permisos de administrador.
+- **Acceso directo "Bot Chefsitos"** en el escritorio: abre el bot con ventana, para ver el estado y escanear el QR si hace falta.
+- **Una sola instancia**: si el bot ya está corriendo, un segundo arranque no hace nada (comparten el perfil de Chrome y se rompería la vinculación).
+- **Logs**: %LOCALAPPDATA%\Chefsy\BotChefsitos\bot.log y bot-error.log.
+- **Detener**: powershell -NoProfile -ExecutionPolicy Bypass -File .\Detener-Bot.ps1 (cierra también el navegador que abrió el bot).
+
+El navegador del bot se abre igual al iniciar sesión: es la sesión de WhatsApp Web, no hay que cerrarla.
