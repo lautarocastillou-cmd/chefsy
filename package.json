@@ -12,7 +12,8 @@
     "verificar:esquema": "node scripts/verificar-esquema.mjs",
     "vercel-build": "next build",
     "motion": "remotion studio motion/index.tsx --public-dir=motion/assets",
-    "motion:render": "remotion render motion/index.tsx Chefsitos out/Chefsitos.mp4 --public-dir=motion/assets --crf=16 --concurrency=4 --disallow-parallel-encoding"
+    "motion:render": "remotion render motion/index.tsx Chefsitos out/Chefsitos.mp4 --public-dir=motion/assets --crf=16 --concurrency=4 --disallow-parallel-encoding",
+    "motion:carta": "node motion/render.mjs CartaSticky out/CartaSticky.mp4"
   },
   "dependencies": {
     "@google/genai": "^3.7.0",

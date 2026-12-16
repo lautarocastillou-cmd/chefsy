@@ -13,6 +13,7 @@ import {
   delayRender,
   cancelRender,
 } from 'remotion'
+import { CartaSticky } from './CartaSticky'
 
 const ink = '#00463b',
   gold = '#ffbc1c',
@@ -486,6 +487,9 @@ function Reel() {
   )
 }
 const Root = () => (
-  <Composition id="Chefsitos" component={Reel} durationInFrames={1200} width={1080} height={1920} fps={60} />
+  <>
+    <Composition id="Chefsitos" component={Reel} durationInFrames={1200} width={1080} height={1920} fps={60} />
+    <Composition id="CartaSticky" component={CartaSticky} durationInFrames={900} width={1080} height={1920} fps={30} />
+  </>
 )
 registerRoot(Root)
