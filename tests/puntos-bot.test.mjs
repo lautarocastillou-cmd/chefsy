@@ -3,6 +3,22 @@ import assert from 'node:assert/strict'
 import { endpoint, enviarSiguiente } from '../bot-chefsitos/respuesta.mjs'
 
 const pedido = { telefono:'3834567890', referencia:'ABCD-23', token:'a'.repeat(64), mensaje:'Activá tu cuenta' }
+test('un aviso reintenta la confirmación sin repetir el WhatsApp', async () => {
+  const aviso = { ...pedido, referencia:'aviso-12345678-1234-1234-1234-123456789abc',
+    mensaje:'¡Sumaste *50 Chefsitos* en Chefsy!\n\n• Compensación por demora (+50)' }
+  const envios = []
+  let confirmaciones = 0
+  await enviarSiguiente({
+    getNumberId: async n => ({ _serialized: n + '@c.us' }),
+    sendMessage: async (id, texto) => envios.push([id,texto]),
+  }, async datos => {
+    if (datos.accion === 'siguiente') return aviso
+    assert.deepEqual(datos,{accion:'confirmar',referencia:aviso.referencia,token:aviso.token})
+    if (++confirmaciones === 1) throw new Error('Sin respuesta')
+  })
+  assert.equal(confirmaciones,2)
+  assert.deepEqual(envios,[['5493834567890@c.us',aviso.mensaje]])
+})
 test('el bot envía al WhatsApp solicitado sin esperar un chat y confirma después', async () => {
   const eventos = []
   const cliente = {

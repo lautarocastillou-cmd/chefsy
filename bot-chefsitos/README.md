@@ -1,5 +1,13 @@
 # Bot de WhatsApp de Chefsitos
 
+## Avisos de acreditación
+
+Aplicá [036_avisos_chefsitos.sql](../supabase/migrations/036_avisos_chefsitos.sql) después de las migraciones anteriores y desplegá la API actualizada. En Chefsitos Admin → Configuración → Funciones del club, activá el club y «Avisar por WhatsApp cuando se suman Chefsitos». Guardá los cambios. El aviso viene apagado.
+
+Se avisa a cuentas cuyo PIN fue fijado por el titular por WhatsApp. Cada operación nueva agrupa los créditos por teléfono. El motivo de un ajuste positivo se envía al cliente. Los enlaces tienen prioridad. Los avisos vencen a las 24 horas y se intentan hasta tres veces con 90 segundos entre reservas. El historial de mensajes registra los envíos confirmados. Si WhatsApp acepta el envío y se pierden ambas confirmaciones, el aviso puede repetirse.
+
+## Enlaces de acceso
+
 El cliente solicita un enlace en Chefsitos o al confirmar un pedido. El bot consulta la cola cada cuatro segundos y envía el enlace al WhatsApp registrado. No hace falta escribirle al local. El mismo circuito permite recuperar el PIN.
 
 1. Aplicá las migraciones de Chefsitos hasta la 031, luego 033_estado_bot.sql y 034_enlaces_bot.sql en Supabase. La 033 guarda el estado y los eventos del bot para el panel; la 034 cancela solicitudes del circuito anterior. Actualizá juntos el servidor y el bot.

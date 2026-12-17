@@ -701,9 +701,14 @@ export default function AjusteManualPuntos({ inicial = '', onCambio }: { inicial
               maxLength={200}
               value={motivo}
               onChange={(e) => setMotivo(e.target.value)}
-              placeholder="Ej.: pedido de Juan"
+              placeholder="Ej.: compensación por la demora del pedido"
               className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-base text-slate-700 outline-none focus:border-chefsy focus:ring-2 focus:ring-chefsy/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 md:text-sm"
             />
+            {signo === 'sumar' && (
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Si los avisos están activos, el cliente con cuenta verificada verá este motivo por WhatsApp. Evitá datos privados.
+              </p>
+            )}
           </div>
 
           <button

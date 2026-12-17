@@ -1,4 +1,5 @@
 export const funciones = {
+  whatsapp: 'Avisar por WhatsApp cuando se suman Chefsitos',
   tarjeta: 'Tarjeta de socio', qr: 'Identificación por QR', niveles: 'Niveles y bonificaciones',
   objetivos: 'Objetivo personal', secciones: 'Colecciones de premios',
   exclusivos: 'Premios exclusivos', limitados: 'Ediciones limitadas',

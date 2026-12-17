@@ -135,7 +135,7 @@ function crearCliente() {
     conectado = true
     reintentos = 0
     qr = null
-    console.log('Chefsitos está listo para enviar enlaces.')
+    console.log('Chefsitos está listo para enviar enlaces y avisos.')
     void leerLinea().finally(() => { if (client === cliente && conectado && corriendo) informar('conectado', null) })
     void consultar()
   })
@@ -212,7 +212,7 @@ async function consultar() {
   try {
     if (await enviarSiguiente(client, emitir)) {
       mensajes += 1
-      console.log('Enlace enviado.')
+      console.log('Mensaje enviado.')
     }
   } catch {
     console.error('No se pudo completar el envío. Revisá la conexión y el número de WhatsApp.')

@@ -32,6 +32,13 @@ export async function enviarSiguiente(client, api) {
   }
   const enviado = await client.sendMessage(id, mensaje, { linkPreview: false, sendSeen: false })
   if (!enviado) throw new Error('Envío sin confirmar')
-  await api({ accion: 'confirmar', referencia, token })
+  const confirmar = () => api({ accion: 'confirmar', referencia, token })
+  // Si se pierde la respuesta del servidor, repetir solo la confirmación idempotente.
+  try {
+    await confirmar()
+  } catch (error) {
+    if (!referencia.startsWith('aviso-')) throw error
+    await confirmar()
+  }
   return true
 }
