@@ -9,6 +9,7 @@
 import { NextResponse } from 'next/server'
 import { obtenerSesion } from '@/lib/auth-server'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
+import { resolverCatalogoModificadoresParaCarta } from '@/lib/carta-digital-servidor'
 
 export const dynamic = 'force-dynamic'
 
@@ -114,8 +115,9 @@ export async function POST(request: Request) {
       }
 
       if (productoId.startsWith('extra:')) {
-        const {data: mod, error} = await supabase.from('modificadores').select('id,nombre').eq('id', productoId.slice(6)).maybeSingle()
-        if (error || !mod || mod.id.startsWith('promo-regalo-')) return NextResponse.json({error:'Extra no disponible.'},{status:400,headers:NO_CACHE})
+        const modificadores = await resolverCatalogoModificadoresParaCarta()
+        const mod = modificadores.get(productoId.slice(6))
+        if (!mod || mod.id.startsWith('promo-regalo-')) return NextResponse.json({error:'Extra no disponible.'},{status:400,headers:NO_CACHE})
         productoNombre = mod.nombre
       }
       // El orden nuevo va al final de la lista actual.

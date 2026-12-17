@@ -8,6 +8,7 @@ import { NextResponse } from 'next/server'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { obtenerConfigPuntos } from '@/lib/puntos-servidor'
 import { localAbiertoParaCanjes, socioActual } from '@/lib/chefsitos-acceso'
+import { resolverCatalogoProductosParaCarta } from '@/lib/carta-digital-servidor'
 
 export const dynamic = 'force-dynamic'
 
@@ -44,13 +45,12 @@ export async function GET() {
     }
 
     const hayExtras = ids.some(id=>id.startsWith('extra:'))
-    const productos = hayExtras ? await obtenerSupabaseAdmin().from('productos').select('id,modificadores_ids').eq('activo',true) : null
-    if (productos?.error) throw productos.error
+    const productos = hayExtras ? [...(await resolverCatalogoProductosParaCarta()).values()] : []
     const premios = (data ?? []).map((p) => ({
       id: p.id,
       productoId: p.producto_id,
       ...(p.producto_id.startsWith('extra:') ? {
-        compatibles: (productos?.data ?? []).filter(f=>Array.isArray(f.modificadores_ids) && f.modificadores_ids.includes(p.producto_id.slice(6))).map(f=>f.id),
+        compatibles: productos.filter(f=>f.activo !== false && Array.isArray(f.modificadoresIds) && f.modificadoresIds.includes(p.producto_id.slice(6))).map(f=>f.id),
       } : {}),
       nombre: p.producto_nombre,
       precioPuntos: p.precio_puntos,

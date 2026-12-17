@@ -11,9 +11,10 @@ import { obtenerDeCache, guardarEnCache, invalidarCache } from '@/lib/cache-serv
 import {
   categoriasCatalogo as categoriasRespaldo,
   metadataRespaldo,
+  modificadoresCatalogo as modificadoresRespaldo,
   productosCatalogo as productosRespaldo,
 } from '@/datos/productos'
-import type { CategoriaCatalogo, ProductoCatalogo } from '@/tipos/catalogo'
+import type { CategoriaCatalogo, ModificadorCatalogo, ProductoCatalogo } from '@/tipos/catalogo'
 import {
   crearConfiguracionCartaDefault,
   normalizarConfiguracionCarta,
@@ -260,6 +261,77 @@ export async function resolverCatalogoProductosParaCarta(): Promise<Map<string, 
     for (const [id, p] of capa) mapa.set(id, p)
   }
   for (const [id, p] of primario) mapa.set(id, p)
+  return mapa
+}
+
+function mapearModificadorFuente(m: any): ModificadorCatalogo | null {
+  if (!m || typeof m !== 'object' || !m.id) return null
+  return {
+    id: String(m.id),
+    nombre: String(m.nombre || '').trim(),
+    precioExtra: Number(m.precioExtra ?? m.precio_extra) || 0,
+  }
+}
+
+/**
+ * Resuelve modificadores con la misma precedencia que productos/categorías:
+ * tablas normalizadas si están completas, si no el blob legacy y por último
+ * el respaldo estático. En producción las tablas normalizadas pueden estar
+ * vacías y el catálogo real vive en el blob.
+ */
+export async function resolverCatalogoModificadoresParaCarta(): Promise<Map<string, ModificadorCatalogo>> {
+  const datos = new Map<string, ModificadorCatalogo>()
+  for (const m of modificadoresRespaldo) {
+    const mapeado = mapearModificadorFuente(m)
+    if (mapeado) datos.set(mapeado.id, mapeado)
+  }
+
+  let supabase: ReturnType<typeof obtenerSupabaseAdmin>
+  try {
+    supabase = obtenerSupabaseAdmin()
+  } catch {
+    return datos
+  }
+
+  const blob = new Map<string, ModificadorCatalogo>()
+  try {
+    const { data: blobData, error } = await supabase
+      .from('catalogo')
+      .select('modificadores')
+      .eq('id', 'principal')
+      .maybeSingle()
+    if (!error && Array.isArray((blobData as any)?.modificadores)) {
+      for (const m of (blobData as any).modificadores) {
+        const mapeado = mapearModificadorFuente(m)
+        if (mapeado) blob.set(mapeado.id, mapeado)
+      }
+    }
+  } catch (err) {
+    console.warn('[Carta Digital] No se pudieron leer modificadores del blob legacy:', err)
+  }
+
+  const tabla = new Map<string, ModificadorCatalogo>()
+  try {
+    const { data: tablaData, error } = await supabase
+      .from('modificadores')
+      .select('id, nombre, precio_extra')
+    if (!error && Array.isArray(tablaData)) {
+      for (const m of tablaData as any[]) {
+        const mapeado = mapearModificadorFuente(m)
+        if (mapeado) tabla.set(mapeado.id, mapeado)
+      }
+    }
+  } catch (err) {
+    console.warn('[Carta Digital] No se pudieron leer modificadores de la tabla:', err)
+  }
+
+  const primario = tabla.size > 0 && tabla.size >= blob.size ? tabla : blob.size > 0 ? blob : datos
+  const capasBajas = primario === tabla ? [datos, blob] : primario === blob ? [datos, tabla] : []
+  const mapa = new Map<string, ModificadorCatalogo>()
+  for (const capa of capasBajas) {
+    for (const [id, m] of capa) mapa.set(id, m)
+  }
+  for (const [id, m] of primario) mapa.set(id, m)
   return mapa
 }
 
