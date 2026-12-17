@@ -66,7 +66,6 @@ export default function FlujoChefsitos() {
   const [revision, refrescar] = useState(0)
   const [ultimoTelefono, recordarTelefono] = useState('')
   const [bienvenida, mostrarBienvenida] = useState(false)
-  const [replayBienvenida, setReplayBienvenida] = useState(0)
   // La animación automática sale una sola vez, recién después del registro:
   // queda pendiente al completar el alta y se consume al mostrarla.
   const bienvenidaPendiente = useRef(false)
@@ -75,10 +74,6 @@ export default function FlujoChefsitos() {
     if (bienvenidaVista.current) return
     bienvenidaVista.current = true
     bienvenidaPendiente.current = false
-    mostrarBienvenida(true)
-  }
-  function reproducirBienvenida() {
-    setReplayBienvenida(r => r + 1)
     mostrarBienvenida(true)
   }
   const enCurso = useRef(false)
@@ -316,19 +311,19 @@ export default function FlujoChefsitos() {
       <p role="status" className="cf-accion"><Loader2 className="animate-spin" size={18}/> Cargando el club…</p>}
   </div>
   if (!cuenta) return <>
-    {bienvenida && <BienvenidaClub key={replayBienvenida} nombre={null} terminar={() => mostrarBienvenida(false)}/>}
+    {bienvenida && <BienvenidaClub nombre={null} terminar={() => mostrarBienvenida(false)}/>}
     <AccesoClub key={(solicitud?.codigo ?? '') + solicitud?.estado} regla={estado.regla}
-    ultimoTelefono={ultimoTelefono} solicitud={solicitud ?? null} ocupado={ocupado} enviar={acceso} limpiar={limpiar} aviso={aviso} onReproducirBienvenida={reproducirBienvenida}/>
+    ultimoTelefono={ultimoTelefono} solicitud={solicitud ?? null} ocupado={ocupado} enviar={acceso} limpiar={limpiar} aviso={aviso}/>
   </>
   if (!intento) return <>
-    {bienvenida && <BienvenidaClub key={replayBienvenida} nombre={cuenta.nombre} terminar={() => {
+    {bienvenida && <BienvenidaClub nombre={cuenta.nombre} terminar={() => {
       mostrarBienvenida(false)
       volverAPedido()
     }}/>}
     {bandeja && <button className="cf-boton cf-boton-cheddar cf-accion mb-4" onClick={()=>router.push('/carta?pedido=1')}>Volver a mi pedido</button>}
     <PantallaCuentaChefsitos cuenta={cuenta} premios={premios ?? []} regla={estado.regla}
     cargandoPremios={premios === null} errorCatalogo={errorCatalogo} abierto={abierto} gestionar={gestionar} ocupado={ocupado}
-    aviso={aviso} limpiar={limpiar} onReproducirBienvenida={reproducirBienvenida} onElegirPremio={premio=>{
+    aviso={aviso} limpiar={limpiar} onElegirPremio={premio=>{
       if (premio.id.startsWith('extra:')) {
         try { sessionStorage.setItem(elegirEnCarta,JSON.stringify({id:premio.id,nombre:premio.nombre,compatibles:premio.compatibles,telefono:cuenta.telefono,vence:Date.now()+7200000})) } catch { /* selección en la carta */ }
         router.push('/carta?pedido=1')

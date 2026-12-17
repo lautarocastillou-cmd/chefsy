@@ -47,7 +47,7 @@ function Pasos({ paso, className = '' }: { paso: number; className?: string }) {
   </div>
 }
 
-export default function AccesoClub({ ultimoTelefono, regla, solicitud, enviar, ocupado, aviso, limpiar, onReproducirBienvenida }: {
+export default function AccesoClub({ ultimoTelefono, regla, solicitud, enviar, ocupado, aviso, limpiar }: {
   ultimoTelefono: string
   regla: Regla
   solicitud: Solicitud | null
@@ -55,7 +55,6 @@ export default function AccesoClub({ ultimoTelefono, regla, solicitud, enviar, o
   ocupado: boolean
   aviso: React.ReactNode
   limpiar: () => void
-  onReproducirBienvenida?: () => void
 }) {
   const enlaceRecuperacion = useSyncExternalStore(
     suscribirHash, () => window.location.hash === '#recuperar-pin', () => false,
@@ -143,7 +142,6 @@ export default function AccesoClub({ ultimoTelefono, regla, solicitud, enviar, o
         <button className="cf-link mt-2" disabled={ocupado} onClick={()=>ir(ingreso ? 'recuperar' : 'ingresar')}>
           {ingreso ? 'Olvidé mi PIN' : 'Volver al inicio de sesión'}
         </button>
-        {onReproducirBienvenida && <button type="button" className="cf-link mt-1" onClick={onReproducirBienvenida}>Reproducir bienvenida</button>}
       </>}
     </section>
   </div>
