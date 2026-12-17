@@ -38,8 +38,17 @@ const ETIQUETAS_MOVIMIENTO: Record<string, string> = {
   cancelacion: 'Pedido cancelado',
   canje: 'Canje de premio',
   canje_revertido: 'Canje devuelto',
+  canje_retiro: 'Bonus por retiro',
+  canje_retiro_revertido: 'Bonus por retiro revertido',
   ajuste: 'Ajuste',
   ajuste_admin: 'Ajuste manual',
+}
+
+interface ResultadoBusqueda {
+  nombre: string
+  telefono: string
+  existe: boolean
+  tienePin: boolean
 }
 
 const REGLA_POR_DEFECTO: ReglaCuenta = { activo: true, cadaPesos: 20 }
@@ -93,6 +102,7 @@ export default function AjusteManualPuntos({ inicial = '', onCambio, avisoManual
   const { productos, estaListoCatalogo } = usarCatalogo()
 
   const [telefono, setTelefono] = useState(inicial)
+  const [resultados, setResultados] = useState<ResultadoBusqueda[] | null>(null)
   const [cuenta, setCuenta] = useState<CuentaAdmin | null>(null)
   const [buscando, setBuscando] = useState(false)
   const [signo, setSigno] = useState<'sumar' | 'restar'>('sumar')
@@ -161,23 +171,67 @@ export default function AjusteManualPuntos({ inicial = '', onCambio, avisoManual
     sugerirMotivo(motivoPorProducto(nombre, siguiente))
   }
 
+  const cargarCuenta = async (tel: string) => {
+    const res = await fetch('/api/admin/puntos/cuenta', { method: 'POST', headers: {'Content-Type':'application/json'}, body:JSON.stringify({ telefono:tel }), cache:'no-store' })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data?.error || 'No pudimos buscar la cuenta.')
+    setCuenta(normalizarCuenta(data, tel))
+    setResultados(null)
+  }
+
+  const elegirResultado = async (resultado: ResultadoBusqueda) => {
+    setError('')
+    setAviso('')
+    setTelefono(resultado.telefono)
+    setBuscando(true)
+    try {
+      await cargarCuenta(resultado.telefono)
+    } catch (err) {
+      setCuenta(null)
+      setError(err instanceof Error ? err.message : 'No pudimos buscar la cuenta.')
+    } finally {
+      setBuscando(false)
+    }
+  }
+
   const buscar = async (evento?: FormEvent) => {
     evento?.preventDefault()
     setError('')
     setAviso('')
 
-    const tel = telefono.trim()
-    if (tel.replace(/\D/g, '').length < 8) {
-      setError('Ingresá un teléfono válido.')
+    const valor = telefono.trim()
+    // Con letras se busca por nombre; sin letras se lo trata como teléfono.
+    if (/\p{L}/u.test(valor)) {
+      if (normalizarTexto(valor).length < 2) {
+        setError('Escribí al menos 2 letras del nombre.')
+        return
+      }
+      setBuscando(true)
+      try {
+        const res = await fetch('/api/admin/puntos/cuenta', { method: 'POST', headers: {'Content-Type':'application/json'}, body:JSON.stringify({ nombre:valor }), cache:'no-store' })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(data?.error || 'No pudimos buscar por nombre.')
+        const lista = (Array.isArray(data?.resultados) ? data.resultados : []) as ResultadoBusqueda[]
+        setCuenta(null)
+        if (lista.length === 1) await elegirResultado(lista[0])
+        else setResultados(lista)
+      } catch (err) {
+        setResultados(null)
+        setError(err instanceof Error ? err.message : 'No pudimos buscar por nombre.')
+      } finally {
+        setBuscando(false)
+      }
+      return
+    }
+
+    if (valor.replace(/\D/g, '').length < 8) {
+      setError('Ingresá un teléfono válido o el nombre del cliente.')
       return
     }
 
     setBuscando(true)
     try {
-      const res = await fetch('/api/admin/puntos/cuenta', { method: 'POST', headers: {'Content-Type':'application/json'}, body:JSON.stringify({ telefono:tel }), cache:'no-store' })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data?.error || 'No pudimos buscar la cuenta.')
-      setCuenta(normalizarCuenta(data, tel))
+      await cargarCuenta(valor)
     } catch (err) {
       setCuenta(null)
       setError(err instanceof Error ? err.message : 'No pudimos buscar la cuenta.')
@@ -192,7 +246,7 @@ export default function AjusteManualPuntos({ inicial = '', onCambio, avisoManual
     setAviso('')
 
     if (!cuenta) {
-      setError('Buscá el teléfono antes de aplicar un ajuste.')
+      setError('Buscá al cliente por teléfono o por nombre antes de aplicar un ajuste.')
       return
     }
 
@@ -329,12 +383,13 @@ export default function AjusteManualPuntos({ inicial = '', onCambio, avisoManual
 
       <form onSubmit={buscar} className="flex flex-col gap-2 sm:flex-row">
         <input
-          type="tel"
-          inputMode="tel"
+          type="text"
+          inputMode="search"
           autoComplete="off"
+          aria-label="Buscar cliente por nombre o teléfono"
           value={telefono}
-          onChange={(e) => setTelefono(e.target.value)}
-          placeholder="Teléfono del cliente"
+          onChange={(e) => { setTelefono(e.target.value); setResultados(null) }}
+          placeholder="Nombre o teléfono del cliente"
           className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-base text-slate-700 outline-none focus:border-chefsy focus:ring-2 focus:ring-chefsy/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 md:text-sm"
         />
         <button
@@ -346,6 +401,46 @@ export default function AjusteManualPuntos({ inicial = '', onCambio, avisoManual
           {buscando ? 'Buscando...' : 'Buscar'}
         </button>
       </form>
+
+      {resultados && (
+        <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700">
+          {resultados.length === 0 ? (
+            <p className="px-3 py-2.5 text-xs text-slate-500 dark:text-slate-400">
+              No encontramos clientes con ese nombre. Probá con el teléfono.
+            </p>
+          ) : (
+            <>
+              <p className="border-b border-slate-100 px-3 py-2 text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:border-slate-800">
+                ¿Quién es?
+              </p>
+              <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+                {resultados.map((resultado) => (
+                  <li key={resultado.telefono}>
+                    <button
+                      type="button"
+                      disabled={buscando}
+                      onClick={() => void elegirResultado(resultado)}
+                      className="flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left transition-colors hover:bg-slate-50 disabled:opacity-60 dark:hover:bg-slate-800"
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate text-xs font-bold text-slate-800 dark:text-slate-200">
+                          {resultado.nombre}
+                        </span>
+                        <span className="block text-[11px] text-slate-400">{resultado.telefono}</span>
+                      </span>
+                      <span className={'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ' + (resultado.existe
+                        ? 'bg-chefsy/10 text-chefsy dark:text-chefsy-400'
+                        : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400')}>
+                        {resultado.existe ? 'Cuenta Chefsitos' : 'Sin cuenta'}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      )}
 
       {error && (
         <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">

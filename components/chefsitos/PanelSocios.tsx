@@ -160,6 +160,6 @@ export default function PanelSocios({solicitar,recarga,actualizar,solicitudes,fi
       </>}
     </section>
     {!alta && (socio && !error ? <fieldset disabled={!vigente}>{ficha(socio,actualizar)}</fieldset> :
-      !numero && <details className={css.caja}><summary className="cursor-pointer font-bold">Ajuste manual por teléfono</summary><AjusteManualPuntos onCambio={actualizar}/></details>)}
+      !numero && <details className={css.caja}><summary className="cursor-pointer font-bold">Ajuste manual</summary><AjusteManualPuntos onCambio={actualizar}/></details>)}
   </>
 }
