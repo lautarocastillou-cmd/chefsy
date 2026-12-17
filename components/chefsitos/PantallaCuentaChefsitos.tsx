@@ -54,6 +54,8 @@ const ETIQUETAS_MOVIMIENTO: Record<string, string> = {
   cancelacion: 'Pedido cancelado',
   canje: 'Canje de premio',
   canje_revertido: 'Canje devuelto',
+  canje_retiro: 'Bonus por retiro',
+  canje_retiro_revertido: 'Bonus por retiro revertido',
   ajuste: 'Ajuste',
   ajuste_admin: 'Ajuste de Chefsitos',
 }

@@ -9,7 +9,7 @@ import BienvenidaClub from './BienvenidaClub'
 import PantallaCuentaChefsitos, { type Cuenta, type Premio } from './PantallaCuentaChefsitos'
 
 type Estado = { cuenta: Cuenta | null; regla: Regla; solicitud?: Solicitud | null }
-type Recibo = { premio: string; puntosGastados: number; saldoNuevo: number; pedidoId: string; yaProcesado: boolean }
+type Recibo = { premio: string; puntosGastados: number; saldoNuevo: number; pedidoId: string; yaProcesado: boolean; bonusRetiro?: number }
 type Entrega = 'retiro' | 'delivery' | 'pedido'
 type Intento = { clave: string; premio: Premio; entrega: Entrega; destino: string }
 const pendiente = 'chefsitos:canje'
@@ -343,9 +343,9 @@ export default function FlujoChefsitos() {
       <CheckCircle2 className="mx-auto text-emerald-400" size={54}/>
       <h1 className="cf-titulo text-4xl">{recibo.yaProcesado ? 'Canje ya confirmado' : '¡Premio confirmado!'}</h1>
       <p className="text-lg font-bold">{recibo.premio || premio.nombre}</p>
-      <p className="cf-ayuda">{destino ? 'Lo sumamos a tu pedido.' : entrega === 'delivery' ? 'El local va a coordinar el envío con vos.' : 'Retiralo en el local con este número.'}</p>
+      <p className="cf-ayuda">{destino ? 'Lo sumamos a tu pedido.' : entrega === 'delivery' ? 'El local va a coordinar el envío con vos. El envío no está incluido en el canje: se cobra aparte.' : 'Retiralo en el local con este número.'}</p>
       <p className="break-all font-mono text-amber-300">#{recibo.pedidoId}</p>
-      <p className="cf-ayuda">Usaste {fmt(recibo.puntosGastados)} Chefsitos. Tu saldo es {fmt(cuenta.saldo)}.</p>
+      <p className="cf-ayuda">Usaste {fmt(recibo.puntosGastados)} Chefsitos.{recibo.bonusRetiro ? ' Sumaste +' + fmt(recibo.bonusRetiro) + ' por retirar en el local.' : ''} Tu saldo es {fmt(cuenta.saldo)}.</p>
       {aviso}
       <button disabled={ocupado} onClick={cerrar} className="cf-boton cf-boton-cheddar cf-accion">Volver a premios</button>
     </div> : <>
@@ -362,13 +362,15 @@ export default function FlujoChefsitos() {
           <legend className="cf-label">¿Cómo lo recibís?</legend>
           {(['retiro','delivery'] as const).map(tipo=><button key={tipo} type="button" aria-pressed={entrega===tipo}
             className="cf-entrega" onClick={()=>elegir({...intento, entrega:tipo, destino:''})}>
-            {tipo==='retiro' ? <><Store size={18}/> Retiro en el local</> : <><Truck size={18}/> Envío a coordinar con el local</>}
+            {tipo==='retiro' ? <><Store size={18}/> Retiro en el local <span className="font-bold text-emerald-300">+15 Chefsitos</span></> : <><Truck size={18}/> Envío a coordinar con el local <span className="font-normal opacity-80">(no incluido en el canje: se cobra aparte)</span></>}
           </button>)}
           {pedidos.map(p=><button key={p.id} type="button" className="cf-entrega" disabled={p.total<minimo} aria-pressed={destino===p.id}
             onClick={()=>elegir({...intento,entrega:'pedido',destino:p.id})}>
             Sumar al pedido de las {p.hora} · ${fmt(p.total)} {p.total<minimo && '(mínimo $'+fmt(minimo)+')'}
           </button>)}
         </fieldset>
+        {entrega==='delivery' && !destino && <p className="cf-ayuda">El canje cubre el premio, no el envío: el local coordina la entrega y el envío se cobra igual.</p>}
+        {entrega==='retiro' && !destino && <p className="cf-ayuda">Al retirar en el local sumás +15 Chefsitos extra al confirmar el canje.</p>}
         {enviado && <p className="cf-ayuda">Si se cortó la conexión, reintentá acá para evitar un segundo canje. Antes de iniciar otro, revisá tu actividad.</p>}
         <CampoPin nombre="pin" etiqueta="Confirmá con tu PIN"/>
         {aviso}

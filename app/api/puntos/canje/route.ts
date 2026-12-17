@@ -161,6 +161,15 @@ export async function POST(request: Request) {
       // el panel refetchea solo; el canje ya está hecho
     }
 
+    // Bonus por retiro (+15, migración 039): se informa solo si quedó
+    // asentado en el libro, para no prometer un saldo que no existe.
+    let bonusRetiro = 0
+    if (!destino && tipoEntrega === 'retiro' && !canje.repetido) {
+      const { data: bono } = await supabase.from('puntos_movimientos').select('puntos')
+        .eq('pedido_id', pedidoId).eq('concepto', 'canje_retiro').maybeSingle()
+      bonusRetiro = Number(bono?.puntos) || 0
+    }
+
     return NextResponse.json(
       {
         ok: true,
@@ -170,6 +179,7 @@ export async function POST(request: Request) {
         saldoAnterior: canje.saldo_anterior,
         saldoNuevo: canje.saldo_nuevo,
         premio: canje.producto_nombre,
+        bonusRetiro,
       },
       { headers: NO_CACHE }
     )
