@@ -10,11 +10,11 @@ type Props = {
   total:number; parcial:boolean; regla?:ReglaCompra; socio:SocioCompra | null
   opciones:Opciones; extra?:Opciones[number]; seleccion:SeleccionExtra | null
   elegir:(s:SeleccionExtra | null)=>void; alta:boolean; cambiarAlta:(a:boolean)=>void
-  error:boolean; recargar:()=>void; sugerido?:string
+  error:boolean; recargar:()=>void; sugerido?:string; hayPromociones?:boolean
 }
 const n = (valor:number)=>valor.toLocaleString('es-AR')
 
-export default function ClubEnPedido({total,parcial,regla,socio,opciones,extra,seleccion,elegir,alta,cambiarAlta,error,recargar,sugerido}:Props) {
+export default function ClubEnPedido({total,parcial,regla,socio,opciones,extra,seleccion,elegir,alta,cambiarAlta,error,recargar,sugerido,hayPromociones}:Props) {
   const puntos = regla ? estimarCompra(total,regla,socio?.club) : 0
   if (!regla && !error) return <div className={css.cargando} role="status">Calculando Chefsitos…</div>
   if (!regla?.activo && !error && !seleccion) return null
@@ -28,6 +28,7 @@ export default function ClubEnPedido({total,parcial,regla,socio,opciones,extra,s
         </div>
         {socio && <Link href="/chefsitos" className={css.perfil} aria-label="Ver mi perfil de Chefsitos">Mi club <ChevronRight size={14}/></Link>}
       </div>
+      {hayPromociones && <p className={css.promociones} role="note">Las promociones no suman Chefsitos.</p>}
       {!socio ? <>
         <button type="button" className={css.alta} aria-pressed={alta} onClick={()=>cambiarAlta(!alta)}>
           <span>{alta && <Check size={14} strokeWidth={3}/>}</span>Registrarme después de comprar

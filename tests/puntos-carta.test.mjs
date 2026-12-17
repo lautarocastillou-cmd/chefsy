@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { estimarCompra, extrasParaPedido } from '../lib/club-carta.ts'
+import { tienePromociones, totalBaseChefsitos } from '../lib/puntos-combos.ts'
 
 const regla = { activo:true, cadaPesos:20 }
 const club = {
@@ -38,4 +39,12 @@ test('el saldo excluye la compra en curso y se respetan los límites de campaña
   assert.equal(opciones({compraMinima:9501})[0].habilitado,false)
   assert.equal(opciones({compraMinima:9500},120)[0].habilitado,true)
   for (const r of [{minimo:2},{agotado:true},{hasta:'2026-12-13'}]) assert.deepEqual(opciones(r),[])
+})
+
+test('detecta promociones en el carrito y las excluye de la base de Chefsitos',()=>{
+  const carrito = [{precio:5000,cantidad:1},{precio:8000,cantidad:1,esCombo:true}]
+  assert.equal(tienePromociones(carrito),true)
+  assert.equal(tienePromociones([{precio:5000,cantidad:1}]),false)
+  assert.equal(tienePromociones([{precio:8000,cantidad:0,esCombo:true}]),false)
+  assert.equal(totalBaseChefsitos(carrito),5000)
 })

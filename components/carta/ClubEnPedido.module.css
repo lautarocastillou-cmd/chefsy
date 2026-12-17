@@ -18,6 +18,7 @@
 }
 .fila strong {display:block;font-size:16px;font-weight:900;letter-spacing:-.035em;line-height:1.15}
 .club p,.extras small {font-size:12px;line-height:1.45;color:#705635;margin:4px 0 0;font-weight:500}
+.club .promociones {color:#b3261e;font-weight:800}
 .club a {font-weight:800;text-decoration:underline;text-underline-offset:2px;color:#22573e}
 .club .perfil {font-size:12px;gap:1px;min-height:40px;text-decoration:none;white-space:nowrap}
 .club button {cursor:pointer;text-align:left}

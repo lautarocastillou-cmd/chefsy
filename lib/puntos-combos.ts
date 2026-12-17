@@ -18,6 +18,11 @@ export function sumaChefsitos(item: ItemParaChefsitos): boolean {
   return item.esCombo !== true
 }
 
+/** Hay algún combo/promo en el carrito (para avisar que no suma Chefsitos). */
+export function tienePromociones(items: ReadonlyArray<ItemParaChefsitos>): boolean {
+  return items.some((item) => !sumaChefsitos(item) && Number(item.cantidad) > 0)
+}
+
 /**
  * Total que sí genera Chefsitos. Descarta los combos/promos y los ítems sin
  * precio. `extra` permite sumar conceptos que no son productos (por ejemplo,
