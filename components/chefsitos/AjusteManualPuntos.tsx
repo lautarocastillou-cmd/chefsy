@@ -89,7 +89,7 @@ function normalizarCuenta(data: Record<string, unknown> | null, telefono: string
   }
 }
 
-export default function AjusteManualPuntos({ inicial = '', onCambio }: { inicial?: string; onCambio?:()=>void } = {}) {
+export default function AjusteManualPuntos({ inicial = '', onCambio, avisoManual = false }: { inicial?: string; onCambio?:()=>void; avisoManual?: boolean } = {}) {
   const { productos, estaListoCatalogo } = usarCatalogo()
 
   const [telefono, setTelefono] = useState(inicial)
@@ -106,6 +106,7 @@ export default function AjusteManualPuntos({ inicial = '', onCambio }: { inicial
   const [aplicando, setAplicando] = useState(false)
   const [error, setError] = useState('')
   const [aviso, setAviso] = useState('')
+  const [avisar, setAvisar] = useState(true)
 
   const cadaPesos = cuenta?.regla.cadaPesos ?? REGLA_POR_DEFECTO.cadaPesos
   const esModoProducto = signo === 'sumar' && modo === 'producto'
@@ -250,12 +251,17 @@ export default function AjusteManualPuntos({ inicial = '', onCambio }: { inicial
     const detalleMonto = esModoMonto
       ? `Monto gastado: ${formatearPesos(montoNumero)}\n`
       : ''
+    const enviar = avisoManual && puntos > 0 ? avisar : undefined
     const confirmado = window.confirm(
       `Vas a ${signo} ${formatearChefsitos(n)} Chefsitos ${nombre}.\n` +
         detalleProducto +
         detalleMonto +
         `Saldo actual: ${formatearChefsitos(cuenta.saldo)}.\n` +
-        `Motivo: ${textoMotivo}\n\n¿Confirmás?`
+        `Motivo: ${textoMotivo}\n` +
+        (enviar === undefined ? '' : enviar
+          ? `El bot enviará la cantidad y el motivo por WhatsApp al ${cuenta.telefono}. Verificá el número.\n`
+          : 'Sin aviso por WhatsApp.\n') +
+        '\n¿Confirmás?'
     )
     if (!confirmado) return
 
@@ -264,7 +270,7 @@ export default function AjusteManualPuntos({ inicial = '', onCambio }: { inicial
       const res = await fetch('/api/admin/puntos/ajuste', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ telefono: cuenta.telefono, puntos, motivo: textoMotivo }),
+        body: JSON.stringify({ telefono: cuenta.telefono, puntos, motivo: textoMotivo, avisar: enviar }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data?.error || 'No pudimos aplicar el ajuste.')
@@ -288,13 +294,16 @@ export default function AjusteManualPuntos({ inicial = '', onCambio }: { inicial
       setProductoId('')
       setBusqueda('')
       setCantidadProducto('1')
-      setAviso(
+      const resultado =
         esModoProducto && productoElegido
           ? `${productoElegido.nombre} acreditado. Saldo nuevo: ${formatearChefsitos(saldoNuevo)} Chefsitos.`
           : esModoMonto
             ? `${formatearChefsitos(n)} Chefsitos por ${formatearPesos(montoNumero)}. Saldo nuevo: ${formatearChefsitos(saldoNuevo)}.`
             : `Ajuste aplicado. Saldo nuevo: ${formatearChefsitos(saldoNuevo)} Chefsitos.`
-      )
+      const estado = data.aviso
+        ? data.conectado ? ' WhatsApp en cola.' : ' WhatsApp en cola. El bot no registra conexión reciente. Revisá el panel del bot.'
+        : enviar === false ? ' Sin aviso por WhatsApp.' : ''
+      setAviso(resultado + estado)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No pudimos aplicar el ajuste.')
     } finally {
@@ -704,7 +713,18 @@ export default function AjusteManualPuntos({ inicial = '', onCambio }: { inicial
               placeholder="Ej.: compensación por la demora del pedido"
               className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-base text-slate-700 outline-none focus:border-chefsy focus:ring-2 focus:ring-chefsy/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 md:text-sm"
             />
-            {signo === 'sumar' && (
+            {signo === 'sumar' && avisoManual && (
+              <label className="flex items-start gap-2 py-2 text-xs font-semibold">
+                <input type="checkbox" className="accent-chefsy" checked={avisar} disabled={aplicando}
+                  onChange={e => setAvisar(e.target.checked)} />
+                <span>Enviar cantidad y motivo por WhatsApp al {cuenta.telefono}
+                  <span className="block font-normal text-slate-500 dark:text-slate-400">
+                    Este envío manual funciona incluso sin PIN y con el club pausado. Verificá el número y evitá datos privados.
+                  </span>
+                </span>
+              </label>
+            )}
+            {signo === 'sumar' && !avisoManual && (
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Si los avisos están activos, el cliente con cuenta verificada verá este motivo por WhatsApp. Evitá datos privados.
               </p>

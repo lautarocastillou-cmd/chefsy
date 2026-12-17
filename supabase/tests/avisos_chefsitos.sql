@@ -24,7 +24,8 @@ BEGIN
  (tel,'ajuste','reversa_club_nivel',-12,'bono-anulado');
  UPDATE chefsy_club.avisos_whatsapp SET disponible=now();
  aviso:=public.club_reservar_mensaje(token);
- IF aviso->>'telefono' IS DISTINCT FROM tel OR aviso->>'mensaje' NOT LIKE '%50 Chefsitos%Compensación por demora%Tres visitas%'
+ IF aviso->>'telefono' IS DISTINCT FROM tel OR aviso->>'mensaje' NOT LIKE '%50 Chefsitos%'
+ OR aviso->>'mensaje' NOT LIKE '%Compensación por demora (+30)%' OR aviso->>'mensaje' NOT LIKE '%Tres visitas (+20)%'
  OR aviso->>'mensaje' LIKE '%interno%' THEN RAISE EXCEPTION 'Aviso incorrecto %',aviso; END IF;
  IF public.club_reservar_mensaje(token) IS NOT NULL THEN RAISE EXCEPTION 'Reserva doble'; END IF;
  PERFORM public.club_confirmar_aviso(aviso->>'referencia',repeat('b',64));

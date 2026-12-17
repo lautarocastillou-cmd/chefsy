@@ -61,12 +61,17 @@ export async function POST(request: Request) {
       )
     }
 
-    const { data, error } = await obtenerSupabaseAdmin().rpc('ajustar_puntos_admin', {
+    const db = obtenerSupabaseAdmin()
+    const manual = puntos > 0 && typeof body.avisar === 'boolean'
+    const params = {
       p_telefono: telefono,
       p_puntos: puntos,
       p_motivo: motivo,
       p_actor: sesion.usuario,
-    })
+    }
+    const { data, error } = manual
+      ? await db.rpc('ajustar_puntos_con_aviso', { ...params, p_avisar: body.avisar })
+      : await db.rpc('ajustar_puntos_admin', params)
 
     if (error) {
       const crudo = String((error as { message?: string })?.message ?? '')
@@ -77,23 +82,28 @@ export async function POST(request: Request) {
       }
       if ((error as { code?: string })?.code === 'PGRST202') {
         return NextResponse.json(
-          { error: 'Falta aplicar la migración 013 en la base.' },
+          { error: manual
+            ? 'No se aplicó el ajuste. Faltan las migraciones de WhatsApp hasta la 038 en Supabase.'
+            : 'Falta aplicar la migración 013 en la base.' },
           { status: 503, headers: NO_CACHE }
         )
       }
       throw error
     }
 
+    const saldo = Number(manual ? data.saldo : data) || 0
     return NextResponse.json(
       {
         ok: true,
         telefono,
-        saldo: Number(data) || 0,
+        saldo,
+        aviso: manual ? data.aviso : null,
+        conectado: manual ? data.conectado : null,
         movimiento: {
           tipo: 'ajuste',
           concepto: 'ajuste_admin',
           puntos,
-          saldoResultante: Number(data) || 0,
+          saldoResultante: saldo,
           fecha: new Date().toISOString(),
           creadoPor: sesion.usuario,
           nota: motivo,

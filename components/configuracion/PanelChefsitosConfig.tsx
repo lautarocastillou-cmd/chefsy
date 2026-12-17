@@ -239,7 +239,7 @@ export default function PanelChefsitosConfig({ soloRegla = false }: { soloRegla?
       </div>
 
       <div className="border-t border-slate-100 dark:border-slate-800/60 pt-4">
-        <AjusteManualPuntos />
+        <AjusteManualPuntos avisoManual />
       </div>
       </>}
     </div>

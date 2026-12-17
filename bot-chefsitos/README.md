@@ -1,6 +1,12 @@
 # Bot de WhatsApp de Chefsitos
 
-## Avisos de acreditación
+## Cargas desde Configuración → Chefsitos
+
+Aplicá [038_ajustes_whatsapp.sql](../supabase/migrations/038_ajustes_whatsapp.sql) después de la 036 y antes de desplegar el formulario y la API. La 038 también necesita la tabla de estado de la 033. Si falta la nueva función, el formulario informa el problema y la carga no se aplica.
+
+Al sumar por producto, monto o cantidad, revisá el teléfono y el motivo antes de confirmar. La casilla de envío viene marcada. Este envío manual funciona sin PIN y con el club pausado. Desmarcala para acreditar en silencio. Las restas no envían avisos. La confirmación del formulario indica si el aviso quedó en cola. Consultá el historial de mensajes del bot para comprobar el envío sin repetir la carga.
+
+## Avisos automáticos de acreditación
 
 Aplicá [036_avisos_chefsitos.sql](../supabase/migrations/036_avisos_chefsitos.sql) después de las migraciones anteriores y desplegá la API actualizada. En Chefsitos Admin → Configuración → Funciones del club, activá el club y «Avisar por WhatsApp cuando se suman Chefsitos». Guardá los cambios. El aviso viene apagado.
 
