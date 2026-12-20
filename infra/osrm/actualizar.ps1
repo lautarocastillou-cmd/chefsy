@@ -35,13 +35,12 @@ function IniciarOsrm {
   DetenerGestionado
   $routed = Join-Path $OsrmBin 'osrm-routed.exe'
   $argsSrv = @(
-    '--algorithm', 'mld', '--port', '5000',
+    '--algorithm', 'mld', '--ip', '127.0.0.1', '--port', '5000',
     '--max-matching-size', '500', '--max-matching-radius', '100',
     '--max-table-size', '200', '--max-trip-size', '100', '--max-viaroute-size', '20',
     $base
   )
-  # osrm-routed no tiene flag de host: escucha en todas las interfaces. No abrir
-  # el puerto 5000 en el firewall de Windows; el uso previsto es loopback.
+  # Escucha sólo en loopback (--ip): el puerto no se publica a la red local.
   $proc = Start-Process $routed -ArgumentList $argsSrv -WorkingDirectory $data `
     -RedirectStandardOutput (Join-Path $data 'osrm-salida.log') `
     -RedirectStandardError (Join-Path $data 'osrm-error.log') -WindowStyle Hidden -PassThru

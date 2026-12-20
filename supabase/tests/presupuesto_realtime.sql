@@ -2,36 +2,37 @@ BEGIN;
 DO $$
 DECLARE
   n integer;
+  r record;
 BEGIN
   IF current_database() <> 'chefsy_test' THEN RAISE EXCEPTION 'Solo base descartable'; END IF;
 
-  -- Reserva parcial y tope por categoría.
-  IF public.reservar_presupuesto_realtime('gps', 1000, '2026-12-01') <> 1000 THEN
-    RAISE EXCEPTION 'primera reserva incorrecta';
+  SELECT * INTO r FROM public.reservar_presupuesto_realtime('gps', 1000, '2026-12-01');
+  IF r.otorgado <> 1000 OR r.reservado_global <> 1000 OR r.restante_global <> 799000 OR r.modo <> 'normal' THEN
+    RAISE EXCEPTION 'primera reserva incorrecta: %', r;
   END IF;
-  IF public.reservar_presupuesto_realtime('gps', 900000, '2026-12-01') <> 799000 THEN
-    RAISE EXCEPTION 'la reserva no se limitó al presupuesto';
+
+  SELECT * INTO r FROM public.reservar_presupuesto_realtime('gps', 900000, '2026-12-01');
+  IF r.otorgado <> 799000 OR r.reservado_global <> 800000 OR r.modo <> 'limite' THEN
+    RAISE EXCEPTION 'la reserva no se limitó al presupuesto: %', r;
   END IF;
-  IF public.reservar_presupuesto_realtime('gps', 10, '2026-12-01') <> 0 THEN
-    RAISE EXCEPTION 'se reservó por encima del presupuesto';
+
+  SELECT * INTO r FROM public.reservar_presupuesto_realtime('gps', 10, '2026-12-01');
+  IF r.otorgado <> 0 OR r.modo <> 'limite' THEN
+    RAISE EXCEPTION 'se reservó por encima del presupuesto: %', r;
   END IF;
 
   -- Categorías independientes.
-  IF public.reservar_presupuesto_realtime('operaciones', 500, '2026-12-01') <> 500 THEN
-    RAISE EXCEPTION 'operaciones no reservó en su propio presupuesto';
+  SELECT * INTO r FROM public.reservar_presupuesto_realtime('operaciones', 500, '2026-12-01');
+  IF r.otorgado <> 500 OR r.categoria <> 'operaciones' THEN
+    RAISE EXCEPTION 'operaciones no reservó en su propio presupuesto: %', r;
   END IF;
 
-  -- Entradas inválidas no reservan nada.
-  IF public.reservar_presupuesto_realtime('categoria-mala', 10, '2026-12-01') <> 0
-     OR public.reservar_presupuesto_realtime('gps', 0, '2026-12-01') <> 0
-     OR public.reservar_presupuesto_realtime(NULL, 10, '2026-12-01') <> 0 THEN
-    RAISE EXCEPTION 'entrada inválida reservó presupuesto';
-  END IF;
-
-  SELECT reservado INTO n FROM public.presupuesto_realtime
-  WHERE periodo = '2026-12-01' AND categoria = 'gps';
-  IF n <> 800000 THEN
-    RAISE EXCEPTION 'gps debería quedar en 800000 y quedó %', n;
-  END IF;
+  -- Entradas inválidas devuelven cero sin violar el CHECK de categoría.
+  SELECT * INTO r FROM public.reservar_presupuesto_realtime('categoria-mala', 10, '2026-12-01');
+  IF r.otorgado <> 0 THEN RAISE EXCEPTION 'categoría inválida reservó presupuesto'; END IF;
+  SELECT * INTO r FROM public.reservar_presupuesto_realtime('gps', 0, '2026-12-01');
+  IF r.otorgado <> 0 THEN RAISE EXCEPTION 'unidades cero reservaron presupuesto'; END IF;
+  SELECT * INTO r FROM public.reservar_presupuesto_realtime(NULL, 10, '2026-12-01');
+  IF r.otorgado <> 0 THEN RAISE EXCEPTION 'categoría nula reservó presupuesto'; END IF;
 END $$;
 ROLLBACK;

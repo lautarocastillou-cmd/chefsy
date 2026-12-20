@@ -131,7 +131,9 @@ export async function avisarGps(
   const t=Date.now()
   const anterior=recienteGps(id)
   if(anterior && t-anterior.t<plan.intervaloMs-150) return false
-  guardarEnCache('gps:punto:'+id,{latitud:lat,longitud:lng,t},7)
+  // La vigencia de la muestra sigue al intervalo vigente: con cadencia de
+  // ahorro/emergencia (8/15 s) una vida de 7 s dejaba publicar antes de tiempo.
+  guardarEnCache('gps:punto:'+id,{latitud:lat,longitud:lng,t},Math.min(60,Math.max(7,Math.ceil(plan.intervaloMs/1000)+5)))
   // Sin nadie mirando no se publica. En cuanto una pantalla avisa que escucha,
   // el siguiente punto vuelve a salir en vivo.
   if(!alguienEscucha(t)) return false

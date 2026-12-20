@@ -74,14 +74,29 @@ export const resumenConsumo = monitor.resumen
 //
 // Categorías separadas para que el tracking nunca consuma lo reservado a
 // pedidos/cocina/caja. El total reservable (1,4 M) deja 600 mil de margen
-// dentro de la cuota de 2 M del plan gratuito. Si la reserva global falla
-// (p. ej. migración todavía no aplicada), se sigue con el tope local por
-// categoría y se marca respaldoLocal para verlo en el panel.
+// dentro de la cuota de 2 M del plan gratuito. La RPC devuelve además el
+// estado global del período: el modo de cada instancia se calcula contra
+// ese total compartido, no contra lo que reservó ella sola.
+//
+// Ante una caída de la RPC, el GPS no se otorga presupuesto local nuevo
+// (sin saldo previo no publica y reintenta espaciado); las categorías
+// operativas sí tienen contingencia local acotada. Todo queda avisado en
+// respaldoLocal para verlo en el panel.
 
 export type CategoriaPresupuesto = 'gps' | 'operaciones' | 'otros'
 /** descontado: se cobró presupuesto. publicado: el endpoint aceptó el envío. */
 export type ResultadoEmision = { descontado: boolean; publicado: boolean }
-export type ReservadorGlobal = (categoria: CategoriaPresupuesto, unidades: number) => Promise<number>
+export type EstadoReservaGlobal = {
+  otorgado: number
+  reservadoGlobal: number
+  presupuesto: number
+  periodo?: string
+}
+/** La RPC vigente devuelve el estado global; la anterior sólo el otorgado. */
+export type ReservadorGlobal = (
+  categoria: CategoriaPresupuesto,
+  unidades: number,
+) => Promise<number | EstadoReservaGlobal>
 export type ModoPresupuesto = 'normal' | 'preventivo' | 'ahorro' | 'emergencia' | 'limite'
 
 const PRESUPUESTOS: Record<CategoriaPresupuesto, number> = {
@@ -92,34 +107,79 @@ const PRESUPUESTOS: Record<CategoriaPresupuesto, number> = {
 const CUOTA_MENSUAL = 2_000_000
 const MENSAJES_POR_TEMA = 3
 const TAM_BLOQUE = 1000
+const BLOQUEO_AGOTADO_MS = 60_000
+const BLOQUEO_FALLO_MS = 15_000
 
-export function crearContadorRealtime(reservarGlobalCtor?: ReservadorGlobal) {
+export function crearContadorRealtime(
+  reservarGlobalCtor?: ReservadorGlobal,
+  ahora: () => number = Date.now,
+) {
   type EstadoCategoria = { saldo: number; reservado: number; usado: number }
+  type EstadoGlobal = { reservadoGlobal: number; presupuesto: number; actualizadoEn: number }
   const categorias: Record<CategoriaPresupuesto, EstadoCategoria> = {
     gps: { saldo: 0, reservado: 0, usado: 0 },
     operaciones: { saldo: 0, reservado: 0, usado: 0 },
     otros: { saldo: 0, reservado: 0, usado: 0 },
   }
+  const globalPorCategoria: Partial<Record<CategoriaPresupuesto, EstadoGlobal>> = {}
+  const bloqueosHasta: Record<CategoriaPresupuesto, number> = { gps: 0, operaciones: 0, otros: 0 }
+  const colas: Record<CategoriaPresupuesto, Promise<void>> = {
+    gps: Promise.resolve(),
+    operaciones: Promise.resolve(),
+    otros: Promise.resolve(),
+  }
   let exitosas = 0
   let fallidas = 0
   let evitadas = 0
   let respaldoLocal = false
-  let cola: Promise<void> = Promise.resolve()
+  let periodoActual: number | null = null
 
-  function conCola<T>(fn: () => Promise<T>): Promise<T> {
-    const run = cola.then(fn, fn)
-    cola = run.then(() => undefined, () => undefined)
-    return run
+  function periodoDe(ts: number) {
+    const fecha = new Date(ts)
+    return fecha.getUTCFullYear() * 100 + fecha.getUTCMonth()
+  }
+  function sincronizarPeriodo() {
+    const periodo = periodoDe(ahora())
+    if (periodoActual === null) {
+      periodoActual = periodo
+      return
+    }
+    if (periodo === periodoActual) return
+    periodoActual = periodo
+    for (const cat of Object.keys(categorias) as CategoriaPresupuesto[]) {
+      categorias[cat] = { saldo: 0, reservado: 0, usado: 0 }
+      delete globalPorCategoria[cat]
+      bloqueosHasta[cat] = 0
+    }
+    exitosas = 0
+    fallidas = 0
+    evitadas = 0
+    respaldoLocal = false
+  }
+  function pctGlobal(categoria: CategoriaPresupuesto) {
+    const local = categorias[categoria].reservado / PRESUPUESTOS[categoria]
+    const global = globalPorCategoria[categoria]
+    if (!global) return local
+    // Dentro del mismo período el total global sólo crece: quedarse con el
+    // mayor entre lo último conocido y lo reservado localmente es seguro.
+    return Math.max(local, global.reservadoGlobal / global.presupuesto)
   }
   function modoDe(categoria: CategoriaPresupuesto): ModoPresupuesto {
-    const { reservado } = categorias[categoria]
-    const presupuesto = PRESUPUESTOS[categoria]
+    sincronizarPeriodo()
+    const global = globalPorCategoria[categoria]
+    const presupuesto = global?.presupuesto ?? PRESUPUESTOS[categoria]
+    const reservado = Math.max(categorias[categoria].reservado, global?.reservadoGlobal ?? 0)
     if (reservado >= presupuesto) return 'limite'
-    const pct = reservado / presupuesto
+    const pct = pctGlobal(categoria)
     if (pct >= 0.9) return 'emergencia'
     if (pct >= 0.75) return 'ahorro'
     if (pct >= 0.6) return 'preventivo'
     return 'normal'
+  }
+  function conCola<T>(categoria: CategoriaPresupuesto, fn: () => Promise<T>): Promise<T> {
+    const run = colas[categoria].then(fn, fn)
+    colas[categoria] = run.then(() => undefined, () => undefined)
+    return run
   }
   async function reservarBloque(
     categoria: CategoriaPresupuesto,
@@ -133,7 +193,17 @@ export function crearContadorRealtime(reservarGlobalCtor?: ReservadorGlobal) {
     const reservar = reservarGlobal ?? reservarGlobalCtor
     if (reservar) {
       try {
-        otorgado = await reservar(categoria, bloque)
+        const respuesta = await reservar(categoria, bloque)
+        if (typeof respuesta === 'number') {
+          otorgado = respuesta
+        } else {
+          otorgado = respuesta.otorgado || 0
+          globalPorCategoria[categoria] = {
+            reservadoGlobal: respuesta.reservadoGlobal,
+            presupuesto: respuesta.presupuesto || PRESUPUESTOS[categoria],
+            actualizadoEn: ahora(),
+          }
+        }
       } catch {
         falloReserva = true
       }
@@ -143,7 +213,16 @@ export function crearContadorRealtime(reservarGlobalCtor?: ReservadorGlobal) {
         respaldoLocal = true
         console.warn('[Realtime] Reserva global no disponible: se usa el tope local por instancia.')
       }
+      if (categoria === 'gps') {
+        // Sin RPC sana no hay presupuesto GPS nuevo: se publica sólo con
+        // saldo ya reservado y se reintenta espaciado, no por punto.
+        bloqueosHasta[categoria] = ahora() + BLOQUEO_FALLO_MS
+        return 0
+      }
       otorgado = Math.min(bloque, Math.max(0, PRESUPUESTOS[categoria] - estado.reservado))
+    } else if (otorgado === 0) {
+      // La RPC confirmó agotamiento: no volver a preguntar por cada punto.
+      bloqueosHasta[categoria] = ahora() + BLOQUEO_AGOTADO_MS
     }
     estado.saldo += otorgado
     estado.reservado += otorgado
@@ -152,8 +231,12 @@ export function crearContadorRealtime(reservarGlobalCtor?: ReservadorGlobal) {
 
   return {
     modo: modoDe,
-    disponible: (categoria: CategoriaPresupuesto = 'gps') =>
-      categorias[categoria].reservado < PRESUPUESTOS[categoria],
+    disponible: (categoria: CategoriaPresupuesto = 'gps') => {
+      sincronizarPeriodo()
+      const global = globalPorCategoria[categoria]
+      if (global) return global.reservadoGlobal < global.presupuesto
+      return categorias[categoria].reservado < PRESUPUESTOS[categoria]
+    },
     /**
      * Descuenta presupuesto antes de enviar: si la red falla igual quedó
      * descontado (conservador), pero el campo publicado distingue ese caso.
@@ -164,10 +247,15 @@ export function crearContadorRealtime(reservarGlobalCtor?: ReservadorGlobal) {
       categoria: CategoriaPresupuesto = 'otros',
       reservarGlobal?: ReservadorGlobal,
     ): Promise<ResultadoEmision> {
+      sincronizarPeriodo()
       const unidades = Math.max(1, canales) * MENSAJES_POR_TEMA
       const estado = categorias[categoria]
+      if (estado.saldo < unidades && ahora() < bloqueosHasta[categoria]) {
+        evitadas++
+        return { descontado: false, publicado: false }
+      }
       if (estado.saldo < unidades) {
-        await conCola(async () => {
+        await conCola(categoria, async () => {
           if (estado.saldo < unidades) await reservarBloque(categoria, unidades, reservarGlobal)
         })
       }
@@ -188,14 +276,19 @@ export function crearContadorRealtime(reservarGlobalCtor?: ReservadorGlobal) {
       }
     },
     resumen() {
+      sincronizarPeriodo()
       const detalle = (categoria: CategoriaPresupuesto) => {
         const e = categorias[categoria]
+        const global = globalPorCategoria[categoria]
         return {
           presupuesto: PRESUPUESTOS[categoria],
           reservado: e.reservado,
           usado: e.usado,
           saldo: e.saldo,
           restante: Math.max(0, PRESUPUESTOS[categoria] - e.reservado),
+          reservadoGlobal: global ? global.reservadoGlobal : null,
+          restanteGlobal: global ? Math.max(0, global.presupuesto - global.reservadoGlobal) : null,
+          globalActualizadoEn: global ? new Date(global.actualizadoEn).toISOString() : null,
           modo: modoDe(categoria),
         }
       }
@@ -230,7 +323,6 @@ export const emitirContado = (
   categoria: CategoriaPresupuesto = 'otros',
   reservarGlobal?: ReservadorGlobal,
 ): Promise<ResultadoEmision> => realtime.emitir(enviar, canales, categoria, reservarGlobal)
-export const resumenRealtime = () => realtime.resumen()
 
 export const fetchMedido: typeof fetch = async (input, init) => {
   let res: Response | undefined
@@ -244,3 +336,4 @@ export const fetchMedido: typeof fetch = async (input, init) => {
     } catch { /* sin reintentos ni registros adicionales */ }
   }
 }
+export const resumenRealtime = () => realtime.resumen()

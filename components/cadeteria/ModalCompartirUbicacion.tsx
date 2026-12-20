@@ -157,7 +157,7 @@ export default function ModalCompartirUbicacion({ abierto, onClose }: ModalCompa
             if(respuesta.ok) {
               ultimo={lat,lng,cuando}
               const { intervaloMs } = await respuesta.json()
-              intervalo = [2000,3000,5000,45000].includes(intervaloMs) ? intervaloMs : 5000
+              intervalo = Number.isFinite(Number(intervaloMs)) ? Math.min(45000, Math.max(2000, Number(intervaloMs))) : 5000
             }
           } catch (err) {
             console.error('Error al enviar ping GPS:', err)

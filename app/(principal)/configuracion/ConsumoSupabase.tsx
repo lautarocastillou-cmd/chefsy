@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { ExternalLink, RefreshCw } from 'lucide-react'
 import type { resumenConsumo, resumenRealtime } from '@/lib/monitor-consumo'
 
-type Datos = ReturnType<typeof resumenConsumo> & { realtime: ReturnType<typeof resumenRealtime> }
+type Datos = ReturnType<typeof resumenConsumo> & { realtime: ReturnType<typeof resumenRealtime> & { modoGlobal?: string } }
 const hora = (t: number) => new Date(t).toLocaleTimeString('es-AR')
 const numero = (n: number) => n.toLocaleString('es-AR', { maximumFractionDigits: 2 })
 
@@ -104,10 +104,10 @@ export default function ConsumoSupabase() {
       </p>
       <div className="mt-4 grid gap-3 sm:grid-cols-3">
         {([
-          ['Modo GPS actual', etiquetaModo[datos.realtime.modo]],
-          ['Reservado GPS', numero(datos.realtime.categorias.gps.reservado) + ' / ' + numero(datos.realtime.categorias.gps.presupuesto)],
-          ['Reservado operaciones', numero(datos.realtime.categorias.operaciones.reservado) + ' / ' + numero(datos.realtime.categorias.operaciones.presupuesto)],
-          ['Reservado otros', numero(datos.realtime.categorias.otros.reservado) + ' / ' + numero(datos.realtime.categorias.otros.presupuesto)],
+          ['Modo GPS actual', etiquetaModo[datos.realtime.modoGlobal ?? datos.realtime.modo]],
+          ['Reservado GPS', numero(datos.realtime.categorias.gps.reservadoGlobal ?? datos.realtime.categorias.gps.reservado) + ' / ' + numero(datos.realtime.categorias.gps.presupuesto)],
+          ['Reservado operaciones', numero(datos.realtime.categorias.operaciones.reservadoGlobal ?? datos.realtime.categorias.operaciones.reservado) + ' / ' + numero(datos.realtime.categorias.operaciones.presupuesto)],
+          ['Reservado otros', numero(datos.realtime.categorias.otros.reservadoGlobal ?? datos.realtime.categorias.otros.reservado) + ' / ' + numero(datos.realtime.categorias.otros.presupuesto)],
           ['Publicaciones exitosas', numero(datos.realtime.publicacionesExitosas)],
           ['Evitadas por presupuesto', numero(datos.realtime.publicacionesEvitadas)],
         ] as const).map(([texto, valor]) => <div key={texto} className="rounded-xl bg-slate-100 p-3 dark:bg-slate-800">
@@ -120,7 +120,7 @@ export default function ConsumoSupabase() {
           ? 'La reserva global no está disponible: se está usando el tope local por instancia. Revisar la migración de presupuesto.'
           : datos.realtime.modo === 'limite'
             ? 'Presupuesto GPS agotado: el seguimiento muestra la última posición guardada y sigue por el reloj de respaldo.'
-            : 'Quedan ' + numero(datos.realtime.categorias.gps.restante) + ' mensajes estimados de GPS por reservar en este ciclo.'}
+            : 'Quedan ' + numero(datos.realtime.categorias.gps.restanteGlobal ?? datos.realtime.categorias.gps.restante) + ' mensajes estimados de GPS por reservar en este ciclo.'}
       </p>
       <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
         Publicaciones fallidas de red en esta instancia: {numero(datos.realtime.publicacionesFallidas)}. El consumo es por instancia hasta contrastarlo con Usage de Supabase.

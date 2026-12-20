@@ -134,10 +134,8 @@ test('reserva un bloque, descuenta por categoría y distingue publicado de desco
   assert.equal(r.categorias.gps.saldo, 997)
   assert.equal(r.mensajesEstimados, 3)
   assert.equal(r.modo, 'normal')
-  // El segundo aviso usa el saldo local: no vuelve a reservar nada.
   await contador.emitir(async () => {}, 1, 'gps')
-  assert.equal(reservas, 1)
-  // Un fallo de red descuenta igual, pero no cuenta como publicado.
+  assert.equal(reservas, 1, 'el segundo aviso usa el saldo local')
   assert.deepEqual(
     await contador.emitir(async () => { throw new Error('sin red') }, 1, 'gps'),
     { descontado: true, publicado: false })
@@ -147,26 +145,77 @@ test('reserva un bloque, descuenta por categoría y distingue publicado de desco
   assert.equal(r.categorias.gps.usado, 9)
 })
 
-test('sin presupuesto global no descuenta ni publica', async () => {
-  const contador = crearContadorRealtime(async () => 0)
+test('sin presupuesto global no descuenta ni publica, y no insiste por cada punto', async () => {
+  let llamadas = 0
+  const contador = crearContadorRealtime(async () => {
+    llamadas++
+    return { otorgado: 0, reservadoGlobal: 800000, presupuesto: 800000 }
+  })
   assert.deepEqual(await contador.emitir(async () => {}, 1, 'gps'), { descontado: false, publicado: false })
+  for (let i = 0; i < 99; i++) {
+    assert.deepEqual(await contador.emitir(async () => {}, 1, 'gps'), { descontado: false, publicado: false })
+  }
+  assert.equal(llamadas, 1, 'agotado el presupuesto no se consulta la RPC por punto')
   const r = contador.resumen()
-  assert.equal(r.publicacionesEvitadas, 1)
+  assert.equal(r.publicacionesEvitadas, 100)
   assert.equal(r.categorias.gps.usado, 0)
+  assert.equal(r.modo, 'limite')
 })
 
-test('si la reserva global falla, rige el tope local y queda avisado', async () => {
-  const contador = crearContadorRealtime(async () => { throw new Error('migracion ausente') })
+test('RPC caída: el GPS no se otorga presupuesto local, operaciones sí con tope', async () => {
+  const contador = crearContadorRealtime(async () => { throw new Error('rpc caida') })
+  assert.deepEqual(await contador.emitir(async () => {}, 1, 'gps'), { descontado: false, publicado: false })
   assert.deepEqual(await contador.emitir(async () => {}, 1, 'operaciones'), { descontado: true, publicado: true })
   const r = contador.resumen()
   assert.equal(r.respaldoLocal, true)
+  assert.equal(r.categorias.gps.reservado, 0)
   assert.equal(r.categorias.operaciones.reservado, 1000)
-  assert.equal(r.categorias.operaciones.usado, 3)
 })
 
-test('el modo pasa a ahorro al reservar más del 75 % del presupuesto GPS', async () => {
-  const contador = crearContadorRealtime(async () => 700000)
+test('el modo se calcula contra el total global que devuelve la reserva', async () => {
+  const contador = crearContadorRealtime(async () => ({
+    otorgado: 1000,
+    reservadoGlobal: 700000,
+    presupuesto: 800000,
+  }))
   await contador.emitir(async () => {}, 1, 'gps')
+  const r = contador.resumen()
+  assert.equal(r.categorias.gps.reservadoGlobal, 700000)
+  assert.equal(r.categorias.gps.restanteGlobal, 100000)
   assert.equal(contador.modo('gps'), 'ahorro')
-  assert.equal(contador.resumen().modo, 'ahorro')
+  assert.equal(r.modo, 'ahorro')
+})
+
+test('ocho instancias convergen al límite cuando el presupuesto global se agota', async () => {
+  let totalGlobal = 700000
+  const reservar = async () => {
+    totalGlobal = Math.min(800000, totalGlobal + 100000)
+    return { otorgado: 1000, reservadoGlobal: totalGlobal, presupuesto: 800000 }
+  }
+  const instancias = Array.from({ length: 8 }, () => crearContadorRealtime(reservar))
+  for (const instancia of instancias) {
+    // Cada una reserva su bloque y aprende el total global de ese momento.
+    await instancia.emitir(async () => {}, 1, 'gps')
+  }
+  assert.equal(totalGlobal, 800000)
+  // Al agotar cada una su saldo local y pedir una nueva reserva, todas
+  // aprenden el total global y convergen al límite, sin pasarse del tope.
+  for (const instancia of instancias) {
+    for (let i = 0; i < 340; i++) await instancia.emitir(async () => {}, 1, 'gps')
+    assert.equal(instancia.modo('gps'), 'limite')
+    assert.equal(instancia.resumen().categorias.gps.reservadoGlobal, 800000)
+  }
+})
+
+test('al cambiar de mes el contador local se reinicia', async () => {
+  let ahora = Date.UTC(2026, 11, 1, 12)
+  const contador = crearContadorRealtime(async () => 1000, () => ahora)
+  await contador.emitir(async () => {}, 1, 'gps')
+  assert.equal(contador.resumen().categorias.gps.reservado, 1000)
+  ahora = Date.UTC(2027, 0, 1, 12)
+  const r = contador.resumen()
+  assert.equal(r.categorias.gps.reservado, 0)
+  assert.equal(r.categorias.gps.usado, 0)
+  assert.equal(r.modo, 'normal')
+  assert.equal(r.publicacionesExitosas, 0)
 })
