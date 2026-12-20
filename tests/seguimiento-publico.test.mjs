@@ -610,3 +610,328 @@ test('5.1: terminal cierra canales y deja de consultar', async () => {
   assert.equal(h.llamadas.length, consultas, 'no hay más consultas tras finalizar')
   h.control.cerrar()
 })
+
+test('6A: HTTP atrasado con GPS inactivo no apaga ni retrocede una posición realtime', async () => {
+  const h = await montar({
+    autoSuscribir: true,
+    primero: respuesta(datos({
+      gps_t: 1_000,
+      cadete_coordenadas: { latitud: -28.46, longitud: -65.79 },
+    })),
+    responder: () => respuesta(datos({
+      gps_t: 1_200,
+      cadete_gps_activo: false,
+      cadete_coordenadas: { latitud: -28.45, longitud: -65.7 },
+    })),
+  })
+  h.canales.emitirPosicion(HOY, punto(5_000, {
+    intervalo: 5_000, velocidad: 8, latitud: -28.465, longitud: -65.785,
+  }))
+  await asentar()
+  const httpAntes = h.diagnostico().ultimaRecepcionHttp
+  h.canales.emitirCambio(CANAL_PEDIDO)
+  await h.reloj.avanzar(3_200)
+  const ultimo = h.eventos.pedidos.at(-1)
+  assert.equal(ultimo.contexto.conservarPunto, true, 'conserva las coordenadas realtime más nuevas')
+  assert.equal(ultimo.contexto.conservarEstadoGps, true, 'no aplica el GPS inactivo atrasado')
+  assert.equal(ultimo.contexto.marcaGps, 5_000)
+  assert.equal(ultimo.data.cadete_gps_activo, false, 'la respuesta cruda sí trae el estado viejo')
+  const previo = { coords: { latitud: -28.465, longitud: -65.785 }, activo: true }
+  const coordsAplicadas = ultimo.contexto.conservarPunto
+    ? previo.coords
+    : ultimo.data.cadete_coordenadas
+  const activoAplicado = ultimo.contexto.conservarEstadoGps
+    ? previo.activo
+    : ultimo.data.cadete_gps_activo
+  assert.deepEqual(coordsAplicadas, previo.coords)
+  assert.equal(activoAplicado, true)
+  const d = h.diagnostico()
+  assert.equal(d.ultimoPunto, 5_000)
+  assert.equal(d.gpsActivoConfirmado, true)
+  assert.equal(d.ultimaRecepcionHttp, httpAntes, 'una respuesta atrasada no cuenta como recepción nueva')
+})
+
+test('6A: un empate de marca temporal no reemplaza coordenadas realtime', async () => {
+  const h = await montar({
+    autoSuscribir: true,
+    primero: respuesta(datos({ gps_t: 1_000 })),
+    responder: () => respuesta(datos({
+      gps_t: 5_000,
+      cadete_gps_activo: true,
+      cadete_coordenadas: { latitud: -28.44, longitud: -65.7 },
+    })),
+  })
+  h.canales.emitirPosicion(HOY, punto(5_000, {
+    intervalo: 5_000, velocidad: 8, latitud: -28.465, longitud: -65.785,
+  }))
+  await asentar()
+  h.canales.emitirCambio(CANAL_PEDIDO)
+  await h.reloj.avanzar(3_200)
+  const ultimo = h.eventos.pedidos.at(-1)
+  assert.equal(ultimo.data.gps_t, 5_000)
+  assert.deepEqual(ultimo.data.cadete_coordenadas, { latitud: -28.44, longitud: -65.7 })
+  assert.equal(ultimo.contexto.conservarPunto, true, 'misma marca: conserva el punto realtime')
+  assert.equal(ultimo.contexto.marcaGps, 5_000)
+  assert.equal(h.diagnostico().ultimoPunto, 5_000)
+})
+
+test('6A: desactivación vigente del GPS se respeta y una reactivación vieja no la pisa', async () => {
+  let cuerpo = datos({ gps_t: 1_000 })
+  const h = await montar({
+    autoSuscribir: true,
+    primero: respuesta(cuerpo),
+    responder: () => respuesta(cuerpo),
+  })
+  h.canales.emitirPosicion(HOY, punto(5_000, {
+    intervalo: 5_000, velocidad: 8, latitud: -28.465, longitud: -65.785,
+  }))
+  await asentar()
+  // Desactivación explícita más nueva que el último punto.
+  cuerpo = datos({
+    gps_t: 6_000,
+    cadete_gps_activo: false,
+    cadete_coordenadas: { latitud: -28.46, longitud: -65.79 },
+  })
+  h.canales.emitirCambio(CANAL_PEDIDO)
+  await h.reloj.avanzar(3_200)
+  let ultimo = h.eventos.pedidos.at(-1)
+  assert.equal(ultimo.contexto.conservarEstadoGps, false, 'el apagado vigente sí se aplica')
+  assert.equal(ultimo.contexto.conservarPunto, true, 'conserva la última posición confirmada')
+  assert.equal(ultimo.contexto.marcaGps, 5_000)
+  assert.equal(h.diagnostico().gpsActivoConfirmado, false)
+  // Respuesta atrasada que dice GPS activo en un timestamp anterior.
+  cuerpo = datos({
+    gps_t: 5_500,
+    cadete_gps_activo: true,
+    cadete_coordenadas: { latitud: -28.44, longitud: -65.7 },
+  })
+  h.canales.emitirCambio(CANAL_PEDIDO)
+  await h.reloj.avanzar(3_200)
+  ultimo = h.eventos.pedidos.at(-1)
+  assert.equal(ultimo.contexto.conservarEstadoGps, true, 'no reactiva con un dato viejo')
+  assert.equal(ultimo.contexto.conservarPunto, true)
+  assert.equal(h.diagnostico().gpsActivoConfirmado, false)
+  // Reactivación válida posterior.
+  cuerpo = datos({
+    gps_t: 7_000,
+    cadete_gps_activo: true,
+    cadete_coordenadas: { latitud: -28.45, longitud: -65.78 },
+  })
+  h.canales.emitirCambio(CANAL_PEDIDO)
+  await h.reloj.avanzar(3_200)
+  ultimo = h.eventos.pedidos.at(-1)
+  assert.equal(ultimo.contexto.conservarEstadoGps, false)
+  assert.equal(ultimo.contexto.conservarPunto, false)
+  assert.equal(ultimo.contexto.marcaGps, 7_000)
+  const d = h.diagnostico()
+  assert.equal(d.gpsActivoConfirmado, true)
+  assert.equal(d.ultimoPunto, 7_000)
+})
+
+test('6A: un punto del canal futuro no rescata al vigente caído y sí lo promueve en rotación normal', async () => {
+  const h = await montar({ autoSuscribir: true })
+  h.canales.emitirPosicion(HOY, punto(2_000, { intervalo: 5_000, velocidad: 8 }))
+  await asentar()
+  assert.equal(h.diagnostico().esperaProgramada, 30_000)
+  h.canales.emitirEstado(HOY, 'CHANNEL_ERROR')
+  await asentar()
+  assert.equal(h.diagnostico().canalGpsVigenteConectado, false)
+  assert.equal(h.diagnostico().canalGpsFuturoConectado, true)
+  assert.equal(h.diagnostico().esperaProgramada, 5_000)
+
+  const puntosAntes = h.eventos.puntos.length
+  const recepcionAntes = h.diagnostico().ultimaRecepcionRealtime
+  h.canales.emitirPosicion(MANANA, punto(2_500, { intervalo: 5_000, velocidad: 8 }))
+  await asentar()
+  assert.equal(h.eventos.puntos.length, puntosAntes, 'descarta el punto del canal no vigente')
+  assert.equal(h.diagnostico().ultimaRecepcionRealtime, recepcionAntes)
+  assert.equal(h.diagnostico().esperaProgramada, 5_000, 'no recupera el modo económico')
+  assert.equal(h.diagnostico().canalGpsVigente, HOY)
+
+  // Rotación normal: el vigente está sano y el futuro empieza a transmitir.
+  h.canales.emitirEstado(HOY, 'SUBSCRIBED')
+  await asentar()
+  h.canales.emitirPosicion(MANANA, punto(3_000, { intervalo: 5_000, velocidad: 8 }))
+  await asentar()
+  assert.equal(h.eventos.puntos.length, puntosAntes + 1, 'acepta el punto tras promover el canal')
+  const d = h.diagnostico()
+  assert.equal(d.canalGpsVigente, MANANA)
+  assert.equal(d.canalGpsFuturo, null)
+  assert.equal(d.canalGpsVigenteConectado, true)
+})
+
+test('6A: con el canal de cambios del pedido caído no se reprograma la espera económica', async () => {
+  const h = await montar({ autoSuscribir: true })
+  h.canales.emitirPosicion(HOY, punto(2_000, { intervalo: 5_000, velocidad: 8 }))
+  await asentar()
+  assert.equal(h.diagnostico().esperaProgramada, 30_000)
+  h.canales.emitirEstado(CANAL_PEDIDO, 'CHANNEL_ERROR')
+  await asentar()
+  assert.equal(h.diagnostico().canalPedidoConectado, false)
+  assert.equal(h.diagnostico().esperaProgramada, 5_000)
+  const puntos = h.eventos.puntos.length
+  h.canales.emitirPosicion(HOY, punto(4_500, { intervalo: 5_000, velocidad: 8 }))
+  await asentar()
+  assert.equal(h.eventos.puntos.length, puntos + 1, 'el marcador sigue recibiendo GPS')
+  assert.equal(h.diagnostico().esperaProgramada, 5_000, 'el respaldo sigue corto por el canal de pedido caído')
+  const antes = h.llamadas.length
+  await h.reloj.avanzar(5_000)
+  assert.equal(h.llamadas.length, antes + 1)
+  assert.equal(h.diagnostico().esperaProgramada, 5_000)
+})
+
+test('6A: detención prolongada economiza consultas y el movimiento reanuda el ritmo', async () => {
+  let gpsT = 1_000
+  const h = await montar({
+    autoSuscribir: true,
+    primero: respuesta(datos({ gps_t: gpsT })),
+    responder: () => {
+      gpsT += 10_000
+      return respuesta(datos({
+        gps_t: gpsT,
+        cadete_gps_activo: true,
+        cadete_coordenadas: { latitud: -28.46, longitud: -65.79 },
+      }))
+    },
+  })
+  await h.reloj.avanzar(2_500)
+  // Posición detenida: velocidad cero y misma ubicación.
+  h.canales.emitirPosicion(HOY, punto(4_500, {
+    intervalo: 5_000, velocidad: 0, latitud: -28.46, longitud: -65.79,
+  }))
+  await asentar()
+  assert.equal(h.diagnostico().detencionFase, 'candidata')
+  assert.equal(h.diagnostico().esperaProgramada, 30_000)
+
+  await h.reloj.avanzar(297_500) // 5 minutos desde la consulta inicial
+  const tiempos = h.llamadas.map(l => l.ahora - 100_000)
+  assert.ok(h.llamadas.length <= 10, 'la moto quieta no consume como un respaldo de 10 s: ' + tiempos.join(','))
+  assert.equal(h.diagnostico().detencionFase, 'confirmada')
+  assert.equal(h.diagnostico().detencionProlongada, true)
+  assert.equal(h.diagnostico().ultimoPunto, 4_500, 'no retrocede el marcador por HTTP mientras está detenida')
+  const ultimosSaltos = tiempos.slice(-4).map((t, i, arr) => i ? t - arr[i - 1] : 0).slice(1)
+  assert.ok(ultimosSaltos.every(s => s === 60_000), 'la detención prolongada usa 60 s: ' + tiempos.join(','))
+
+  // Llega una posición que demuestra movimiento: el marcador reacciona ya.
+  const puntos = h.eventos.puntos.length
+  h.canales.emitirPosicion(HOY, punto(120_000, {
+    intervalo: 5_000, velocidad: 9, latitud: -28.455, longitud: -65.785,
+  }))
+  await asentar()
+  assert.equal(h.eventos.puntos.length, puntos + 1, 'el punto de movimiento se aplica de inmediato')
+  const d = h.diagnostico()
+  assert.equal(d.detencionFase, 'ninguna')
+  assert.equal(d.movimientoRealtime, true)
+  assert.equal(d.esperaProgramada, 30_000, 'vuelve la cadencia económica normal de circulación')
+})
+
+test('6A: movimiento observado por HTTP sale de la detención y actualiza la moto', async () => {
+  let gpsT = 1_000
+  let movido = false
+  const h = await montar({
+    autoSuscribir: true,
+    primero: respuesta(datos({ gps_t: gpsT })),
+    responder: () => {
+      gpsT += 10_000
+      return respuesta(datos({
+        gps_t: gpsT,
+        cadete_gps_activo: true,
+        cadete_coordenadas: movido
+          ? { latitud: -28.455, longitud: -65.78 }
+          : { latitud: -28.46, longitud: -65.79 },
+      }))
+    },
+  })
+  await h.reloj.avanzar(2_500)
+  h.canales.emitirPosicion(HOY, punto(4_500, {
+    intervalo: 5_000, velocidad: 0, latitud: -28.46, longitud: -65.79,
+  }))
+  await asentar()
+  await h.reloj.avanzar(30_000) // primera consulta: línea base HTTP
+  await h.reloj.avanzar(10_000) // segunda consistente: confirma detención
+  assert.equal(h.diagnostico().detencionFase, 'confirmada')
+  movido = true
+  const antes = h.llamadas.length
+  await h.reloj.avanzar(45_000)
+  assert.equal(h.llamadas.length, antes + 1)
+  const d = h.diagnostico()
+  assert.equal(d.detencionFase, 'ninguna', 'el desplazamiento HTTP cancela la detención')
+  const ultimo = h.eventos.pedidos.at(-1)
+  assert.equal(ultimo.contexto.conservarPunto, false, 'actualiza al recibir movimiento por HTTP')
+  assert.deepEqual(ultimo.data.cadete_coordenadas, { latitud: -28.455, longitud: -65.78 })
+  assert.equal(d.esperaProgramada, 10_000, 'sin Realtime vuelve al respaldo corto para seguir el movimiento')
+})
+
+test('6A: primer aviso inmediato, cierre de GPS al quedar sin cadete y restauración al reasignar', async () => {
+  let cuerpo = datos({
+    gps_t: 1_000,
+    cadete_id: 'juan',
+    cadete_gps_activo: true,
+  })
+  let conCanales = true
+  const h = await montar({
+    autoSuscribir: true,
+    primero: respuesta(cuerpo),
+    responder: () => respuesta(cuerpo, { canales: conCanales }),
+  })
+  assert.equal(h.eventos.avisos, 1, 'primer aviso de presencia inmediato tras confirmar viaje y canal')
+  assert.equal(h.canales.activos(HOY).length, 1)
+  assert.equal(h.canales.activos(MANANA).length, 1)
+  assert.equal(h.canales.activos(CANAL_PEDIDO).length, 1)
+
+  // Respuesta válida sin cadete asignado ni canales GPS.
+  cuerpo = datos({
+    gps_t: 2_000,
+    cadete_id: null,
+    cadete_nombre: null,
+    cadete_gps_activo: false,
+    cadete_coordenadas: null,
+  })
+  conCanales = false
+  h.canales.emitirCambio(CANAL_PEDIDO)
+  await h.reloj.avanzar(3_200)
+  assert.equal(h.canales.activos(HOY).length, 0, 'cierra canal GPS de hoy')
+  assert.equal(h.canales.activos(MANANA).length, 0, 'cierra canal GPS de mañana')
+  assert.equal(h.canales.activos(CANAL_PEDIDO).length, 1, 'mantiene el canal de cambios del pedido')
+  assert.equal(h.eventos.avisos, 1, 'no envía más presencia sin GPS')
+  assert.equal(h.diagnostico().cadeteAsignado, null)
+  assert.equal(h.diagnostico().esperaProgramada, 30_000, 'sin cadete: respaldo lento mientras el canal de cambios siga vivo')
+  const consultas = h.llamadas.length
+  await h.reloj.avanzar(60_000)
+  assert.equal(h.eventos.avisos, 1, 'suspende presencia durante la espera')
+  assert.ok(h.llamadas.length <= consultas + 2, 'no consulta cada 10 s sin cadete')
+
+  // Nuevo cadete asignado: vuelve a escuchar los canales GPS.
+  cuerpo = datos({
+    gps_t: 4_000,
+    cadete_id: 'maria',
+    cadete_nombre: 'María',
+    cadete_gps_activo: true,
+    cadete_coordenadas: { latitud: -28.45, longitud: -65.78 },
+  })
+  conCanales = true
+  h.canales.emitirCambio(CANAL_PEDIDO)
+  await h.reloj.avanzar(3_200)
+  assert.equal(h.canales.activos(HOY).length, 1)
+  assert.equal(h.canales.activos(MANANA).length, 1)
+  assert.equal(h.canales.activos(CANAL_PEDIDO).length, 1)
+  assert.equal(h.diagnostico().cadeteAsignado, 'maria')
+  assert.equal(h.eventos.avisos, 2, 'reanuda la presencia al confirmar el nuevo cadete')
+  assert.equal(h.diagnostico().gpsActivoConfirmado, true)
+
+  // Vuelve a preparación: suspende la escucha GPS sin cerrar el canal del pedido.
+  cuerpo = datos({
+    estado: 'en_cocina',
+    gps_t: 5_000,
+    cadete_id: 'maria',
+    cadete_nombre: 'María',
+    cadete_gps_activo: true,
+  })
+  conCanales = false
+  h.canales.emitirCambio(CANAL_PEDIDO)
+  await h.reloj.avanzar(3_200)
+  assert.equal(h.canales.activos(HOY).length, 0, 'suspende GPS al volver a preparación')
+  assert.equal(h.canales.activos(MANANA).length, 0)
+  assert.equal(h.canales.activos(CANAL_PEDIDO).length, 1)
+  h.control.cerrar()
+})

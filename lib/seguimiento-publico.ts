@@ -61,6 +61,7 @@ export type DiagnosticoSeguimiento = {
   canalGpsFuturo: string | null
   canalGpsFuturoConectado: boolean | null
   ultimoPunto: number
+  ultimoSelloGps: number
   ultimoPuntoRealtime: number
   ultimaRecepcionRealtime: number | null
   ultimaRecepcionHttp: number | null
@@ -73,10 +74,20 @@ export type DiagnosticoSeguimiento = {
   movimientoRealtime: boolean | null
   movimientoHttp: boolean | null
   cadeteAsignado: string | null
+  gpsActivoConfirmado: boolean | null
+  detencionFase: 'ninguna' | 'candidata' | 'confirmada'
+  confirmacionesDetencion: number
+  detencionProlongada: boolean
   respaldoConsultadoPara: number
   esperaProgramada: number
   consultaEnCurso: boolean
   pendiente: boolean
+}
+
+export type ContextoPedido = {
+  conservarPunto: boolean
+  conservarEstadoGps: boolean
+  marcaGps: number
 }
 
 export type OpcionesSeguimientoPublico = {
@@ -88,7 +99,7 @@ export type OpcionesSeguimientoPublico = {
   visible?: () => boolean
   temporizadores?: Temporizadores
   avisarEscucha?: () => void
-  alPedido?: (datos: DatosSeguimiento, contexto: { conservarPunto: boolean; marcaGps: number }) => void
+  alPedido?: (datos: DatosSeguimiento, contexto: ContextoPedido) => void
   alPuntoEnVivo?: (punto: PuntoEnVivo) => void
   alLimpiarPedido?: () => void
   alError?: (mensaje: string | null) => void
@@ -155,7 +166,10 @@ export function crearSeguimientoPublico(opciones: OpcionesSeguimientoPublico): C
   let ultimo = -Infinity
   // Marca temporal del servidor de la última coordenada aceptada (cualquier
   // fuente). Evita retrocesos y respuestas HTTP atrasadas.
+  // Última posición válida aceptada (marca del servidor) y último sello GPS
+  // conocido (incluye cambios de activación aunque no traigan coordenadas).
   let ultimoPunto = 0
+  let ultimoSelloGps = 0
   let ultimoPuntoRealtime = 0
   // Recepciones monotónicas locales, separadas por fuente.
   let ultimaRecepcionRealtime: number | null = null
@@ -167,6 +181,12 @@ export function crearSeguimientoPublico(opciones: OpcionesSeguimientoPublico): C
   let ultimoCrudoRealtime: MuestraMovimiento | null = null
   let ultimoCrudoHttp: MuestraMovimiento | null = null
   let cadeteAsignado: string | null = null
+  let gpsActivoConfirmado: boolean | null = null
+  let gpsInactivoDesde: number | null = null
+  let detencionFase: 'ninguna' | 'candidata' | 'confirmada' = 'ninguna'
+  let detencionInicio: number | null = null
+  let confirmacionesDetencion = 0
+  let cicloEconomicoDetencion = false
   let generacionSeguimiento = 0
   let respaldoConsultadoPara = -1
   let inicioEpisodio = ahora()
@@ -183,8 +203,48 @@ export function crearSeguimientoPublico(opciones: OpcionesSeguimientoPublico): C
   const vivos = new Map<string, CanalSeguimiento>()
   const estadosGps = new Map<string, boolean>()
 
+  const cancelarDetencion = () => {
+    detencionFase = 'ninguna'
+    detencionInicio = null
+    confirmacionesDetencion = 0
+    cicloEconomicoDetencion = false
+  }
+
+  const iniciarCandidataDetencion = () => {
+    detencionFase = 'candidata'
+    detencionInicio = ahora()
+    confirmacionesDetencion = 1
+    cicloEconomicoDetencion = false
+    // La evidencia HTTP se compara entre respuestas posteriores a la detención.
+    ultimoCrudoHttp = null
+    movimientoHttp = null
+  }
+
+  const confirmarDetencion = () => {
+    if (detencionFase === 'ninguna') return
+    confirmacionesDetencion = Math.min(99, confirmacionesDetencion + 1)
+    if (detencionFase === 'candidata' && confirmacionesDetencion >= 2) {
+      detencionFase = 'confirmada'
+    }
+  }
+
+  const detencionProlongada = () => {
+    if (detencionFase !== 'confirmada') return false
+    return confirmacionesDetencion >= 3 ||
+      (detencionInicio !== null && ahora() - detencionInicio >= 90_000)
+  }
+
+  const esperaGpsInactivo = (transcurridoMs: number) => {
+    if (!Number.isFinite(transcurridoMs) || transcurridoMs < 120_000) return 10_000
+    if (transcurridoMs < 600_000) return 30_000
+    return 60_000
+  }
+
   const avisar = () => {
-    if (!visible() || estado !== 'en_camino') return
+    if (
+      !visible() || estado !== 'en_camino' || !cadeteAsignado ||
+      canalGpsVigenteConectado !== true || gpsActivoConfirmado === false
+    ) return
     const t = ahora()
     if (t - ultimoAvisoEscucha < 55_000) return
     ultimoAvisoEscucha = t
@@ -199,6 +259,13 @@ export function crearSeguimientoPublico(opciones: OpcionesSeguimientoPublico): C
     canalGpsVigenteConectado = null
     canalGpsFuturo = null
     canalGpsFuturoConectado = null
+    cancelarDetencion()
+  }
+
+  const suspenderGps = () => {
+    cerrarVivos()
+    if (relojEscucha !== undefined) timers.clearInterval(relojEscucha)
+    relojEscucha = undefined
   }
 
   const recalcularCanalGps = () => {
@@ -226,7 +293,10 @@ export function crearSeguimientoPublico(opciones: OpcionesSeguimientoPublico): C
   const programarVigilancia = () => {
     timers.clearTimeout(relojVigilancia)
     relojVigilancia = undefined
-    if (!activo || !visible() || estado !== 'en_camino') return
+    if (
+      !activo || !visible() || estado !== 'en_camino' || !cadeteAsignado ||
+      gpsActivoConfirmado === false || detencionFase !== 'ninguna'
+    ) return
     // Sin una recepción real por Realtime no hay modo económico que vigilar:
     // el respaldo ya corre en cadencia corta (5/10 s).
     if (ultimaRecepcionRealtime === null) return
@@ -253,11 +323,20 @@ export function crearSeguimientoPublico(opciones: OpcionesSeguimientoPublico): C
     void consultar()
   }
 
-  const dibujarPunto = (punto: PuntoEnVivo) => {
+  const dibujarPunto = (punto: PuntoEnVivo, nombreOrigen: string) => {
     if (
       !activo || !visible() || estado !== 'en_camino' || !cadeteAsignado ||
-      punto.cadete_id !== cadeteAsignado || punto.t <= ultimoPunto
+      punto.cadete_id !== cadeteAsignado || punto.t <= ultimoSelloGps
     ) return
+    if (nombreOrigen !== canalGpsVigente) {
+      // Un punto del canal de mañana sólo puede promoverlo si el canal vigente
+      // está sano (cambio de día normal). Si el vigente falló, el futuro no lo
+      // rescata: sigue siendo un respaldo degradado.
+      if (nombreOrigen !== canalGpsFuturo || canalGpsVigenteConectado !== true) return
+      canalGpsVigente = nombreOrigen
+      canalGpsFuturo = null
+      recalcularCanalGps()
+    }
     if (ultimoPuntoRealtime > 0 && punto.t > ultimoPuntoRealtime) {
       const diferencia = punto.t - ultimoPuntoRealtime
       if (diferencia <= 120_000) {
@@ -266,20 +345,38 @@ export function crearSeguimientoPublico(opciones: OpcionesSeguimientoPublico): C
     }
     ultimoPuntoRealtime = Math.max(ultimoPuntoRealtime, punto.t)
     ultimoPunto = Math.max(ultimoPunto, punto.t)
+    ultimoSelloGps = Math.max(ultimoSelloGps, punto.t)
     ultimaRecepcionRealtime = ahora()
     respaldoConsultadoPara = -1
+    gpsActivoConfirmado = true
+    gpsInactivoDesde = null
     intervaloEsperadoGpsMs = intervaloEsperadoGps(punto.intervalo, diferenciasRealtime)
-    movimientoRealtime = detectarMovimiento(ultimoCrudoRealtime, punto)
+    const movimiento = detectarMovimiento(ultimoCrudoRealtime, punto)
+    movimientoRealtime = movimiento
     ultimoCrudoRealtime = {
       latitud: punto.latitud,
       longitud: punto.longitud,
       velocidad: punto.velocidad,
     }
-    // Si el respaldo había dejado un reloj corto (5/10 s) y Realtime volvió,
-    // se recupera de inmediato la cadencia económica sin consultas extra.
-    if (!ocupado && !pendiente) {
+    if (movimiento === true) {
+      cancelarDetencion()
+    } else if (movimiento === false) {
+      if (detencionFase === 'ninguna') iniciarCandidataDetencion()
+      else confirmarDetencion()
+    }
+    // Sólo se recupera la cadencia económica si el canal del pedido sigue sano
+    // y el GPS vigente no está marcado como caído.
+    if (canalPedidoConectado && canalGpsVigenteConectado !== false && !ocupado && !pendiente) {
       const economica = proxima ? 30000 : 45000
-      if (esperaProgramada > 0 && esperaProgramada < economica) {
+      if (detencionFase === 'candidata') {
+        if (!cicloEconomicoDetencion) {
+          if (esperaProgramada === 0 || esperaProgramada < economica) programar(economica)
+          cicloEconomicoDetencion = true
+        }
+      } else if (detencionFase === 'confirmada') {
+        const objetivo = detencionProlongada() ? 60000 : 45000
+        if (esperaProgramada > 0 && esperaProgramada < objetivo) programar(objetivo)
+      } else if (esperaProgramada > 0 && esperaProgramada !== economica) {
         programar(economica)
       }
     }
@@ -297,7 +394,6 @@ export function crearSeguimientoPublico(opciones: OpcionesSeguimientoPublico): C
     if (relojEscucha === undefined && nombres.length) {
       relojEscucha = timers.setInterval(avisar, 60_000)
     }
-    avisar()
     const { agregar, quitar } = sincronizarCanales([...vivos.keys()], nombres)
     for (const nombre of quitar) {
       const canalVivo = vivos.get(nombre)
@@ -313,7 +409,7 @@ export function crearSeguimientoPublico(opciones: OpcionesSeguimientoPublico): C
       canalVivo.alPosicion((payload) => {
         if (vivos.get(nombre) !== canalVivo) return
         const punto = leerPuntoEnVivo(payload)
-        if (punto) dibujarPunto(punto)
+        if (punto) dibujarPunto(punto, nombre)
       })
       canalVivo.alCambio(() => {
         if (!activo || vivos.get(nombre) !== canalVivo) return
@@ -329,11 +425,14 @@ export function crearSeguimientoPublico(opciones: OpcionesSeguimientoPublico): C
         recalcularCanalGps()
         if (canalGpsVigenteConectado === false && !ocupado) {
           programar(esperaRastreo(estado, proxima, canalPedidoConectado, fallos))
+        } else if (canalGpsVigenteConectado === true) {
+          avisar()
         }
         programarVigilancia()
       })
     }
     recalcularCanalGps()
+    avisar()
   }
 
   const detener = () => {
@@ -363,6 +462,7 @@ export function crearSeguimientoPublico(opciones: OpcionesSeguimientoPublico): C
 
   const resetearCadete = () => {
     ultimoPunto = 0
+    ultimoSelloGps = 0
     ultimoPuntoRealtime = 0
     ultimaRecepcionRealtime = null
     ultimaRecepcionHttp = null
@@ -371,6 +471,9 @@ export function crearSeguimientoPublico(opciones: OpcionesSeguimientoPublico): C
     ultimoCrudoHttp = null
     movimientoRealtime = null
     movimientoHttp = null
+    gpsActivoConfirmado = null
+    gpsInactivoDesde = null
+    cancelarDetencion()
     intervaloEsperadoGpsMs = 5000
     respaldoConsultadoPara = -1
     inicioEpisodio = ahora()
@@ -405,6 +508,11 @@ export function crearSeguimientoPublico(opciones: OpcionesSeguimientoPublico): C
         leerCanalVigente(res.headers.get('X-Canal-Vivo-Vigente'), nombresCanal),
       )
       if (res.status === 304 && etag) {
+        if (estado === 'en_camino' && detencionFase !== 'ninguna' && gpsActivoConfirmado !== false) {
+          // El servidor confirma que la representación no cambió: sin nueva
+          // posición, es evidencia consistente de detención.
+          confirmarDetencion()
+        }
         opciones.alReconectando?.(false)
         fallos = 0
         opciones.alError?.(null)
@@ -427,23 +535,55 @@ export function crearSeguimientoPublico(opciones: OpcionesSeguimientoPublico): C
       const gpsT = Number(data.gps_t)
       const gpsTValido = Number.isFinite(gpsT) && gpsT > 0
       const coords = coordenadasValidas(data.cadete_coordenadas)
-      const posicionHttpValida = gpsTValido && coords !== null
-      const conservarPunto =
-        estado === 'en_camino' && Boolean(data.cadete_gps_activo) &&
-        cadeteAsignado === cadeteNuevo &&
-        (
-          ultimoPunto > (Number.isFinite(gpsT) ? gpsT : Number.POSITIVE_INFINITY) ||
-          !posicionHttpValida
-        )
+      const activoInformado = Boolean(data.cadete_gps_activo)
+      const haySelloPrevio = ultimoSelloGps > 0
+      const gpsMasNuevo = !haySelloPrevio || (gpsTValido && gpsT > ultimoSelloGps)
+      const conservarEstadoGps = haySelloPrevio && !gpsMasNuevo
       if (cadeteAsignado && cadeteAsignado !== cadeteNuevo) resetearCadete()
       cadeteAsignado = cadeteNuevo
-      if (coords && posicionHttpValida && gpsT > ultimoPunto) {
-        registrarMuestraHttp(gpsT, coords)
+      if (gpsMasNuevo && gpsTValido) ultimoSelloGps = Math.max(ultimoSelloGps, gpsT)
+      if (gpsMasNuevo) {
+        if (!cadeteAsignado) {
+          gpsActivoConfirmado = null
+          gpsInactivoDesde = null
+          cancelarDetencion()
+        } else if (activoInformado) {
+          gpsActivoConfirmado = true
+          gpsInactivoDesde = null
+        } else {
+          if (gpsActivoConfirmado !== false) gpsInactivoDesde = ahora()
+          gpsActivoConfirmado = false
+          cancelarDetencion()
+        }
+      }
+      const posicionHttpFresca = gpsMasNuevo && gpsTValido && activoInformado && coords !== null
+      if (posicionHttpFresca && coords) {
+        ultimaRecepcionHttp = ahora()
+        movimientoHttp = detectarMovimiento(ultimoCrudoHttp, coords)
+        ultimoCrudoHttp = coords
+        if (detencionFase !== 'ninguna') {
+          if (movimientoHttp === true) cancelarDetencion()
+          else if (movimientoHttp === false) confirmarDetencion()
+        }
+      }
+      const hayPosicionPrevia = ultimoPunto > 0
+      const conservarPunto =
+        hayPosicionPrevia && (
+          !gpsMasNuevo || !gpsTValido || !activoInformado || coords === null ||
+          detencionFase !== 'ninguna'
+        )
+      if (!conservarPunto && posicionHttpFresca && coords && gpsT > ultimoPunto) {
+        ultimoPunto = gpsT
       }
       proxima = Boolean(data.es_proxima_entrega)
       fallos = 0
       opciones.alError?.(null)
-      opciones.alPedido?.(data, { conservarPunto, marcaGps: ultimoPunto })
+      const requiereGps =
+        estado === 'en_camino' && Boolean(cadeteAsignado) &&
+        (data.tipoEntrega ?? 'delivery') === 'delivery'
+      if (!requiereGps) suspenderGps()
+      avisar()
+      opciones.alPedido?.(data, { conservarPunto, conservarEstadoGps, marcaGps: ultimoPunto })
       if (estado === 'entregado' || estado === 'cancelado') {
         cerrarVivos()
         detener()
@@ -468,7 +608,7 @@ export function crearSeguimientoPublico(opciones: OpcionesSeguimientoPublico): C
         ) {
           respaldoConsultadoPara = baseVigia
         }
-        const espera = esperaSeguimiento(
+        let espera = esperaSeguimiento(
           estado, proxima, canalPedidoConectado, fallos,
           ultimaRecepcionRealtime ?? 0, ahoraMono,
           {
@@ -477,26 +617,31 @@ export function crearSeguimientoPublico(opciones: OpcionesSeguimientoPublico): C
             detenido: movimientoRealtime === false,
           },
         )
+        if (
+          fallos === 0 && estado === 'en_camino' &&
+          canalPedidoConectado && canalGpsVigenteConectado !== false
+        ) {
+          if (!cadeteAsignado) {
+            // Sin cadete confirmado no hay GPS que seguir; el canal de cambios
+            // del pedido avisa apenas se produzca una asignación.
+            espera = 30000
+          } else if (gpsActivoConfirmado === false) {
+            espera = esperaGpsInactivo(ahoraMono - (gpsInactivoDesde ?? ahoraMono))
+          } else if (detencionFase === 'confirmada') {
+            espera = detencionProlongada() ? 60000 : 45000
+          } else if (detencionFase === 'candidata') {
+            if (!cicloEconomicoDetencion) {
+              espera = proxima ? 30000 : 45000
+              cicloEconomicoDetencion = true
+            }
+          }
+        }
         const demora = pendiente && espera
           ? Math.max(200, 3200 - (ahoraMono - ultimo))
           : espera
         programar(demora)
         programarVigilancia()
       }
-    }
-  }
-
-  function registrarMuestraHttp(
-    tServidor: number,
-    muestra: { latitud: number; longitud: number; velocidad?: number | null },
-  ) {
-    ultimoPunto = Math.max(ultimoPunto, tServidor)
-    ultimaRecepcionHttp = ahora()
-    movimientoHttp = detectarMovimiento(ultimoCrudoHttp, muestra)
-    ultimoCrudoHttp = {
-      latitud: muestra.latitud,
-      longitud: muestra.longitud,
-      velocidad: muestra.velocidad ?? null,
     }
   }
 
@@ -566,6 +711,7 @@ export function crearSeguimientoPublico(opciones: OpcionesSeguimientoPublico): C
         canalGpsFuturo,
         canalGpsFuturoConectado,
         ultimoPunto,
+        ultimoSelloGps,
         ultimoPuntoRealtime,
         ultimaRecepcionRealtime,
         ultimaRecepcionHttp,
@@ -578,6 +724,10 @@ export function crearSeguimientoPublico(opciones: OpcionesSeguimientoPublico): C
         movimientoRealtime,
         movimientoHttp,
         cadeteAsignado,
+        gpsActivoConfirmado,
+        detencionFase,
+        confirmacionesDetencion,
+        detencionProlongada: detencionProlongada(),
         respaldoConsultadoPara,
         esperaProgramada,
         consultaEnCurso: ocupado,

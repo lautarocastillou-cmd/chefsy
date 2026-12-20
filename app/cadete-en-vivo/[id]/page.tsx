@@ -235,10 +235,17 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
           keepalive: true,
         }).catch(() => {})
       },
-      alPedido: (data, { conservarPunto, marcaGps }) => {
+      alPedido: (data, { conservarPunto, conservarEstadoGps, marcaGps }) => {
+        const coordsHttp = data.cadete_coordenadas &&
+          data.cadete_coordenadas.latitud !== null && data.cadete_coordenadas.latitud !== undefined &&
+          data.cadete_coordenadas.longitud !== null && data.cadete_coordenadas.longitud !== undefined &&
+          Number.isFinite(Number(data.cadete_coordenadas.latitud)) &&
+          Number.isFinite(Number(data.cadete_coordenadas.longitud))
+          ? { latitud: Number(data.cadete_coordenadas.latitud), longitud: Number(data.cadete_coordenadas.longitud) }
+          : null
         setPedido(prev => ({
           gps_t: marcaGps,
-          cadete_gps_activo: data.cadete_gps_activo,
+          cadete_gps_activo: conservarEstadoGps && prev ? prev.cadete_gps_activo : data.cadete_gps_activo,
           id: data.id,
           cliente: data.cliente,
           telefono: data.telefono ?? '',
@@ -247,9 +254,7 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
           cadete_nombre: data.cadete_nombre ?? null,
           cadete_coordenadas: conservarPunto && prev ? prev.cadete_coordenadas : (data.estado === 'entregado' || data.estado === 'cancelado')
             ? null
-            : (data.cadete_coordenadas && Number.isFinite(Number(data.cadete_coordenadas.latitud)) && Number.isFinite(Number(data.cadete_coordenadas.longitud))
-                ? { latitud: Number(data.cadete_coordenadas.latitud), longitud: Number(data.cadete_coordenadas.longitud) }
-                : null),
+            : coordsHttp,
           cadete_volviendo_al_local: false,
           coordenadas: data.destino_coordenadas ?? null,
           local_coordenadas: data.local_coordenadas ?? null,
