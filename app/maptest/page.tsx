@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic'
 import { useSearchParams } from 'next/navigation'
 import { supabaseAnon } from '@/lib/supabase'
 import { CANAL_PEDIDOS, crearClienteEscucha } from '@/lib/pedidos-broadcast'
+import { esAvisoPedidosValido } from '@/lib/aviso-pedidos'
 import { 
   Bike, 
   Compass, 
@@ -197,8 +198,8 @@ function MapTestContent() {
     const canalPedidos = clientePedidos?.channel(CANAL_PEDIDOS)
       .on('broadcast', { event: 'cambio' }, (mensaje) => {
         const payload = mensaje.payload as { id?: unknown } | undefined
-        if (typeof payload?.id !== 'string') return
-        if (pedidoSeleccionado?.id && payload.id !== pedidoSeleccionado.id) return
+        if (!esAvisoPedidosValido(payload)) return
+        if (pedidoSeleccionado?.id && typeof payload?.id === 'string' && payload.id !== pedidoSeleccionado.id) return
         recargarActivos()
         actualizarDetallePedidoRef.current?.()
       })

@@ -52,6 +52,20 @@ export async function emitirSenal(
   payload: Record<string, unknown>,
   adicional?: string | string[]
 ): Promise<boolean> {
+  const topics = [canal, ...(Array.isArray(adicional) ? adicional : adicional ? [adicional] : [])]
+  return emitirSenales(topics.map((topic) => ({ topic, event: evento, payload })))
+}
+
+/**
+ * Envía varios mensajes con payloads distintos en **una sola** solicitud HTTP
+ * al endpoint de broadcast. Supabase cobra por mensaje publicado (uno por
+ * tema), así que agrupar no cambia el costo de Realtime, pero sí reduce las
+ * conexiones salientes del servidor.
+ */
+export async function emitirSenales(
+  mensajes: { topic: string; event: string; payload: Record<string, unknown> }[]
+): Promise<boolean> {
+  if (!mensajes.length) return false
   const config = obtenerUrlYClave()
   if (!config) return false
 
@@ -63,9 +77,7 @@ export async function emitirSenal(
         apikey: config.clave,
         Authorization: `Bearer ${config.clave}`,
       },
-      body: JSON.stringify({
-        messages: [canal,...(Array.isArray(adicional)?adicional:adicional?[adicional]:[])].map(topic=>({topic,event:evento,payload})),
-      }),
+      body: JSON.stringify({ messages: mensajes }),
       // Sin plazo el envío podía colgar la posición del cadete hasta que venza el socket.
       signal: AbortSignal.timeout(4000),
     })
@@ -73,8 +85,7 @@ export async function emitirSenal(
     if (!res.ok) throw new Error('Realtime respondió ' + res.status)
   }
 
-  const canales = 1 + (Array.isArray(adicional) ? adicional.length : adicional ? 1 : 0)
-  return emitirContado(enviar, canales)
+  return emitirContado(enviar, mensajes.length)
 }
 
 /**

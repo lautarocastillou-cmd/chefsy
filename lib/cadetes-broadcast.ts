@@ -19,9 +19,9 @@ export type TipoCambioCadete = 'gps' | 'turno' | 'bateria'
 /**
  * Emite una señal de cambio de un cadete.
  *
- * `id` va en el payload solo para diagnóstico/logs del cliente. No contiene
- * PII, pero sigue sin ser necesario para funcionar: el panel ignora el
- * contenido y vuelve a pedir la lista al servidor.
+ * El payload no lleva el id: el canal es de nombre fijo y cualquier
+ * suscriptor con la anon key lo recibe. El panel ignora el contenido y
+ * vuelve a pedir la lista al servidor igual.
  */
 let ultimoAvisoFlota=0
 
@@ -35,7 +35,7 @@ export async function notificarCambioCadete(
   ultimoAvisoFlota=ahora
   invalidarCache('cadetes:lista')
   if(tipo==='turno')invalidarCache('torre_control')
-  await emitirSenal(CANAL, 'cambio', { id, tipo })
+  await emitirSenal(CANAL, 'cambio', { tipo })
 }
 
 /** Canal que escucha el navegador. */

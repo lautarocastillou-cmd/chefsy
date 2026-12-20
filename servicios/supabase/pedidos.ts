@@ -1,5 +1,6 @@
 import { CANAL_PEDIDOS, crearClienteEscucha, type TipoCambioPedido } from '@/lib/pedidos-broadcast'
 import { Pedido, PuntoRutaBreadcrumb } from '@/tipos'
+import { esAvisoPedidosValido } from '@/lib/aviso-pedidos'
 import { RealtimeChannel } from '@supabase/supabase-js'
 
 // NOTA DE ARQUITECTURA (2026-09)
@@ -120,9 +121,12 @@ export function suscribirAPedidos(
     .channel(CANAL_PEDIDOS)
     .on('broadcast', { event: 'cambio' }, (mensaje) => {
       const payload = mensaje.payload as { id?: unknown; tipo?: unknown } | undefined
-      if (!payload || typeof payload.id !== 'string') return
-      const tipo = typeof payload.tipo === 'string' ? payload.tipo : 'update'
-      onCambio({ id: payload.id, tipo: tipo as TipoCambioPedido })
+      // El aviso general llega vacío a propósito (sin id): igual hay que
+      // refrescar. El contenido se ignora siempre; manda el refetch.
+      if (!esAvisoPedidosValido(payload)) return
+      const id = typeof payload?.id === 'string' ? payload.id : ''
+      const tipo = typeof payload?.tipo === 'string' ? payload.tipo : 'update'
+      onCambio({ id, tipo: tipo as TipoCambioPedido })
     })
     .subscribe()
 }

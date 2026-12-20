@@ -85,19 +85,23 @@ export async function GET(request: Request) {
 
     const vista=searchParams.get('vista')
     if(vista==='gps'){
-      const respuesta=await compartir('gps:'+idReal,async()=>conCanal(NextResponse.json(
-        await leerGps(obtenerSupabaseAdmin(),idReal),{headers:{'Cache-Control':'private, no-store'}}
-      ),idReal))
+      const respuesta=await compartir('gps:'+idReal,async()=>{
+        const punto=await leerGps(obtenerSupabaseAdmin(),idReal)
+        const resp=NextResponse.json(punto,{headers:{'Cache-Control':'private, no-store'}})
+        // leerGps ya validó pedido en camino y asignación vigente: sin punto no hay canal.
+        return punto ? conCanal(resp,idReal) : resp
+      })
       return respuesta.clone()
     }
     const modo=vista==='estado'||vista==='resumen'||vista==='seguimiento'?vista:'completo'
     const clave='rastreo:'+idReal+':'+modo+':'+pedidoIdRaw
     const respuesta = await compartir(clave, () => cargarRastreo(idReal, pedidoIdRaw, modo))
     const etag = respuesta.headers.get('ETag')
-    conCanal(respuesta, idReal)
     if (etag && request.headers.get('if-none-match') === etag) {
-      // El 304 no relee la base, así que el canal vigente sale de la cabecera recién calculada.
-      return new NextResponse(null, { status: 304, headers: { ETag: etag, 'Cache-Control': 'private, no-store', [CABECERA_CANAL]: respuesta.headers.get(CABECERA_CANAL)! } })
+      // El 304 reenvía el canal sólo si la respuesta cacheada ya lo traía validado:
+      // nunca se genera un nombre nuevo para un id que esta respuesta no acreditó.
+      const canalPrevio = respuesta.headers.get(CABECERA_CANAL)
+      return new NextResponse(null, { status: 304, headers: { ETag: etag, 'Cache-Control': 'private, no-store', ...(canalPrevio ? { [CABECERA_CANAL]: canalPrevio } : {}) } })
     }
     return respuesta.clone()
   } catch {
@@ -130,7 +134,7 @@ async function cargarRastreo(idReal:string,pedidoIdRaw:string,modo:string) {
 
     let { data, error } = await supabase
       .from('pedidos')
-      .select('id, cliente, telefono, estado, coordenadas, cadete_id, cadete_nombre, cadete_coordenadas, productos, tipoEntrega, total, metodoPago, direccion, observaciones, hora, created_at, orden_entrega, costoEnvio')
+      .select('id, cliente, telefono, estado, coordenadas, cadete_id, cadete_nombre, cadete_coordenadas, productos, tipoEntrega, total, metodoPago, direccion, observaciones, hora, created_at, orden_entrega, costoEnvio, archivado')
       .eq('id', idReal)
       .maybeSingle()
 
@@ -138,7 +142,7 @@ async function cargarRastreo(idReal:string,pedidoIdRaw:string,modo:string) {
     if (!data && idReal !== pedidoIdRaw && /^[a-zA-Z0-9_\-]+$/.test(pedidoIdRaw)) {
       const reintento = await supabase
         .from('pedidos')
-        .select('id, cliente, telefono, estado, coordenadas, cadete_id, cadete_nombre, cadete_coordenadas, productos, tipoEntrega, total, metodoPago, direccion, observaciones, hora, created_at, orden_entrega, costoEnvio')
+        .select('id, cliente, telefono, estado, coordenadas, cadete_id, cadete_nombre, cadete_coordenadas, productos, tipoEntrega, total, metodoPago, direccion, observaciones, hora, created_at, orden_entrega, costoEnvio, archivado')
         .eq('id', pedidoIdRaw)
         .maybeSingle()
       if (reintento.data) {
@@ -339,6 +343,12 @@ async function cargarRastreo(idReal:string,pedidoIdRaw:string,modo:string) {
       'Cache-Control': esPedidoFinalizado
         ? 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400'
         : 'no-cache, no-store, must-revalidate',
+    }
+
+    // El canal en vivo sólo sale con pedido válido, en camino y con cadete asignado.
+    // cargarRastreo ya acreditó la existencia del pedido antes de llegar acá.
+    if (data.estado === 'en_camino' && data.cadete_id && data.tipoEntrega === 'delivery' && data.archivado === false) {
+      headers[CABECERA_CANAL] = canalesVivo(data.id).join(',')
     }
 
     // Enmascarar teléfono del cliente para no exponer PII en enlaces compartidos (ej: "******1234")

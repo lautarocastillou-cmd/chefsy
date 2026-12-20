@@ -1,8 +1,14 @@
-import { createHash } from 'node:crypto'
+
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { guardarEnCache, obtenerDeCache, leerConCache } from './cache-servidor'
 import { intervaloViaje } from './consumo'
 import { emitirSenal } from './realtime-senal'
+import {
+  canalActualFlota,
+  canalActualPedido,
+  canalesFlota as canalesFlotaConSecreto,
+  canalesPedido,
+} from './canales-vivo'
 
 type Viaje = { id:string; cadete_id:string; coordenadas:{latitud:number;longitud:number}|null }
 type Muestra = { latitud:number; longitud:number; t:number }
@@ -25,7 +31,8 @@ export type PuntoEnVivo = {
 // sesión es del panel). Para publicar coordenadas hace falta entonces un nombre
 // que no se pueda adivinar: el del pedido ya es un UUID, pero la flota no.
 //
-//   chefsy-vivo-<hash(día, secreto, pedido|flota)>
+//   chefsy-vivo-<hash(día, secreto, dominio:clave)> con dominios separados:
+//   "pedido" para el seguimiento público y "flota-admin"/"v1" para la torre.
 //
 // Solo lo recibe quien se lo entrega una API: la de rastreo, con el id del
 // pedido, o la de la torre, con sesión de administrador. En el enlace público
@@ -41,26 +48,17 @@ if (process.env.NODE_ENV === 'production' && !SECRETO) {
   console.warn('[GPS] CANAL_VIVO_SECRETO no está definida: la posición en vivo no se publica y los mapas usan el reloj de respaldo.')
 }
 
-function diaActual(ahora = Date.now()) {
-  return Math.floor(ahora / 86_400_000)
-}
-
-function canalVivo(clave:string, ahora:number) {
-  return 'chefsy-vivo-' + createHash('sha256').update(diaActual(ahora) + '|' + SECRETO + '|' + clave).digest('base64url').slice(0, 22)
-}
-
 /**
- * El nombre cambia todos los días a las 00:00 UTC. Se entrega el de hoy y el de
- * mañana: una pantalla que quedó abierta al cruzar la medianoche escucha ambos
- * y sigue recibiendo sin reconectarse.
+ * Canales públicos de un pedido (hoy y mañana) para que la pantalla se
+ * suscriba a ambos y sobreviva a la rotación diaria. La publicación, en
+ * cambio, va sólo al vigente: ver avisarGps.
  */
-export function canalesVivo(clave:string, ahora = Date.now()) {
-  if (!SECRETO) return []
-  return [canalVivo(clave, ahora), canalVivo(clave, ahora + 86_400_000)]
+export function canalesVivo(clave: string, ahora = Date.now()) {
+  return canalesPedido(clave, SECRETO, ahora)
 }
 
-/** Canales de la flota entera. Solo se entregan a administradores con sesión. */
-export const canalesFlota = (ahora = Date.now()) => canalesVivo('flota', ahora)
+/** Canales de la flota entera (hoy y mañana). Sólo se entregan a administradores con sesión. */
+export const canalesFlota = (ahora = Date.now()) => canalesFlotaConSecreto(SECRETO, ahora)
 
 export async function prepararGps(db:SupabaseClient,id:string,lat:number,lng:number) {
   const clave='gps:viajes:'+id
@@ -134,9 +132,14 @@ export async function avisarGps(
     latitud:lat, longitud:lng, t, cadete_id:id,
     rumbo:finito(extra.rumbo), velocidad:finito(extra.velocidad), precision:finito(extra.precision),
   }
-  const canales=[...plan.viajes.map(v=>canalesVivo(v.id)),canalesFlota()].flat()
-  if(!canales.length) return false
-  return emitirSenal(canales[0],'posicion',{...punto},canales.slice(1))
+  // Sólo el canal vigente de hoy: las pantallas escuchan hoy y mañana, pero
+  // publicar en ambos duplicaba cada punto y cada recepción.
+  const canales = [
+    ...plan.viajes.map((v) => canalActualPedido(v.id, SECRETO, t)),
+    canalActualFlota(SECRETO, t),
+  ].filter((n): n is string => n !== null)
+  if (!canales.length) return false
+  return emitirSenal(canales[0], 'posicion', { ...punto }, canales.slice(1))
 }
 
 const finito=(v:number|null|undefined)=>typeof v==='number'&&Number.isFinite(v)?v:null

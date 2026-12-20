@@ -7,7 +7,8 @@ import { invalidarCache } from './cache-servidor'
 // qué el payload tiene que mantenerse mínimo.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { emitirSenal, crearClienteEscucha } from './realtime-senal'
+import { emitirSenales, crearClienteEscucha } from './realtime-senal'
+import { mensajesCambioPedido } from './aviso-pedidos'
 
 const CANAL = 'chefsy-pedidos'
 export const canalRastreo = (id:string) => 'chefsy-rastreo-'+id
@@ -22,8 +23,9 @@ export async function notificarCambioPedido(
   invalidarCache('gps:viajes:')
   invalidarCache('reparto:pedidos:')
   invalidarCache('rastreo:'+id+':')
-  // Payload mínimo a propósito: ver nota de arriba.
-  await emitirSenal(CANAL, 'cambio', { id, tipo }, canalRastreo(id))
+  // Una sola solicitud HTTP con los dos mensajes: el general sin
+  // identificadores y el propio del pedido con {id, tipo}.
+  await emitirSenales(mensajesCambioPedido(CANAL, canalRastreo(id), id, tipo))
 }
 
 /** Canal que escucha el navegador. Exportado para no duplicar el string. */
