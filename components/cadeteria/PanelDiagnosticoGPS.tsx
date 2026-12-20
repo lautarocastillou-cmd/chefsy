@@ -187,9 +187,12 @@ export default function PanelDiagnosticoGPS() {
     snapPrevio.current = nuevoSnap
   }, [])
 
+  const consultando = useRef(false)
   const obtenerDatos = useCallback(async () => {
+    if (document.hidden || !navigator.onLine || consultando.current) return
+    consultando.current = true
     try {
-      const res = await fetch("/api/admin/gps-diagnostico", { cache: "no-store" })
+      const res = await fetch("/api/admin/gps-diagnostico", { cache: "no-store", signal: AbortSignal.timeout(12000) })
       if (!res.ok) return
       const data = await res.json()
       detectarEventos(data.cadetes || [])
@@ -199,6 +202,7 @@ export default function PanelDiagnosticoGPS() {
     } catch {
       // silencioso
     } finally {
+      consultando.current = false
       setCargando(false)
     }
   }, [detectarEventos])
@@ -207,7 +211,8 @@ export default function PanelDiagnosticoGPS() {
     setPingCargando(true)
     const t0 = performance.now()
     try {
-      await fetch("/api/admin/gps-diagnostico", { cache: "no-store" })
+      const res = await fetch("/api/admin/gps-diagnostico", { method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(8000) })
+      if (!res.ok) throw Error()
       setPingMs(Math.round(performance.now() - t0))
     } catch {
       setPingMs(null)
@@ -229,9 +234,11 @@ export default function PanelDiagnosticoGPS() {
       if (!document.hidden) void obtenerDatos()
     }
     document.addEventListener('visibilitychange', alVolver)
+    window.addEventListener('online', alVolver)
     return () => {
       clearInterval(id)
       document.removeEventListener('visibilitychange', alVolver)
+      window.removeEventListener('online', alVolver)
     }
   }, [intervalo, obtenerDatos])
 

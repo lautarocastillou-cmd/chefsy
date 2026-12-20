@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { invalidarCache } from '@/lib/cache-servidor'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { obtenerSesion } from '@/lib/auth-server'
 import { obtenerFechaNegocio, detectarTipoTurnoActual } from '@/lib/tiempo'
@@ -87,6 +88,7 @@ export async function POST(request: Request) {
       return responderError(error, { contexto: '[API Pagos Extras Cadetes POST]' })
     }
 
+    invalidarCache('reparto:extras:')
     return NextResponse.json(data)
   } catch (err: any) {
     console.error('[API Pagos Extras Cadetes POST]:', err)
@@ -118,6 +120,7 @@ export async function DELETE(request: Request) {
       return responderError(error, { contexto: '[API Pagos Extras Cadetes DELETE]' })
     }
 
+    invalidarCache('reparto:extras:')
     return NextResponse.json({ ok: true, id })
   } catch (err: any) {
     console.error('[API Pagos Extras Cadetes DELETE]:', err)

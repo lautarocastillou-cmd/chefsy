@@ -5,6 +5,9 @@ import operacionDefault from '@/config/operacion.json'
 import { useCallback, useState, useEffect } from 'react'
 import { Save, RefreshCw, Clock, ChefHat, Bike, AlertTriangle, Users, UserPlus, Trash2, Palette, Bell, Volume2, BellOff, Settings, Sliders, Printer, CheckCircle2, Zap, Play, Loader2, Wrench, ShieldAlert, ShieldCheck, FileText, Flame, Gift, ArrowRight } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
+import { Activity } from 'lucide-react'
+import dynamic from 'next/dynamic'
+const ConsumoSupabase = dynamic(() => import('./ConsumoSupabase'))
 import Link from 'next/link'
 import { notificarError, notificarAviso } from '@/lib/notificaciones'
 import { obtenerConfiguracionTienda, actualizarConfiguracionTienda } from '@/servicios/supabase/configuracion'
@@ -1678,7 +1681,7 @@ function SeccionChefsitos() {
 }
 
 // --- CONTENEDOR PRINCIPAL ---
-type PestanaConfiguracion = 'parametros' | 'chefsitos' | 'promos' | 'carta' | 'impresion' | 'usuarios'
+type PestanaConfiguracion = 'parametros' | 'chefsitos' | 'promos' | 'carta' | 'impresion' | 'usuarios' | 'consumo'
 
 const SECCIONES_CONFIG: { id: PestanaConfiguracion; etiqueta: string; descripcion: string; icono: LucideIcon }[] = [
   { id: 'parametros', etiqueta: 'Operación', descripcion: 'Tiempos, alertas y reglas del local', icono: Sliders },
@@ -1687,6 +1690,7 @@ const SECCIONES_CONFIG: { id: PestanaConfiguracion; etiqueta: string; descripcio
   { id: 'carta', etiqueta: 'Carta PDF', descripcion: 'Diseño y contenido de la carta', icono: FileText },
   { id: 'impresion', etiqueta: 'Impresión', descripcion: 'Comandas e impresoras', icono: Printer },
   { id: 'usuarios', etiqueta: 'Usuarios', descripcion: 'Empleados y accesos', icono: Users },
+  { id: 'consumo', etiqueta: 'Consumo', descripcion: 'Supabase y tráfico del servidor', icono: Activity },
 ]
 
 export default function PaginaConfiguracion({
@@ -1781,6 +1785,7 @@ export default function PaginaConfiguracion({
           {pestanaActiva === 'carta' && <GestorCartaDigital />}
           {pestanaActiva === 'impresion' && <PestanaImpresion />}
           {pestanaActiva === 'usuarios' && <PestanaUsuarios />}
+          {pestanaActiva === 'consumo' && <ConsumoSupabase />}
         </div>
       </div>
     </div>

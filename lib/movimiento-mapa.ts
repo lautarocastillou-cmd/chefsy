@@ -5,10 +5,17 @@ import type { Map as Mapa, Marker } from 'leaflet'
 const ultimoPixel = new WeakMap<Marker, { x: number; y: number; zoom: number }>()
 
 export function moverMarcador(
-  mapa: Mapa, marcador: Marker, lat: number, lng: number, seguir: boolean, final: boolean,
+  mapa: Mapa, marcador: Marker, lat: number, lng: number, seguir: boolean, final: boolean, subpixel = false,
 ) {
   const punto: [number, number] = [lat, lng]
-  const pixel = mapa.project(punto).round()
+  const proyectado = mapa.project(punto)
+  const pixel = proyectado.round()
+  if (subpixel) {
+    // Leaflet posiciona el contenedor en píxeles enteros. Desplazar sólo su contenido.
+    const contenido = marcador.getElement()?.firstElementChild as HTMLElement | null
+    if (contenido) contenido.style.translate =
+      (proyectado.x - pixel.x).toFixed(3) + 'px ' + (proyectado.y - pixel.y).toFixed(3) + 'px'
+  }
   const zoom = mapa.getZoom()
   const previo = ultimoPixel.get(marcador)
   if (!final && previo?.zoom === zoom && previo.x === pixel.x && previo.y === pixel.y) return

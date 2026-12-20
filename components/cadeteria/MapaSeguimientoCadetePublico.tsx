@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState, useCallback } from 'react'
 import { moverMarcador } from '@/lib/movimiento-mapa'
+import { crearReproductorGps } from '@/lib/trayecto-gps'
 import { detectarDispositivoModesto } from '@/hooks/useAnimacionesSuaves'
 import { UBICACION_LOCAL, CARTO_VOYAGER_URL, CARTO_ATTRIBUTION } from '@/lib/ubicacion'
 import { Bike, Navigation, Compass, Layers, LocateFixed, Store } from 'lucide-react'
@@ -20,23 +21,6 @@ interface Props {
   cadeteNombre: string
   posicion: CadeteCoords | null
   historialPuntos?: Array<{ lat: number; lng: number }>
-}
-
-// Helper: Calcular ángulo de rumbo geográfico (0° a 360°)
-function calcularRumbo(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const toRad = (deg: number) => (deg * Math.PI) / 180
-  const toDeg = (rad: number) => (rad * 180) / Math.PI
-  const dLng = toRad(lon2 - lon1)
-  const phi1 = toRad(lat1)
-  const phi2 = toRad(lat2)
-  const y = Math.sin(dLng) * Math.cos(phi2)
-  const x = Math.cos(phi1) * Math.sin(phi2) - Math.sin(phi1) * Math.cos(phi2) * Math.cos(dLng)
-  const brng = toDeg(Math.atan2(y, x))
-  return (brng + 360) % 360
-}
-
-function calcularRumboMasCorto(inicio: number, destino: number): number {
-  return ((destino - inicio + 540) % 360) - 180
 }
 
 export default function MapaSeguimientoCadetePublico({
@@ -58,12 +42,8 @@ export default function MapaSeguimientoCadetePublico({
   const seguirMotoRef = useRef<boolean>(true)
 
   // Interpolación de movimiento a 60 FPS
-  const animFrameRef = useRef<number | null>(null)
+  const reproductorRef = useRef<ReturnType<typeof crearReproductorGps> | null>(null)
   const posActualRef = useRef<{ lat: number; lng: number; rumbo: number } | null>(null)
-  const posInicioRef = useRef<{ lat: number; lng: number; rumbo: number } | null>(null)
-  const posDestinoRef = useRef<{ lat: number; lng: number; rumbo: number } | null>(null)
-  const animStartTimeRef = useRef<number>(0)
-  const duracionAnimacionRef = useRef<number>(3000)
 
   useEffect(() => {
     seguirMotoRef.current = seguirMoto
@@ -176,6 +156,8 @@ export default function MapaSeguimientoCadetePublico({
       flecha: raiz.querySelector('.cadete-direction-arrow'), moto: raiz.querySelector('.cadete-moto-flip'),
     }
     posActualRef.current = { lat: initialLat, lng: initialLng, rumbo: posicion?.heading ?? 0 }
+    reproductorRef.current = crearReproductorGps([initialLat, initialLng],
+      Date.parse(posicion?.updated_at ?? '') || 0, posicion?.heading ?? 0)
 
     // InvalidateSize continuo
     const invalidate = () => {
@@ -197,7 +179,8 @@ export default function MapaSeguimientoCadetePublico({
       clearTimeout(t1)
       clearTimeout(t2)
       if (ro) ro.disconnect()
-      if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current)
+      reproductorRef.current?.detener()
+      reproductorRef.current = null
       if (mapInstanceRef.current) {
         iconoRef.current = null
         mapInstanceRef.current.remove()
@@ -220,7 +203,7 @@ export default function MapaSeguimientoCadetePublico({
   const actualizarMarcadorEnMapa = useCallback((lat: number, lng: number, rumbo: number, final: boolean) => {
     const icono = iconoRef.current
     if (!icono || !mapInstanceRef.current || !motoMarkerRef.current) return
-    moverMarcador(mapInstanceRef.current, motoMarkerRef.current, lat, lng, seguirMotoRef.current, final)
+    moverMarcador(mapInstanceRef.current, motoMarkerRef.current, lat, lng, seguirMotoRef.current, final, true)
     if (final) icono.raiz.classList.remove('en-movimiento')
     const grados = Math.round(rumbo)
     if (grados === icono.rumbo) return
@@ -230,89 +213,17 @@ export default function MapaSeguimientoCadetePublico({
     if (icono.moto) icono.moto.style.transform = grados > 180 && grados < 360 ? 'scaleX(-1)' : 'scaleX(1)'
   }, [])
 
-  // ── Motor de Animación Suave al Recibir Nuevas Coordenadas ──────────────────
   useEffect(() => {
-    if (!posicion || !posicion.lat || !posicion.lng) return
-
-    const destinoLat = Number(posicion.lat)
-    const destinoLng = Number(posicion.lng)
-    if (!Number.isFinite(destinoLat) || !Number.isFinite(destinoLng)) return
-
-    const actual = posActualRef.current || {
-      lat: destinoLat,
-      lng: destinoLng,
-      rumbo: posicion.heading ?? 0
-    }
-
-    // Calcular rumbo si no viene del hardware
-    let rumboDestino = posicion.heading ?? 0
-    const deltaLat = destinoLat - actual.lat
-    const deltaLng = destinoLng - actual.lng
-
-    if (Math.abs(deltaLat) > 0.00002 || Math.abs(deltaLng) > 0.00002) {
-      rumboDestino = Math.round(calcularRumbo(actual.lat, actual.lng, destinoLat, destinoLng))
-    }
-
-    const modesto = detectarDispositivoModesto()
-    if ((!deltaLat && !deltaLng) || document.hidden || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      posActualRef.current = { lat: destinoLat, lng: destinoLng, rumbo: rumboDestino }
-      actualizarMarcadorEnMapa(destinoLat, destinoLng, rumboDestino, true)
-      return
-    }
+    const reproductor = reproductorRef.current
+    if (!posicion || !reproductor) return
+    const marca = Date.parse(posicion.updated_at ?? '') || 0
+    if (!reproductor.agregar([Number(posicion.lat), Number(posicion.lng)], marca, performance.now())) return
     iconoRef.current?.raiz.classList.add('en-movimiento')
-    let ultimoCuadro = 0
-    posInicioRef.current = { ...actual }
-    posDestinoRef.current = { lat: destinoLat, lng: destinoLng, rumbo: rumboDestino }
-    animStartTimeRef.current = performance.now()
-    duracionAnimacionRef.current = 2800
-
-    if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current)
-
-    const pasoAnimacion = (timestamp: number) => {
-      if (!posInicioRef.current || !posDestinoRef.current) return
-
-      const transcurrido = timestamp - animStartTimeRef.current
-      const progreso = Math.min(1, Math.max(0, transcurrido / duracionAnimacionRef.current))
-
-      if (progreso >= 1) {
-        posActualRef.current = posDestinoRef.current
-        actualizarMarcadorEnMapa(destinoLat, destinoLng, rumboDestino, true)
-        animFrameRef.current = null
-        return
-      }
-      if (timestamp - ultimoCuadro < (modesto ? 32 : 15)) {
-        animFrameRef.current = requestAnimationFrame(pasoAnimacion)
-        return
-      }
-      ultimoCuadro = timestamp
-      // Curva de aceleración sinusoidal suave
-      const ease = -(Math.cos(Math.PI * progreso) - 1) / 2
-
-      const inicioLat = Number(posInicioRef.current.lat)
-      const destLat = Number(posDestinoRef.current.lat)
-      const inicioLng = Number(posInicioRef.current.lng)
-      const destLng = Number(posDestinoRef.current.lng)
-
-      const curLat = inicioLat + (destLat - inicioLat) * ease
-      const curLng = inicioLng + (destLng - inicioLng) * ease
-
-      const deltaRumbo = calcularRumboMasCorto(posInicioRef.current.rumbo, posDestinoRef.current.rumbo)
-      const curRumbo = (posInicioRef.current.rumbo + deltaRumbo * ease + 360) % 360
-
-      if (Number.isFinite(curLat) && Number.isFinite(curLng)) {
-        posActualRef.current = { lat: curLat, lng: curLng, rumbo: curRumbo }
-        actualizarMarcadorEnMapa(curLat, curLng, curRumbo, false)
-      }
-
-      animFrameRef.current = requestAnimationFrame(pasoAnimacion)
-    }
-
-    animFrameRef.current = requestAnimationFrame(pasoAnimacion)
-
-    return () => {
-      if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current)
-    }
-  }, [posicion?.lat, posicion?.lng, posicion?.heading, actualizarMarcadorEnMapa])
+    reproductor.reproducir((lat, lng, rumbo, final) => {
+      posActualRef.current = { lat, lng, rumbo }
+      actualizarMarcadorEnMapa(lat, lng, rumbo, final)
+    }, detectarDispositivoModesto())
+  }, [posicion?.lat, posicion?.lng, posicion?.updated_at, actualizarMarcadorEnMapa])
 
   // ── Botón para Re-centrar en la Moto ───────────────────────────────────────
   const centrarEnMoto = () => {

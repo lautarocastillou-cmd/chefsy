@@ -119,11 +119,12 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
   const { id: rawParamId } = use(params)
   const pedidoId = extraerIdPedido(rawParamId)
 
-  const [pedido, setPedido]           = useState<Pedido | null>(null)
+  const [pedido, setPedido]           = useState<(Pedido & { gps_t?: number }) | null>(null)
   const [productos, setProductos]     = useState<any[]>([])
   const [pedidosExtra, setPedidosExtra] = useState<PedidoExtra[]>([])
   const [cargando, setCargando]       = useState(true)
   const [error, setError]             = useState<string | null>(null)
+  const [reconectando, setReconectando] = useState(false)
   const [cadeteOcupadoEnOtroViaje, setCadeteOcupadoEnOtroViaje] = useState(false)
   const [paradasPrevias, setParadasPrevias] = useState(0)
   const [totalParadas, setTotalParadas]     = useState(1)
@@ -211,7 +212,7 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
         setPedido(prev=>prev && prev.estado==='en_camino' && prev.cadete_id===punto.cadete_id &&
           (!prev.cadete_gps_activo || prev.cadete_coordenadas?.latitud !== punto.latitud ||
            prev.cadete_coordenadas?.longitud !== punto.longitud)
-          ? {...prev,cadete_gps_activo:true,cadete_coordenadas:{latitud:punto.latitud,longitud:punto.longitud}} : prev)
+          ? {...prev,gps_t:punto.t,cadete_gps_activo:true,cadete_coordenadas:{latitud:punto.latitud,longitud:punto.longitud}} : prev)
         if(conectado && !pendiente) programar(Math.max(250,Math.min(7000,15000-(Date.now()-ultimo))))
       } catch {
         // Sigue vigente el reloj de recuperación del pedido completo.
@@ -243,13 +244,22 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
         })
         if (!activo) return
         if (res.status === 304 && etag) {
+          setReconectando(false)
           fallos = 0
           setError(null)
           return
         }
         const data=await res.json()
         if(!activo) return
-        if(!res.ok) throw new Error(data.error||'Error al obtener el pedido')
+        if (!res.ok) {
+          if ([401, 403, 404, 410].includes(res.status)) {
+            setPedido(null)
+            etag = null
+            estado = ''
+          }
+          throw new Error(data.error||'Error al obtener el pedido')
+        }
+        setReconectando(false)
         etag = res.headers.get('ETag')
         estado=data.estado
         const conservarPunto=estado==='en_camino' && data.cadete_gps_activo && asignado===data.cadete_id && ultimoPunto>data.gps_t
@@ -259,7 +269,9 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
         proxima=!!data.es_proxima_entrega
         fallos=0
         setError(null)
+        const marcaGps = ultimoPunto
         setPedido(prev=>({
+          gps_t: marcaGps,
           cadete_gps_activo:data.cadete_gps_activo,
           id: data.id,
           cliente: data.cliente,
@@ -309,7 +321,8 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
         }
       } catch(err){
         fallos++
-        if(activo) setError(err instanceof Error?err.message:'No se pudo actualizar el seguimiento.')
+        if (activo && estado === 'en_camino') setReconectando(true)
+        else if (activo) setError(err instanceof Error?err.message:'No se pudo actualizar el seguimiento.')
       } finally {
         ocupado=false
         if(activo) setCargando(false)
@@ -415,7 +428,12 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
   const bloqueContenido = (
     <div className="absolute inset-0 w-full h-full overflow-hidden">
       {/* El mapa siempre está presente y activo ocupando el 100% */}
-      <MapaSeguimiento pedido={pedido} />
+      <MapaSeguimiento key={pedido.id} pedido={pedido} />
+      {reconectando && !gpsApagado && (
+        <div role="status" className="absolute inset-x-3 top-24 z-[350] mx-auto w-fit rounded-xl bg-slate-950/90 px-4 py-2 text-sm text-white">
+          Reconectando… Mostramos la última ubicación recibida.
+        </div>
+      )}
 
       {/* Overlay: Señal GPS pausada */}
       {gpsApagado && (

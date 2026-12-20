@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { ImageOff, Loader2, RefreshCw } from 'lucide-react'
 import type { HojaCarta } from '@/lib/carta-digital'
+import { urlHojaPublica } from '@/lib/hojas-publicas'
 
 interface PropsImagenHojaCarta {
   hoja: HojaCarta
@@ -15,7 +16,7 @@ const MAX_REINTENTOS_AUTO = 2
 const DEMORAS_REINTENTO_MS = [1200, 2500]
 
 function agregarParametroReintento(url: string, intento: number): string {
-  if (intento <= 0) return url
+  if (intento <= 0) return urlHojaPublica(url)
   const separador = url.includes('?') ? '&' : '?'
   return `${url}${separador}r=${intento}`
 }
@@ -168,7 +169,7 @@ export default function ImagenHojaCarta({
     )
   }
 
-  const cargarEager = esLcp || numeroHoja <= 3
+  const cargarEager = esLcp
   const claveImagen = `${hoja.id}-${intento}-${usarFallbackJpg ? 'jpg' : 'webp'}`
 
   const imgProps = {

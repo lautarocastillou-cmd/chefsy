@@ -110,6 +110,7 @@ export async function POST(request: Request) {
 
     // Invalidar caché en memoria de inmediato para que clientes y cadetes vean el cambio al instante
     invalidarCache('turno')
+    invalidarCache('cache_turno_y_config_cadetes')
 
     return NextResponse.json({ ok: true })
   } catch (error: any) {

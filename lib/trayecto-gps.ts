@@ -1,16 +1,5 @@
 type Punto = [number, number]
 
-// Filtrar irregularidades de red sin arrastrar una pausa larga a los tramos siguientes.
-export function ritmoGps(lapso: number, anterior: number, metros: number) {
-  const regular = lapso >= 1000 && lapso <= 15000
-  const ritmo = regular
-    ? Math.min(10000, anterior ? anterior * 0.35 + lapso * 0.65 : lapso)
-    : lapso > 15000 ? 0 : anterior
-  // Tras una detención, no estirar unos pocos metros durante todo el intervalo.
-  const duracion = Math.min(ritmo || 4000, Math.max(900, metros * 400))
-  return { ritmo, duracion }
-}
-
 // Índice del segmento y fracción recorrida. Se calcula al recibir GPS, fuera del bucle de dibujo.
 export function proyectarGps(p: Punto, ruta: Punto[], desde: number) {
   const cos = Math.cos(p[0] * Math.PI / 180)
@@ -59,4 +48,104 @@ export function prepararTrayecto(inicio: Punto, fin: Punto, ruta: Punto[], desde
     return [origen[0] + (destino[0] - origen[0]) * t, origen[1] + (destino[1] - origen[1]) * t]
   }
   return { metros, posicion }
+}
+
+type Dibujar = (lat: number, lng: number, rumbo: number, final: boolean, ahora: number) => void
+
+// El reloj del GPS ordena las muestras. El reloj de pantalla solo controla el dibujo.
+export function crearReproductorGps(origen: Punto, marca: number, rumbo = 0) {
+  type Tramo = { camino: ReturnType<typeof prepararTrayecto>; ms: number; recorrido: number }
+  const cola: Tramo[] = []
+  let destino = origen
+  let visible = origen
+  let llegada = performance.now()
+  let cuadro = llegada
+  let velocidad = 0
+  let sospechoso: Punto | undefined
+  let raf: number | null = null
+  let pintar: Dibujar
+  let intervalo = 15
+
+  function agregar(fin: Punto, t: number, ahora: number, ruta: Punto[] = [], indice = 0) {
+    if (t && marca && t <= marca) return false
+    if (!fin.every(Number.isFinite) || Math.abs(fin[0]) > 90 || Math.abs(fin[1]) > 180) return false
+    const lapso = t && marca ? t - marca : ahora - llegada
+    let camino = prepararTrayecto(destino, fin, ruta, indice)
+    if (camino.metros < 1) return false
+    // Esperar una segunda lectura cercana antes de aceptar un salto inverosímil.
+    if (camino.metros > 60 + Math.max(1000, lapso) * 0.035 &&
+        (!sospechoso || prepararTrayecto(sospechoso, fin, [], 0).metros > 100)) {
+      sospechoso = fin
+      return false
+    }
+    sospechoso = undefined
+    if (!cola.length) cuadro = ahora
+    // Acotar la memoria ante una ráfaga excepcional, conservando la posición visible.
+    if (cola.length >= 8) {
+      cola.length = 0
+      camino = prepararTrayecto(visible, fin, ruta, indice)
+    }
+    const ms = Math.max(1000, Math.min(30000, lapso, camino.metros * 1000))
+    cola.push({ camino, ms, recorrido: 0 })
+    destino = fin
+    marca = t || marca
+    llegada = ahora
+    return true
+  }
+
+  function avanzar(ahora: number, completar = false) {
+    const tramo = cola[0]
+    if (!tramo) return
+    // Un bloqueo de la interfaz no debe convertirse en un avance de varios segundos.
+    const dt = Math.min(64, Math.max(0, ahora - cuadro))
+    cuadro = ahora
+    const { camino, ms } = tramo
+    const pendiente = cola.reduce((s, c) => s + c.ms * (1 - c.recorrido / c.camino.metros), 0)
+    // Reservar una fracción de segundo para absorber variaciones de red. Si hay
+    // más tramos en espera, recuperar el exceso gradualmente, incluso en tramos largos.
+    const reserva = Math.min(600, ms * 0.15)
+    const recuperar = Math.min(1.6, Math.max(1, 1 + (pendiente - ms - reserva) / 1200))
+    const objetivo = Math.min(22, camino.metros * 1000 / ms * recuperar)
+    velocidad += (objetivo - velocidad) * (1 - Math.exp(-dt / 240))
+    tramo.recorrido += velocidad * dt / 1000
+    // Evitar repetir un cuadro al quedar una fracción de milímetro por redondeo.
+    const progreso = camino.metros - tramo.recorrido < 0.001 ? 1 : tramo.recorrido / camino.metros
+    visible = completar ? destino : camino.posicion(progreso)
+    const margen = Math.min(0.15, 4 / camino.metros)
+    const a = camino.posicion(progreso - margen), b = camino.posicion(progreso + margen)
+    const angulo = Math.atan2((b[1] - a[1]) * Math.cos(a[0] * Math.PI / 180), b[0] - a[0]) * 180 / Math.PI
+    rumbo = (rumbo + ((angulo - rumbo + 540) % 360 - 180) * (1 - Math.exp(-dt / 130)) + 360) % 360
+    if (completar) cola.length = 0
+    else if (progreso >= 1) cola.shift()
+    if (!cola.length) velocidad = 0
+    return { punto: visible, rumbo, final: !cola.length }
+  }
+
+  function detener() {
+    if (raf !== null) cancelAnimationFrame(raf)
+    raf = null
+    document.removeEventListener('visibilitychange', ocultar)
+  }
+  function ocultar() {
+    if (document.hidden) paso(performance.now(), true)
+  }
+  function paso(ahora: number, completar = false) {
+    if (completar || ahora - cuadro >= intervalo) {
+      const estado = avanzar(ahora, completar)
+      if (estado) pintar(...estado.punto, estado.rumbo, estado.final, ahora)
+    }
+    if (!cola.length) detener()
+    else raf = requestAnimationFrame(paso)
+  }
+  function reproducir(dibujar: Dibujar, ligero: boolean) {
+    pintar = dibujar
+    intervalo = ligero ? 32 : 15
+    if (document.hidden || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      paso(performance.now(), true)
+    } else if (raf === null && cola.length) {
+      document.addEventListener('visibilitychange', ocultar)
+      raf = requestAnimationFrame(paso)
+    }
+  }
+  return { agregar, avanzar, reproducir, detener }
 }

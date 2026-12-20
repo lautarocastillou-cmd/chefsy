@@ -1,0 +1,176 @@
+diff --git o/lib/screens/portal_screen.dart n/lib/screens/portal_screen.dart
+index c92def2..2bf18d2 100644
+--- o/lib/screens/portal_screen.dart
++++ n/lib/screens/portal_screen.dart
+@@ -40,5 +40,5 @@ class PortalScreen extends StatefulWidget {
+ }
+ 
+-class _PortalScreenState extends State<PortalScreen> {
++class _PortalScreenState extends State<PortalScreen> with WidgetsBindingObserver {
+   bool _estaRastreando = false;
+   List<PedidoModel> _pedidosListos = [];
+@@ -47,4 +47,25 @@ class _PortalScreenState extends State<PortalScreen> {
+   String _ultimaUbicacionTexto = 'Esperando señal GPS...';
+   Timer? _pollingTimer;
++  bool _visible = true;
++  int _erroresDeLectura = 0;
++
++  void _programarConsulta() {
++    _pollingTimer?.cancel();
++    if (!mounted || !_visible || _cadeteEliminado) return;
++    final enCurso = _pedidosListos.any((p) =>
++        p.estado != 'entregado' && p.estado != 'cancelado');
++    final segundos = _erroresDeLectura > 0
++        ? [0, 5, 10, 20, 30][_erroresDeLectura]
++        : enCurso ? 3 : _turnoActivo ? 7 : 20;
++    _pollingTimer = Timer(Duration(seconds: segundos), _fetchPedidosSilencioso);
++  }
++
++  @override
++  void didChangeAppLifecycleState(AppLifecycleState state) {
++    if (state == AppLifecycleState.inactive) return;
++    _visible = state == AppLifecycleState.resumed;
++    _pollingTimer?.cancel();
++    if (_visible && mounted) unawaited(_fetchPedidosSilencioso());
++  }
+   Timer? _rendimientoTimer;
+   Timer? _notificacionesTimer;
+@@ -69,4 +90,5 @@ class _PortalScreenState extends State<PortalScreen> {
+   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+   bool _cargaPedidosEnCurso = false;
++  bool _listaRecibida = false;
+   bool _cargaPedidosPendiente = false;
+   
+@@ -120,4 +142,5 @@ class _PortalScreenState extends State<PortalScreen> {
+   void initState() {
+     super.initState();
++    WidgetsBinding.instance.addObserver(this);
+     
+     // Verificar si el cadete está activo ANTES de cargar cualquier dato
+@@ -157,6 +180,5 @@ class _PortalScreenState extends State<PortalScreen> {
+     });
+ 
+-    _pollingTimer = Timer.periodic(
+-        const Duration(seconds: 3), (_) => _fetchPedidosSilencioso());
++    _programarConsulta();
+     // Rendimiento y ranking se actualizan de fondo cada 5 minutos (evita miles de consultas pesadas de telemetría)
+     _rendimientoTimer = Timer.periodic(
+@@ -200,4 +222,5 @@ class _PortalScreenState extends State<PortalScreen> {
+   @override
+   void dispose() {
++    WidgetsBinding.instance.removeObserver(this);
+     _pollingTimer?.cancel();
+     _rendimientoTimer?.cancel();
+@@ -700,4 +723,5 @@ class _PortalScreenState extends State<PortalScreen> {
+     }
+ 
++    _pollingTimer?.cancel();
+     _cargaPedidosEnCurso = true;
+     if (!silencioso && mounted) {
+@@ -711,5 +735,9 @@ class _PortalScreenState extends State<PortalScreen> {
+       // Mantener el estado anterior evita el parpadeo de pedidos que luego
+       // reaparecen cuando el siguiente polling logra conectarse.
+-      if (datos['ok'] != true) return;
++      if (datos['ok'] != true) {
++        if (_erroresDeLectura < 4) _erroresDeLectura++;
++        return;
++      }
++      _erroresDeLectura = 0;
+ 
+       final list = datos['pedidos'] as List<PedidoModel>;
+@@ -727,5 +755,5 @@ class _PortalScreenState extends State<PortalScreen> {
+                 .where((p) => p.estado != 'entregado' && !oldIds.contains(p.id))
+                 .toList();
+-            if (_pedidosListos.isNotEmpty && nuevos.isNotEmpty) {
++            if (_listaRecibida && nuevos.isNotEmpty) {
+               SystemSound.play(SystemSoundType.alert);
+               HapticFeedback.heavyImpact();
+@@ -762,4 +790,5 @@ class _PortalScreenState extends State<PortalScreen> {
+         final realmenteRastreando = isRunning && rastreoHabilitado;
+         setState(() {
++          _listaRecibida = true;
+           _pedidosListos = list;
+           _pagosExtras = extras;
+@@ -780,10 +809,14 @@ class _PortalScreenState extends State<PortalScreen> {
+       if (_cargaPedidosPendiente && mounted) {
+         _cargaPedidosPendiente = false;
+-        unawaited(_fetchPedidos(silencioso: true));
++        unawaited(_fetchPedidosSilencioso());
++      } else {
++        _programarConsulta();
+       }
+     }
+   }
+ 
+-  Future<void> _fetchPedidosSilencioso() => _fetchPedidos(silencioso: true);
++  Future<void> _fetchPedidosSilencioso() async {
++    if (mounted && _visible) await _fetchPedidos(silencioso: true);
++  }
+ 
+   Future<void> _cambiarEstadoPedido(String id, String nuevoEstado) async {
+diff --git o/lib/services/api_service.dart n/lib/services/api_service.dart
+index 5904baa..825582d 100644
+--- o/lib/services/api_service.dart
++++ n/lib/services/api_service.dart
+@@ -35,13 +35,28 @@ class ApiService {
+ 
+   // --- Consultar Pedidos y Pagos Extras del Turno ---
++  String? _etagTurno;
++  String? _idTurno;
++  String? _cuerpoTurno;
++
+   Future<Map<String, dynamic>> fetchDatosTurno(String cadeteId) async {
+     try {
++      final headers = {'Authorization': 'Bearer $_token'};
++      if (_idTurno == cadeteId && _etagTurno != null && _cuerpoTurno != null) {
++        headers['If-None-Match'] = _etagTurno!;
++      }
+       final res = await http.get(
+         Uri.parse('$_baseUrl/api/public/pedidos?cadeteId=$cadeteId'),
+-        headers: {'Authorization': 'Bearer $_token'},
++        headers: headers,
+       ).timeout(const Duration(seconds: 8));
+ 
+-      if (res.statusCode == 200) {
+-        final data = jsonDecode(res.body);
++      if (res.statusCode == 200 || (res.statusCode == 304 &&
++          _idTurno == cadeteId && _cuerpoTurno != null)) {
++        final cuerpo = res.statusCode == 304 ? _cuerpoTurno! : res.body;
++        final data = jsonDecode(cuerpo);
++        if (res.statusCode == 200) {
++          _etagTurno = res.headers['etag'];
++          _idTurno = cadeteId;
++          _cuerpoTurno = cuerpo;
++        }
+         final listPedidos = data['pedidos'] as List? ?? [];
+         final listExtras = data['pagos_extras'] as List? ?? [];
+diff --git o/lib/background_service.dart n/lib/background_service.dart
+index 98ebc38..594e6a0 100644
+--- o/lib/background_service.dart
++++ n/lib/background_service.dart
+@@ -68,4 +68,5 @@ class GpsTaskHandler extends TaskHandler {
+   bool _turnoActivoUltimo = true;
+   Set<String> _pedidosConocidosIds = {};
++  String? _cadeteConListaInicial;
+ 
+   @override
+@@ -208,5 +209,5 @@ class GpsTaskHandler extends TaskHandler {
+ 
+       final res = await http.get(
+-        Uri.parse('https://chefsy.xyz/api/public/pedidos?cadeteId=$cadeteId'),
++        Uri.parse('https://chefsy.xyz/api/public/pedidos?vista=avisos&cadeteId=$cadeteId'),
+         headers: {'Authorization': 'Bearer $secretToken'},
+       ).timeout(const Duration(seconds: 5));
+@@ -223,5 +224,5 @@ class GpsTaskHandler extends TaskHandler {
+         final currentIds = list.map((p) => p['id'].toString()).toSet();
+ 
+-        if (!esInicial && _pedidosConocidosIds.isNotEmpty) {
++        if (!esInicial && _cadeteConListaInicial == cadeteId) {
+           final nuevos = list.where((p) => !_pedidosConocidosIds.contains(p['id'].toString())).toList();
+           if (nuevos.isNotEmpty) {
+@@ -237,4 +238,5 @@ class GpsTaskHandler extends TaskHandler {
+         }
+         _pedidosConocidosIds = currentIds;
++        _cadeteConListaInicial = cadeteId;
+       }
+     } catch (_) {}

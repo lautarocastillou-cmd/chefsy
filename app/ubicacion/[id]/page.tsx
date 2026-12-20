@@ -105,6 +105,7 @@ export default function PaginaUbicacionPublica({ params }: { params: Promise<{ i
         cache: 'no-store'
       })
       if (!res.ok) {
+        if (silencioso && (res.status === 429 || res.status >= 500)) return
         if (res.status === 404) {
           setError('El cadete o usuario no fue encontrado. Verificá que el link sea correcto.')
         } else {
@@ -304,6 +305,7 @@ export default function PaginaUbicacionPublica({ params }: { params: Promise<{ i
       <main className="flex-1 w-full h-full relative z-0">
         {tieneCoordenadas ? (
           <MapaSeguimientoCadetePublico
+            key={cadete.id}
             cadeteNombre={cadete.nombre}
             posicion={{
               lat: cadete.lat!,

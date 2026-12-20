@@ -10,6 +10,7 @@
 // ─────────────────────────────────────────────────────
 
 import { createClient, SupabaseClient } from '@supabase/supabase-js'
+import { fetchMedido } from './monitor-consumo'
 
 let _adminClient: SupabaseClient | null = null
 
@@ -46,6 +47,7 @@ export function obtenerSupabaseAdmin(): SupabaseClient {
   }
 
   _adminClient = createClient(url, key, {
+    global: { fetch: fetchMedido },
     auth: {
       persistSession: false,
       autoRefreshToken: false,

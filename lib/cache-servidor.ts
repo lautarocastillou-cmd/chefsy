@@ -11,6 +11,26 @@ interface CacheEntry<T> {
 
 // Global in-memory map persisted across requests in warm serverless / Node process
 const cacheGlobal = new Map<string, CacheEntry<any>>()
+const cargas = new Map<string, Promise<unknown>>()
+
+/** Compartir lecturas concurrentes. Una invalidación también descarta la carga en curso. */
+export async function leerConCache<T>(
+  clave: string, segundos: number, cargar: () => Promise<T>, guardar: (valor: T) => boolean = () => true,
+): Promise<T> {
+  const previa = obtenerDeCache<T>(clave)
+  if (previa !== null) return previa
+  const enCurso = cargas.get(clave)
+  if (enCurso) return enCurso as Promise<T>
+  const lectura = Promise.resolve().then(cargar)
+  cargas.set(clave, lectura)
+  try {
+    const valor = await lectura
+    if (segundos > 0 && cargas.get(clave) === lectura && guardar(valor)) guardarEnCache(clave, valor, segundos)
+    return valor
+  } finally {
+    if (cargas.get(clave) === lectura) cargas.delete(clave)
+  }
+}
 
 /**
  * Retrieves a cached value if it exists and has not expired.
@@ -53,6 +73,9 @@ export function guardarEnCache<T>(clave: string, data: T, ttlSegundos: number): 
  * Invalidates a specific key or all keys matching a prefix.
  */
 export function invalidarCache(claveOPrefijo: string): void {
+  for (const k of cargas.keys()) {
+    if (k.startsWith(claveOPrefijo)) cargas.delete(k)
+  }
   for (const k of cacheGlobal.keys()) {
     if (k === claveOPrefijo || k.startsWith(claveOPrefijo)) {
       cacheGlobal.delete(k)

@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next'
+import { urlHojaPublica } from '@/lib/hojas-publicas'
 import VisorCartaPublica from '@/components/carta/VisorCartaPublica'
 import AnuncioChefsitos from '@/components/chefsitos/AnuncioChefsitos'
 import {
@@ -27,7 +28,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const config = await obtenerConfiguracionCartaServidor()
   const hojasVisibles = obtenerHojasVisibles(config)
   const primeraImagen = obtenerPrimeraImagenVisible(hojasVisibles)
-  const portada = primeraImagen?.imagenUrl || '/logo.jpg'
+  const portada = new URL(urlHojaPublica(primeraImagen?.imagenUrl || '/logo.jpg'), 'https://chefsy.xyz').href
 
   return {
     title: {

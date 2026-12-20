@@ -7,6 +7,15 @@
 import { NextResponse } from "next/server"
 import { obtenerSupabaseAdmin } from "@/lib/supabase-admin"
 import { obtenerSesion } from "@/lib/auth-server"
+import { leerConCache } from '@/lib/cache-servidor'
+
+export async function HEAD() {
+  const sesion = await obtenerSesion()
+  return new Response(null, {
+    status: sesion?.rol === 'admin' ? 204 : 403,
+    headers: { 'Cache-Control': 'private, no-store' },
+  })
+}
 
 export async function GET() {
   const inicio = Date.now()
@@ -27,12 +36,11 @@ export async function GET() {
     if (cadetesError) throw cadetesError
 
     // 2. Nombres desde la tabla usuarios
-    const { data: usuariosData, error: usuariosError } = await supabase
-      .from("usuarios")
-      .select("usuario, nombre")
-      .eq("rol", "cadete")
-
-    if (usuariosError) throw usuariosError
+    const usuariosData = await leerConCache('gps:nombres', 60, async () => {
+      const { data, error } = await supabase.from("usuarios").select("usuario, nombre").eq("rol", "cadete")
+      if (error) throw error
+      return data
+    })
 
     // 3. Pedidos activos por cadete
     const { data: pedidosData, error: pedidosError } = await supabase

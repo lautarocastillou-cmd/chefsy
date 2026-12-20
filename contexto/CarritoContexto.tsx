@@ -103,10 +103,12 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
   const [procesandoCompra, setProcesandoCompra] = useState(false)
 
   useEffect(() => {
+    let consultando = false
     const verificarTurno = async () => {
-      if (document.hidden) return
+      if (document.hidden || !navigator.onLine || consultando) return
+      consultando = true
       try {
-        const res = await fetch('/api/tienda/turno', { cache: 'no-store' })
+        const res = await fetch('/api/tienda/turno', { cache: 'no-store', signal: AbortSignal.timeout(12000) })
         if (res.ok) {
           const data = await res.json()
           setTurnoActivo(data.activo)
@@ -115,6 +117,8 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
         }
       } catch (err) {
         console.error('Error verificando turno de tienda:', err)
+      } finally {
+        consultando = false
       }
     }
     verificarTurno()
@@ -124,10 +128,12 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
       if (!document.hidden) verificarTurno()
     }
     document.addEventListener('visibilitychange', handleVisibility)
+    window.addEventListener('online', handleVisibility)
 
     return () => {
       clearInterval(intv)
       document.removeEventListener('visibilitychange', handleVisibility)
+      window.removeEventListener('online', handleVisibility)
     }
   }, [])
 

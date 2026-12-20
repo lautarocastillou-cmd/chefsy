@@ -1,10 +1,10 @@
 import { NextResponse } from 'next/server'
 import { notificarCambioPedido } from '@/lib/pedidos-broadcast'
-import { invalidarCache } from '@/lib/cache-servidor'
+import { invalidarCache, leerConCache } from '@/lib/cache-servidor'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { obtenerFechaNegocio } from '@/lib/tiempo'
 import { registrarVentaKardex } from '@/lib/stock-motor'
-import { obtenerDeCache, guardarEnCache } from '@/lib/cache-servidor'
+import { createHash } from 'node:crypto'
 import { verificarTokenFlutter } from '@/lib/auth-flutter'
 
 // Columnas esenciales para el portal de cadete (excluye ruta_historial para ahorrar 90% de egress)
@@ -36,71 +36,60 @@ export async function GET(request: Request) {
     const supabase = obtenerSupabaseAdmin()
     const fechaHoy = obtenerFechaNegocio()
 
-    const { data, error } = await supabase
-      .from('pedidos')
-      .select(COLUMNAS_PEDIDOS_CADETE)
-      .or(`cadete_id.ilike.${cadeteIdNorm},cadete_nombre.ilike.${cadeteIdNorm}`)
-      .in('estado', ['nuevo', 'en_cocina', 'listo', 'en_camino', 'entregado'])
-      .eq('archivado', false)
-      .order('hora', { ascending: true })
+    const avisos = searchParams.get('vista') === 'avisos'
+    const clave = 'reparto:pedidos:' + cadeteIdNorm + (avisos ? ':avisos' : ':portal')
+    const filtro = `cadete_id.ilike.${cadeteIdNorm},cadete_nombre.ilike.${cadeteIdNorm}`
+    const leerPedidos = () => leerConCache(clave, 0, async () => {
+      const estados = ['nuevo', 'en_cocina', 'listo', 'en_camino']
+      if (!avisos) estados.push('entregado')
+      const { data, error } = await supabase.from('pedidos')
+        .select(avisos ? 'id,cliente,direccion,estado' : COLUMNAS_PEDIDOS_CADETE)
+        .or(filtro).in('estado', estados).eq('archivado', false).order('hora', { ascending: true })
+      if (error) throw error
+      return data ?? []
+    })
 
-    if (error) throw error
+    // El historial de extras cambia por altas y bajas, independientemente del GPS.
+    const leerExtras = () => leerConCache('reparto:extras:' + fechaHoy + ':' + cadeteIdNorm, 60, async () => {
+      const { data: extras, error } = await supabase.from('cadetes_pagos_extras')
+        .select('id, cadete_id, cadete_nombre, monto, motivo, created_at, fecha')
+        .or(filtro)
+        .eq('fecha', fechaHoy)
+        .order('created_at', { ascending: false })
+      if (error) throw error
+      return extras ?? []
+    }).catch(error => {
+      console.error('[Pedidos] No se pudieron leer los extras', error?.code)
+      return []
+    })
 
-    // Consultar viajes y pagos extras asignados al cadete en el turno/fecha de negocio actual
-    //
-    // OJO: `viaje_numero` se pedía acá pero esa columna NO existe (ni en la
-    // tabla, ni en el INSERT de /api/admin/cadetes/pagos-extras, ni en el
-    // tipo CadetePagoExtra). Postgres rechazaba la consulta entera con
-    // 42703 y, como el error se ignoraba, `extrasData` llegaba siempre null:
-    // el cadete no veía sus pagos extras y, peor, `tieneActividad` de abajo
-    // daba false, así que el monto base le podía aparecer en 0.
-    const { data: extrasData, error: extrasError } = await supabase
-      .from('cadetes_pagos_extras')
-      .select('id, cadete_id, cadete_nombre, monto, motivo, created_at, fecha')
-      .or(`cadete_id.ilike.${cadeteIdNorm},cadete_nombre.ilike.${cadeteIdNorm}`)
-      .eq('fecha', fechaHoy)
-      .order('created_at', { ascending: false })
-
-    // Antes esto se tragaba el error en silencio. Si la consulta vuelve a
-    // fallar (columna que no existe, tabla renombrada) hay que enterarse en
-    // el log, no descubrirlo semanas después porque al cadete le sale 0.
-    if (extrasError) {
-      console.error('[API Publica Pedidos] Error consultando pagos extras:', extrasError)
-    }
-
-    // Consultar estado del turno y monto base configurado (Cacheado 30s en memoria para eliminar ~33k queries diarias)
-    const CACHE_TURNO_CONFIG = 'cache_turno_y_config_cadetes'
-    let turnoConfig = obtenerDeCache<{ turnoActivo: boolean; montoBaseConfigurado: number }>(CACHE_TURNO_CONFIG)
-
-    if (!turnoConfig) {
-      const [turnoRes, configRes] = await Promise.all([
-        supabase.from('turnos').select('activo, tipo_turno').eq('id', 1).maybeSingle(),
-        supabase.from('configuracion_operativa').select('prioridades').eq('id', 1).maybeSingle()
+    const leerTurno = () => leerConCache('cache_turno_y_config_cadetes', 30, async () => {
+      const [turno, config] = await Promise.all([
+        supabase.from('turnos').select('activo').eq('id', 1).maybeSingle(),
+        supabase.from('configuracion_operativa').select('prioridades').eq('id', 1).maybeSingle(),
       ])
-
-      const turnoActivo = turnoRes.data?.activo ?? false
-      const prioridades = configRes.data?.prioridades || {}
-      const montoBaseConfigurado = Number(prioridades.montoBaseCadete ?? 4000)
-
-      turnoConfig = { turnoActivo, montoBaseConfigurado }
-      guardarEnCache(CACHE_TURNO_CONFIG, turnoConfig, 30) // 30 segundos TTL
-    }
-
-    const { turnoActivo, montoBaseConfigurado } = turnoConfig
+      return {
+        completo: !turno.error && !config.error,
+        turnoActivo: turno.data?.activo ?? false,
+        montoBaseConfigurado: Number(config.data?.prioridades?.montoBaseCadete ?? 4000),
+      }
+    }, turno => turno.completo)
+    const [data, extrasData, { turnoActivo, montoBaseConfigurado }] = await Promise.all([
+      leerPedidos(), avisos ? [] : leerExtras(), leerTurno(),
+    ])
 
     // La base aplica desde que se inicia el turno (activo) O si el cadete ya tiene actividad hoy
     const tieneActividad = (data && data.length > 0) || (extrasData && extrasData.length > 0)
     const montoBaseEfectivo = (turnoActivo || tieneActividad) ? montoBaseConfigurado : 0
 
-    return NextResponse.json(
-      {
-        pedidos: data || [],
-        pagos_extras: extrasData || [],
-        monto_base: montoBaseEfectivo,
-        turno_activo: turnoActivo,
-      },
-      { headers: { 'Cache-Control': 'private, no-store, max-age=0' } }
-    )
+    const cuerpo = JSON.stringify({
+      pedidos: data, turno_activo: turnoActivo,
+      ...(avisos ? {} : { pagos_extras: extrasData, monto_base: montoBaseEfectivo }),
+    })
+    const etag = '"' + createHash('sha256').update(cuerpo).digest('base64url') + '"'
+    const headers = { 'Cache-Control': 'private, no-store', ETag: etag, 'Content-Type': 'application/json' }
+    if (request.headers.get('if-none-match') === etag) return new Response(null, { status: 304, headers })
+    return new Response(cuerpo, { headers })
   } catch (error) {
     console.error('[API Pública Pedidos GET] Error:', error)
     return NextResponse.json({ error: 'Error interno' }, { status: 500 })

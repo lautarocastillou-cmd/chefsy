@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { urlHojaPublica } from '@/lib/hojas-publicas'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { Store, FileText, ArrowUp, WifiOff, X, Plus, ShoppingBag, Search, Check, Undo2, Highlighter, ZoomOut } from 'lucide-react'
@@ -383,20 +384,12 @@ export default function VisorCartaPublica({
     return mapa
   }, [bandeja])
 
-  const urlsImagenesActivas = useMemo(
-    () =>
-      hojas
-        .filter((h) => h.tipo !== 'titulo' && Boolean(h.imagenUrl))
-        .map((h) => h.imagenUrl),
-    [hojas]
-  )
-
   const urlsImagenesRetener = useMemo(() => {
     const lista: string[] = []
     for (const h of hojas) {
       if (h.tipo === 'titulo') continue
-      if (h.imagenUrl) lista.push(h.imagenUrl)
-      if (h.imagenFallbackUrl) lista.push(h.imagenFallbackUrl)
+      if (h.imagenUrl) lista.push(urlHojaPublica(h.imagenUrl))
+      if (h.imagenFallbackUrl) lista.push(urlHojaPublica(h.imagenFallbackUrl))
     }
     return lista
   }, [hojas])
@@ -481,46 +474,14 @@ export default function VisorCartaPublica({
     nav.connection?.addEventListener?.('change', actualizarEstadoRed)
 
     let cancelado = false
-    const enviarAssetsAlSw = (sw: ServiceWorker | null | undefined) => {
-      if (!sw || urlsImagenesActivas.length === 0) return
-      const { ahorroDatos: esLenta } = detectarConexionLentaCarta(nav.connection)
-      try {
-        sw.postMessage({
-          type: 'SYNC_CARTA_ASSETS',
-          urls: urlsImagenesActivas,
-          urlsRetener: urlsImagenesRetener,
-          // En 2G o Ahorro de datos evitamos precargar todas las hojas de golpe
-          // para no saturar la descarga de la hoja que el cliente est├í viendo.
-          soloLimpiar: esLenta,
-        })
-      } catch {
-        // Ignorar si el worker est├í cerr├índose
-      }
-    }
-
     if ('serviceWorker' in window.navigator) {
-      window.navigator.serviceWorker
-        .register('/carta/sw.js', { scope: '/carta' })
-        .then((registro) => {
-          if (cancelado) return
-          const activo = registro.active || registro.waiting || registro.installing
-          if (activo) {
-            if (activo.state === 'activated') {
-              enviarAssetsAlSw(activo)
-            } else {
-              activo.addEventListener('statechange', () => {
-                if (activo.state === 'activated') {
-                  enviarAssetsAlSw(activo)
-                }
-              })
-            }
-          }
-          return window.navigator.serviceWorker.ready
-        })
-        .then((registroListo) => {
-          if (!cancelado && registroListo?.active) {
-            enviarAssetsAlSw(registroListo.active)
-          }
+      window.navigator.serviceWorker.register('/carta/sw.js', { scope: '/carta' })
+        .then(() => window.navigator.serviceWorker.ready)
+        .then(({ active }) => {
+          // La carga nativa anticipa las hojas cercanas. Conservar lo visitado sin bajar la carta entera.
+          if (!cancelado) active?.postMessage({
+            type: 'SYNC_CARTA_ASSETS', urls: [], urlsRetener: urlsImagenesRetener, soloLimpiar: true,
+          })
         })
         .catch(() => {
           // En entornos sin HTTPS o con SW deshabilitado, /carta sigue funcionando online normal
@@ -533,7 +494,7 @@ export default function VisorCartaPublica({
       window.removeEventListener('offline', actualizarEstadoRed)
       nav.connection?.removeEventListener?.('change', actualizarEstadoRed)
     }
-  }, [urlsImagenesActivas, urlsImagenesRetener])
+  }, [urlsImagenesRetener])
 
   // Zoom permitido: detectamos la escala visual para ofrecer restablecer la vista
   useEffect(() => {

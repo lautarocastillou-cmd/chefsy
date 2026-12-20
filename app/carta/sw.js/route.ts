@@ -46,20 +46,6 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-async function cachearImagen(cache, url) {
-  try {
-    const yaExiste = await cache.match(url);
-    if (yaExiste && esRespuestaImagenValida(yaExiste)) return;
-    if (yaExiste) await cache.delete(url);
-    const res = await fetch(url, { mode: 'cors', credentials: 'omit' });
-    if (esRespuestaImagenValida(res)) {
-      await cache.put(url, res.clone());
-    }
-  } catch {
-    // Si falla una imagen por red inestable, no cachear nunca respuestas rotas u opacas
-  }
-}
-
 self.addEventListener('message', (event) => {
   const data = event.data;
   if (!data || data.type !== 'SYNC_CARTA_ASSETS' || !Array.isArray(data.urls)) return;
@@ -76,25 +62,10 @@ self.addEventListener('message', (event) => {
       })
       .filter(Boolean);
 
-  const urlsPrecargar = normalizarLista(data.urls);
-  const urlsRetener = Array.isArray(data.urlsRetener)
-    ? normalizarLista(data.urlsRetener)
-    : urlsPrecargar;
-  const setRetener = new Set(urlsRetener);
-  const soloLimpiar = Boolean(data.soloLimpiar);
-
+  const setRetener = new Set(normalizarLista(data.urlsRetener || data.urls));
   event.waitUntil(
     (async () => {
       const cache = await caches.open(IMAGES_CACHE);
-
-      // Si no está en 2G / Ahorro de datos, pre-descargamos en lotes chicos de a 2
-      // para no competir con la descarga de la hoja principal (LCP).
-      if (!soloLimpiar) {
-        for (let i = 0; i < urlsPrecargar.length; i += 2) {
-          const lote = urlsPrecargar.slice(i, i + 2);
-          await Promise.all(lote.map((url) => cachearImagen(cache, url)));
-        }
-      }
 
       // Limpiar imágenes viejas (WebP o fallback JPG) que ya no están en la carta
       const existentes = await cache.keys();

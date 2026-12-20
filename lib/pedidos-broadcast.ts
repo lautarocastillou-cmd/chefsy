@@ -20,6 +20,7 @@ export async function notificarCambioPedido(
   tipo: TipoCambioPedido
 ): Promise<void> {
   invalidarCache('gps:viajes:')
+  invalidarCache('reparto:pedidos:')
   invalidarCache('rastreo:'+id+':')
   // Payload mínimo a propósito: ver nota de arriba.
   await emitirSenal(CANAL, 'cambio', { id, tipo }, canalRastreo(id))

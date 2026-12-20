@@ -74,11 +74,12 @@ export async function POST(request: Request) {
     const numLng = Number(lng)
 
     // 1. Verificar estado actual en tabla cadetes
-    const { data: cadeteExistente } = await adminClient
+    const { data: cadeteExistente, error: errorEstado } = await adminClient
       .from('cadetes')
       .select('id, lat, lng, gps_activo, apagado_por_admin, updated_at, bateria')
       .ilike('id', idNormalizado)
       .maybeSingle()
+    if (errorEstado) return NextResponse.json({ success: false }, { status: 503 })
 
     // Si el Administrador ejecutó un Kill Switch desde Torre de Control:
     if (cadeteExistente?.apagado_por_admin && !iniciar_gps_manual) {

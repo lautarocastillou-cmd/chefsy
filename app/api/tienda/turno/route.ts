@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { esDomingoNegocio, obtenerEstadoHorarioLocal } from '@/lib/tiempo'
-import { obtenerDeCache, guardarEnCache } from '@/lib/cache-servidor'
+import { obtenerDeCache, leerConCache } from '@/lib/cache-servidor'
 import { coincideIfNoneMatch, crearEtag } from '@/lib/http-etag'
 import { obtenerCartaPedidosHabilitados } from '@/lib/carta-pedidos-bloqueo'
 
@@ -37,30 +37,31 @@ export async function GET(request: Request) {
       return NextResponse.json(cacheado, { headers: headersCache })
     }
 
-    const supabase = obtenerSupabaseAdmin()
-    const { data, error } = await supabase
-      .from('turnos')
-      .select('activo, tipo_turno, fecha_inicio')
-      .eq('id', 1)
-      .single()
+    const payload = await leerConCache(CACHE_KEY, 10, async () => {
+      const supabase = obtenerSupabaseAdmin()
+      const { data, error } = await supabase
+        .from('turnos')
+        .select('activo, tipo_turno, fecha_inicio')
+        .eq('id', 1)
+        .single()
 
-    // Si el turno es de prueba, para los clientes externos la tienda online permanece cerrada
-    const esTurnoPrueba = data?.tipo_turno === 'prueba'
-    const turnoActivoEnDb = !error && data && !esTurnoPrueba ? Boolean(data.activo) : false
-    const estadoHorario = obtenerEstadoHorarioLocal(turnoActivoEnDb)
+      if (error) throw error
+      // Si el turno es de prueba, para los clientes externos la tienda online permanece cerrada
+      const esTurnoPrueba = data?.tipo_turno === 'prueba'
+      const turnoActivoEnDb = !error && data && !esTurnoPrueba ? Boolean(data.activo) : false
+      const estadoHorario = obtenerEstadoHorarioLocal(turnoActivoEnDb)
 
-    const cartaHabilitada = await obtenerCartaPedidosHabilitados()
-    const payload = {
-      cartaHabilitada,
-      activo: esTurnoPrueba ? false : estadoHorario.abierto,
-      esDomingo: estadoHorario.esDomingo,
-      motivo: esTurnoPrueba ? 'turno_prueba' : estadoHorario.motivo,
-      mensaje: esTurnoPrueba ? 'El local se encuentra cerrado temporalmente.' : estadoHorario.mensaje,
-      tipoTurno: esTurnoPrueba ? null : (data?.tipo_turno || null),
-      fechaInicio: esTurnoPrueba ? null : (data?.fecha_inicio || null),
-    }
-
-    guardarEnCache(CACHE_KEY, payload, 10) // 10 segundos de TTL
+      const cartaHabilitada = await obtenerCartaPedidosHabilitados()
+      return {
+        cartaHabilitada,
+        activo: esTurnoPrueba ? false : estadoHorario.abierto,
+        esDomingo: estadoHorario.esDomingo,
+        motivo: esTurnoPrueba ? 'turno_prueba' : estadoHorario.motivo,
+        mensaje: esTurnoPrueba ? 'El local se encuentra cerrado temporalmente.' : estadoHorario.mensaje,
+        tipoTurno: esTurnoPrueba ? null : (data?.tipo_turno || null),
+        fechaInicio: esTurnoPrueba ? null : (data?.fecha_inicio || null),
+      }
+    })
 
     const etag = crearEtag(payload)
     const headersMiss = {

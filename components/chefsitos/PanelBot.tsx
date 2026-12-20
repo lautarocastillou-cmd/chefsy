@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { AlertTriangle, BatteryMedium, Bot, CheckCircle2, Clock, MessageSquare, Power, QrCode, RefreshCw, RotateCcw, Smartphone, WifiOff } from 'lucide-react'
 
@@ -99,26 +99,40 @@ export default function PanelBot() {
   const [error, fallar] = useState('')
   const [aviso, avisar] = useState('')
   const [enviando, bloquear] = useState(false)
+  const consultando = useRef(false)
 
   const consultar = useCallback(async (silencioso = false) => {
+    if (consultando.current || document.hidden || !navigator.onLine) return
+    consultando.current = true
     actualizarReloj(Date.now())
     if (!silencioso) cargar(true)
     if (!silencioso) fallar('')
     try {
-      const res = await fetch(ruta, { cache: 'no-store' })
+      const res = await fetch(ruta, { cache: 'no-store', signal: AbortSignal.timeout(12000) })
       const data = await res.json().catch(() => null)
       if (!res.ok) throw new Error(data?.error)
       recibir(data)
       fallar('')
     } catch (err) {
       if (!silencioso) fallar(err instanceof Error && err.message ? err.message : 'No pudimos consultar el estado del bot.')
-    } finally { if (!silencioso) cargar(false) }
+    } finally {
+      consultando.current = false
+      if (!silencioso) cargar(false)
+    }
   }, [])
 
   useEffect(() => {
     const inicio = setTimeout(() => void consultar(), 0)
     const reloj = setInterval(() => void consultar(true), 15000)
-    return () => { clearTimeout(inicio); clearInterval(reloj) }
+    const volver = () => void consultar(true)
+    window.addEventListener('online', volver)
+    document.addEventListener('visibilitychange', volver)
+    return () => {
+      clearTimeout(inicio)
+      clearInterval(reloj)
+      window.removeEventListener('online', volver)
+      document.removeEventListener('visibilitychange', volver)
+    }
   }, [consultar])
 
   async function reconectar() {

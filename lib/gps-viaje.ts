@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { guardarEnCache, obtenerDeCache } from './cache-servidor'
+import { guardarEnCache, obtenerDeCache, leerConCache } from './cache-servidor'
 import { intervaloViaje } from './consumo'
 import { canalRastreo } from './pedidos-broadcast'
 import { emitirSenal } from './realtime-senal'
@@ -9,15 +9,14 @@ type Muestra = { latitud:number; longitud:number; t:number }
 
 export async function prepararGps(db:SupabaseClient,id:string,lat:number,lng:number) {
   const clave='gps:viajes:'+id
-  let viajes=obtenerDeCache<Viaje[]>(clave)
-  if(!viajes){
+  const viajes = await leerConCache<Viaje[] | null>(clave, 15, async () => {
     const {data,error}=await db.from('pedidos').select('id,cadete_id,coordenadas')
       .eq('estado','en_camino').eq('archivado',false).eq('tipoEntrega','delivery')
       .ilike('cadete_id',id)
-    if(error || !data) return {intervaloMs:5000, viajes:[]}
-    viajes=data.filter(v=>v.cadete_id.toLowerCase()===id)
-    guardarEnCache(clave,viajes,15)
-  }
+    if(error || !data) return null
+    return data.filter(v=>v.cadete_id.toLowerCase()===id)
+  }, valor => valor !== null)
+  if (!viajes) return {intervaloMs:5000, viajes:[]}
   return { intervaloMs:intervaloViaje(lat,lng,viajes.map(v=>v.coordenadas)), viajes }
 }
 
