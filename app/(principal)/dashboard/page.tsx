@@ -5,7 +5,7 @@
 // Vista principal con métricas del día y pedidos recientes.
 // ─────────────────────────────────────────────────────
 
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { usarPedidos } from '@/contexto/PedidosContexto'
 import dynamic from 'next/dynamic'
 import TarjetaPedido from '@/components/pedidos/TarjetaPedido'
@@ -22,11 +22,14 @@ import {
   DollarSign,
   Calendar, 
   ArrowUpRight, 
-  PlusCircle, 
-  FileText 
+  FileText,
+  TrendingUp,
+  Receipt,
+  Gift
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { usarTemaNotificacion } from '@/contexto/TemaNotificacionContexto'
+import TarjetaMetrica from '@/components/dashboard/TarjetaMetrica'
+import type { Pedido } from '@/tipos'
 
 const GeneradorQrCadete = dynamic(() => import('@/components/dashboard/GeneradorQrCadete'), { ssr: false })
 const ImpresorTicketsPromocionales = dynamic(() => import('@/components/dashboard/ImpresorTicketsPromocionales'), { ssr: false })
@@ -41,37 +44,42 @@ import { esPedidoDelivery } from '@/lib/entrega'
 
 export default function PaginaDashboard() {
   const { pedidos, cadetes, estadoTurno, abrirModalNuevoPedido } = usarPedidos()
-  const { agregarNotificacion } = usarTemaNotificacion()
-  const [pedidoSeleccionadoParaEditar, setPedidoSeleccionadoParaEditar] = useState<any>(null)
+  const [pedidoSeleccionadoParaEditar, setPedidoSeleccionadoParaEditar] = useState<Pedido | null>(null)
   const [cadeteFiltro, setCadeteFiltro] = useState<string>('todos')
 
   const handleAbrirNuevoPedido = () => {
     abrirModalNuevoPedido()
   }
 
-  // ── Cálculo de métricas ──
-  const activos   = pedidos.filter((p) => !['entregado', 'cancelado'].includes(p.estado)).length
-  const enCocina  = pedidos.filter((p) => p.estado === 'en_cocina').length
-
-  const hoy = obtenerFechaNegocio()
-  const pedidosHoy = pedidos.filter((p) => p.fecha === hoy)
-  
-  // Pedidos completados en general hoy (entregados hoy de cualquier tipo)
-  const completadosHoy = pedidosHoy.filter((p) => p.estado === 'entregado').length
-
-  // Pedidos delivery entregados hoy (viajes) filtrados por cadete
-  const enviosHoy = pedidosHoy.filter((p) => 
-    p.estado === 'entregado' && 
-    esPedidoDelivery(p) &&
-    (cadeteFiltro === 'todos' || p.cadete_id === cadeteFiltro)
-  )
-  const totalViajes = enviosHoy.length
-  
-  // Total recaudado por envíos de delivery hoy
-  const totalEnvios = enviosHoy.reduce((acc, curr) => acc + (curr.costoEnvio || 0), 0)
-
-  // Últimos 6 pedidos para la vista rápida (excluyendo cancelados y entregados)
-  const pedidosRecientes = pedidos.filter(p => p.estado !== 'cancelado' && p.estado !== 'entregado').slice(0, 6)
+  // ── Cálculo de métricas (memoizado: solo se recalcula si cambian los pedidos) ──
+  const { activos, enCocina, pedidosHoyValidos, completadosHoy, totalViajes, totalEnvios, pedidosRecientes, ventasHoy, ticketPromedio, chefsitosGanados, chefsitosCanjeados } = useMemo(() => {
+    const hoy = obtenerFechaNegocio()
+    const delDia = pedidos.filter((p) => p.fecha === hoy)
+    // Las métricas del día excluyen pedidos de prueba y, para el avance, cancelados.
+    const esPrueba = (p: Pedido) => p.es_prueba === true || p.turno_tipo === 'prueba'
+    const delDiaValidos = delDia.filter((p) => !esPrueba(p))
+    const cerrados = delDiaValidos.filter((p) => p.estado === 'entregado')
+    const viajes = delDia.filter((p) =>
+      p.estado === 'entregado' &&
+      esPedidoDelivery(p) &&
+      (cadeteFiltro === 'todos' || p.cadete_id === cadeteFiltro)
+    )
+    const ventas = cerrados.reduce((acc, p) => acc + (Number(p.total) || 0), 0)
+    return {
+      activos: pedidos.filter((p) => !['entregado', 'cancelado'].includes(p.estado)).length,
+      enCocina: pedidos.filter((p) => p.estado === 'en_cocina').length,
+      pedidosHoyValidos: delDiaValidos.filter((p) => p.estado !== 'cancelado').length,
+      completadosHoy: cerrados.length,
+      totalViajes: viajes.length,
+      totalEnvios: viajes.reduce((acc, curr) => acc + (curr.costoEnvio || 0), 0),
+      // Últimos 6 pedidos para la vista rápida (excluyendo cancelados y entregados)
+      pedidosRecientes: pedidos.filter(p => p.estado !== 'cancelado' && p.estado !== 'entregado').slice(0, 6),
+      ventasHoy: ventas,
+      ticketPromedio: cerrados.length ? ventas / cerrados.length : 0,
+      chefsitosGanados: cerrados.reduce((acc, p) => acc + (Number(p.puntos_ganados) || 0), 0),
+      chefsitosCanjeados: delDiaValidos.filter((p) => p.estado !== 'cancelado').reduce((acc, p) => acc + (Number(p.puntos_gastados) || 0), 0),
+    }
+  }, [pedidos, cadeteFiltro])
 
   const fechaActual = new Date().toLocaleDateString('es-AR', {
     weekday: 'long',
@@ -146,18 +154,18 @@ export default function PaginaDashboard() {
               </p>
               {/* avance del día */}
               <div className="space-y-1.5 pt-1">
-                <div className="h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                <div className="h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden" role="progressbar" aria-label="Pedidos cerrados hoy" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pedidosHoyValidos === 0 ? 0 : Math.round((completadosHoy / pedidosHoyValidos) * 100)}>
                   <div
                     className="h-full rounded-full bg-emerald-500 transition-[width] duration-500"
                     style={{
-                      width: `${pedidosHoy.length === 0 ? 0 : Math.round((completadosHoy / pedidosHoy.length) * 100)}%`,
+                      width: `${pedidosHoyValidos === 0 ? 0 : Math.round((completadosHoy / pedidosHoyValidos) * 100)}%`,
                     }}
                   />
                 </div>
                 <p className="text-[11px] font-medium text-slate-400 dark:text-slate-500">
-                  {pedidosHoy.length === 0
+                  {pedidosHoyValidos === 0
                     ? 'Sin movimiento todavía hoy'
-                    : `${completadosHoy} de ${pedidosHoy.length} cerrados`}
+                    : `${completadosHoy} de ${pedidosHoyValidos} cerrados`}
                 </p>
               </div>
             </div>
@@ -191,6 +199,7 @@ export default function PaginaDashboard() {
                     {totalViajes} viaje{totalViajes === 1 ? '' : 's'} hoy
                   </p>
                   <select
+                    aria-label="Filtrar envíos por cadete"
                     value={cadeteFiltro}
                     onChange={(e) => setCadeteFiltro(e.target.value)}
                     className="mt-1 w-full bg-transparent text-[11px] font-semibold text-slate-400 dark:text-slate-500 outline-none cursor-pointer hover:text-slate-700 dark:hover:text-slate-300 transition-colors"
@@ -206,7 +215,44 @@ export default function PaginaDashboard() {
           </div>
         </div>
       </section>
-
+      {/* ── Negocio de hoy ── */}
+      <section className="space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
+            <TrendingUp size={18} className="text-emerald-600 dark:text-emerald-400" />
+            <span>Negocio de hoy</span>
+          </h2>
+          <Button asChild variant="link" className="h-auto p-0 text-xs font-bold text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 dark:hover:text-emerald-300 gap-1 no-underline">
+            <Link href="/cierre">
+              Ver cierre y auditoría
+              <ArrowUpRight size={14} />
+            </Link>
+          </Button>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <TarjetaMetrica
+            etiqueta="Venta de hoy"
+            valor={formatearPrecio(ventasHoy)}
+            descripcion={completadosHoy + ' pedido' + (completadosHoy === 1 ? '' : 's') + ' entregado' + (completadosHoy === 1 ? '' : 's')}
+            variante="verde"
+            icon={TrendingUp}
+          />
+          <TarjetaMetrica
+            etiqueta="Ticket promedio"
+            valor={formatearPrecio(ticketPromedio)}
+            descripcion="Por pedido entregado hoy"
+            variante="azul"
+            icon={Receipt}
+          />
+          <TarjetaMetrica
+            etiqueta="Chefsitos de hoy"
+            valor={chefsitosGanados.toLocaleString('es-AR')}
+            descripcion={'Acreditados hoy · ' + chefsitosCanjeados.toLocaleString('es-AR') + ' canjeados'}
+            variante="naranja"
+            icon={Gift}
+          />
+        </div>
+      </section>
       {/* ── Accesos y Pedidos Recientes ── */}
       <div className="grid grid-cols-1 xl:grid-cols-[1fr_320px] gap-8">
         <section className="space-y-4">

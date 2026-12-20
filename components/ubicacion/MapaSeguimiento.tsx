@@ -1,5 +1,6 @@
 'use client'
 
+import { prepararTrayecto, proyectarGps, ritmoGps } from '@/lib/trayecto-gps'
 import { moverMarcador, tocaActualizarRuta } from '@/lib/movimiento-mapa'
 import { memo, useEffect, useRef, useState } from 'react'
 import { esTramoPropio } from '@/lib/tramo-visible'
@@ -70,11 +71,12 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
   const animFrameRef = useRef<number | null>(null)
   const completarMovimientoRef = useRef<(() => void) | null>(null)
   const posicionAnimadaRef = useRef<{ latitud: number; longitud: number; rumbo: number } | null>(null)
-  const posicionInicioRef = useRef<{ latitud: number; longitud: number; rumbo: number } | null>(null)
-  const posicionDestinoRef = useRef<{ latitud: number; longitud: number; rumbo: number } | null>(null)
+  const posicionDestinoRef = useRef<{ latitud: number; longitud: number } | null>(null)
   const animStartTimeRef = useRef<number>(0)
   const duracionAnimacionRef = useRef<number>(3500)
-  const tiempoUltimoUpdateRef = useRef<number>(0)
+  const tiempoUltimoUpdateRef = useRef<number | null>(null)
+  const ritmoRef = useRef(0)
+  const cadeteRef = useRef(pedido.cadete_id)
   
   const [mapaListo, setMapaListo] = useState(false)
   const [distanciaRestanteKm, setDistanciaRestanteKm] = useState<number | null>(null)
@@ -167,7 +169,7 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
       if (actual.signal.aborted || !ruta || ruta.puntos.length < 2) return
       const pos = pedidoRef.current.cadete_coordenadas ?? origen
       const inicio:[number,number]=[pos.latitud,pos.longitud]
-      const indice=encontrarIndiceMasCercano(inicio,ruta.puntos,0)
+      const indice = Math.floor(proyectarGps(inicio, ruta.puntos, 0).avance)
       rutaGeometriaRef.current=ruta.puntos
       limitesRutaRef.current=L.latLngBounds(ruta.puntos)
       indiceRutaRef.current=indice
@@ -342,6 +344,8 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
       const visible = !document.hidden
       estaVisibleRef.current = visible
       if (!visible) {
+        tiempoUltimoUpdateRef.current = null
+        ritmoRef.current = 0
         if (animFrameRef.current) {
           cancelAnimationFrame(animFrameRef.current)
           animFrameRef.current = null
@@ -361,7 +365,11 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
   useEffect(() => {
     if (!mapaListo || !leafletMapRef.current) return
 
-    if (['entregado', 'cancelado'].includes(pedido.estado) || !pedido.cadete_coordenadas) {
+    const sinPosicion = ['entregado', 'cancelado'].includes(pedido.estado) || !pedido.cadete_coordenadas
+    if (sinPosicion || cadeteRef.current !== pedido.cadete_id) {
+      cadeteRef.current = pedido.cadete_id
+      tiempoUltimoUpdateRef.current = null
+      ritmoRef.current = 0
       if (markersRef.current.cadete) {
         markersRef.current.cadete.remove()
         markersRef.current.cadete = null
@@ -373,10 +381,9 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
         animFrameRef.current = null
       }
       posicionAnimadaRef.current = null
-      posicionInicioRef.current = null
       posicionDestinoRef.current = null
       completarMovimientoRef.current = null
-      return
+      if (sinPosicion) return
     }
 
     const L = require('leaflet')
@@ -391,16 +398,9 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
     const targetLng = rawLng
     const ahora = performance.now()
 
-    // Medir dinámicamente el intervalo entre reportes GPS para sincronizar la duración con solapamiento continuo según la cadencia real
-    if (tiempoUltimoUpdateRef.current > 0) {
-      const lapsoReal = ahora - tiempoUltimoUpdateRef.current
-      duracionAnimacionRef.current = lapsoReal>12000 ? 300 : Math.min(Math.max(lapsoReal * 0.95, 400), 4800)
-    }
-    if(window.matchMedia('(prefers-reduced-motion: reduce)').matches) duracionAnimacionRef.current=1
-    tiempoUltimoUpdateRef.current = ahora
+    const previo = posicionDestinoRef.current
+    if (previo?.latitud === targetLat && previo.longitud === targetLng) return
 
-    // ── Map Matching Eficiente con Regla de 2 Strikes:
-    // Se ejecuta SOLO al recibir un ping GPS nuevo (cada 2.5-3 seg), NUNCA en requestAnimationFrame
     const rutaActualMatching = rutaGeometriaRef.current
     if (rutaActualMatching && rutaActualMatching.length >= 2) {
       const posGps: [number, number] = [targetLat, targetLng]
@@ -508,9 +508,9 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
 
     // Caso 1: Primera vez que recibimos posición
     if (!posicionAnimadaRef.current) {
+      tiempoUltimoUpdateRef.current = ahora
       posicionAnimadaRef.current = { latitud: destinoLat, longitud: destinoLng, rumbo: 0 }
-      posicionInicioRef.current = { latitud: destinoLat, longitud: destinoLng, rumbo: 0 }
-      posicionDestinoRef.current = { latitud: destinoLat, longitud: destinoLng, rumbo: 0 }
+      posicionDestinoRef.current = { latitud: destinoLat, longitud: destinoLng }
 
       const cadeteIcon = L.divIcon({
         html: generarHtmlCadete(0),
@@ -535,28 +535,19 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
       return
     }
 
-    // Calcular distancia al nuevo punto
-    const distDelta = Math.sqrt(
-      Math.pow(destinoLat - posicionAnimadaRef.current.latitud, 2) +
-      Math.pow(destinoLng - posicionAnimadaRef.current.longitud, 2)
-    )
-
-    // Si el cambio es microscópico (< 1 metro), no reiniciar bucle
-    if (distDelta < 0.00001) return
-
-    // Calcular nuevo rumbo hacia el nuevo destino
-    const targetHeading = Math.round(
-      calcularRumbo(
-        posicionAnimadaRef.current.latitud,
-        posicionAnimadaRef.current.longitud,
-        destinoLat,
-        destinoLng
-      )
-    )
+    const inicioGps: [number, number] = [posicionAnimadaRef.current.latitud, posicionAnimadaRef.current.longitud]
+    const trayecto = prepararTrayecto(inicioGps, [destinoLat, destinoLng],
+      mostrarRuta ? rutaActualMatching : [], indiceRutaRef.current)
+    if (trayecto.metros < 1 && animFrameRef.current === null) return
+    const ultimo = tiempoUltimoUpdateRef.current
+    const { ritmo, duracion } = ritmoGps(ultimo === null ? 0 : ahora - ultimo, ritmoRef.current, trayecto.metros)
+    tiempoUltimoUpdateRef.current = ahora
+    ritmoRef.current = ritmo
+    duracionAnimacionRef.current = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : duracion
 
     // El punto de partida de la nueva animación es EXACTAMENTE donde se encuentra actualmente la moto (cero saltos)
-    posicionInicioRef.current = { ...posicionAnimadaRef.current }
-    posicionDestinoRef.current = { latitud: destinoLat, longitud: destinoLng, rumbo: targetHeading }
+    const inicio = posicionAnimadaRef.current
+    posicionDestinoRef.current = { latitud: destinoLat, longitud: destinoLng }
     animStartTimeRef.current = performance.now()
 
     // Si había una animación previa en curso, cancelarla para empalmar sin tirones
@@ -568,11 +559,9 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
     const pasoGliding = (timestamp: number, completar = false) => {
       if (!estaVisibleRef.current) return
 
-      const inicio = posicionInicioRef.current
-      const destino = posicionDestinoRef.current
       const cadeteMarker = markersRef.current.cadete
 
-      if (!inicio || !destino || !cadeteMarker) return
+      if (!cadeteMarker) return
 
       const tiempoTranscurrido = timestamp - animStartTimeRef.current
       const progresoCrudo = completar ? 1 : Math.min(Math.max(tiempoTranscurrido / duracionAnimacionRef.current, 0), 1)
@@ -584,18 +573,15 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
       // Desplazamiento sinusoidal suave para eliminar saltos y tirones
       const progreso = progresoCrudo * 0.85 + easeInOutSine(progresoCrudo) * 0.15
 
-      // 1. Interpolación de Latitud y Longitud (conversión explícita a número para evitar concatenación de cadenas)
-      const inicioLat = Number(inicio.latitud)
-      const destinoLat = Number(destino.latitud)
-      const inicioLng = Number(inicio.longitud)
-      const destinoLng = Number(destino.longitud)
-
-      const latActual = inicioLat + (destinoLat - inicioLat) * progreso
-      const lngActual = inicioLng + (destinoLng - inicioLng) * progreso
-
-      // 2. Interpolación del Rumbo por el camino angular más corto
-      const deltaRumbo = calcularRumboMasCorto(inicio.rumbo, destino.rumbo)
-      const rumboActual = (inicio.rumbo + deltaRumbo * progreso + 360) % 360
+      const [latActual, lngActual] = trayecto.posicion(progreso)
+      // Orientar el faro hacia la calle, suavizando cada giro.
+      const margen = Math.min(0.15, 4 / Math.max(1, trayecto.metros))
+      const antes = trayecto.posicion(progreso - margen)
+      const despues = trayecto.posicion(progreso + margen)
+      const rumbo = calcularRumbo(...antes, ...despues)
+      const deltaRumbo = calcularRumboMasCorto(inicio.rumbo, rumbo)
+      const giro = completar ? 1 : Math.min(1, tiempoTranscurrido / 450)
+      const rumboActual = (inicio.rumbo + deltaRumbo * giro + 360) % 360
 
       if (Number.isFinite(latActual) && Number.isFinite(lngActual)) {
         // Almacenar posición animada actual
@@ -624,7 +610,7 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
           tocaActualizarRuta(timestamp, ultimoRenderPolilineaRef.current, ligero, final)) {
         ultimoRenderPolilineaRef.current = timestamp
         const punto: [number, number] = [latActual, lngActual]
-        const indice = encontrarIndiceMasCercano(punto, ruta, indiceRutaRef.current)
+        const indice = Math.floor(proyectarGps(punto, ruta, indiceRutaRef.current).avance)
         indiceRutaRef.current = indice
         polylineRef.current.core?.setLatLngs([punto, ...ruta.slice(indice + 1)])
       }

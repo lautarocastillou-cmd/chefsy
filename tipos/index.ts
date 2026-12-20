@@ -93,6 +93,8 @@ export interface Pedido {
   cadete_gps_activo?: boolean
   cadete_ocupado_en_otro_viaje?: boolean
   es_prueba?: boolean
+  puntos_ganados?: number | null
+  puntos_gastados?: number | null
 }
 
 export interface CadetePagoExtra {
