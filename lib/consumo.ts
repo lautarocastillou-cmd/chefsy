@@ -36,6 +36,19 @@ export function umbralesSaludGps(intervaloEsperadoMs: number, detenido = false):
   return { advertenciaMs, respaldoMs }
 }
 
+/**
+ * Milisegundos que faltan para que venza el respaldo del vigía (0 si ya
+ * venció). Las dos marcas deben venir del mismo reloj: en la página son
+ * monotónicas (performance.now), así un teléfono con la hora adelantada no
+ * convierte cada muestra del servidor en una consulta inmediata.
+ */
+export function vencimientoRespaldo(
+  base: number, ahora: number, intervaloEsperadoMs: number, detenido = false,
+): number {
+  if (!Number.isFinite(base) || !Number.isFinite(ahora)) return 0
+  return Math.max(0, umbralesSaludGps(intervaloEsperadoMs, detenido).respaldoMs - (ahora - base))
+}
+
 /** Salud del flujo de posiciones: sin datos, reciente, atrasado o perdido. */
 export function saludGps(
   ultimoPuntoGpsValido: number, ahora: number, intervaloEsperadoMs = 5000, detenido = false,
@@ -95,19 +108,33 @@ export function detectarMovimiento(anterior: MuestraMovimiento | null, actual: M
  * movimiento lo sigue marcando Realtime; si están atrasadas, vuelve a 10 s.
  *
  * "conectado" es el canal de cambios del pedido; el canal de posiciones es
- * otro y se informa aparte en canalGpsConectado. Mezclarlos hacía esperar
+ * otro y se informa aparte en canalGpsVigenteConectado (sólo el canal de hoy:
+ * el de mañana suscrito no garantiza recepción). Mezclarlos hacía esperar
  * 30/45 s con el GPS muerto pero el canal de cambios vivo. La antigüedad
  * saludable también se adapta a la cadencia esperada (ver umbralesSaludGps).
+ *
+ * El quinto argumento es la recepción de la última posición POR REALTIME, y
+ * el sexto el ahora en el mismo reloj que esa marca. Una posición recuperada
+ * por HTTP nunca alimenta esta marca: el respaldo puede mantener vivo el
+ * mapa, pero el poll económico sólo vuelve cuando Realtime transmite.
  */
 export function esperaSeguimiento(
   estado: string, proxima: boolean, conectado: boolean, fallos: number,
   ultimoPuntoEnVivo: number, ahora: number,
-  opciones: { intervaloEsperadoMs?: number; canalGpsConectado?: boolean | null; detenido?: boolean } = {},
+  opciones: {
+    intervaloEsperadoMs?: number
+    canalGpsVigenteConectado?: boolean | null
+    /** Alias previo de canalGpsVigenteConectado. */
+    canalGpsConectado?: boolean | null
+    detenido?: boolean
+  } = {},
 ) {
   if (estado === 'entregado' || estado === 'cancelado') return 0
   if (fallos) return esperaRastreo(estado, proxima, conectado, fallos)
   if (estado !== 'en_camino' || !conectado) return esperaRastreo(estado, proxima, conectado, fallos)
-  if (opciones.canalGpsConectado === false) return esperaRastreo(estado, proxima, false, fallos)
+  if ((opciones.canalGpsVigenteConectado ?? opciones.canalGpsConectado) === false) {
+    return esperaRastreo(estado, proxima, false, fallos)
+  }
   if (saludGps(ultimoPuntoEnVivo, ahora, opciones.intervaloEsperadoMs, opciones.detenido) === 'reciente') {
     return proxima ? 30000 : 45000
   }

@@ -54,6 +54,17 @@ export function sincronizarCanales(vigentes: string[], deseados: string[]): { ag
   }
 }
 
+/**
+ * Canal GPS vigente (el de hoy, el único en el que publica el servidor). Se
+ * identifica explícitamente por su cabecera; el respaldo es el primero de la
+ * lista hoy/mañana que manda el servidor.
+ */
+export function leerCanalVigente(cabecera: string | null | undefined, nombres: string[]): string | null {
+  const vigentes = leerCanalesEnVivo(cabecera)
+  if (vigentes.length) return vigentes[0]
+  return nombres[0] ?? null
+}
+
 /** Nombres de canal que manda el servidor (X-Canal-Vivo o X-Canal-Flota), separados por coma. */
 export function leerCanalesEnVivo(cabecera: string | null | undefined): string[] {
   if (!cabecera) return []

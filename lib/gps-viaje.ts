@@ -60,6 +60,11 @@ export function canalesVivo(clave: string, ahora = Date.now()) {
   return canalesPedido(clave, SECRETO, ahora)
 }
 
+/** Canal vigente hoy de un pedido: el único en el que se publica. Se manda explícito para juzgar su salud sin depender del orden de la lista. */
+export function canalVivoVigente(clave: string, ahora = Date.now()) {
+  return canalActualPedido(clave, SECRETO, ahora)
+}
+
 /** Canales de la flota entera (hoy y mañana). Sólo se entregan a administradores con sesión. */
 export const canalesFlota = (ahora = Date.now()) => canalesFlotaConSecreto(SECRETO, ahora)
 

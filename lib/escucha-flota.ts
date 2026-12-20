@@ -11,7 +11,7 @@ export type EscuchaFlota = {
    * cabecera de cada consulta a la torre). Sin esto la suscripción inicial
    * esperaba hasta el próximo chequeo de 30 s para enterarse del canal de hoy.
    */
-  actualizarCanales: (nombres: string[]) => void
+  actualizarCanales: (nombres?: string[]) => void
 }
 
 /**
@@ -27,8 +27,16 @@ export type EscuchaFlota = {
  * las coordenadas no vuelven a salir por la red, y Supabase cuenta un mensaje
  * por navegador en lugar de uno por pestaña. Si la pestaña que escuchaba se
  * cierra u oculta, el liderazgo pasa a otra visible.
+ *
+ * Sin Web Locks (o si el candado rechaza la solicitud) se escucha directo,
+ * pero una ruta directa también se suspende en segundo plano y vuelve al
+ * mostrarse: ninguna pestaña oculta retiene una suscripción al pedo.
  */
-export function escucharPuntosFlota(recibir: (punto: PuntoEnVivo) => void, canales: () => string[]): EscuchaFlota {
+export function escucharPuntosFlota(
+  recibir: (punto: PuntoEnVivo) => void,
+  canales: () => string[],
+  crearCliente: () => ReturnType<typeof crearClienteEscucha> = crearClienteEscucha,
+): EscuchaFlota {
   const CANDADO = 'chefsy:flota:vivo'
   let conocidos: string[] = []
   const obtenerCanales = () => {
@@ -37,47 +45,111 @@ export function escucharPuntosFlota(recibir: (punto: PuntoEnVivo) => void, canal
     return conocidos
   }
   const directa = (): EscuchaFlota => {
-    const escucha = suscribir(recibir, obtenerCanales)
+    const visible = suscribirVisible(recibir, obtenerCanales, crearCliente)
     return {
-      cerrar: escucha.cerrar,
+      cerrar: visible.cerrar,
       actualizarCanales: (nombres) => {
-        if (nombres.length) conocidos = nombres
-        escucha.actualizarCanales(conocidos)
+        if (nombres?.length) conocidos = nombres
+        visible.actualizarCanales()
       },
     }
   }
-  if (!navigator.locks || typeof BroadcastChannel === 'undefined') return directa()
+  if (typeof navigator === 'undefined' || !navigator.locks || typeof BroadcastChannel === 'undefined') return directa()
   let local: BroadcastChannel
   try { local = new BroadcastChannel(CANDADO) } catch { return directa() }
+  let activa: EscuchaFlota | undefined
+  let respaldo: EscuchaFlota | undefined
+  let respaldoActivo = false
   local.onmessage = e => {
+    // Si esta pestaña ya escucha directo, el broadcast local sería un duplicado.
+    if (respaldoActivo) return
     const punto = leerPuntoEnVivo(e.data)
     if (punto) recibir(punto)
   }
-  let activa: EscuchaFlota | undefined
   const sesion = liderarConPrioridadVisible(CANDADO, () => {
-    const escucha = suscribir(punto => { local.postMessage(punto); recibir(punto) }, obtenerCanales)
+    // El liderazgo vuelve por la vía del candado: la ruta directa de respaldo
+    // se cierra para no duplicar puntos.
+    respaldoActivo = false
+    respaldo?.cerrar()
+    respaldo = undefined
+    const escucha = suscribir(punto => { local.postMessage(punto); recibir(punto) }, obtenerCanales, crearCliente)
     activa = escucha
     return () => {
       if (activa === escucha) activa = undefined
       escucha.cerrar()
     }
+  }, () => {
+    // El candado rechazó la solicitud: escucha directa (suspendida en oculto).
+    // No se reenvía por BroadcastChannel para no duplicar puntos si otra
+    // pestaña quedó liderando o también cayó a la escucha directa.
+    if (!respaldo) {
+      respaldoActivo = true
+      respaldo = suscribirVisible(recibir, obtenerCanales, crearCliente)
+    }
   })
   return {
     cerrar: () => {
+      respaldoActivo = false
       sesion.cerrar()
+      respaldo?.cerrar()
+      respaldo = undefined
       local.close()
     },
     actualizarCanales: (nombres) => {
-      if (nombres.length) conocidos = nombres
+      if (nombres?.length) conocidos = nombres
       // Si esta pestaña no lidera, los nombres quedan guardados y los toma la
       // suscripción en cuanto gane el liderazgo.
       activa?.actualizarCanales(obtenerCanales())
+      respaldo?.actualizarCanales(obtenerCanales())
     },
   }
 }
 
-function suscribir(recibir: (punto: PuntoEnVivo) => void, canales: () => string[]): EscuchaFlota {
-  const cliente = crearClienteEscucha()
+/**
+ * Suscripción directa que se suspende en segundo plano: sin liderazgo de por
+ * medio, una pestaña oculta cierra su socket y al volver a mostrarse lo
+ * reabre con los canales vigentes.
+ */
+function suscribirVisible(
+  recibir: (punto: PuntoEnVivo) => void,
+  canales: () => string[],
+  crearCliente: () => ReturnType<typeof crearClienteEscucha>,
+): EscuchaFlota {
+  let activaSub: EscuchaFlota | undefined
+  let cerrado = false
+  const abrir = () => {
+    if (cerrado || activaSub) return
+    if (typeof document !== 'undefined' && document.hidden) return
+    activaSub = suscribir(recibir, canales, crearCliente)
+  }
+  const cerrarSub = () => {
+    const sub = activaSub
+    activaSub = undefined
+    sub?.cerrar()
+  }
+  const alCambiarVisibilidad = () => {
+    if (typeof document === 'undefined') return
+    if (document.hidden) cerrarSub()
+    else abrir()
+  }
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', alCambiarVisibilidad)
+  abrir()
+  return {
+    actualizarCanales: () => activaSub?.actualizarCanales(),
+    cerrar: () => {
+      cerrado = true
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', alCambiarVisibilidad)
+      cerrarSub()
+    },
+  }
+}
+
+function suscribir(
+  recibir: (punto: PuntoEnVivo) => void,
+  canales: () => string[],
+  crearCliente: () => ReturnType<typeof crearClienteEscucha>,
+): EscuchaFlota {
+  const cliente = crearCliente()
   if (!cliente) return { cerrar: () => {}, actualizarCanales: () => {} }
   const vivos = new Map<string, ReturnType<typeof cliente.channel>>()
   let vigente = true

@@ -1,4 +1,4 @@
-import { canalesVivo, leerGps, recienteGps, registrarOyente } from '@/lib/gps-viaje'
+import { canalVivoVigente, canalesVivo, leerGps, recienteGps, registrarOyente } from '@/lib/gps-viaje'
 import { unirConsultas } from '@/lib/consumo'
 import { NextResponse } from 'next/server'
 import { createHash } from 'node:crypto'
@@ -45,8 +45,11 @@ export async function POST(request: Request) {
 // cuerpo se guarda en caché y firma el ETag, y el nombre cambia todos los días.
 // En la cabecera siempre viaja el vigente y un 304 lo conserva igual.
 const CABECERA_CANAL = 'X-Canal-Vivo'
+const CABECERA_CANAL_VIGENTE = 'X-Canal-Vivo-Vigente'
 function conCanal(respuesta: NextResponse, id: string) {
   respuesta.headers.set(CABECERA_CANAL, canalesVivo(id).join(','))
+  const vigente = canalVivoVigente(id)
+  if (vigente) respuesta.headers.set(CABECERA_CANAL_VIGENTE, vigente)
   return respuesta
 }
 
@@ -101,7 +104,8 @@ export async function GET(request: Request) {
       // El 304 reenvía el canal sólo si la respuesta cacheada ya lo traía validado:
       // nunca se genera un nombre nuevo para un id que esta respuesta no acreditó.
       const canalPrevio = respuesta.headers.get(CABECERA_CANAL)
-      return new NextResponse(null, { status: 304, headers: { ETag: etag, 'Cache-Control': 'private, no-store', ...(canalPrevio ? { [CABECERA_CANAL]: canalPrevio } : {}) } })
+      const vigentePrevio = respuesta.headers.get(CABECERA_CANAL_VIGENTE)
+      return new NextResponse(null, { status: 304, headers: { ETag: etag, 'Cache-Control': 'private, no-store', ...(canalPrevio ? { [CABECERA_CANAL]: canalPrevio } : {}), ...(vigentePrevio ? { [CABECERA_CANAL_VIGENTE]: vigentePrevio } : {}) } })
     }
     return respuesta.clone()
   } catch {
@@ -349,6 +353,8 @@ async function cargarRastreo(idReal:string,pedidoIdRaw:string,modo:string) {
     // cargarRastreo ya acreditó la existencia del pedido antes de llegar acá.
     if (data.estado === 'en_camino' && data.cadete_id && data.tipoEntrega === 'delivery' && data.archivado === false) {
       headers[CABECERA_CANAL] = canalesVivo(data.id).join(',')
+      const vigente = canalVivoVigente(data.id)
+      if (vigente) headers[CABECERA_CANAL_VIGENTE] = vigente
     }
 
     // Enmascarar teléfono del cliente para no exponer PII en enlaces compartidos (ej: "******1234")

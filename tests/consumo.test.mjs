@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {esperaRastreo,esperaSeguimiento,enviarPosicion,unirConsultas,intervaloViaje,umbralesSaludGps,saludGps,intervaloEsperadoGps,detectarMovimiento} from '../lib/consumo.ts'
+import {esperaRastreo,esperaSeguimiento,enviarPosicion,unirConsultas,intervaloViaje,umbralesSaludGps,saludGps,intervaloEsperadoGps,detectarMovimiento,vencimientoRespaldo} from '../lib/consumo.ts'
 import {registrarTramo} from '../lib/tramo-cadete.ts'
 import {guardarEnCache,obtenerDeCache,invalidarCache} from '../lib/cache-servidor.ts'
 
@@ -82,6 +82,17 @@ test('seguimiento con canal saludable baja el respaldo a 30 o 45 segundos',()=>{
  assert.equal(esperaSeguimiento('en_camino',false,false,0,ahora-1000,ahora),10000)
  assert.equal(esperaSeguimiento('entregado',true,true,0,ahora,ahora),0)
  assert.equal(esperaSeguimiento('en_camino',true,true,2,ahora,ahora),20000)
+})
+
+test('5.1: vencimiento del respaldo medido con reloj monotónico', () => {
+ const ahora = 500_000
+ assert.equal(vencimientoRespaldo(ahora - 5_000, ahora, 5000), 10_000)
+ assert.equal(vencimientoRespaldo(ahora - 15_000, ahora, 5000), 0)
+ assert.equal(vencimientoRespaldo(ahora - 20_000, ahora, 5000, true), 30_000)
+ assert.equal(vencimientoRespaldo(NaN, ahora, 5000), 0)
+ // El cambio de hora del dispositivo no participa: sólo cuenta la distancia local.
+ const base = 1000
+ assert.equal(vencimientoRespaldo(base, base + 10_000, 2500), 0)
 })
 
 test('bloque 5: los umbrales de salud siguen la cadencia esperada del GPS',()=>{

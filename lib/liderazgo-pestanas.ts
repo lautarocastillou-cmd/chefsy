@@ -36,26 +36,37 @@ export function liderarConPrioridadVisible(
   const pedir = () => {
     if (cerrado || pedida || typeof document === 'undefined' || document.hidden) return
     if (typeof navigator === 'undefined' || !navigator.locks) {
+      // Sin Web Locks: escucha directa que se suelta al ocultarse.
+      pedida = true
       lider = true
-      limpiar = iniciar()
+      try { limpiar = iniciar() } catch { limpiar = undefined }
       return
     }
     pedida = true
     const miCtrl = new AbortController()
     ctrl = miCtrl
     let concedido = false
-    void navigator.locks.request(nombre, { signal: miCtrl.signal }, async () => {
-      if (cerrado || miCtrl.signal.aborted) return
-      concedido = true
-      // Oculta al adquirir: suelta al instante y el candado pasa a la siguiente.
-      if (document.hidden) return
-      lider = true
-      try { limpiar = iniciar() } catch { limpiar = undefined }
-      await new Promise<void>((resolver) => { liberar = resolver })
-      lider = false
-      liberar = undefined
-      soltarSuscripcion()
-    }).catch(() => {
+    let solicitud: Promise<unknown>
+    try {
+      solicitud = Promise.resolve(navigator.locks.request(nombre, { signal: miCtrl.signal }, async () => {
+        if (cerrado || miCtrl.signal.aborted) return
+        concedido = true
+        // Oculta al adquirir: suelta al instante y el candado pasa a la siguiente.
+        if (document.hidden) return
+        lider = true
+        try { limpiar = iniciar() } catch { limpiar = undefined }
+        await new Promise<void>((resolver) => { liberar = resolver })
+        lider = false
+        liberar = undefined
+        soltarSuscripcion()
+      }))
+    } catch {
+      ctrl = undefined
+      pedida = false
+      if (!cerrado && !miCtrl.signal.aborted) alFallarCandado?.()
+      return
+    }
+    void solicitud.catch(() => {
       if (!cerrado && !miCtrl.signal.aborted) alFallarCandado?.()
     }).finally(() => {
       if (ctrl !== miCtrl) return
@@ -63,12 +74,20 @@ export function liderarConPrioridadVisible(
       pedida = false
       // Si el candado se soltó porque esta pestaña se ocultó un instante y ya
       // volvió a ser visible, hay que pedirlo de nuevo: nadie lo sostiene.
-      if (concedido && !cerrado && !lider && typeof document !== 'undefined' && !document.hidden) pedir()
+      // También si la solicitud en cola se abortó por ocultarse y ya volvió.
+      if ((concedido || miCtrl.signal.aborted) && !cerrado && !lider && typeof document !== 'undefined' && !document.hidden) pedir()
     })
   }
 
   const ceder = () => {
-    if (lider) { liberar?.(); return }
+    if (lider) {
+      if (liberar) { liberar(); return }
+      // Escucha directa sin candado: se suelta y se vuelve a pedir al mostrarse.
+      lider = false
+      pedida = false
+      soltarSuscripcion()
+      return
+    }
     // En cola: abortar saca esta pestaña de la fila sin molestar a las demás.
     ctrl?.abort()
   }

@@ -3,9 +3,8 @@
 import { memo, use, useEffect, useState, useRef } from 'react'
 import dynamic from 'next/dynamic'
 import { Pedido } from '@/tipos'
-import { detectarMovimiento, esperaRastreo, esperaSeguimiento, intervaloEsperadoGps, umbralesSaludGps } from '@/lib/consumo'
 import { canalRastreo, crearClienteEscucha } from '@/lib/pedidos-broadcast'
-import { leerCanalesEnVivo, leerPuntoEnVivo, sincronizarCanales, type PuntoEnVivo } from '@/lib/rastreo-en-vivo'
+import { crearSeguimientoPublico, type ClienteSeguimiento, type Temporizadores } from '@/lib/seguimiento-publico'
 import { debeMostrarDestinoDirecto } from '@/lib/rastreo-estado'
 import { formatearPrecio, extraerIdPedido } from '@/lib/utils'
 import { buscarDireccionPorCoordenadas, esEnlaceOCoordenadas } from '@/lib/ubicacion'
@@ -45,6 +44,37 @@ const MapaSeguimiento = dynamic(
 )
 
 const WHATSAPP_NUMERO = '5493834225445'
+
+function crearClienteSeguimiento(): ClienteSeguimiento | null {
+  const cliente = crearClienteEscucha()
+  if (!cliente) return null
+  return {
+    abrirCanal(nombre) {
+      const canal = cliente.channel(nombre)
+      return {
+        alPosicion(cb) {
+          canal.on('broadcast', { event: 'posicion' }, ({ payload }) => cb(payload))
+        },
+        alCambio(cb) {
+          canal.on('broadcast', { event: 'cambio' }, () => cb())
+        },
+        suscribir(cb) {
+          canal.subscribe(estado => cb(estado))
+        },
+        cerrar() {
+          void cliente.removeChannel(canal)
+        },
+      }
+    },
+  }
+}
+
+const temporizadoresSeguimiento: Temporizadores = {
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+  setInterval: (fn, ms) => setInterval(fn, ms),
+  clearInterval: (id) => clearInterval(id as ReturnType<typeof setInterval>),
+}
 
 // ── Badge de estado ─────────────────────────────────────────────────────────
 function EtiquetaEstado({ estado }: { estado: string }) {
@@ -188,238 +218,27 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
   // ── Fetch del pedido principal ──────────────────────────────────────────────
   useEffect(() => {
     if (!pedidoId) return
-
-
-    // Salud del seguimiento, separada por responsabilidad: el canal de cambios
-    // del pedido no dice nada del canal de posiciones GPS, y la cadencia
-    // esperada manda en los umbrales de atraso (ver lib/consumo.ts).
-    let activo=true, ocupado=false, pendiente=false
-    let canalPedidoConectado=false
-    let canalGpsConectado:boolean|null=null
-    let estado='', proxima=false, fallos=0, ultimo=0
-    let ultimoPunto=0
-    let ultimoPuntoGpsValido=0
-    let intervaloEsperadoGpsMs=5000
-    let diferenciasGps:number[]=[]
-    let cadeteEnMovimiento:boolean|null=null
-    let ultimoPuntoCrudo:{latitud:number;longitud:number;velocidad:number|null}|null=null
-    // Cada reanudación (volver a la pantalla, recuperar red) invalida las
-    // respuestas en vuelo de la sesión anterior: nada viejo se dibuja encima.
-    let generacionSeguimiento=0
-    let respaldoConsultadoPara=-1
-    const inicioSesion=Date.now()
-    let reloj:ReturnType<typeof setTimeout>|undefined
-    let relojVigilancia:ReturnType<typeof setTimeout>|undefined
-    let controladorConsulta:AbortController|undefined
-    let ultimoAvisoEscucha=0
-    let etag: string | null = null
-    let cadeteAsignado:string|null=null
-    // El punto en vivo entra por el canal y se dibuja sin volver a pedir el
-    // pedido: armar todo el pedido de nuevo por cada lectura re-renderizaba la
-    // pantalla entera y hacía perder puntos.
-    // Registra una muestra GPS nueva (en vivo o por el respaldo) y realimenta
-    // la salud: cadencia esperada, movimiento/detención y el reloj de vigilancia.
-    function registrarMuestraValida(
-      tServidor:number,
-      muestra:{latitud:number;longitud:number;velocidad?:number|null}|null,
-      intervaloDeclarado:number|null|undefined,
-      base:number,
-    ){
-      if(ultimoPunto>0 && tServidor>ultimoPunto){
-        const diferencia=tServidor-ultimoPunto
-        if(diferencia<=120000) diferenciasGps=[...diferenciasGps.slice(-4),diferencia]
-      }
-      ultimoPunto=Math.max(ultimoPunto,tServidor)
-      ultimoPuntoGpsValido=base
-      respaldoConsultadoPara=-1
-      intervaloEsperadoGpsMs=intervaloEsperadoGps(intervaloDeclarado,diferenciasGps)
-      if(muestra){
-        cadeteEnMovimiento=detectarMovimiento(ultimoPuntoCrudo,muestra)
-        ultimoPuntoCrudo={latitud:muestra.latitud,longitud:muestra.longitud,velocidad:muestra.velocidad??null}
-      }
-    }
-    // Vigía local: si el GPS deja de llegar justo después de programar el poll
-    // económico de 30/45 s, esto consulta apenas vence el umbral de respaldo en
-    // vez de esperar el poll. No genera consultas mientras las posiciones
-    // llegan: cada muestra lo rearma. Una sola consulta por episodio (misma
-    // base sin muestra nueva no vuelve a disparar; sigue el poll de 10 s).
-    function programarVigilancia(){
-      clearTimeout(relojVigilancia)
-      if(!activo || document.hidden || estado!=='en_camino') return
-      const base=ultimoPuntoGpsValido || inicioSesion
-      if(respaldoConsultadoPara===base) return
-      const {respaldoMs}=umbralesSaludGps(intervaloEsperadoGpsMs,cadeteEnMovimiento===false)
-      relojVigilancia=setTimeout(dispararVigilancia,Math.max(0,respaldoMs-(Date.now()-base)))
-    }
-    function dispararVigilancia(){
-      if(!activo || document.hidden || estado!=='en_camino' || ocupado) return
-      const base=ultimoPuntoGpsValido || inicioSesion
-      if(respaldoConsultadoPara===base) return
-      respaldoConsultadoPara=base
-      clearTimeout(reloj)
-      void consultar()
-    }
-    function dibujarPunto(punto:PuntoEnVivo){
-      if(!activo || document.hidden || estado!=='en_camino' || !cadeteAsignado || punto.cadete_id!==cadeteAsignado ||
-        punto.t<=ultimoPunto) return
-      registrarMuestraValida(punto.t,punto,punto.intervalo,Date.now())
-      const coords={latitud:punto.latitud,longitud:punto.longitud}
-      setPedido(prev=>prev && prev.estado==='en_camino' && prev.cadete_id===punto.cadete_id
-        ? {...prev,gps_t:punto.t,cadete_gps_activo:true,cadete_coordenadas:coords,
-           gps_rumbo:punto.rumbo,gps_velocidad:punto.velocidad}
-        : prev)
-      programarVigilancia()
-    }
-    const cliente=crearClienteEscucha()
-    let canal:ReturnType<NonNullable<typeof cliente>['channel']>|undefined
-    // Un canal aparte por cada nombre vigente del canal en vivo. Se crea al
-    // recibir el nombre, se retira cuando vence (rotación de medianoche) y el
-    // estado de suscripción se lleva aparte del canal de cambios del pedido.
-    const vivos=new Map<string,ReturnType<NonNullable<typeof cliente>['channel']>>()
-    const estadosGps=new Map<string,boolean>()
-    const recalcularCanalGps=()=>{
-      canalGpsConectado=[...vivos.keys()].some(n=>estadosGps.get(n)===true)
-        ? true
-        : ([...vivos.keys()].some(n=>estadosGps.get(n)===false) ? false : null)
-    }
-    const cerrarVivos=()=>{
-      for(const c of vivos.values()) void cliente?.removeChannel(c)
-      vivos.clear()
-      estadosGps.clear()
-      canalGpsConectado=null
-    }
-    // Avisa al servidor que esta pantalla sigue escuchando. Sin el aviso, el
-    // servidor deja de publicar para no gastar mensajes sin nadie que los vea.
-    const avisarEscucha=()=>{
-      if(document.hidden || estado!=='en_camino') return
-      if(Date.now()-ultimoAvisoEscucha<55000) return
-      ultimoAvisoEscucha=Date.now()
-      void fetch('/api/public/rastreo',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({id:pedidoId}),cache:'no-store',keepalive:true}).catch(()=>{})
-    }
-    let relojEscucha:ReturnType<typeof setInterval>|undefined
-    const sincronizarCanalesGps=(nombres:string[])=>{
-      if(!cliente) return
-      if(!relojEscucha && nombres.length) relojEscucha=setInterval(avisarEscucha,60_000)
-      avisarEscucha()
-      const {agregar,quitar}=sincronizarCanales([...vivos.keys()],nombres)
-      for(const nombre of quitar){
-        const canalVivo=vivos.get(nombre)
-        if(canalVivo){ vivos.delete(nombre); void cliente.removeChannel(canalVivo) }
-        estadosGps.delete(nombre)
-      }
-      if(quitar.length) recalcularCanalGps()
-      for(const nombre of agregar){
-        const canalVivo=cliente.channel(nombre)
-        vivos.set(nombre,canalVivo)
-        canalVivo.on('broadcast',{event:'posicion'},({payload})=>{
-          if(vivos.get(nombre)!==canalVivo) return
-          const punto=leerPuntoEnVivo(payload)
-          if(punto) dibujarPunto(punto)
-        })
-          .on('broadcast',{event:'cambio'},()=>{
-            if(!activo || vivos.get(nombre)!==canalVivo) return
-            pendiente=true
-            if(!ocupado) programar(Math.max(150,3200-(Date.now()-ultimo)))
-          }).subscribe(evento=>{
-            if(vivos.get(nombre)!==canalVivo) return
-            if(evento==='SUBSCRIBED') estadosGps.set(nombre,true)
-            else if(evento==='CHANNEL_ERROR' || evento==='TIMED_OUT' || evento==='CLOSED') estadosGps.set(nombre,false)
-            else return
-            recalcularCanalGps()
-            if(canalGpsConectado===false && !ocupado) programar(esperaRastreo(estado,proxima,canalPedidoConectado,fallos))
-            programarVigilancia()
-          })
-      }
-    }
-    const detener=()=>{
-      clearTimeout(reloj)
-      clearTimeout(relojVigilancia)
-      if(relojEscucha) clearInterval(relojEscucha)
-      relojEscucha=undefined
-      if(canal) void cliente?.removeChannel(canal)
-      canal=undefined
-      canalPedidoConectado=false
-    }
-    const programar=(ms:number)=>{
-      clearTimeout(reloj)
-      if(activo && !document.hidden && ms>0) reloj=setTimeout(consultar,ms)
-    }
-    // Invalida la sesión en vuelo: aborta la consulta pendiente y sus
-    // respuestas ya no se aplican ni programan nada.
-    function nuevaSesion(){
-      generacionSeguimiento++
-      controladorConsulta?.abort()
-      controladorConsulta=undefined
-      ocupado=false
-      clearTimeout(reloj)
-      clearTimeout(relojVigilancia)
-    }
-    async function consultar(){
-      if(!activo || document.hidden || ocupado || !esperaRastreo(estado,proxima,canalPedidoConectado)) return
-      const generacion=generacionSeguimiento
-      const ctrl=new AbortController()
-      controladorConsulta=ctrl
-      const corte=setTimeout(()=>ctrl.abort(),15000)
-      pendiente=false
-      ocupado=true
-      ultimo=Date.now()
-      try {
-        const res = await fetch('/api/public/rastreo?id='+encodeURIComponent(pedidoId)+'&vista=seguimiento', {
+    const control = crearSeguimientoPublico({
+      pedidoId,
+      canalPedido: canalRastreo(pedidoId),
+      fetch: (url, init) => fetch(url, init),
+      crearCliente: crearClienteSeguimiento,
+      ahora: () => typeof performance !== 'undefined' ? performance.now() : Date.now(),
+      visible: () => typeof document === 'undefined' || !document.hidden,
+      temporizadores: temporizadoresSeguimiento,
+      avisarEscucha: () => {
+        void fetch('/api/public/rastreo', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: pedidoId }),
           cache: 'no-store',
-          signal: ctrl.signal,
-          headers: etag ? { 'If-None-Match': etag } : undefined,
-        })
-        if (!activo || generacion!==generacionSeguimiento) return
-        sincronizarCanalesGps(leerCanalesEnVivo(res.headers.get('X-Canal-Vivo')))
-        if (res.status === 304 && etag) {
-          setReconectando(false)
-          fallos = 0
-          setError(null)
-          return
-        }
-        const data=await res.json()
-        if(!activo || generacion!==generacionSeguimiento) return
-        if (!res.ok) {
-          if ([401, 403, 404, 410].includes(res.status)) {
-            setPedido(null)
-            etag = null
-            estado = ''
-          }
-          throw new Error(data.error||'Error al obtener el pedido')
-        }
-        setReconectando(false)
-        etag = res.headers.get('ETag')
-        estado=data.estado
-        const cadeteNuevo:string|null=data.cadete_id ?? null
-        const conservarPunto=estado==='en_camino' && data.cadete_gps_activo && cadeteAsignado===cadeteNuevo && ultimoPunto>data.gps_t
-        if(cadeteAsignado && cadeteAsignado!==cadeteNuevo){
-          // Cambió la moto: la salud, la cadencia y el movimiento eran de la
-          // anterior y no se heredan.
-          ultimoPunto=0
-          ultimoPuntoGpsValido=0
-          diferenciasGps=[]
-          ultimoPuntoCrudo=null
-          cadeteEnMovimiento=null
-          intervaloEsperadoGpsMs=5000
-          respaldoConsultadoPara=-1
-        }
-        cadeteAsignado=cadeteNuevo
-        if(Number.isFinite(data.gps_t) && data.gps_t>ultimoPunto){
-          const coords=data.cadete_coordenadas
-            && Number.isFinite(Number(data.cadete_coordenadas.latitud))
-            && Number.isFinite(Number(data.cadete_coordenadas.longitud))
-            ? {latitud:Number(data.cadete_coordenadas.latitud),longitud:Number(data.cadete_coordenadas.longitud)}
-            : null
-          registrarMuestraValida(data.gps_t,coords,null,data.gps_t)
-        }
-        proxima=!!data.es_proxima_entrega
-        fallos=0
-        setError(null)
-        const marcaGps = ultimoPunto
-        setPedido(prev=>({
+          keepalive: true,
+        }).catch(() => {})
+      },
+      alPedido: (data, { conservarPunto, marcaGps }) => {
+        setPedido(prev => ({
           gps_t: marcaGps,
-          cadete_gps_activo:data.cadete_gps_activo,
+          cadete_gps_activo: data.cadete_gps_activo,
           id: data.id,
           cliente: data.cliente,
           telefono: data.telefono ?? '',
@@ -458,74 +277,34 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
         setTotalPrevios(Number(data.total_previos ?? 0))
         setPreviosEntregados(Number(data.previos_entregados ?? 0))
         setEsProximaEntrega(Boolean(data.es_proxima_entrega ?? true))
-
-        // Sincronizar localStorage y suspender polling si el pedido finalizó
         if (data.estado === 'entregado' || data.estado === 'cancelado') {
           limpiarPedidoActivo(pedidoId)
-          cerrarVivos()
-          detener()
         } else {
-          guardarPedidoActivo({id:data.id,clienteNombre:data.cliente,tipoEntrega:data.tipoEntrega??'delivery',estado:data.estado})
+          guardarPedidoActivo({ id: data.id, clienteNombre: data.cliente, tipoEntrega: data.tipoEntrega ?? 'delivery', estado: data.estado })
         }
-      } catch(err){
-        if(generacion!==generacionSeguimiento || !activo) return
-        fallos++
-        if (estado === 'en_camino') setReconectando(true)
-        else setError(err instanceof Error?err.message:'No se pudo actualizar el seguimiento.')
-      } finally {
-        clearTimeout(corte)
-        if(controladorConsulta===ctrl) controladorConsulta=undefined
-        // Una respuesta de la sesión anterior no toca el estado de la nueva.
-        if(generacion===generacionSeguimiento && activo){
-          ocupado=false
-          setCargando(false)
-          // Con el canal GPS sano el reloj es sólo un respaldo: recupera
-          // señales perdidas y cambios de paradas, ya no el movimiento. Con el
-          // canal GPS caído (aunque el de cambios siga vivo) o atrasado, la
-          // salud lo baja a 10 s; el vigía consulta antes si vence el respaldo.
-          const espera=esperaSeguimiento(estado,proxima,canalPedidoConectado,fallos,ultimoPuntoGpsValido,Date.now(),{
-            intervaloEsperadoMs:intervaloEsperadoGpsMs,
-            canalGpsConectado,
-            detenido:cadeteEnMovimiento===false,
-          })
-          programar(pendiente && espera?Math.max(200,3200-(Date.now()-ultimo)):espera)
-          programarVigilancia()
-        }
-      }
+      },
+      alPuntoEnVivo: (punto) => {
+        const coords = { latitud: punto.latitud, longitud: punto.longitud }
+        setPedido(prev => prev && prev.estado === 'en_camino' && String(prev.cadete_id ?? '').trim().toLowerCase() === punto.cadete_id
+          ? { ...prev, gps_t: punto.t, cadete_gps_activo: true, cadete_coordenadas: coords,
+              gps_rumbo: punto.rumbo, gps_velocidad: punto.velocidad }
+          : prev)
+      },
+      alLimpiarPedido: () => setPedido(null),
+      alError: (mensaje) => setError(mensaje),
+      alReconectando: (activo) => setReconectando(activo),
+      alCargando: (cargando) => { if (!cargando) setCargando(false) },
+      alFinalizarPedido: () => { limpiarPedidoActivo(pedidoId) },
+    })
+    const reanudar = () => control.reanudar()
+    window.addEventListener('online', reanudar)
+    document.addEventListener('visibilitychange', reanudar)
+    return () => {
+      window.removeEventListener('online', reanudar)
+      document.removeEventListener('visibilitychange', reanudar)
+      control.cerrar()
     }
-    function reanudar(){
-      if(document.hidden){nuevaSesion();detener();cerrarVivos();return}
-      if(!esperaRastreo(estado,proxima,canalPedidoConectado)) return
-      nuevaSesion()
-      if(!canal && cliente){
-        const nuevo=cliente.channel(canalRastreo(pedidoId))
-        canal=nuevo
-        nuevo.on('broadcast',{event:'cambio'},()=>{
-          if(canal!==nuevo) return
-          pendiente=true
-          if(!ocupado) programar(Math.max(150,3200-(Date.now()-ultimo)))
-        }).subscribe(evento=>{
-          if(canal!==nuevo) return
-          canalPedidoConectado=evento==='SUBSCRIBED'
-          if(!canalPedidoConectado && !ocupado) programar(esperaRastreo(estado,proxima,false,fallos))
-        })
-      }
-      if(!ocupado) void consultar()
-    }
-    reanudar()
-    window.addEventListener('online',reanudar)
-    document.addEventListener('visibilitychange',reanudar)
-    return ()=>{
-      activo=false
-      generacionSeguimiento++
-      controladorConsulta?.abort()
-      controladorConsulta=undefined
-      detener()
-      cerrarVivos()
-      window.removeEventListener('online',reanudar)
-      document.removeEventListener('visibilitychange',reanudar)
-    }
-  },[pedidoId])
+  }, [pedidoId])
 
   useEffect(() => {
     let ocupado=false, activo=true
