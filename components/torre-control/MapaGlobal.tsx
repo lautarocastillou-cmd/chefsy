@@ -5,6 +5,7 @@ import { memo, useCallback, useState } from 'react'
 import MapaGlobalLeaflet, {
   type CadeteData,
   type MapaGlobalProps,
+  type PuntoEnVivo,
 } from './MapaGlobalLeaflet'
 
 const MapaGlobalMapLibre = dynamic(
@@ -12,7 +13,7 @@ const MapaGlobalMapLibre = dynamic(
   { ssr: false }
 )
 
-export type { CadeteData, MapaGlobalProps }
+export type { CadeteData, MapaGlobalProps, PuntoEnVivo }
 
 /**
  * Fachada estable del mapa de Torre de Control.
@@ -45,6 +46,7 @@ function MapaGlobal(props: MapaGlobalProps) {
   return (
     <MapaGlobalMapLibre
       {...props}
+      puntosEnVivo={undefined}
       onFatalError={activarFallback}
     />
   )

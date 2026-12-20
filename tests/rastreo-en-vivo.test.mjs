@@ -1,0 +1,148 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { crearReproductorGps, prepararTrayecto } from '../lib/trayecto-gps.ts'
+import { leerCanalesEnVivo, leerPuntoEnVivo } from '../lib/rastreo-en-vivo.ts'
+import { crearContadorRealtime } from '../lib/monitor-consumo.ts'
+
+// Una moto a 40 km/h recorre 27,8 m entre dos muestras de 2,5 s. El circuito
+// completo de un viaje corto: arranca, dobla, frena en un semáforo, sigue.
+const origen = [-28.46, -65.79]
+const metroLat = 1 / 111320
+const punto = (metros, lng = origen[1]) => [origen[0] + metros * metroLat, lng]
+
+test('con puntos cada 2,5 s la moto avanza en cada cuadro, sin quedarse quieta ni saltar', () => {
+  // Es la cadencia real de la app del cadete: una muestra cada 2,5 s. A 36 km/h
+  // son 25 m por muestra. Un cuadro de pantalla son 20 ms (el reproductor dibuja
+  // cada 15 ms, redondeado acá a 20 para que entre exacto).
+  const gps = crearReproductorGps(origen, 1000)
+  const MUESTRA = 2500, CUADRO = 20
+  let anterior = origen[0]
+  let quietos = 0, saltos = 0
+  for (let i = 0; i < 40; i++) {
+    const objetivo = origen[0] + (i + 1) * MUESTRA * 0.01 / 111320
+    assert.equal(gps.agregar([objetivo, origen[1]], 1000 + (i + 1) * MUESTRA, i * MUESTRA), true, 'toda la muestra entra')
+    for (let t = CUADRO; t <= MUESTRA; t += CUADRO) {
+      const estado = gps.avanzar(i * MUESTRA + t)
+      if (!estado || estado.final) { quietos++; continue }
+      const paso = (estado.punto[0] - anterior) * 111320
+      if (paso > 1) saltos++
+      assert.ok(estado.punto[0] >= anterior - 1e-12, 'nunca retrocede')
+      anterior = estado.punto[0]
+    }
+  }
+  // 40 muestras × 2,5 s = 100 s de viaje a 36 km/h = 1 km.
+  assert.equal(saltos, 0, 'ningún salto de más de un metro entre cuadros')
+  assert.ok(quietos <= 40, 'a lo sumo un cuadro quieto por muestra, al completar cada tramo')
+  const recorridoKm = (anterior - origen[0]) * 111320 / 1000
+  assert.ok(recorridoKm > 0.99 && recorridoKm < 1.0, 'recorrió el km completo, apenas por detrás del GPS real: ' + recorridoKm.toFixed(3))
+})
+
+test('dobla en una esquina avanzando parejo, sin quedarse quieta ni saltar', () => {
+  // Como en producción: la marca de tiempo del GPS y el reloj de la pantalla
+  // avanzan juntos. La moto va 50 m al Norte, dobla y sigue 50 m al Este.
+  const cos = Math.cos(origen[0] * Math.PI / 180)
+  const al = (norte, este) => [origen[0] + norte * metroLat, origen[1] + este / (111320 * cos)]
+  const gps = crearReproductorGps(origen, 1000)
+  const muestras = [al(25, 0), al(50, 0), al(50, 25), al(50, 50)]
+  let pantalla = 0, anterior = origen, maxPaso = 0, quietos = 0
+  for (const [i, p] of muestras.entries()) {
+    assert.equal(gps.agregar(p, 1000 + (i + 1) * 2500, pantalla), true)
+    for (let t = 16; t <= 2500; t += 16) {
+      pantalla += 16
+      const e = gps.avanzar(pantalla)
+      if (!e || e.final) { quietos++; if (e) anterior = e.punto; continue }
+      const paso = Math.hypot(e.punto[0] - anterior[0], (e.punto[1] - anterior[1]) * cos) * 111320
+      maxPaso = Math.max(maxPaso, paso)
+      anterior = e.punto
+    }
+  }
+  assert.equal(quietos, 0, 'nunca se queda quieta mientras llegan muestras')
+  assert.ok(maxPaso < 0.5, 'paso parejo por cuadro: ' + maxPaso.toFixed(3) + ' m')
+  // Termina en la última muestra, apenas por detrás (el colchón que evita saltos).
+  const distancia = Math.hypot(anterior[0] - al(50, 50)[0], (anterior[1] - al(50, 50)[1]) * cos) * 111320
+  assert.ok(distancia < 4, 'a menos de 4 m de la última lectura: ' + distancia.toFixed(2))
+})
+
+test('una lectura aislada que implica un salto imposible se retiene hasta que otra la confirme', () => {
+  // 400 m en 5 s son 288 km/h: la moto no puede haberlos recorrido.
+  const gps = crearReproductorGps(origen, 1000)
+  assert.equal(gps.agregar(punto(400), 6000, 5000), false, 'no se dibuja un salto inverosímil')
+  assert.equal(gps.pendiente(), false)
+  // La lectura siguiente, cerca del salto, lo confirma: era real (volvió la señal).
+  assert.equal(gps.agregar(punto(420), 8500, 5000), true)
+  assert.equal(gps.pendiente(), true)
+})
+
+test('el reproductor avisa si queda movimiento pendiente', () => {
+  const gps = crearReproductorGps(origen, 1000)
+  assert.equal(gps.pendiente(), false)
+  assert.ok(gps.agregar(punto(28), 3500, 10_000))
+  assert.equal(gps.pendiente(), true)
+  for (let t = 10_016; t < 20_000 && gps.pendiente(); t += 16) gps.avanzar(t)
+  assert.equal(gps.pendiente(), false)
+})
+
+test('sigue pegado a la calle cuando la lectura cae cerca de la ruta', () => {
+  const esquina = punto(100)
+  const fin = punto(100, origen[1] + 100 / (111320 * Math.cos(origen[0] * Math.PI / 180)))
+  // Lectura con 8 m de error lateral: está a menos de 15 m de la calle.
+  const lecturaFinal = [fin[0] - 8 * metroLat, fin[1]]
+  const t = prepararTrayecto(origen, lecturaFinal, [origen, esquina, fin], 0)
+  assert.ok(Math.abs(t.posicion(0.25)[1] - origen[1]) * 111320 < 2, 'va recto por la primera calle')
+  assert.ok(Math.abs(t.posicion(0.5)[0] - esquina[0]) * 111320 < 12, 'dobla por la esquina')
+})
+
+// ── Punto que llega por el canal ──────────────────────────────────────────────
+
+test('un punto del canal se valida entero antes de tocar el mapa', () => {
+  const valido = { latitud: -28.46, longitud: -65.79, t: 1700000000000, rumbo: 90, velocidad: 11.1, precision: 5, cadete_id: 'Juan' }
+  assert.deepEqual(leerPuntoEnVivo(valido), { ...valido, cadete_id: 'juan' })
+  for (const roto of [
+    null, undefined, 'texto', 42,
+    { ...valido, latitud: 'x' }, { ...valido, latitud: 91 }, { ...valido, longitud: 181 },
+    { ...valido, t: NaN }, { ...valido, cadete_id: '' }, { ...valido, cadete_id: 7 },
+  ]) assert.equal(leerPuntoEnVivo(roto), null)
+  // Los opcionales ausentes o basura quedan en null y no rompen el punto.
+  assert.deepEqual(leerPuntoEnVivo({ latitud: 1, longitud: 2, t: 3, cadete_id: 'a', rumbo: 'norte', velocidad: Infinity }),
+    { latitud: 1, longitud: 2, t: 3, rumbo: null, velocidad: null, precision: null, cadete_id: 'a' })
+})
+
+test('sólo se escuchan nombres de canal con la forma que arma el servidor', () => {
+  assert.deepEqual(leerCanalesEnVivo('chefsy-vivo-abc123_-XYZ, chefsy-vivo-otro'), ['chefsy-vivo-abc123_-XYZ', 'chefsy-vivo-otro'])
+  assert.deepEqual(leerCanalesEnVivo('chefsy-vivo-a,chefsy-vivo-a'), ['chefsy-vivo-a'], 'sin duplicados')
+  for (const malo of ['', null, undefined, 'chefsy-pedidos', 'chefsy-vivo-', 'chefsy-vivo-con espacio', 'chefsy-vivo-' + 'a'.repeat(40), 'chefsy-vivo-<script>']) {
+    assert.deepEqual(leerCanalesEnVivo(malo), [], 'no escucha: ' + malo)
+  }
+})
+
+// ── Tope de mensajes ──────────────────────────────────────────────────────────
+
+test('el contador frena al 70 % de la cuota y arranca de nuevo cuando pasa un mes', async () => {
+  let ahora = 1_700_000_000_000
+  const contador = crearContadorRealtime(() => ahora)
+  const r = contador.resumen()
+  assert.equal(r.cuotaMensual, 2_000_000)
+  assert.equal(r.umbralAvisos, Math.floor(2_000_000 * 0.7 / 3), '1.400.000 mensajes estimados, contados de a 3 por aviso')
+  assert.equal(contador.disponible(), true)
+  // Un aviso que publica en 3 canales cuenta 3.
+  assert.equal(await contador.emitir(async () => {}, 3), true)
+  assert.equal(contador.resumen().avisos, 3)
+  // Se acerca al tope sin pasarse.
+  await contador.emitir(async () => {}, r.umbralAvisos - 10)
+  assert.equal(contador.disponible(), true)
+  assert.equal(await contador.emitir(async () => {}, 20), false, 'no se pasa del tope')
+  assert.equal(contador.resumen().avisos, r.umbralAvisos - 7, 'el aviso rechazado no se cuenta')
+  // Pasan 31 días: la ventana quedó vacía y vuelve a publicar.
+  ahora += 31 * 86_400_000
+  assert.equal(contador.disponible(), true)
+  assert.equal(contador.resumen().avisos, 0)
+})
+
+test('un aviso que falla al enviar ya quedó contado y no se reintenta', async () => {
+  const contador = crearContadorRealtime(() => 0)
+  let intentos = 0
+  // emitir nunca lanza: una señal que falla no puede romper la posición que la disparó.
+  assert.equal(await contador.emitir(async () => { intentos++; throw new Error('sin red') }), true)
+  assert.equal(intentos, 1)
+  assert.equal(contador.resumen().avisos, 1)
+})

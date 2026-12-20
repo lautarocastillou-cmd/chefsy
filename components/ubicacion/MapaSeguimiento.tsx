@@ -446,11 +446,14 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
 
     // Caso 1: Primera vez que recibimos posición
     if (!posicionAnimadaRef.current) {
-      posicionAnimadaRef.current = { latitud: destinoLat, longitud: destinoLng, rumbo: 0 }
-      reproductorRef.current = crearReproductorGps([destinoLat, destinoLng], pedido.gps_t ?? 0)
+      // Si el punto en vivo trajo rumbo, la moto ya mira hacia donde va. Sin él
+      // esperaría al primer giro y arrancaría apuntando al Norte.
+      const rumboInicial = typeof pedido.gps_rumbo === 'number' && Number.isFinite(pedido.gps_rumbo) ? pedido.gps_rumbo : 0
+      posicionAnimadaRef.current = { latitud: destinoLat, longitud: destinoLng, rumbo: rumboInicial }
+      reproductorRef.current = crearReproductorGps([destinoLat, destinoLng], pedido.gps_t ?? 0, rumboInicial)
 
       const cadeteIcon = L.divIcon({
-        html: generarHtmlCadete(0),
+        html: generarHtmlCadete(rumboInicial),
         className: 'cadete-marker-leaflet-container',
         iconSize: [54, 54],
         iconAnchor: [27, 27],
@@ -469,6 +472,7 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
         }
         if (esModestoAnim) elementoCadete.classList.add('cadete-sin-blur')
       }
+      ultimoRumboAplicadoRef.current = rumboInicial
       return
     }
 

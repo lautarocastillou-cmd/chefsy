@@ -30,6 +30,12 @@ function distanciaMetros(lat1: number, lng1: number, lat2: number, lng2: number)
 
 
 
+/** Distancia de un punto del lote a la última posición guardada, o infinito si no hay ninguna. */
+function distanciaAlGuardado(p: { lat?: unknown; lng?: unknown }, anterior: { lat: unknown; lng: unknown } | null | undefined) {
+  if (!esCoordenadaValida(p?.lat, p?.lng) || !esCoordenadaValida(anterior?.lat, anterior?.lng)) return Number.POSITIVE_INFINITY
+  return distanciaMetros(Number(anterior!.lat), Number(anterior!.lng), Number(p.lat), Number(p.lng))
+}
+
 export async function POST(request: Request) {
   try {
     const authFlutter = verificarTokenFlutter(request)
@@ -114,17 +120,11 @@ export async function POST(request: Request) {
 
     const estadoGpsFinal = gps_activo === false ? false : true
 
-    const velocidadActual = speed !== undefined && speed !== null && Number.isFinite(Number(speed)) ? Number(speed) : 0
-    const velocidadBufferMax = Array.isArray(bufferPuntos)
-      ? Math.max(0, ...bufferPuntos.map((p: any) => (Number.isFinite(Number(p?.speed)) ? Number(p.speed) : 0)))
-      : 0
-    const enMovimiento = velocidadActual > 0.5 || velocidadBufferMax > 0.5
-
-    // Si el cadete está en marcha (speed > 0.5 m/s, aprox ~1.8 km/h), el umbral se reduce a 3.5m
-    // para registrar giros en esquinas, bocacalles y frenadas suaves sin descartar puntos.
-    // Si está quieto (en el local o semáforo), se mantiene en 8m para filtrar el drift del sensor GPS.
-    const umbralDistancia = enMovimiento ? 3.5 : DISTANCIA_MINIMA_MOVIMIENTO_METROS
-
+    // Si está en marcha el umbral baja a 3,5 m para registrar giros y frenadas
+    // suaves; quieto se queda en 8 m para filtrar el drift del GPS. La marcha se
+    // deduce de la distancia recorrida y no de la velocidad que informe el
+    // teléfono: un GPS que no la reporta (o que la manda en 0) hacía que un
+    // cadete en movimiento se tratara como quieto y perdiera puntos.
     const coordenadaAnteriorValida = esCoordenadaValida(
       (cadeteExistente as any)?.lat,
       (cadeteExistente as any)?.lng
@@ -132,6 +132,16 @@ export async function POST(request: Request) {
     const distanciaDesdeUltimoPunto = coordenadaAnteriorValida
       ? distanciaMetros(Number((cadeteExistente as any).lat), Number((cadeteExistente as any).lng), numLat, numLng)
       : Number.POSITIVE_INFINITY
+    // Si está en marcha el umbral baja a 3,5 m para registrar giros y frenadas
+    // suaves; quieto se queda en 8 m para filtrar el drift del GPS. La marcha se
+    // deduce de la distancia recorrida y no de la velocidad que informe el
+    // teléfono: un GPS que no la reporta (o que la manda en 0) hacía que un
+    // cadete en movimiento se tratara como quieto y perdiera puntos.
+    const distanciaMaxima = Math.max(distanciaDesdeUltimoPunto, ...(Array.isArray(bufferPuntos) ? bufferPuntos : [])
+      .map((p: any) => distanciaAlGuardado(p, cadeteExistente)))
+    const enMovimiento = distanciaMaxima > DISTANCIA_MINIMA_MOVIMIENTO_METROS
+    const umbralDistancia = enMovimiento ? 3.5 : DISTANCIA_MINIMA_MOVIMIENTO_METROS
+
     const bufferTieneMovimiento = Array.isArray(bufferPuntos) && bufferPuntos.some((p: any) => {
       if (!esCoordenadaValida(p?.lat, p?.lng)) return false
       if (!coordenadaAnteriorValida) return true
@@ -156,9 +166,22 @@ export async function POST(request: Request) {
       return NextResponse.json({success:true,gps_activo:estadoGpsFinal,comando:'continuar'})
     }
     const plan=await prepararGps(adminClient,idNormalizado,numLat,numLng)
+    // La app arma un lote con cada punto que queda a más de 3 m del anterior y lo
+    // manda con la muestra siguiente: en marcha, casi siempre trae uno. Antes
+    // cualquier lote forzaba la escritura en la base, así que esta separación
+    // nunca se cumplía y se escribía cada 2,5 s. Un lote sólo es una recuperación
+    // si junta más de un punto que la base no tiene (se cortó la señal).
+    const loteConPuntosNuevos = Array.isArray(bufferPuntos) && bufferPuntos.filter((p: any) =>
+      distanciaAlGuardado(p, cadeteExistente) >= DISTANCIA_MINIMA_MOVIMIENTO_METROS).length > 1
+    const rumbo = heading !== undefined && heading !== null && Number.isFinite(Number(heading)) ? Number(heading) : null
+    const velocidad = speed !== undefined && speed !== null && Number.isFinite(Number(speed)) ? Number(speed) : null
+    const precision = accuracy !== undefined && accuracy !== null && Number.isFinite(Number(accuracy)) ? Number(accuracy) : null
+    const extrasGps = { rumbo, velocidad, precision }
+    // En viaje, cada muestra se publica en vivo. Guardar en la base cada 2,5 s no
+    // aportaba nada: nadie lee ese detalle y multiplicaba las escrituras.
     if(estadoGpsFinal && hayMovimientoSignificativo && plan.viajes.length && edad>=0 && edad<8000
-        && !iniciar_gps_manual && !cambioEstadoGps && !cambioBateria && !bufferPuntos?.length){
-      await avisarGps(idNormalizado,numLat,numLng,plan)
+        && !iniciar_gps_manual && !cambioEstadoGps && !cambioBateria && !loteConPuntosNuevos){
+      await avisarGps(idNormalizado,numLat,numLng,plan,extrasGps)
       return NextResponse.json({success:true,gps_activo:true,comando:'continuar',intervaloMs:plan.intervaloMs})
     }
     const camposActualizar: any = {
@@ -199,7 +222,7 @@ export async function POST(request: Request) {
       if (insertError) return NextResponse.json({success:false},{status:503})
     }
 
-    if(estadoGpsFinal && hayMovimientoSignificativo) await avisarGps(idNormalizado,numLat,numLng,plan)
+    if(estadoGpsFinal && hayMovimientoSignificativo) await avisarGps(idNormalizado,numLat,numLng,plan,extrasGps)
     // Avisar solo por movimiento o cambio de estado. Los heartbeats quietos
     // siguen actualizando updated_at para presencia, pero no despiertan a todos
     // los paneles conectados mediante Realtime.

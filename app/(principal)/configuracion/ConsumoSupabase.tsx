@@ -2,9 +2,9 @@
 
 import { useEffect, useState } from 'react'
 import { ExternalLink, RefreshCw } from 'lucide-react'
-import type { resumenConsumo } from '@/lib/monitor-consumo'
+import type { resumenConsumo, resumenRealtime } from '@/lib/monitor-consumo'
 
-type Datos = ReturnType<typeof resumenConsumo>
+type Datos = ReturnType<typeof resumenConsumo> & { realtime: ReturnType<typeof resumenRealtime> }
 const hora = (t: number) => new Date(t).toLocaleTimeString('es-AR')
 const numero = (n: number) => n.toLocaleString('es-AR', { maximumFractionDigits: 2 })
 
@@ -88,5 +88,28 @@ export default function ConsumoSupabase() {
         </div> : <p className="text-sm">Todavía no hay llamadas registradas en esta instancia.</p>}
       </>}
     </section>
+    {datos && <section className={tarjeta} aria-labelledby="consumo-realtime">
+      <h2 id="consumo-realtime" className="text-lg font-bold">Avisos en vivo (Realtime)</h2>
+      <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+        Cada posición de un cadete en viaje publica un aviso por cada pedido abierto y uno por la flota.
+        Supabase cobra un mensaje por el envío y uno por cada pantalla que lo reciba. Al llegar al 70 % de la cuota
+        mensual se dejan de publicar y los mapas vuelven al refresco por reloj.
+      </p>
+      <div className="mt-4 grid gap-3 sm:grid-cols-3">
+        {([
+          ['Avisos de esta instancia', numero(datos.realtime.avisos)],
+          ['Mensajes estimados (30 días)', numero(datos.realtime.mensajesEstimados)],
+          ['Cuota mensual del plan', numero(datos.realtime.cuotaMensual)],
+        ] as const).map(([texto, valor]) => <div key={texto} className="rounded-xl bg-slate-100 p-3 dark:bg-slate-800">
+          <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">{texto}</p>
+          <p className="mt-1 text-xl font-bold tabular-nums">{valor}</p>
+        </div>)}
+      </div>
+      <p role="status" className="mt-3 text-sm font-semibold">
+        {datos.realtime.avisos >= datos.realtime.umbralAvisos
+          ? 'Se llegó al tope de esta instancia: los mapas siguen por el reloj de respaldo.'
+          : 'Publicando en vivo. Restan ' + numero(datos.realtime.umbralAvisos - datos.realtime.avisos) + ' avisos antes del tope de esta instancia.'}
+      </p>
+    </section>}
   </div>
 }

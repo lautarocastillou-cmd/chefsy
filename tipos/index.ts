@@ -92,6 +92,9 @@ export interface Pedido {
   itinerario_paradas?: any[]
   cadete_gps_activo?: boolean
   cadete_ocupado_en_otro_viaje?: boolean
+  /** Del último punto recibido en vivo. Rumbo en grados y velocidad en m/s, null si el GPS no los informó. */
+  gps_rumbo?: number | null
+  gps_velocidad?: number | null
   es_prueba?: boolean
   puntos_ganados?: number | null
   puntos_gastados?: number | null

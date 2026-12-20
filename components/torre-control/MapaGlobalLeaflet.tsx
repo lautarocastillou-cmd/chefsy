@@ -1,5 +1,7 @@
 'use client'
 import { moverMarcador, tocaActualizarRuta } from '@/lib/movimiento-mapa'
+import { crearReproductorGps, proyectarGps } from '@/lib/trayecto-gps'
+import { leerPuntoEnVivo, type PuntoEnVivo } from '@/lib/rastreo-en-vivo'
 import { motoEnFoco, proximaParada } from '@/lib/tramo-visible'
 
 
@@ -66,48 +68,16 @@ export interface MapaGlobalProps {
   onSelectCadete?: (id: string|null) => void
   /** Desactiva interpolación y efectos caros en equipos con pocos recursos. */
   bajoConsumo?: boolean
+  /**
+   * Puntos que llegan por el canal en vivo de la flota. La página los junta
+   * hasta el próximo render para no re-renderizar por cada muestra: una moto
+   * emite una cada 2,5 s y con varias se acumulan varias por cuadro.
+   */
+  puntosEnVivo?: PuntoEnVivo[]
 }
+export type { PuntoEnVivo }
 
-// Helper: Calcular Ã¡ngulo de rumbo geogrÃ¡fico (0Â° a 360Â°)
-function calcularRumbo(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const toRad = (deg: number) => (deg * Math.PI) / 180
-  const toDeg = (rad: number) => (rad * 180) / Math.PI
-  const dLng = toRad(lon2 - lon1)
-  const phi1 = toRad(lat1)
-  const phi2 = toRad(lat2)
-  const y = Math.sin(dLng) * Math.cos(phi2)
-  const x = Math.cos(phi1) * Math.sin(phi2) - Math.sin(phi1) * Math.cos(phi2) * Math.cos(dLng)
-  const brng = toDeg(Math.atan2(y, x))
-  return (brng + 360) % 360
-}
-
-// Helper: Camino angular mÃ¡s corto (-180Â° a +180Â°)
-function calcularRumboMasCorto(inicio: number, destino: number): number {
-  return ((destino - inicio + 540) % 360) - 180
-}
-
-// Helper: Curva de aceleraciÃ³n sinusoidal
-function easeInOutSine(x: number): number {
-  return -(Math.cos(Math.PI * x) - 1) / 2
-}
-
-interface CadeteAnimState {
-  ultimaLectura: string | null
-  latActual: number
-  lngActual: number
-  rumboActual: number
-  latInicio: number
-  lngInicio: number
-  rumboInicio: number
-  latDestino: number
-  lngDestino: number
-  rumboDestino: number
-  startTime: number
-  duracion: number
-  terminado?: boolean
-}
-
-export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete, bajoConsumo = false }: MapaGlobalProps) {
+export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete, bajoConsumo = false, puntosEnVivo }: MapaGlobalProps) {
   const mapContainerRef = useRef<HTMLDivElement>(null)
   const mapInstanceRef = useRef<any>(null)
   const markersRef = useRef<{
@@ -123,8 +93,17 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
   const firmasMarcadorClienteRef = useRef<Record<string, string>>({})
 
   // â”€â”€ Referencias del Motor de InterpolaciÃ³n Multi-Cadete â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  const animStatesRef = useRef<Record<string, CadeteAnimState>>({})
-  const ultimosUpdatesRef = useRef<Record<string, number>>({})
+  // Motor de movimiento: un reproductor por cadete. Es el mismo que usa el mapa
+  // del cliente (lib/trayecto-gps): interpola sobre la calle, empalma desde el
+  // cuadro visible cuando llega una muestra nueva y frena al llegar. El motor
+  // anterior reiniciaba cada tramo y, con puntos cada 12 s, se veía como un salto.
+  const reproductoresRef = useRef<Record<string, ReturnType<typeof crearReproductorGps>>>({})
+  // Última posición y rumbo dibujados por cadete.
+  const visiblesRef = useRef<Record<string, { lat: number; lng: number; rumbo: number }>>({})
+  // Marca de tiempo del servidor de la última muestra aceptada por cadete.
+  const marcasRef = useRef<Record<string, number>>({})
+  // Los reproductores corren en un solo bucle compartido (ver más abajo).
+  const ultimoCuadroRef = useRef(0)
   const animFrameRef = useRef<number | null>(null)
   const ultimoRenderCadetesRef = useRef<Record<string, number>>({})
   const rutasGeometriaRef = useRef<Record<string, [number, number][]>>({})
@@ -136,7 +115,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
   const estaVisibleRef = useRef<boolean>(true)
   const sincronizacionPendiente = useRef(false)
   const [reanudacion, reanudar] = useState(0)
-  const despertarRef = useRef<()=>void>(()=>{})
+  const despertarRef = useRef<() => void>(() => {})
   const focusedIdRef = useRef<string | null | undefined>(focusedId)
   const [modoCamara, setModoCamara] = useState<'todo' | 'cadete' | 'manual'>('todo')
   const modoCamaraRef = useRef<'todo' | 'cadete' | 'manual'>('todo')
@@ -281,8 +260,9 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
       rutasFirmaRef.current = {}
       ultimasSolicitudesRutaRef.current = {}
       indicesRutaRef.current = {}
-      animStatesRef.current = {}
-      ultimosUpdatesRef.current = {}
+      reproductoresRef.current = {}
+      visiblesRef.current = {}
+      marcasRef.current = {}
       ultimoRenderCadetesRef.current = {}
       firmasMarcadorCadeteRef.current = {}
       firmasPopupCadeteRef.current = {}
@@ -291,97 +271,56 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
   }, [])
 
 
-  // â”€â”€ 2. Bucle Global de AnimaciÃ³n a 60 FPS (Gliding Multi-Cadete Optimizado) â”€â”€
+  // ── 2. Bucle de movimiento ───────────────────────────────────────────────────
+  // Un solo requestAnimationFrame mueve todas las motos. Cada una tiene su
+  // reproductor y este bucle sólo les pregunta en qué están.
+  const paso = useCallback(() => {
+    animFrameRef.current = null
+    if (!estaVisibleRef.current) return
+    const map = mapInstanceRef.current
+    const focused = focusedIdRef.current
+    const seguir = (id: string) => focused === id && modoCamaraRef.current === 'cadete'
+    let pendiente = false
+    for (const [id, reproductor] of Object.entries(reproductoresRef.current)) {
+      const marker = markersRef.current.cadetes[id]
+      if (!marker || !map) continue
+      const estado = reproductor.avanzar(performance.now())
+      if (!estado) continue
+      visiblesRef.current[id] = { lat: estado.punto[0], lng: estado.punto[1], rumbo: estado.rumbo }
+      moverMarcador(map, marker, estado.punto[0], estado.punto[1], seguir(id), estado.final)
+      aplicarRotacionCadete(id, estado.rumbo)
+      marker.getElement()?.classList.toggle('en-movimiento', !estado.final)
+
+      // Acortar la polilínea de entrega desde la posición dibujada (con límite por cadete).
+      const geom = rutasGeometriaRef.current[id]
+      const linea = markersRef.current.rutasBase['ruta_' + id]
+      const ahora = performance.now()
+      if (linea && geom?.length > 1 && tocaActualizarRuta(ahora, ultimoRenderCadetesRef.current[id] || 0, false, estado.final)) {
+        ultimoRenderCadetesRef.current[id] = ahora
+        const indice = Math.floor(proyectarGps(estado.punto, geom, indicesRutaRef.current[id] || 0).avance)
+        indicesRutaRef.current[id] = indice
+        linea.setLatLngs([estado.punto, ...geom.slice(indice + 1)])
+      }
+      if (!estado.final) pendiente = true
+    }
+    if (pendiente && estaVisibleRef.current) animFrameRef.current = requestAnimationFrame(paso)
+  }, [aplicarRotacionCadete])
+
+  // Despierta el bucle cuando entra una muestra o se recupera la pestaña. Se
+  // mantiene en un ref para que la sincronización y el canal en vivo lo llamen
+  // sin volver a crear sus efectos.
+  const despertar = useCallback(() => {
+    if (bajoConsumo || !estaVisibleRef.current || animFrameRef.current !== null) return
+    animFrameRef.current = requestAnimationFrame(paso)
+  }, [paso, bajoConsumo])
+  useEffect(() => { despertarRef.current = despertar }, [despertar])
+
   useEffect(() => {
-    let ultimoCuadro=0
-    const loopAnimacion = (timestamp: number) => {
-      animFrameRef.current=null
-      if (!estaVisibleRef.current) return
-      // El progreso usa el reloj real. Omitir un cuadro no alarga el recorrido.
-      const ligero = document.documentElement.dataset.calidadPanel === 'ligera'
-      if (timestamp - ultimoCuadro < (ligero ? 32 : 15)) {
-        despertarRef.current()
-        return
-      }
-      ultimoCuadro=timestamp
-      let pendiente=false
-      const states=animStatesRef.current
-      const focused = focusedIdRef.current
-      const map = mapInstanceRef.current
-
-      const ids = Object.keys(states)
-      for (let i = 0; i < ids.length; i++) {
-        const id = ids[i]
-        const s = states[id]
-        const marker = markersRef.current.cadetes[id]
-        if (!s || !marker) continue
-
-        // Si ya completÃ³ la interpolaciÃ³n, no recalcular ni mutar el DOM innecesariamente
-        if (s.terminado) continue
-
-        const tiempoPasado = timestamp - s.startTime
-        const progresoCrudo = Math.min(Math.max(tiempoPasado / s.duracion, 0), 1)
-        // Desplazamiento sinusoidal suave para eliminar saltos y tirones
-        const progreso = easeInOutSine(progresoCrudo)
-
-        // 1. Coordenadas interpoladas (conversión estricta a Number para garantizar aritmética pura sin concatenación de strings)
-        const latInicio = Number(s.latInicio)
-        const latDestino = Number(s.latDestino)
-        const lngInicio = Number(s.lngInicio)
-        const lngDestino = Number(s.lngDestino)
-
-        const lat = latInicio + (latDestino - latInicio) * progreso
-        const lng = lngInicio + (lngDestino - lngInicio) * progreso
-
-        // 2. Rumbo interpolado
-        const deltaRumbo = calcularRumboMasCorto(s.rumboInicio, s.rumboDestino)
-        const rumbo = (s.rumboInicio + deltaRumbo * progreso + 360) % 360
-
-        if (Number.isFinite(lat) && Number.isFinite(lng)) {
-          s.latActual = lat
-          s.lngActual = lng
-          s.rumboActual = rumbo
-
-          // Mover marcador de manera suave
-          moverMarcador(map, marker, lat, lng,
-            focused === id && modoCamaraRef.current === 'cadete', progresoCrudo >= 1)
-
-          // Rotar faro y moto en CSS sin tocar el DOM de Leaflet
-          aplicarRotacionCadete(id, rumbo)
-        }
-
-        // 3. Acortar polilÃ­nea de entrega en tiempo real si tiene pedidos activos (con throttle por cadete)
-        const ultimoRender = ultimoRenderCadetesRef.current[id] || 0
-        const linea=markersRef.current.rutasBase['ruta_'+id]
-        const geom=rutasGeometriaRef.current[id]
-        if(linea && geom?.length>1 && tocaActualizarRuta(timestamp, ultimoRender, ligero, progresoCrudo >= 1)){
-          ultimoRenderCadetesRef.current[id]=timestamp
-          const indice=encontrarIndiceMasCercano([lat,lng],geom,indicesRutaRef.current[id]||0)
-          indicesRutaRef.current[id]=indice
-          linea.setLatLngs([[lat,lng],...geom.slice(indice+1)])
-        }
-
-        if (progresoCrudo >= 1) {
-          marker.getElement()?.classList.remove('en-movimiento')
-          s.terminado = true
-        } else pendiente=true
-      }
-
-      if (pendiente && estaVisibleRef.current) {
-        animFrameRef.current = requestAnimationFrame(loopAnimacion)
-      }
-    }
-
-    despertarRef.current=()=>{
-      if(!bajoConsumo && estaVisibleRef.current && animFrameRef.current===null){
-        animFrameRef.current=requestAnimationFrame(loopAnimacion)
-      }
-    }
     const handleVisibilidad = () => {
       const visible = !document.hidden
       estaVisibleRef.current = visible
       if (!visible) {
-        // Pausar animaciÃ³n y cancelar requests OSRM en vuelo para liberar 100% de CPU y red
+        // Pausar animación y cancelar pedidos de ruta en vuelo para liberar CPU y red.
         if (animFrameRef.current) {
           cancelAnimationFrame(animFrameRef.current)
           animFrameRef.current = null
@@ -392,24 +331,44 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
           sincronizacionPendiente.current = true
         }
         abortControllersRef.current = {}
+        // Al volver, cada moto aparece donde está ahora y sigue desde ahí.
+        for (const reproductor of Object.values(reproductoresRef.current)) reproductor.avanzar(performance.now(), true)
       } else {
-        // Un 304 al recuperar el foco conserva los mismos datos de la flota.
-        // Reanudar también si la ruta quedó a medio cargar al ocultar la pestaña.
         if (sincronizacionPendiente.current) reanudar(n => n + 1)
-        if (Object.values(animStatesRef.current).some(s => !s.terminado)) despertarRef.current()
+        if (Object.values(reproductoresRef.current).some(r => r.pendiente())) despertarRef.current()
       }
     }
     estaVisibleRef.current = !document.hidden
     document.addEventListener('visibilitychange', handleVisibilidad)
     return () => {
-      despertarRef.current=()=>{}
       document.removeEventListener('visibilitychange', handleVisibilidad)
       if (animFrameRef.current) {
         cancelAnimationFrame(animFrameRef.current)
         animFrameRef.current = null
       }
     }
-  }, [aplicarRotacionCadete, bajoConsumo])
+  }, [paso, bajoConsumo])
+
+  // ── 2.1. Puntos que llegan por el canal en vivo ─────────────────────────────
+  // Se entregan al reproductor apenas llegan, sin esperar a que la torre vuelva
+  // a consultar. Sólo se aceptan de cadetes que el mapa ya conoce y con una
+  // marca más nueva que la última dibujada.
+  useEffect(() => {
+    if (!puntosEnVivo?.length) return
+    for (const crudo of puntosEnVivo) {
+      const punto = leerPuntoEnVivo(crudo)
+      const id = punto?.cadete_id
+      const reproductor = id ? reproductoresRef.current[id] : undefined
+      const marker = id ? markersRef.current.cadetes[id] : undefined
+      if (!punto || !id || !reproductor || !marker) continue
+      if (punto.t <= (marcasRef.current[id] ?? 0)) continue
+      if (reproductor.agregar([punto.latitud, punto.longitud], punto.t, performance.now(),
+          rutasGeometriaRef.current[id] ?? [], indicesRutaRef.current[id] || 0)) {
+        marcasRef.current[id] = punto.t
+        despertarRef.current()
+      }
+    }
+  }, [puntosEnVivo])
 
   // â”€â”€ 3. SincronizaciÃ³n de Marcadores, Destinos y Rutas â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   useEffect(() => {
@@ -431,8 +390,10 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
       if (!currentCadeteIds.has(id)) {
         markersRef.current.cadetes[id].remove()
         delete markersRef.current.cadetes[id]
-        delete animStatesRef.current[id]
-        delete ultimosUpdatesRef.current[id]
+        reproductoresRef.current[id]?.detener()
+        delete reproductoresRef.current[id]
+        delete visiblesRef.current[id]
+        delete marcasRef.current[id]
         delete ultimoRenderCadetesRef.current[id]
         delete firmasMarcadorCadeteRef.current[id]
         delete firmasPopupCadeteRef.current[id]
@@ -479,79 +440,33 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
       const colorBg = colorFlota(cadete.id)
       const sombraColor = colorBg+'75'
 
-      // Medir lapso entre updates para suavizado dinámico con solapamiento continuo (1.10x)
-      const ultimoT = ultimosUpdatesRef.current[cadete.id] || 0
-      const lapsoReal = ultimoT > 0 ? ahora - ultimoT : 4000
-      const duracionAnim = movimientoReducido ? 1 :
-        lapsoReal>20000?400:Math.min(Math.max(lapsoReal*0.92,600),9000)
-
-      // Posición GPS real y fiel para seguimiento continuo (sin desvíos ni saltos artificiales)
-      const targetLatAjustado = targetLat
-      const targetLngAjustado = targetLng
-
-      // Inicializar o actualizar estado de animación del cadete
-      const estadoActual = animStatesRef.current[cadete.id]
-      const cambioDestino = !estadoActual || targetLat !== estadoActual.latDestino || targetLng !== estadoActual.lngDestino
-      const nuevaLectura = cambioDestino || cadete.updated_at !== estadoActual?.ultimaLectura
-      if (cambioDestino) ultimosUpdatesRef.current[cadete.id] = ahora
-      if (!estadoActual) {
-        animStatesRef.current[cadete.id] = {
-          ultimaLectura: cadete.updated_at,
-          latActual: targetLatAjustado,
-          lngActual: targetLngAjustado,
-          rumboActual: cadete.heading != null && cadete.heading >= 0 ? Math.round(cadete.heading) : 0,
-          latInicio: targetLatAjustado,
-          lngInicio: targetLngAjustado,
-          rumboInicio: cadete.heading != null && cadete.heading >= 0 ? Math.round(cadete.heading) : 0,
-          latDestino: targetLatAjustado,
-          lngDestino: targetLngAjustado,
-          rumboDestino: cadete.heading != null && cadete.heading >= 0 ? Math.round(cadete.heading) : 0,
-          startTime: ahora,
-          duracion: duracionAnim,
-          terminado: true,
+      // Entregar la posición al reproductor de este cadete.
+      const idCadete = cadete.id
+      const marca = cadete.updated_at ? Date.parse(cadete.updated_at) || 0 : 0
+      const marcaAnterior = marcasRef.current[idCadete] ?? 0
+      let reproductor = reproductoresRef.current[idCadete]
+      if (!reproductor) {
+        reproductor = crearReproductorGps([targetLat, targetLng], marca, cadete.heading ?? 0)
+        reproductoresRef.current[idCadete] = reproductor
+        visiblesRef.current[idCadete] = { lat: targetLat, lng: targetLng, rumbo: cadete.heading ?? 0 }
+        marcasRef.current[idCadete] = marca
+      } else if (marca > marcaAnterior) {
+        // La marca avanza cuando la base guardó una posición nueva. Si el punto
+        // ya llegó por el canal en vivo, el reproductor lo descarta solo por
+        // ser más viejo: nunca se retrocede.
+        if (reproductor.agregar([targetLat, targetLng], marca, performance.now(),
+            rutasGeometriaRef.current[idCadete] ?? [], indicesRutaRef.current[idCadete] || 0)) {
+          marcasRef.current[idCadete] = marca
         }
-      } else {
-        estadoActual.ultimaLectura = cadete.updated_at
-        const distDelta = Math.hypot(
-          targetLatAjustado - estadoActual.latActual,
-          targetLngAjustado - estadoActual.lngActual
-        )
-
-        if ((bajoConsumo || movimientoReducido || distDelta > 0.008) && (cambioDestino || !estadoActual.terminado)) {
-          // Salto grande (> 800m, reactivación de app o teleport inicial): posicionar de inmediato sin vuelo irreal
-          estadoActual.latActual = targetLatAjustado
-          estadoActual.lngActual = targetLngAjustado
-          estadoActual.latInicio = targetLatAjustado
-          estadoActual.lngInicio = targetLngAjustado
-          estadoActual.latDestino = targetLatAjustado
-          estadoActual.lngDestino = targetLngAjustado
-          estadoActual.startTime = ahora
-          estadoActual.duracion = duracionAnim
-          markersRef.current.cadetes[cadete.id]?.getElement()?.classList.remove('en-movimiento')
-          estadoActual.terminado = true
-          const marcador = markersRef.current.cadetes[cadete.id]
-          if (marcador) moverMarcador(map, marcador, targetLat, targetLng,
-            focusedId === cadete.id && modoCamaraRef.current === 'cadete', true)
-        } else if (distDelta > 0.00001 && cambioDestino) {
-          const targetHeading = cadete.heading != null && cadete.heading >= 0
-            ? Math.round(cadete.heading)
-            : Math.round(calcularRumbo(estadoActual.latActual, estadoActual.lngActual, targetLatAjustado, targetLngAjustado))
-
-          estadoActual.latInicio = Number(estadoActual.latActual)
-          estadoActual.lngInicio = Number(estadoActual.lngActual)
-          estadoActual.rumboInicio = estadoActual.rumboActual
-          estadoActual.latDestino = targetLatAjustado
-          estadoActual.lngDestino = targetLngAjustado
-          estadoActual.rumboDestino = targetHeading
-          estadoActual.startTime = ahora
-          estadoActual.duracion = duracionAnim
-          markersRef.current.cadetes[cadete.id]?.getElement()?.classList.add('en-movimiento')
-          estadoActual.terminado = false
-          despertarRef.current()
-        }
+        despertarRef.current()
       }
+      // La moto apunta a donde va mientras no haya otro dato de rumbo.
+      const estadoActual = visiblesRef.current[idCadete]
+      // Llegó una posición nueva de este cadete (y no la trajo ya el canal en vivo).
+      const cambioDestino = marca > marcaAnterior
+      const nuevaLectura = cambioDestino
 
-      const rumbo = animStatesRef.current[cadete.id]?.rumboActual || 0
+      const rumbo = estadoActual?.rumbo ?? 0
       const velKmH = cadete.gps_activo ? calcularVelocidadEnVivoKmH(cadete.speed) : 0
       const esEnMovimiento = velKmH >= 4
 
@@ -801,7 +716,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
         delete markersRef.current.rutasBase[rutaKey]
         delete markersRef.current.rutasDash[rutaKey]
       } else if (pedidosConCoords.length > 0) {
-        const startPoint: [number, number] = [estadoActual?.latActual || targetLat, estadoActual?.lngActual || targetLng]
+        const startPoint: [number, number] = [estadoActual?.lat ?? targetLat, estadoActual?.lng ?? targetLng]
 
         // Firma única del itinerario de paradas para detectar altas, bajas o reordenamiento.
         // El origen no forma parte de esta firma: pequeñas variaciones del GPS no

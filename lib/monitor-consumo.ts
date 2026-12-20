@@ -55,9 +55,81 @@ export function crearMonitor(ahora = Date.now) {
   return { registrar, resumen }
 }
 
-const proceso = globalThis as typeof globalThis & { chefsyConsumo?: ReturnType<typeof crearMonitor> }
+type Proceso = typeof globalThis & {
+  chefsyConsumo?: ReturnType<typeof crearMonitor>
+  chefsyRealtime?: ReturnType<typeof crearContadorRealtime>
+}
+const proceso = globalThis as Proceso
 const monitor = proceso.chefsyConsumo ??= crearMonitor()
 export const resumenConsumo = monitor.resumen
+
+// ── Avisos por Realtime ──────────────────────────────────────────────────────
+// Supabase cobra un mensaje por cada aviso enviado más uno por cada pantalla que
+// lo reciba. El servidor no sabe cuántas hay escuchando: se estima con tres,
+// generoso para un local con pocas motos en calle y una o dos cajas abiertas.
+// El límite cuenta avisos, no bytes, y se mide por instancia: Vercel puede
+// repartir los envíos entre varias. Cada una frena su parte y la Usage de
+// Supabase sigue siendo la cifra que manda.
+const OYENTES_POR_AVISO = 3
+const CUOTA_MENSUAL = 2_000_000
+// Se deja de avisar antes de llegar al tope para que no se corte el servicio.
+const UMBRAL_AVISOS = Math.floor(CUOTA_MENSUAL * 0.7 / OYENTES_POR_AVISO)
+const DIAS_VENTANA = 30
+
+export function crearContadorRealtime(ahora = Date.now) {
+  const dias = new Map<number, number>()
+  function ventana() {
+    const dia = Math.floor(ahora() / 86_400_000)
+    for (const d of dias.keys()) if (d <= dia - DIAS_VENTANA) dias.delete(d)
+    return dia
+  }
+  function emitidos() {
+    const dia = ventana()
+    let total = 0
+    for (const n of dias.values()) total += n
+    return { dia, total }
+  }
+  return {
+    /** Falso cuando ya se emitió de más este mes: conviene volver al reloj de respaldo. */
+    disponible: () => emitidos().total < UMBRAL_AVISOS,
+    /**
+     * Cuenta los avisos antes de enviarlos. Se cobra uno por canal publicado, y
+     * una sola llamada puede publicar en varios. Si después falla la red, ya
+     * quedó contado: se prefiere frenarse un poco antes antes que pasarse.
+     */
+    async emitir(enviar: () => Promise<void>, canales = 1) {
+      const { dia, total } = emitidos()
+      if (total + canales > UMBRAL_AVISOS) return false
+      dias.set(dia, (dias.get(dia) ?? 0) + canales)
+      await ejecutarMedido(enviar)
+      return true
+    },
+    resumen() {
+      const { total } = emitidos()
+      return {
+        avisos: total,
+        mensajesEstimados: total * OYENTES_POR_AVISO,
+        cuotaMensual: CUOTA_MENSUAL,
+        umbralAvisos: UMBRAL_AVISOS,
+      }
+    },
+  }
+}
+
+// La señal es una optimización, nunca una garantía: un fallo acá no puede
+// interrumpir la posición que la disparó.
+async function ejecutarMedido(enviar: () => Promise<void>) {
+  try {
+    await enviar()
+  } catch (error) {
+    console.warn('[Realtime] No se pudo emitir la señal:', error)
+  }
+}
+
+const realtime = proceso.chefsyRealtime ??= crearContadorRealtime()
+export const realtimeDisponible = () => realtime.disponible()
+export const emitirContado = (enviar: () => Promise<void>, canales = 1) => realtime.emitir(enviar, canales)
+export const resumenRealtime = () => realtime.resumen()
 
 export const fetchMedido: typeof fetch = async (input, init) => {
   let res: Response | undefined

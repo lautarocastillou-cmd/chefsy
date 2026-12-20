@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic'
 import { Pedido } from '@/tipos'
 import { esperaRastreo } from '@/lib/consumo'
 import { canalRastreo, crearClienteEscucha } from '@/lib/pedidos-broadcast'
+import { leerCanalesEnVivo, leerPuntoEnVivo, type PuntoEnVivo } from '@/lib/rastreo-en-vivo'
 import { debeMostrarDestinoDirecto } from '@/lib/rastreo-estado'
 import { formatearPrecio, extraerIdPedido } from '@/lib/utils'
 import { buscarDireccionPorCoordenadas, esEnlaceOCoordenadas } from '@/lib/ubicacion'
@@ -191,38 +192,60 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
 
     let activo=true, ocupado=false, pendiente=false, conectado=false
     let estado='', proxima=false, fallos=0, ultimo=0
-    let leyendoGps=false, ultimoAviso=0, ultimoPunto=0
+    let ultimoPunto=0
     let etag: string | null = null
     let asignado:string|null=null
-    async function actualizarGps(){
-      if(!activo || document.hidden || ocupado || pendiente || leyendoGps || estado!=='en_camino' || fallos || Date.now()-ultimoAviso<1600) return
-      leyendoGps=true
-      ultimoAviso=Date.now()
-      const consulta=ultimo
-      try {
-        const res=await fetch('/api/public/rastreo?id='+encodeURIComponent(pedidoId)+'&vista=gps',{
-          cache:'no-store',signal:AbortSignal.timeout(4000)
-        })
-        if(!res.ok) return
-        const punto=await res.json()
-        if(!activo || document.hidden || pendiente || consulta!==ultimo || !punto || punto.cadete_id!==asignado ||
-          !Number.isFinite(punto.t) || punto.t<=ultimoPunto ||
-          !Number.isFinite(punto.latitud) || !Number.isFinite(punto.longitud)) return
-        ultimoPunto=punto.t
-        setPedido(prev=>prev && prev.estado==='en_camino' && prev.cadete_id===punto.cadete_id &&
-          (!prev.cadete_gps_activo || prev.cadete_coordenadas?.latitud !== punto.latitud ||
-           prev.cadete_coordenadas?.longitud !== punto.longitud)
-          ? {...prev,gps_t:punto.t,cadete_gps_activo:true,cadete_coordenadas:{latitud:punto.latitud,longitud:punto.longitud}} : prev)
-        if(conectado && !pendiente) programar(Math.max(250,Math.min(7000,15000-(Date.now()-ultimo))))
-      } catch {
-        // Sigue vigente el reloj de recuperación del pedido completo.
-      } finally { leyendoGps=false }
+    // El punto en vivo entra por el canal y se dibuja sin volver a pedir el
+    // pedido: armar todo el pedido de nuevo por cada lectura re-renderizaba la
+    // pantalla entera y hacía perder puntos.
+    function dibujarPunto(punto:PuntoEnVivo){
+      if(!activo || document.hidden || estado!=='en_camino' || !asignado || punto.cadete_id!==asignado ||
+        punto.t<=ultimoPunto) return
+      ultimoPunto=punto.t
+      const coords={latitud:punto.latitud,longitud:punto.longitud}
+      setPedido(prev=>prev && prev.estado==='en_camino' && prev.cadete_id===punto.cadete_id
+        ? {...prev,gps_t:punto.t,cadete_gps_activo:true,cadete_coordenadas:coords,
+           gps_rumbo:punto.rumbo,gps_velocidad:punto.velocidad}
+        : prev)
     }
     let reloj:ReturnType<typeof setTimeout>|undefined
     const cliente=crearClienteEscucha()
     let canal:ReturnType<NonNullable<typeof cliente>['channel']>|undefined
+    // Un canal aparte por cada nombre vigente del canal en vivo. Se crea al
+    // recibir el nombre y se reemplaza cuando cambia (rotación de medianoche).
+    const vivos=new Map<string,ReturnType<NonNullable<typeof cliente>['channel']>>()
+    const cerrarVivos=()=>{ for(const c of vivos.values()) void cliente?.removeChannel(c); vivos.clear() }
+    // Avisa al servidor que esta pantalla sigue escuchando. Sin el aviso, el
+    // servidor deja de publicar para no gastar mensajes sin nadie que los vea.
+    const avisarEscucha=()=>{
+      if(document.hidden || estado!=='en_camino') return
+      void fetch('/api/public/rastreo',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({id:pedidoId}),cache:'no-store',keepalive:true}).catch(()=>{})
+    }
+    let relojEscucha:ReturnType<typeof setInterval>|undefined
+    const escucharEnVivo=(nombres:string[])=>{
+      if(!cliente) return
+      if(!relojEscucha && nombres.length) relojEscucha=setInterval(avisarEscucha,60_000)
+      avisarEscucha()
+      for(const nombre of nombres){
+        if(vivos.has(nombre)) continue
+        const canalVivo=cliente.channel(nombre)
+        canalVivo.on('broadcast',{event:'posicion'},({payload})=>{
+          const punto=leerPuntoEnVivo(payload)
+          if(punto) dibujarPunto(punto)
+        })
+          .on('broadcast',{event:'cambio'},()=>{
+            if(!activo) return
+            pendiente=true
+            if(!ocupado) programar(Math.max(150,3200-(Date.now()-ultimo)))
+          }).subscribe()
+        vivos.set(nombre,canalVivo)
+      }
+    }
     const detener=()=>{
       clearTimeout(reloj)
+      if(relojEscucha) clearInterval(relojEscucha)
+      relojEscucha=undefined
       if(canal) void cliente?.removeChannel(canal)
       canal=undefined
       conectado=false
@@ -243,6 +266,7 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
           headers: etag ? { 'If-None-Match': etag } : undefined,
         })
         if (!activo) return
+        escucharEnVivo(leerCanalesEnVivo(res.headers.get('X-Canal-Vivo')))
         if (res.status === 304 && etag) {
           setReconectando(false)
           fallos = 0
@@ -315,6 +339,7 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
         // Sincronizar localStorage y suspender polling si el pedido finalizó
         if (data.estado === 'entregado' || data.estado === 'cancelado') {
           limpiarPedidoActivo(pedidoId)
+          cerrarVivos()
           detener()
         } else {
           guardarPedidoActivo({id:data.id,clienteNombre:data.cliente,tipoEntrega:data.tipoEntrega??'delivery',estado:data.estado})
@@ -326,19 +351,20 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
       } finally {
         ocupado=false
         if(activo) setCargando(false)
-        const espera=estado==='en_camino' && conectado && !fallos && proxima ? 7000 : esperaRastreo(estado,proxima,conectado,fallos)
+        // Con el canal en vivo conectado el reloj es sólo un respaldo: recupera
+        // señales perdidas y cambios de paradas, ya no el movimiento. Sin él
+        // (sin cuota de mensajes, Realtime caído) sigue siendo la única fuente.
+        const espera=esperaRastreo(estado,proxima,conectado,fallos)
         programar(pendiente && espera?Math.max(200,3200-(Date.now()-ultimo)):espera)
       }
     }
     function reanudar(){
-      if(document.hidden){detener();return}
+      if(document.hidden){detener();cerrarVivos();return}
       if(!esperaRastreo(estado,proxima,conectado)) return
       if(!canal && cliente){
         const nuevo=cliente.channel(canalRastreo(pedidoId))
         canal=nuevo
-        nuevo.on('broadcast',{event:'posicion'},()=>{
-          if(canal===nuevo) void actualizarGps()
-        }).on('broadcast',{event:'cambio'},()=>{
+        nuevo.on('broadcast',{event:'cambio'},()=>{
           if(canal!==nuevo) return
           pendiente=true
           if(!ocupado) programar(Math.max(150,3200-(Date.now()-ultimo)))
@@ -356,6 +382,7 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
     return ()=>{
       activo=false
       detener()
+      cerrarVivos()
       window.removeEventListener('online',reanudar)
       document.removeEventListener('visibilitychange',reanudar)
     }

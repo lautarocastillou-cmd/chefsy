@@ -14,6 +14,7 @@ import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { obtenerSesion } from '@/lib/auth-server'
 import { responderError } from '@/lib/api-error'
 import { obtenerDeCache, guardarEnCache, invalidarCache } from '@/lib/cache-servidor'
+import { canalesFlota, registrarOyente } from '@/lib/gps-viaje'
 
 // Varias pestañas de /cadeteria abiertas comparten una sola tanda de
 // consultas. Más corta que el poll (8 s): una sola pestaña no pierde frescura.
@@ -41,9 +42,15 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: 'Acceso denegado' }, { status: 401 })
     }
 
+    // Que el panel de cadetería esté consultando ya significa que hay alguien
+    // mirando la flota: renueva la escucha sin un aviso extra.
+    registrarOyente('flota')
     const { cuerpo, etag } = obtenerDeCache<DatosTorre>(CACHE_KEY_TORRE)
       ?? await consultarTorre(CACHE_KEY_TORRE, cargarTorre)
-    const headers = { ETag: etag, 'Cache-Control': 'private, no-cache, max-age=0' }
+    // El nombre del canal en vivo de la flota va en una cabecera y nunca en el
+    // cuerpo: el cuerpo se cachea y firma el ETag, y el nombre cambia por día.
+    // Solo esta ruta, con sesión de administrador, lo entrega.
+    const headers = { ETag: etag, 'Cache-Control': 'private, no-cache, max-age=0', 'X-Canal-Flota': canalesFlota().join(',') }
     if (request.headers.get('if-none-match') === etag) {
       return new NextResponse(null, { status: 304, headers })
     }

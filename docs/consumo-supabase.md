@@ -11,11 +11,24 @@ La captura inicial mostraba 1,621 GB de ingestión de registros, 2,151 GB de egr
 
 ## Seguimiento durante el reparto
 
-El navegador toma la entrega activa más cercana y filtra desplazamientos inferiores a 5 m. En movimiento intenta enviar cada 5 s, cada 3 s dentro de 500 m y cada 2 s dentro de 150 m. Quieto o sin entregas, la transmisión manual conserva presencia como máximo una vez cada 45 s si el dispositivo aporta lecturas. El GPS externo recibe intervaloMs durante el viaje y mantiene su propia cadencia hasta que su app lo use.
+El navegador toma la entrega activa más cercana y filtra desplazamientos inferiores a 5 m. En movimiento intenta enviar cada 5 s, cada 3 s dentro de 500 m y cada 2 s dentro de 150 m. Quieto o sin entregas, la transmisión manual conserva presencia como máximo una vez cada 45 s si el dispositivo aporta lecturas.
 
-El aviso posicion viaja sin coordenadas. La vista gps comprueba el pedido en camino y lee la muestra de la instancia o la última persistida. Las muestras intermedias son efímeras. Con varias instancias el mapa puede recibir solo los puntos guardados. La escritura en marcha se espacia unos 8 s salvo inicios, cambios de estado o batería y lotes pendientes. La recuperación del pedido completo sigue funcionando sin Broadcast.
+## Movimiento en vivo
 
-Para probar en un turno controlado, usar dos pedidos de distintos cadetes. Mover uno, comprobar que el segundo no recibe avisos, cambiar la asignación, desconectar Realtime y finalizar. Verificar que la vista gps devuelve null tras la entrega. Comparar también llamadas de lectura y mensajes por minuto en la aproximación final.
+Cada muestra del cadete se publica en Realtime con sus coordenadas y se dibuja en el mapa apenas llega. El cliente y la torre dejan de consultar la posición por cada aviso: el canal trae el punto y el mapa lo interpola con `lib/trayecto-gps.ts`, que sigue la calle y empalma desde el cuadro visible. La escritura en la base queda cada 8 s. Antes la app mandaba un lote con casi cada muestra y eso forzaba la escritura cada 2,5 s; ahora un lote sólo la fuerza cuando junta más de un punto que la base no tiene.
+
+El umbral de marcha ya no depende de la velocidad que informe el teléfono: se deduce de la distancia recorrida. Un GPS que no reporta velocidad hacía que un cadete en movimiento se tratara como quieto y perdiera puntos.
+
+Cada muestra publica en un canal por pedido abierto y en el canal de la flota. Todos llevan nombre no adivinable (`chefsy-vivo-<hash>`, con `CANAL_VIVO_SECRETO` y rotación diaria). Sin esa variable no hay canal en vivo: generarla con `openssl rand -base64 32` y definirla en Vercel. Rotarla corta los canales abiertos hasta el próximo refresco. El del pedido lo entrega `/api/public/rastreo` en la cabecera `X-Canal-Vivo`; el de la flota, `/api/admin/torre-control` en `X-Canal-Flota`, sólo a administradores. Nunca publicar coordenadas en los canales de nombre fijo `chefsy-pedidos` o `chefsy-cadetes`: sus avisos siguen sin datos.
+
+Supabase cobra un mensaje por envío y uno por cada pantalla que lo reciba. Dos guardias evitan pasarse del plan gratuito:
+
+- Sin nadie mirando no se publica. Las pantallas avisan que escuchan (el cliente al suscribirse y cada minuto con `POST /api/public/rastreo`; la torre con cada consulta). Si una instancia pasa dos minutos sin avisos, sólo guarda en la base. Con varias instancias el aviso puede caer en otra: por eso se mira el conjunto y no cada pedido, y el peor caso es publicar de más un rato.
+- Tope de 1.400.000 mensajes estimados en 30 días (70 % de la cuota), contados de a tres por aviso. Al llegar, se deja de publicar y los mapas vuelven al reloj de respaldo. El contador está en Configuración, sección "Avisos en vivo", y es por instancia: la cifra que manda es Usage.
+
+El reloj de respaldo sigue siendo la única fuente si Realtime está caído o sin cuota: 30 s en la torre con alguien en ruta y la cadencia de `esperaRastreo` en el cliente.
+
+Para probar en un turno controlado, usar dos pedidos de distintos cadetes. Abrir el seguimiento de uno y la torre, mover el cadete y verificar que la moto avanza parejo sin saltos, y que el segundo pedido no recibe puntos. Cambiar la asignación, desconectar Realtime y finalizar. Verificar que el mapa no retrocede al volver una muestra vieja.
 
 ## Despliegue y compatibilidad
 

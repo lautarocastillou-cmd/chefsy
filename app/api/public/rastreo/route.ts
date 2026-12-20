@@ -1,4 +1,4 @@
-import { leerGps, recienteGps } from '@/lib/gps-viaje'
+import { canalesVivo, leerGps, recienteGps, registrarOyente } from '@/lib/gps-viaje'
 import { unirConsultas } from '@/lib/consumo'
 import { NextResponse } from 'next/server'
 import { createHash } from 'node:crypto'
@@ -18,6 +18,37 @@ const compartir = unirConsultas<NextResponse>()
 // Coordenadas del local Chefsy (San Fernando del Valle de Catamarca)
 const LOCAL_LAT = -28.462809031658047
 const LOCAL_LNG = -65.77850065400358
+
+/**
+ * POST /api/public/rastreo  { id }
+ *
+ * El navegador lo llama al suscribirse al canal en vivo y cada minuto mientras
+ * sigue un pedido. Sin este aviso el servidor deja de publicar y sólo guarda la
+ * posición: así nadie gasta mensajes de Realtime cuando no hay nadie mirando.
+ * Es un aviso sin datos: no devuelve nada y no lee la base.
+ */
+export async function POST(request: Request) {
+  const ip = obtenerIpCliente(request)
+  if (!verificarRateLimit(`rastreo-oyente:${ip}`, 30, 60).permitido) {
+    return NextResponse.json({ error: 'Demasiados avisos' }, { status: 429 })
+  }
+  const { id } = await request.json().catch(() => ({} as { id?: string }))
+  const idReal = extraerIdPedido(String(id ?? '').trim())
+  if (!idReal || idReal.length > 120 || !/^[a-zA-Z0-9_\-]+$/.test(idReal)) {
+    return NextResponse.json({ error: 'ID de pedido inválido' }, { status: 400 })
+  }
+  registrarOyente(idReal)
+  return new NextResponse(null, { status: 204 })
+}
+
+// El nombre del canal en vivo se manda en una cabecera y no en el cuerpo: el
+// cuerpo se guarda en caché y firma el ETag, y el nombre cambia todos los días.
+// En la cabecera siempre viaja el vigente y un 304 lo conserva igual.
+const CABECERA_CANAL = 'X-Canal-Vivo'
+function conCanal(respuesta: NextResponse, id: string) {
+  respuesta.headers.set(CABECERA_CANAL, canalesVivo(id).join(','))
+  return respuesta
+}
 
 // GET /api/public/rastreo?id=[UUID]
 export async function GET(request: Request) {
@@ -54,17 +85,19 @@ export async function GET(request: Request) {
 
     const vista=searchParams.get('vista')
     if(vista==='gps'){
-      const respuesta=await compartir('gps:'+idReal,async()=>NextResponse.json(
+      const respuesta=await compartir('gps:'+idReal,async()=>conCanal(NextResponse.json(
         await leerGps(obtenerSupabaseAdmin(),idReal),{headers:{'Cache-Control':'private, no-store'}}
-      ))
+      ),idReal))
       return respuesta.clone()
     }
     const modo=vista==='estado'||vista==='resumen'||vista==='seguimiento'?vista:'completo'
     const clave='rastreo:'+idReal+':'+modo+':'+pedidoIdRaw
     const respuesta = await compartir(clave, () => cargarRastreo(idReal, pedidoIdRaw, modo))
     const etag = respuesta.headers.get('ETag')
+    conCanal(respuesta, idReal)
     if (etag && request.headers.get('if-none-match') === etag) {
-      return new NextResponse(null, { status: 304, headers: { ETag: etag, 'Cache-Control': 'private, no-store' } })
+      // El 304 no relee la base, así que el canal vigente sale de la cabecera recién calculada.
+      return new NextResponse(null, { status: 304, headers: { ETag: etag, 'Cache-Control': 'private, no-store', [CABECERA_CANAL]: respuesta.headers.get(CABECERA_CANAL)! } })
     }
     return respuesta.clone()
   } catch {

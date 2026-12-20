@@ -147,5 +147,5 @@ export function crearReproductorGps(origen: Punto, marca: number, rumbo = 0) {
       raf = requestAnimationFrame(paso)
     }
   }
-  return { agregar, avanzar, reproducir, detener }
+  return { agregar, avanzar, reproducir, detener, pendiente: () => cola.length > 0 }
 }

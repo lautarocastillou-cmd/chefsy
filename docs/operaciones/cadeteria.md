@@ -22,18 +22,21 @@ El módulo de cadetería coordina el despacho de pedidos de delivery desde el lo
 
 ```
 [ App Móvil del Cadete ]
-         │ (Ping GPS cada 3–4 s con token)
+         │ (GPS cada 2,5 s con token)
          ▼
 [ POST /api/public/ubicacion ]
-         │ (Escritura mediante service_role)
+         │  ├── posición en memoria ──(Realtime, canal con nombre secreto)──▶ [ /cadete-en-vivo y /cadeteria ]
+         │  └── escritura cada 8 s (service_role)
          ▼
-[ Tabla `cadetes` ] ───(Broadcast ligero)───> [ /torre-control y /cadeteria ]
+[ Tabla `cadetes` ] ───(relleno de respaldo)───> [ torre de control cada 30 s ]
 ```
 
 > [!IMPORTANT]
 > **Aislamiento de la tabla `pedidos`**:  
 > Los pings de geolocalización enviados por los cadetes actualizan **únicamente** la tabla `cadetes` (`lat`, `lng`, `accuracy`, `heading`, `speed`, `gps_activo`, `bateria`, `updated_at`).  
 > **Está prohibido actualizar la tabla `pedidos` en cada ping de GPS**, dado que detonaría refetches continuos en el tablero de pedidos y saturaría el consumo de base de datos.
+
+La posición viaja por Realtime con sus coordenadas y se dibuja apenas llega; la tabla `cadetes` sólo conserva la última para los relojes de respaldo. Los canales llevan nombre con secreto y rotación diaria (`lib/gps-viaje.ts`), y el de la flota sólo se entrega a administradores. Ver `docs/consumo-supabase.md` para los guardias de cuota.
 
 ---
 

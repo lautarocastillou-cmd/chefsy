@@ -95,8 +95,14 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json()
-    const { lat, lng, gps_activo } = body || {}
+    const { lat, lng, gps_activo, heading, speed, accuracy } = body || {}
     const cadeteId = String(sesion.usuario).trim().toLowerCase()
+    const numero = (v: unknown) => typeof v === 'number' || typeof v === 'string' ? Number(v) : NaN
+    const extrasGps = {
+      rumbo: Number.isFinite(numero(heading)) ? numero(heading) : null,
+      velocidad: Number.isFinite(numero(speed)) ? numero(speed) : null,
+      precision: Number.isFinite(numero(accuracy)) ? Number(accuracy) : null,
+    }
 
     const supabase = obtenerSupabaseAdmin()
     const camposActualizar: any = {
@@ -124,8 +130,17 @@ export async function POST(request: Request) {
       invalidarCache(clave)
       invalidarCache('gps:punto:'+cadeteId)
     }
-    if(plan?.viajes.length && obtenerDeCache(clave) && !body.bufferPuntos?.length){
-      await avisarGps(cadeteId,Number(lat),Number(lng),plan)
+    // Con un viaje en camino la muestra se publica en vivo y la base se escribe
+    // cada 8 s. Antes, apenas vencía esa ventana (caché de 8 s), volvía a
+    // escribir: con la cadencia de 2 a 5 s del navegador, era casi cada muestra.
+    // Sin viaje en camino no hay marca: el próximo arranque escribe desde el primer punto.
+    if(!plan?.viajes.length) invalidarCache(clave)
+    const haceMenosDeOchoSegundos = () => {
+      const guardado = obtenerDeCache<{ t: number }>(clave)
+      return Boolean(guardado && Date.now() - guardado.t < 8000)
+    }
+    if(plan?.viajes.length && haceMenosDeOchoSegundos() && !body.bufferPuntos?.length){
+      await avisarGps(cadeteId,Number(lat),Number(lng),plan,extrasGps)
       return NextResponse.json({ok:true,intervaloMs:plan.intervaloMs})
     }
     const { error } = await supabase
@@ -135,8 +150,8 @@ export async function POST(request: Request) {
     if (error) throw error
 
     if(plan){
-      guardarEnCache(clave,true,8)
-      await avisarGps(cadeteId,Number(lat),Number(lng),plan)
+      guardarEnCache(clave,{t:Date.now()},8)
+      await avisarGps(cadeteId,Number(lat),Number(lng),plan,extrasGps)
     }
     // Avisar al panel que este cadete se movió. Fire-and-forget: si falla, el
     // poll de respaldo de useCadetes lo recupera igual.

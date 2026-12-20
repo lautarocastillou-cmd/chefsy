@@ -43,7 +43,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: node --experimental-strip-types --test tests/puntos-*.test.mjs tests/consumo.test.mjs tests/whatsapp-pin.test.mjs tests/premios-chefsitos.test.mjs tests/club-chefsitos.test.mjs tests/carta-digital.test.mjs
+      - run: node --experimental-strip-types --test tests/puntos-*.test.mjs tests/consumo.test.mjs tests/rastreo-en-vivo.test.mjs tests/whatsapp-pin.test.mjs tests/premios-chefsitos.test.mjs tests/club-chefsitos.test.mjs tests/carta-digital.test.mjs
       - name: Validar la transacción en PostgreSQL descartable
         env:
           PGPASSWORD: solo_pruebas

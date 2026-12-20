@@ -5,6 +5,8 @@ import {formatearSegundos} from '@/lib/tiempo'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import dynamic from 'next/dynamic'
 import { CadeteData } from '@/components/torre-control/MapaGlobal'
+import { leerCanalesEnVivo, type PuntoEnVivo } from '@/lib/rastreo-en-vivo'
+import { escucharPuntosFlota } from '@/lib/escucha-flota'
 import Despacho,{useOperaciones} from '@/components/cadeteria/Despacho'
 const Rendiciones=dynamic(()=>import('@/components/cadeteria/Rendiciones'),{ssr:false})
 import { Badge } from '@/components/ui/badge'
@@ -152,10 +154,13 @@ function TorreControlPage() {
   const [guardandoOrdenCadete, setGuardandoOrdenCadete] = useState<string | null>(null)
   const [modoBajoConsumo, setModoBajoConsumo] = useState(false)
   const etagTorreRef = useRef<string | null>(null)
+  // Nombres vigentes del canal en vivo de la flota: el de hoy y el de mañana.
+  const canalesFlotaRef = useRef<string[]>([])
   const consultaEnCursoRef = useRef(false)
   const { pedidos } = usarListaPedidos()
   const { cambiarEstado, reordenarPedidosCadete } = usarAccionesTarjeta()
 
+  const [puntosEnVivo,setPuntosEnVivo]=useState<PuntoEnVivo[]>([])
   const [sync,setSync]=useState('Conectando…')
   const [seleccion,seleccionar]=useState<string[]>([])
   const entregas=useMemo(()=>pedidos.filter(p=>esPedidoDelivery(p)&&!p.archivado&&p.estado!=='cancelado'&&p.estado!=='nuevo'),[pedidos])
@@ -228,6 +233,8 @@ function TorreControlPage() {
         ? { 'If-None-Match': etagTorreRef.current }
         : {}
       const res = await fetch('/api/admin/torre-control', { cache: 'no-store', headers, signal:AbortSignal.timeout(12000) })
+      // El nombre del canal de la flota viene en la cabecera de cualquier respuesta.
+      canalesFlotaRef.current=leerCanalesEnVivo(res.headers.get('X-Canal-Flota'))
       if(!res.ok&&res.status!==304)throw Error('Sin sincronizar')
       setSync('Actualizado '+new Date().toLocaleTimeString('es-AR'))
       if (res.status === 304) return
@@ -249,8 +256,40 @@ function TorreControlPage() {
     }
   }, [])
 
+  // ── Movimiento en vivo ───────────────────────────────────────────────────────
+  // El servidor publica cada punto de la flota en un canal con nombre no
+  // adivinable. Sólo lo entrega /api/admin/torre-control, con sesión de
+  // administrador. Una sola pestaña por navegador sostiene el socket (Web Locks)
+  // y reenvía los puntos a las demás por BroadcastChannel, que es local al
+  // equipo: las coordenadas no vuelven a salir por la red.
+  useEffect(() => {
+    if (tabSuperior !== 'mapa') return
+    // Con varias motos llegan varios puntos por cuadro. Se juntan y se entregan
+    // juntos: un render por cuadro en lugar de uno por muestra.
+    let lote: PuntoEnVivo[] = []
+    let cuadro = 0
+    const entregar = () => {
+      cuadro = 0
+      if (!lote.length) return
+      const puntos = lote
+      lote = []
+      setPuntosEnVivo(puntos)
+    }
+    const recibir = (punto: PuntoEnVivo) => {
+      lote.push(punto)
+      if (!cuadro) cuadro = requestAnimationFrame(entregar)
+    }
+    const cerrar = escucharPuntosFlota(recibir, () => canalesFlotaRef.current)
+    return () => {
+      cerrar()
+      if (cuadro) cancelAnimationFrame(cuadro)
+    }
+  }, [tabSuperior])
+
   const enRuta=pedidosDeliveryActivos.some(p=>p.estado==='en_camino')||cadetes.some(c=>c.pedidosActivos?.some(p=>p.estado==='en_camino'))
-  const frecuencia=tabSuperior!=='mapa'?60_000:enRuta?(modoBajoConsumo?20_000:12_000):45_000
+  // El reloj ya no trae el movimiento (llega por el canal): es el respaldo que
+  // recupera estado, pedidos y batería, y la única fuente si el canal no está.
+  const frecuencia=tabSuperior!=='mapa'?60_000:enRuta?(modoBajoConsumo?45_000:30_000):60_000
   useEffect(() => {
     let intervalId: NodeJS.Timeout | null = null
 
@@ -457,6 +496,7 @@ function TorreControlPage() {
           focusedId={focusedId}
           onSelectCadete={setFocusedId}
           bajoConsumo={modoBajoConsumo}
+          puntosEnVivo={puntosEnVivo}
         />
 
       </div>

@@ -1,11 +1,66 @@
+import { createHash } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { guardarEnCache, obtenerDeCache, leerConCache } from './cache-servidor'
 import { intervaloViaje } from './consumo'
-import { canalRastreo } from './pedidos-broadcast'
 import { emitirSenal } from './realtime-senal'
 
 type Viaje = { id:string; cadete_id:string; coordenadas:{latitud:number;longitud:number}|null }
 type Muestra = { latitud:number; longitud:number; t:number }
+
+/** Lo que viaja por el canal en vivo: la posición y nada que identifique a personas. */
+export type PuntoEnVivo = {
+  latitud:number
+  longitud:number
+  /** Marca de tiempo del servidor, en milisegundos. Ordena las muestras del lado del cliente. */
+  t:number
+  rumbo:number|null
+  velocidad:number|null
+  precision:number|null
+  cadete_id:string
+}
+
+// ── Canales con secreto ──────────────────────────────────────────────────────
+// Un broadcast llega a cualquiera que conozca el nombre del canal, y los
+// canales privados de Supabase exigen una sesión propia de Supabase (acá la
+// sesión es del panel). Para publicar coordenadas hace falta entonces un nombre
+// que no se pueda adivinar: el del pedido ya es un UUID, pero la flota no.
+//
+//   chefsy-vivo-<hash(día, secreto, pedido|flota)>
+//
+// Solo lo recibe quien se lo entrega una API: la de rastreo, con el id del
+// pedido, o la de la torre, con sesión de administrador. En el enlace público
+// del cliente la misma posición ya era visible para quien tiene ese id, así
+// que no se expone nada nuevo; lo que cambia es que ya no hace falta volver a
+// pedirla. Sin secreto configurado no se publica ninguna coordenada y los
+// mapas siguen por su reloj de respaldo.
+// La clave es CANAL_VIVO_SECRETO y no tiene respaldo a propósito: derivar el
+// nombre de la service_role ataría los canales a la clave maestra de la base.
+// Si falta, no hay canal en vivo y los mapas siguen por su reloj de respaldo.
+const SECRETO = process.env.CANAL_VIVO_SECRETO || ''
+if (process.env.NODE_ENV === 'production' && !SECRETO) {
+  console.warn('[GPS] CANAL_VIVO_SECRETO no está definida: la posición en vivo no se publica y los mapas usan el reloj de respaldo.')
+}
+
+function diaActual(ahora = Date.now()) {
+  return Math.floor(ahora / 86_400_000)
+}
+
+function canalVivo(clave:string, ahora:number) {
+  return 'chefsy-vivo-' + createHash('sha256').update(diaActual(ahora) + '|' + SECRETO + '|' + clave).digest('base64url').slice(0, 22)
+}
+
+/**
+ * El nombre cambia todos los días a las 00:00 UTC. Se entrega el de hoy y el de
+ * mañana: una pantalla que quedó abierta al cruzar la medianoche escucha ambos
+ * y sigue recibiendo sin reconectarse.
+ */
+export function canalesVivo(clave:string, ahora = Date.now()) {
+  if (!SECRETO) return []
+  return [canalVivo(clave, ahora), canalVivo(clave, ahora + 86_400_000)]
+}
+
+/** Canales de la flota entera. Solo se entregan a administradores con sesión. */
+export const canalesFlota = (ahora = Date.now()) => canalesVivo('flota', ahora)
 
 export async function prepararGps(db:SupabaseClient,id:string,lat:number,lng:number) {
   const clave='gps:viajes:'+id
@@ -20,19 +75,71 @@ export async function prepararGps(db:SupabaseClient,id:string,lat:number,lng:num
   return { intervaloMs:intervaloViaje(lat,lng,viajes.map(v=>v.coordenadas)), viajes }
 }
 
+// ── ¿Hay alguien mirando? ─────────────────────────────────────────────────────
+// Supabase cobra un mensaje por cada aviso enviado, lo reciba o no una pantalla.
+// Si el cliente ya cerró el seguimiento y no hay ningún panel de cadetería
+// abierto, publicar es tirar cuota: la moto sigue emitiendo igual mientras viaja.
+// Las pantallas avisan que están escuchando (al suscribirse y cada minuto, o
+// con cada consulta de la torre). Si en esta instancia pasan dos minutos sin
+// ningún aviso, se deja de publicar y la posición sólo se guarda en la base, que
+// es lo que leen los relojes de respaldo.
+//
+// Se mira el conjunto y no cada pedido a propósito. El registro vive en la
+// memoria de cada instancia y Vercel puede recibir el aviso de una pantalla en
+// una instancia distinta de la que recibe el GPS del cadete. Frenar un pedido
+// concreto por "no lo está mirando nadie" dejaría mudo a un cliente que sí está
+// mirando. Con el conjunto, el peor caso es publicar de más un rato, que es
+// exactamente lo que pasaba antes.
+const VIDA_OYENTE_MS = 120_000
+let ultimoAvisoOyente = 0
+
+/** Una pantalla avisa que está escuchando. */
+export function registrarOyente(_clave: string, ahora = Date.now()) {
+  ultimoAvisoOyente = ahora
+}
+
+const alguienEscucha = (ahora: number) => ultimoAvisoOyente === 0 || ahora - ultimoAvisoOyente < VIDA_OYENTE_MS
+
 export function recienteGps(id:string) {
   return obtenerDeCache<Muestra>('gps:punto:'+id)
 }
 
-export async function avisarGps(id:string,lat:number,lng:number,plan:Awaited<ReturnType<typeof prepararGps>>) {
-  if(!plan.viajes.length) return
+/**
+ * Publica una posición en vivo. Devuelve true si salió el aviso.
+ *
+ * Una sola publicación por muestra, en un canal por cada pedido del cadete más
+ * el canal de la flota. Todos con nombre no adivinable:
+ *   - canal del pedido: lo dibuja el mapa del cliente apenas llega, sin volver a
+ *     consultar nada. El nombre se le entrega a esa pantalla junto con los
+ *     datos del pedido (ver /api/public/rastreo).
+ *   - canal de la flota: lo dibuja la torre de control, que escucha un solo
+ *     canal para todas las motos en lugar de uno por cadete.
+ *
+ * La pantalla que no está escuchando (o que se quedó sin cuota de mensajes)
+ * sigue por su reloj de respaldo, que lee la última posición guardada.
+ */
+export async function avisarGps(
+  id:string, lat:number, lng:number, plan:Awaited<ReturnType<typeof prepararGps>>,
+  extra:{rumbo?:number|null; velocidad?:number|null; precision?:number|null} = {},
+) {
+  if(!plan.viajes.length) return false
   const t=Date.now()
   const anterior=recienteGps(id)
-  if(anterior && t-anterior.t<plan.intervaloMs-150) return
+  if(anterior && t-anterior.t<plan.intervaloMs-150) return false
   guardarEnCache('gps:punto:'+id,{latitud:lat,longitud:lng,t},7)
-  const [canal,...otros]=plan.viajes.map(v=>canalRastreo(v.id))
-  await emitirSenal(canal,'posicion',{},otros)
+  // Sin nadie mirando no se publica. En cuanto una pantalla avisa que escucha,
+  // el siguiente punto vuelve a salir en vivo.
+  if(!alguienEscucha(t)) return false
+  const punto:PuntoEnVivo = {
+    latitud:lat, longitud:lng, t, cadete_id:id,
+    rumbo:finito(extra.rumbo), velocidad:finito(extra.velocidad), precision:finito(extra.precision),
+  }
+  const canales=[...plan.viajes.map(v=>canalesVivo(v.id)),canalesFlota()].flat()
+  if(!canales.length) return false
+  return emitirSenal(canales[0],'posicion',{...punto},canales.slice(1))
 }
+
+const finito=(v:number|null|undefined)=>typeof v==='number'&&Number.isFinite(v)?v:null
 
 // La lista en memoria solo decide a quién avisar. Validar la asignación
 // vigente antes de entregar un punto, incluso si el emisor sigue conectado.
