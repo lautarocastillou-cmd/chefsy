@@ -24,6 +24,8 @@ export type PuntoEnVivo = {
   velocidad:number|null
   precision:number|null
   cadete_id:string
+  /** Cadencia vigente del GPS (sigue el presupuesto): la pantalla juzga la salud del flujo contra este valor. */
+  intervalo:number
 }
 
 // ── Canales con secreto ──────────────────────────────────────────────────────
@@ -140,6 +142,7 @@ export async function avisarGps(
   const punto:PuntoEnVivo = {
     latitud:lat, longitud:lng, t, cadete_id:id,
     rumbo:finito(extra.rumbo), velocidad:finito(extra.velocidad), precision:finito(extra.precision),
+    intervalo:plan.intervaloMs,
   }
   // Sólo el canal vigente de hoy: las pantallas escuchan hoy y mañana, pero
   // publicar en ambos duplicaba cada punto y cada recepción.

@@ -157,6 +157,11 @@ function TorreControlPage() {
   // Nombres vigentes del canal en vivo de la flota: el de hoy y el de mañana.
   const canalesFlotaRef = useRef<string[]>([])
   const consultaEnCursoRef = useRef(false)
+  // Generación de la consulta a la torre: al ocultar la pantalla o desmontar,
+  // las respuestas en vuelo se abortan y ya no se aplican.
+  const generacionTorreRef = useRef(0)
+  const controladorTorreRef = useRef<AbortController | null>(null)
+  const escuchaFlotaRef = useRef<{ actualizarCanales: (nombres: string[]) => void } | null>(null)
   const { pedidos } = usarListaPedidos()
   const { cambiarEstado, reordenarPedidosCadete } = usarAccionesTarjeta()
 
@@ -224,17 +229,32 @@ function TorreControlPage() {
     [cadetes]
   )
 
+  const invalidarTorre = useCallback(() => {
+    generacionTorreRef.current++
+    controladorTorreRef.current?.abort()
+    controladorTorreRef.current = null
+    consultaEnCursoRef.current = false
+  }, [])
+
   const fetchTorreData = useCallback(async (mostrarCarga = false) => {
     if (consultaEnCursoRef.current) return
+    const generacion = generacionTorreRef.current
+    const ctrl = new AbortController()
+    controladorTorreRef.current = ctrl
+    const corte = setTimeout(() => ctrl.abort(), 12000)
     consultaEnCursoRef.current = true
     if (mostrarCarga) setIsRefreshing(true)
     try {
       const headers: HeadersInit = etagTorreRef.current
         ? { 'If-None-Match': etagTorreRef.current }
         : {}
-      const res = await fetch('/api/admin/torre-control', { cache: 'no-store', headers, signal:AbortSignal.timeout(12000) })
-      // El nombre del canal de la flota viene en la cabecera de cualquier respuesta.
-      canalesFlotaRef.current=leerCanalesEnVivo(res.headers.get('X-Canal-Flota'))
+      const res = await fetch('/api/admin/torre-control', { cache: 'no-store', headers, signal: ctrl.signal })
+      if (generacion !== generacionTorreRef.current) return
+      // El nombre del canal de la flota viene en la cabecera de cualquier
+      // respuesta: la escucha lo incorpora al instante, sin esperar su reloj.
+      const canales = leerCanalesEnVivo(res.headers.get('X-Canal-Flota'))
+      canalesFlotaRef.current = canales
+      if (canales.length) escuchaFlotaRef.current?.actualizarCanales(canales)
       if(!res.ok&&res.status!==304)throw Error('Sin sincronizar')
       setSync('Actualizado '+new Date().toLocaleTimeString('es-AR'))
       if (res.status === 304) return
@@ -243,16 +263,22 @@ function TorreControlPage() {
         // El ETag del servidor ya incluye el estado y destino de cada parada.
         if (etag && etag === etagTorreRef.current) return
         const data = await res.json() as CadeteData[]
+        if (generacion !== generacionTorreRef.current) return
         etagTorreRef.current = etag
         setCadetes(data)
       }
     } catch (error) {
+      if (generacion !== generacionTorreRef.current) return
       setSync('Sin sincronizar · datos anteriores')
       console.error('Error fetching torre control data:', error)
     } finally {
-      consultaEnCursoRef.current = false
-      setIsLoading(false)
-      if (mostrarCarga) setIsRefreshing(false)
+      clearTimeout(corte)
+      if (controladorTorreRef.current === ctrl) controladorTorreRef.current = null
+      if (generacion === generacionTorreRef.current) {
+        consultaEnCursoRef.current = false
+        setIsLoading(false)
+        if (mostrarCarga) setIsRefreshing(false)
+      }
     }
   }, [])
 
@@ -265,23 +291,29 @@ function TorreControlPage() {
   useEffect(() => {
     if (tabSuperior !== 'mapa') return
     // Con varias motos llegan varios puntos por cuadro. Se juntan y se entregan
-    // juntos: un render por cuadro en lugar de uno por muestra.
-    let lote: PuntoEnVivo[] = []
+    // juntos: un render por cuadro en lugar de uno por muestra. El lote guarda
+    // el último punto por cadete: en una pestaña oculta el rAF no corre y la
+    // memoria no crece con cada muestra acumulada.
+    let activo = true
+    let lote = new Map<string, PuntoEnVivo>()
     let cuadro = 0
     const entregar = () => {
       cuadro = 0
-      if (!lote.length) return
-      const puntos = lote
-      lote = []
+      if (!activo || !lote.size) return
+      const puntos = [...lote.values()]
+      lote = new Map()
       setPuntosEnVivo(puntos)
     }
     const recibir = (punto: PuntoEnVivo) => {
-      lote.push(punto)
+      lote.set(punto.cadete_id, punto)
       if (!cuadro) cuadro = requestAnimationFrame(entregar)
     }
-    const cerrar = escucharPuntosFlota(recibir, () => canalesFlotaRef.current)
+    const escucha = escucharPuntosFlota(recibir, () => canalesFlotaRef.current)
+    escuchaFlotaRef.current = escucha
     return () => {
-      cerrar()
+      activo = false
+      if (escuchaFlotaRef.current === escucha) escuchaFlotaRef.current = null
+      escucha.cerrar()
       if (cuadro) cancelAnimationFrame(cuadro)
     }
   }, [tabSuperior])
@@ -309,6 +341,8 @@ function TorreControlPage() {
     const handleVisibilidad = () => {
       if (document.hidden) {
         detenerPolling()
+        // Lo que venía en vuelo era de la sesión anterior: abortar y descartar.
+        invalidarTorre()
       } else {
         iniciarPolling()
       }
@@ -323,11 +357,12 @@ function TorreControlPage() {
 
     return () => {
       detenerPolling()
+      invalidarTorre()
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', handleVisibilidad)
       }
     }
-  }, [fetchTorreData, frecuencia])
+  }, [fetchTorreData, frecuencia, invalidarTorre])
 
   const handleApagarGps = useCallback(async (e: React.MouseEvent, cadeteId: string, cadeteNombre: string) => {
     e.stopPropagation()

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { crearReproductorGps, prepararTrayecto } from '../lib/trayecto-gps.ts'
-import { leerCanalesEnVivo, leerPuntoEnVivo } from '../lib/rastreo-en-vivo.ts'
+import { leerCanalesEnVivo, leerPuntoEnVivo, sincronizarCanales } from '../lib/rastreo-en-vivo.ts'
 import { crearContadorRealtime } from '../lib/monitor-consumo.ts'
 
 // Una moto a 40 km/h recorre 27,8 m entre dos muestras de 2,5 s. El circuito
@@ -96,7 +96,7 @@ test('sigue pegado a la calle cuando la lectura cae cerca de la ruta', () => {
 
 test('un punto del canal se valida entero antes de tocar el mapa', () => {
   const valido = { latitud: -28.46, longitud: -65.79, t: 1700000000000, rumbo: 90, velocidad: 11.1, precision: 5, cadete_id: 'Juan' }
-  assert.deepEqual(leerPuntoEnVivo(valido), { ...valido, cadete_id: 'juan' })
+  assert.deepEqual(leerPuntoEnVivo(valido), { ...valido, cadete_id: 'juan', intervalo: null })
   for (const roto of [
     null, undefined, 'texto', 42,
     { ...valido, latitud: 'x' }, { ...valido, latitud: 91 }, { ...valido, longitud: 181 },
@@ -104,7 +104,22 @@ test('un punto del canal se valida entero antes de tocar el mapa', () => {
   ]) assert.equal(leerPuntoEnVivo(roto), null)
   // Los opcionales ausentes o basura quedan en null y no rompen el punto.
   assert.deepEqual(leerPuntoEnVivo({ latitud: 1, longitud: 2, t: 3, cadete_id: 'a', rumbo: 'norte', velocidad: Infinity }),
-    { latitud: 1, longitud: 2, t: 3, rumbo: null, velocidad: null, precision: null, cadete_id: 'a' })
+    { latitud: 1, longitud: 2, t: 3, rumbo: null, velocidad: null, precision: null, cadete_id: 'a', intervalo: null })
+})
+
+test('la cadencia declarada viaja con el punto y se valida', () => {
+  const base = { latitud: 1, longitud: 2, t: 3, cadete_id: 'a' }
+  assert.equal(leerPuntoEnVivo({ ...base, intervalo: 15000 }).intervalo, 15000)
+  assert.equal(leerPuntoEnVivo({ ...base, intervalo: 2500 }).intervalo, 2500)
+  assert.equal(leerPuntoEnVivo({ ...base, intervalo: 10 }).intervalo, null, 'fuera de rango se descarta')
+})
+
+test('bloque 5: la sincronización de canales agrega los nuevos y retira los vencidos', () => {
+  assert.deepEqual(sincronizarCanales([], ['a', 'b']), { agregar: ['a', 'b'], quitar: [] })
+  assert.deepEqual(sincronizarCanales(['a', 'b'], ['b', 'c']), { agregar: ['c'], quitar: ['a'] })
+  assert.deepEqual(sincronizarCanales(['a', 'b'], ['b', 'a']), { agregar: [], quitar: [] })
+  assert.deepEqual(sincronizarCanales(['a'], []), { agregar: [], quitar: [] }, 'sin nombres conocidos no se toca nada')
+  assert.deepEqual(sincronizarCanales([], ['a', 'a']), { agregar: ['a'], quitar: [] }, 'sin duplicados')
 })
 
 test('sólo se escuchan nombres de canal con la forma que arma el servidor', () => {

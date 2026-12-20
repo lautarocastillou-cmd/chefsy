@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {esperaRastreo,esperaSeguimiento,enviarPosicion,unirConsultas,intervaloViaje} from '../lib/consumo.ts'
+import {esperaRastreo,esperaSeguimiento,enviarPosicion,unirConsultas,intervaloViaje,umbralesSaludGps,saludGps,intervaloEsperadoGps,detectarMovimiento} from '../lib/consumo.ts'
 import {registrarTramo} from '../lib/tramo-cadete.ts'
 import {guardarEnCache,obtenerDeCache,invalidarCache} from '../lib/cache-servidor.ts'
 
@@ -82,4 +82,65 @@ test('seguimiento con canal saludable baja el respaldo a 30 o 45 segundos',()=>{
  assert.equal(esperaSeguimiento('en_camino',false,false,0,ahora-1000,ahora),10000)
  assert.equal(esperaSeguimiento('entregado',true,true,0,ahora,ahora),0)
  assert.equal(esperaSeguimiento('en_camino',true,true,2,ahora,ahora),20000)
+})
+
+test('bloque 5: los umbrales de salud siguen la cadencia esperada del GPS',()=>{
+ assert.deepEqual(umbralesSaludGps(2500),{advertenciaMs:7000,respaldoMs:10000})
+ assert.deepEqual(umbralesSaludGps(5000),{advertenciaMs:11000,respaldoMs:15000})
+ assert.deepEqual(umbralesSaludGps(8000),{advertenciaMs:17000,respaldoMs:24000})
+ assert.deepEqual(umbralesSaludGps(15000),{advertenciaMs:30000,respaldoMs:40000})
+ // Detenido: el emisor espacía los envíos, el silencio no es pérdida.
+ const detenido5=umbralesSaludGps(5000,true)
+ assert.ok(detenido5.advertenciaMs>11000 && detenido5.respaldoMs>=50000, JSON.stringify(detenido5))
+ const detenidoRapido=umbralesSaludGps(2500,true)
+ assert.ok(detenidoRapido.respaldoMs>=45000, JSON.stringify(detenidoRapido))
+})
+
+test('bloque 5: salud por edad contra umbrales adaptativos',()=>{
+ const ahora=200000
+ assert.equal(saludGps(0,ahora,5000),'sin-datos')
+ assert.equal(saludGps(ahora-11000,ahora,5000),'reciente')
+ assert.equal(saludGps(ahora-11001,ahora,5000),'atrasado')
+ assert.equal(saludGps(ahora-15000,ahora,5000),'atrasado')
+ assert.equal(saludGps(ahora-15001,ahora,5000),'perdido')
+ // Con cadencia de emergencia de 15 s, 20 s de edad todavía es reciente.
+ assert.equal(saludGps(ahora-20000,ahora,15000),'reciente')
+ assert.equal(saludGps(ahora-35000,ahora,15000),'atrasado')
+ // Detenido a cadencia 5 s: 20 s de silencio no degrada.
+ assert.equal(saludGps(ahora-20000,ahora,5000,true),'reciente')
+ assert.equal(saludGps(ahora-90000,ahora,5000,true),'perdido')
+})
+
+test('bloque 5: el canal GPS caído baja el respaldo aunque el canal del pedido viva',()=>{
+ const ahora=200000
+ const fresco=ahora-1000
+ // Canal de cambios conectado, canal GPS caído: respaldo rápido, no 30 s.
+ assert.equal(esperaSeguimiento('en_camino',true,true,0,fresco,ahora,{canalGpsConectado:false}),5000)
+ assert.equal(esperaSeguimiento('en_camino',false,true,0,fresco,ahora,{canalGpsConectado:false}),10000)
+ // Cadencia de emergencia: a los 20 s la señal sigue reciente.
+ assert.equal(esperaSeguimiento('en_camino',true,true,0,ahora-20000,ahora,{intervaloEsperadoMs:15000,canalGpsConectado:true}),30000)
+ assert.equal(esperaSeguimiento('en_camino',false,true,0,ahora-45000,ahora,{intervaloEsperadoMs:15000,canalGpsConectado:true}),10000)
+ // Detenido: 20 s de silencio a cadencia 5 s no dispara el respaldo de 10 s.
+ assert.equal(esperaSeguimiento('en_camino',true,true,0,ahora-20000,ahora,{intervaloEsperadoMs:5000,canalGpsConectado:true,detenido:true}),30000)
+ assert.equal(esperaSeguimiento('en_camino',true,true,0,ahora-30000,ahora,{intervaloEsperadoMs:5000,canalGpsConectado:true,detenido:true}),10000)
+})
+
+test('bloque 5: la cadencia esperada se toma del punto o se infiere de las muestras',()=>{
+ assert.equal(intervaloEsperadoGps(15000,[2500,2500]),15000,'manda lo declarado por el servidor')
+ assert.equal(intervaloEsperadoGps(null,[2500,5000,2500]),2500,'mediana de las diferencias')
+ assert.equal(intervaloEsperadoGps(undefined,[500,999999]),5000,'sin muestra válida vuelve al defecto')
+ assert.equal(intervaloEsperadoGps(50,[8000]),8000,'declarado fuera de rango no manda')
+ assert.equal(intervaloEsperadoGps(null,[]),5000)
+})
+
+test('bloque 5: movimiento confirmado, detenido y desconocido se distinguen',()=>{
+ const en=(metrosExtra,velocidad)=>({latitud:-28+metrosExtra/111320,longitud:-65,velocidad})
+ assert.equal(detectarMovimiento(null,en(0,5)),true)
+ assert.equal(detectarMovimiento(null,en(0,0)),false)
+ assert.equal(detectarMovimiento(null,en(0,null)),null)
+ assert.equal(detectarMovimiento(en(0,null),en(100,null)),true,'un desplazamiento claro manda sin velocidad')
+ assert.equal(detectarMovimiento(en(0,null),en(5,null)),false,'jitter de reposo es detención')
+ assert.equal(detectarMovimiento(en(0,null),en(18,null)),null,'zona gris sin velocidad')
+ assert.equal(detectarMovimiento(en(0,0),en(3,0)),false,'semáforo: quieto y sin velocidad')
+ assert.equal(detectarMovimiento(en(0,3),en(20,3)),true)
 })

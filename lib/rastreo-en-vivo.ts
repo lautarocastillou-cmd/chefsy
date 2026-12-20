@@ -14,6 +14,8 @@ export type PuntoEnVivo = {
   velocidad: number | null
   precision: number | null
   cadete_id: string
+  /** Cadencia con la que el servidor espera las próximas muestras, en ms. */
+  intervalo: number | null
 }
 
 const finito = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
@@ -26,10 +28,29 @@ export function leerPuntoEnVivo(valor: unknown): PuntoEnVivo | null {
   if (latitud === null || longitud === null || t === null) return null
   if (Math.abs(latitud) > 90 || Math.abs(longitud) > 180) return null
   if (typeof v.cadete_id !== 'string' || !v.cadete_id) return null
+  const intervaloCrudo = finito(v.intervalo)
   return {
     latitud, longitud, t,
     rumbo: finito(v.rumbo), velocidad: finito(v.velocidad), precision: finito(v.precision),
     cadete_id: v.cadete_id.toLowerCase(),
+    intervalo: intervaloCrudo !== null && intervaloCrudo >= 500 && intervaloCrudo <= 120000 ? intervaloCrudo : null,
+  }
+}
+
+/**
+ * Diferencia entre los canales suscriptos y los vigentes: cuáles agregar y
+ * cuáles retirar. Los nombres rotan a diario; sin retirar los vencidos, una
+ * pantalla abierta durante días acumula suscripciones muertas. Lista vacía
+ * de deseados significa "todavía no se conocen": no se toca nada.
+ */
+export function sincronizarCanales(vigentes: string[], deseados: string[]): { agregar: string[]; quitar: string[] } {
+  const unicos = [...new Set(deseados.filter((n) => typeof n === 'string' && n.length > 0))]
+  if (!unicos.length) return { agregar: [], quitar: [] }
+  const actuales = new Set(vigentes)
+  const queridos = new Set(unicos)
+  return {
+    agregar: unicos.filter((n) => !actuales.has(n)),
+    quitar: vigentes.filter((n) => !queridos.has(n)),
   }
 }
 
