@@ -125,6 +125,7 @@ jobs:
             -f supabase/tests/despacho.sql \
             -f supabase/tests/consumo_rutas.sql \
             -f supabase/migrations/041_presupuesto_realtime.sql \
+            -f supabase/migrations/043_fix_reserva_realtime.sql \
             -f supabase/tests/campanas.sql \
             -f supabase/tests/presupuesto_realtime.sql \
             -f supabase/tests/club_chefsitos.sql \

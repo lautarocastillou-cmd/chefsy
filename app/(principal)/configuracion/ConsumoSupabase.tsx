@@ -39,6 +39,7 @@ export default function ConsumoSupabase() {
     ahorro: 'Ahorro',
     emergencia: 'Emergencia',
     limite: 'Límite alcanzado',
+    desconocido: 'Sin conexión de reserva',
   }
   const tarjeta = 'rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900'
   return <div className="space-y-4">

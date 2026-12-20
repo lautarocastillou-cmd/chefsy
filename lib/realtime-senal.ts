@@ -92,28 +92,27 @@ export async function emitirSenales(
   // ejecuta esta ruta.
   const reservarGlobal: ReservadorGlobal = async (cat, unidades) => {
     const { obtenerSupabaseAdmin } = await import('./supabase-admin')
-    const promesa = obtenerSupabaseAdmin().rpc('reservar_presupuesto_realtime', {
-      p_categoria: cat,
-      p_unidades: unidades,
-    })
-    // La reserva no puede colgar la posición del cadete: plazo duro de 4 s.
-    const { data, error } = await Promise.race([
-      promesa,
-      new Promise<never>((_, rechazar) =>
-        setTimeout(() => rechazar(new Error('timeout de reserva de presupuesto')), 4000)),
-    ])
-    if (error) throw error
-    // La 042 devuelve una fila con el estado global; la 041 devolvía el entero.
-    const fila = Array.isArray(data) ? data[0] : data
-    if (fila && typeof fila === 'object') {
-      const f = fila as Record<string, unknown>
-      return {
-        otorgado: Number(f.otorgado || 0),
-        reservadoGlobal: Number(f.reservado_global || 0),
-        presupuesto: Number(f.presupuesto || 0),
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), 4000)
+    try {
+      const { data, error } = await obtenerSupabaseAdmin()
+        .rpc('reservar_presupuesto_realtime', { p_categoria: cat, p_unidades: unidades })
+        .abortSignal(ctrl.signal)
+      if (error) throw error
+      // La 042/043 devuelve una fila con el estado global; la 041 devolvía el entero.
+      const fila = Array.isArray(data) ? data[0] : data
+      if (fila && typeof fila === 'object') {
+        const f = fila as Record<string, unknown>
+        return {
+          otorgado: Number(f.otorgado || 0),
+          reservadoGlobal: Number(f.reservado_global || 0),
+          presupuesto: Number(f.presupuesto || 0),
+        }
       }
+      return Number(fila || 0)
+    } finally {
+      clearTimeout(timer)
     }
-    return Number(fila || 0)
   }
   return emitirContado(enviar, mensajes.length, categoria, reservarGlobal)
 }

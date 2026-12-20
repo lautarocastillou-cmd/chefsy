@@ -97,7 +97,7 @@ export type ReservadorGlobal = (
   categoria: CategoriaPresupuesto,
   unidades: number,
 ) => Promise<number | EstadoReservaGlobal>
-export type ModoPresupuesto = 'normal' | 'preventivo' | 'ahorro' | 'emergencia' | 'limite'
+export type ModoPresupuesto = 'normal' | 'preventivo' | 'ahorro' | 'emergencia' | 'limite' | 'desconocido'
 
 const PRESUPUESTOS: Record<CategoriaPresupuesto, number> = {
   gps: 800_000,
@@ -109,6 +109,10 @@ const MENSAJES_POR_TEMA = 3
 const TAM_BLOQUE = 1000
 const BLOQUEO_AGOTADO_MS = 60_000
 const BLOQUEO_FALLO_MS = 15_000
+// Contingencia local acotada cuando la RPC no responde: sólo operaciones y
+// otros, y sólo hasta estos mensajes estimados por episodio de caída. El GPS
+// no tiene contingencia: sin reserva global sana no se autoasigna nada.
+const LIMITE_RESPALDO: Record<CategoriaPresupuesto, number> = { gps: 0, operaciones: 20000, otros: 5000 }
 
 export function crearContadorRealtime(
   reservarGlobalCtor?: ReservadorGlobal,
@@ -131,7 +135,9 @@ export function crearContadorRealtime(
   let exitosas = 0
   let fallidas = 0
   let evitadas = 0
-  let respaldoLocal = false
+  const fallosReserva: Record<CategoriaPresupuesto, number> = { gps: 0, operaciones: 0, otros: 0 }
+  const respaldoUsado: Record<CategoriaPresupuesto, number> = { gps: 0, operaciones: 0, otros: 0 }
+  let ultimoFalloReservaEn: number | null = null
   let periodoActual: number | null = null
 
   function periodoDe(ts: number) {
@@ -154,7 +160,11 @@ export function crearContadorRealtime(
     exitosas = 0
     fallidas = 0
     evitadas = 0
-    respaldoLocal = false
+    for (const cat of Object.keys(fallosReserva) as CategoriaPresupuesto[]) {
+      fallosReserva[cat] = 0
+      respaldoUsado[cat] = 0
+    }
+    ultimoFalloReservaEn = null
   }
   function pctGlobal(categoria: CategoriaPresupuesto) {
     const local = categorias[categoria].reservado / PRESUPUESTOS[categoria]
@@ -170,6 +180,9 @@ export function crearContadorRealtime(
     const presupuesto = global?.presupuesto ?? PRESUPUESTOS[categoria]
     const reservado = Math.max(categorias[categoria].reservado, global?.reservadoGlobal ?? 0)
     if (reservado >= presupuesto) return 'limite'
+    // Presupuesto y salud son ejes distintos: con la RPC caída el modo es
+    // desconocido aunque el porcentaje conocido parezca normal.
+    if (fallosReserva[categoria] > 0) return 'desconocido'
     const pct = pctGlobal(categoria)
     if (pct >= 0.9) return 'emergencia'
     if (pct >= 0.75) return 'ahorro'
@@ -207,11 +220,16 @@ export function crearContadorRealtime(
       } catch {
         falloReserva = true
       }
+      if (!falloReserva) {
+        fallosReserva[categoria] = 0
+        respaldoUsado[categoria] = 0
+      }
     }
     if (!reservar || falloReserva) {
-      if (!respaldoLocal) {
-        respaldoLocal = true
-        console.warn('[Realtime] Reserva global no disponible: se usa el tope local por instancia.')
+      fallosReserva[categoria]++
+      ultimoFalloReservaEn = ahora()
+      if (fallosReserva[categoria] === 1) {
+        console.warn('[Realtime] Reserva global no disponible para ' + categoria + '.')
       }
       if (categoria === 'gps') {
         // Sin RPC sana no hay presupuesto GPS nuevo: se publica sólo con
@@ -219,7 +237,9 @@ export function crearContadorRealtime(
         bloqueosHasta[categoria] = ahora() + BLOQUEO_FALLO_MS
         return 0
       }
-      otorgado = Math.min(bloque, Math.max(0, PRESUPUESTOS[categoria] - estado.reservado))
+      const cupoRespaldo = Math.max(0, LIMITE_RESPALDO[categoria] - respaldoUsado[categoria])
+      otorgado = Math.min(bloque, cupoRespaldo)
+      respaldoUsado[categoria] += otorgado
     } else if (otorgado === 0) {
       // La RPC confirmó agotamiento: no volver a preguntar por cada punto.
       bloqueosHasta[categoria] = ahora() + BLOQUEO_AGOTADO_MS
@@ -256,7 +276,9 @@ export function crearContadorRealtime(
       }
       if (estado.saldo < unidades) {
         await conCola(categoria, async () => {
-          if (estado.saldo < unidades) await reservarBloque(categoria, unidades, reservarGlobal)
+          if (estado.saldo >= unidades) return
+          if (ahora() < bloqueosHasta[categoria]) return
+          await reservarBloque(categoria, unidades, reservarGlobal)
         })
       }
       if (estado.saldo < unidades) {
@@ -308,7 +330,9 @@ export function crearContadorRealtime(
         publicacionesExitosas: exitosas,
         publicacionesFallidas: fallidas,
         publicacionesEvitadas: evitadas,
-        respaldoLocal,
+        respaldoLocal: Object.values(fallosReserva).some((n) => n > 0),
+        ultimoFalloReservaEn: ultimoFalloReservaEn === null ? null : new Date(ultimoFalloReservaEn).toISOString(),
+        fallosReservaConsecutivos: { ...fallosReserva },
       }
     },
   }

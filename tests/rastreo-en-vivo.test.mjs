@@ -219,3 +219,60 @@ test('al cambiar de mes el contador local se reinicia', async () => {
   assert.equal(r.modo, 'normal')
   assert.equal(r.publicacionesExitosas, 0)
 })
+test('cien pedidos simultáneos al agotarse consultan la RPC una sola vez', async () => {
+  let llamadas = 0
+  const contador = crearContadorRealtime(async () => {
+    llamadas++
+    return { otorgado: 0, reservadoGlobal: 800000, presupuesto: 800000 }
+  })
+  const resultados = await Promise.all(
+    Array.from({ length: 100 }, () => contador.emitir(async () => {}, 1, 'gps')))
+  assert.ok(resultados.every((r) => r.descontado === false && r.publicado === false))
+  assert.equal(llamadas, 1, 'el bloqueo se rechequea dentro de la cola serializada')
+  assert.equal(contador.resumen().publicacionesEvitadas, 100)
+  assert.equal(contador.modo('gps'), 'limite')
+})
+
+test('cien pedidos simultáneos con la RPC caída consultan una sola vez y el GPS no publica', async () => {
+  let llamadas = 0
+  const contador = crearContadorRealtime(async () => {
+    llamadas++
+    throw new Error('rpc caida')
+  })
+  const resultados = await Promise.all(
+    Array.from({ length: 100 }, () => contador.emitir(async () => {}, 1, 'gps')))
+  assert.ok(resultados.every((r) => r.publicado === false))
+  assert.equal(llamadas, 1)
+  assert.equal(contador.modo('gps'), 'desconocido')
+  assert.equal(contador.resumen().respaldoLocal, true)
+})
+
+test('al recuperarse la RPC el modo desconocido se limpia', async () => {
+  let ahora = Date.UTC(2026, 11, 1, 12)
+  let caida = true
+  const contador = crearContadorRealtime(async () => {
+    if (caida) throw new Error('rpc caida')
+    return { otorgado: 1000, reservadoGlobal: 1000, presupuesto: 800000 }
+  }, () => ahora)
+  assert.deepEqual(await contador.emitir(async () => {}, 1, 'gps'), { descontado: false, publicado: false })
+  assert.equal(contador.modo('gps'), 'desconocido')
+  caida = false
+  ahora += 16000
+  assert.deepEqual(await contador.emitir(async () => {}, 1, 'gps'), { descontado: true, publicado: true })
+  assert.equal(contador.modo('gps'), 'normal')
+  assert.equal(contador.resumen().respaldoLocal, false)
+  assert.equal(contador.resumen().categorias.gps.reservado, 1000)
+})
+
+test('la contingencia de operaciones ante RPC caída tiene tope por episodio', async () => {
+  const contador = crearContadorRealtime(async () => { throw new Error('rpc caida') })
+  let ultimo = { descontado: true, publicado: true }
+  let exitosos = 0
+  for (let i = 0; i < 10000 && ultimo.publicado; i++) {
+    ultimo = await contador.emitir(async () => {}, 1, 'operaciones')
+    if (ultimo.publicado) exitosos++
+  }
+  assert.equal(ultimo.publicado, false, 'agotada la contingencia deja de publicar')
+  assert.ok(exitosos > 0 && exitosos <= 7000)
+  assert.ok(contador.resumen().categorias.operaciones.reservado <= 20000)
+})
