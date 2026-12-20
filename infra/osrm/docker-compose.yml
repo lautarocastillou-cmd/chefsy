@@ -1,0 +1,19 @@
+services:
+  osrm:
+    image: ghcr.io/project-osrm/osrm-backend:v26.11.0
+    container_name: chefsy-osrm
+    command: >-
+      osrm-routed
+      --algorithm mld
+      --port 5000
+      --max-matching-size 500
+      --max-matching-radius 100
+      --max-table-size 200
+      --max-trip-size 100
+      --max-viaroute-size 20
+      /data/catamarca.osrm
+    ports:
+      - "127.0.0.1:5000:5000"
+    volumes:
+      - ./data:/data:ro
+    restart: unless-stopped

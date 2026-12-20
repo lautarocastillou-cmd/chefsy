@@ -35,7 +35,7 @@ export async function notificarCambioCadete(
   ultimoAvisoFlota=ahora
   invalidarCache('cadetes:lista')
   if(tipo==='turno')invalidarCache('torre_control')
-  await emitirSenal(CANAL, 'cambio', { tipo })
+  await emitirSenal(CANAL, 'cambio', { tipo }, undefined, tipo === 'gps' ? 'gps' : 'operaciones')
 }
 
 /** Canal que escucha el navegador. */

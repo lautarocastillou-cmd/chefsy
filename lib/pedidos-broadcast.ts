@@ -25,7 +25,7 @@ export async function notificarCambioPedido(
   invalidarCache('rastreo:'+id+':')
   // Una sola solicitud HTTP con los dos mensajes: el general sin
   // identificadores y el propio del pedido con {id, tipo}.
-  await emitirSenales(mensajesCambioPedido(CANAL, canalRastreo(id), id, tipo))
+  await emitirSenales(mensajesCambioPedido(CANAL, canalRastreo(id), id, tipo), 'operaciones')
 }
 
 /** Canal que escucha el navegador. Exportado para no duplicar el string. */

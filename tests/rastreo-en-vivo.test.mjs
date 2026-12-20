@@ -115,34 +115,58 @@ test('sólo se escuchan nombres de canal con la forma que arma el servidor', () 
   }
 })
 
-// ── Tope de mensajes ──────────────────────────────────────────────────────────
+// ── Presupuesto global por bloques ─────────────────────────────────────────────
 
-test('el contador frena al 70 % de la cuota y arranca de nuevo cuando pasa un mes', async () => {
-  let ahora = 1_700_000_000_000
-  const contador = crearContadorRealtime(() => ahora)
-  const r = contador.resumen()
-  assert.equal(r.cuotaMensual, 2_000_000)
-  assert.equal(r.umbralAvisos, Math.floor(2_000_000 * 0.7 / 3), '1.400.000 mensajes estimados, contados de a 3 por aviso')
-  assert.equal(contador.disponible(), true)
-  // Un aviso que publica en 3 canales cuenta 3.
-  assert.equal(await contador.emitir(async () => {}, 3), true)
-  assert.equal(contador.resumen().avisos, 3)
-  // Se acerca al tope sin pasarse.
-  await contador.emitir(async () => {}, r.umbralAvisos - 10)
-  assert.equal(contador.disponible(), true)
-  assert.equal(await contador.emitir(async () => {}, 20), false, 'no se pasa del tope')
-  assert.equal(contador.resumen().avisos, r.umbralAvisos - 7, 'el aviso rechazado no se cuenta')
-  // Pasan 31 días: la ventana quedó vacía y vuelve a publicar.
-  ahora += 31 * 86_400_000
-  assert.equal(contador.disponible(), true)
-  assert.equal(contador.resumen().avisos, 0)
+test('reserva un bloque, descuenta por categoría y distingue publicado de descontado', async () => {
+  let reservas = 0
+  const reservar = async (categoria, unidades) => {
+    reservas++
+    assert.equal(categoria, 'gps')
+    assert.ok(unidades >= 1000)
+    return 1000
+  }
+  const contador = crearContadorRealtime(reservar)
+  assert.deepEqual(await contador.emitir(async () => {}, 1, 'gps'), { descontado: true, publicado: true })
+  assert.equal(reservas, 1)
+  let r = contador.resumen()
+  assert.equal(r.categorias.gps.reservado, 1000)
+  assert.equal(r.categorias.gps.usado, 3, 'un tema publicado estima 3 mensajes')
+  assert.equal(r.categorias.gps.saldo, 997)
+  assert.equal(r.mensajesEstimados, 3)
+  assert.equal(r.modo, 'normal')
+  // El segundo aviso usa el saldo local: no vuelve a reservar nada.
+  await contador.emitir(async () => {}, 1, 'gps')
+  assert.equal(reservas, 1)
+  // Un fallo de red descuenta igual, pero no cuenta como publicado.
+  assert.deepEqual(
+    await contador.emitir(async () => { throw new Error('sin red') }, 1, 'gps'),
+    { descontado: true, publicado: false })
+  r = contador.resumen()
+  assert.equal(r.publicacionesFallidas, 1)
+  assert.equal(r.publicacionesExitosas, 2)
+  assert.equal(r.categorias.gps.usado, 9)
 })
 
-test('un aviso que falla al enviar ya quedó contado y no se reintenta', async () => {
-  const contador = crearContadorRealtime(() => 0)
-  let intentos = 0
-  // emitir nunca lanza: una señal que falla no puede romper la posición que la disparó.
-  assert.equal(await contador.emitir(async () => { intentos++; throw new Error('sin red') }), true)
-  assert.equal(intentos, 1)
-  assert.equal(contador.resumen().avisos, 1)
+test('sin presupuesto global no descuenta ni publica', async () => {
+  const contador = crearContadorRealtime(async () => 0)
+  assert.deepEqual(await contador.emitir(async () => {}, 1, 'gps'), { descontado: false, publicado: false })
+  const r = contador.resumen()
+  assert.equal(r.publicacionesEvitadas, 1)
+  assert.equal(r.categorias.gps.usado, 0)
+})
+
+test('si la reserva global falla, rige el tope local y queda avisado', async () => {
+  const contador = crearContadorRealtime(async () => { throw new Error('migracion ausente') })
+  assert.deepEqual(await contador.emitir(async () => {}, 1, 'operaciones'), { descontado: true, publicado: true })
+  const r = contador.resumen()
+  assert.equal(r.respaldoLocal, true)
+  assert.equal(r.categorias.operaciones.reservado, 1000)
+  assert.equal(r.categorias.operaciones.usado, 3)
+})
+
+test('el modo pasa a ahorro al reservar más del 75 % del presupuesto GPS', async () => {
+  const contador = crearContadorRealtime(async () => 700000)
+  await contador.emitir(async () => {}, 1, 'gps')
+  assert.equal(contador.modo('gps'), 'ahorro')
+  assert.equal(contador.resumen().modo, 'ahorro')
 })

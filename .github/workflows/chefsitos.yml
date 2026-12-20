@@ -16,6 +16,56 @@ on:
       - 'supabase/**'
       - 'tests/**'
       - '.github/workflows/chefsitos.yml'
+      - 'app/cadete-en-vivo/**'
+      - 'app/ubicacion/**'
+      - 'app/api/public/rastreo/**'
+      - 'app/api/public/ubicacion/**'
+      - 'app/api/admin/cadetes/**'
+      - 'app/api/admin/torre-control/**'
+      - 'app/api/admin/consumo-supabase/**'
+      - 'app/(principal)/cadeteria/**'
+      - 'components/torre-control/**'
+      - 'components/ubicacion/**'
+      - 'components/cadeteria/**'
+      - 'hooks/usePedidosRealtime.ts'
+      - 'hooks/useCadetes.ts'
+      - 'servicios/supabase/pedidos.ts'
+      - 'infra/osrm/**'
+      - 'scripts/medir-trayectorias.mjs'
+  push:
+    branches:
+      - main
+    paths:
+      - 'app/chefsitos/**'
+      - 'app/api/puntos/**'
+      - 'app/api/admin/puntos/**'
+      - 'app/(principal)/chefsitos-admin/**'
+      - 'app/api/tienda/pedido/**'
+      - 'app/api/admin/premios/**'
+      - 'hooks/useClubCompra.ts'
+      - 'components/carta/**'
+      - 'components/chefsitos/**'
+      - 'bot-chefsitos/**'
+      - 'lib/**'
+      - 'supabase/**'
+      - 'tests/**'
+      - '.github/workflows/chefsitos.yml'
+      - 'app/cadete-en-vivo/**'
+      - 'app/ubicacion/**'
+      - 'app/api/public/rastreo/**'
+      - 'app/api/public/ubicacion/**'
+      - 'app/api/admin/cadetes/**'
+      - 'app/api/admin/torre-control/**'
+      - 'app/api/admin/consumo-supabase/**'
+      - 'app/(principal)/cadeteria/**'
+      - 'components/torre-control/**'
+      - 'components/ubicacion/**'
+      - 'components/cadeteria/**'
+      - 'hooks/usePedidosRealtime.ts'
+      - 'hooks/useCadetes.ts'
+      - 'servicios/supabase/pedidos.ts'
+      - 'infra/osrm/**'
+      - 'scripts/medir-trayectorias.mjs'
   workflow_dispatch:
 
 permissions:
@@ -74,7 +124,9 @@ jobs:
             -f supabase/tests/chefsitos_carta.sql \
             -f supabase/tests/despacho.sql \
             -f supabase/tests/consumo_rutas.sql \
+            -f supabase/migrations/041_presupuesto_realtime.sql \
             -f supabase/tests/campanas.sql \
+            -f supabase/tests/presupuesto_realtime.sql \
             -f supabase/tests/club_chefsitos.sql \
             -f supabase/tests/canje_atomico.sql \
             -f supabase/tests/sin_combos.sql \

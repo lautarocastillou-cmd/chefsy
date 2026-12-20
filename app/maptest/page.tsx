@@ -155,7 +155,13 @@ function MapTestContent() {
     // disparar el refetch sin recrearse en cada cambio del pedido.
     actualizarDetallePedidoRef.current = actualizarDetallePedido
     const interval = setInterval(actualizarDetallePedido, 15000)
-    return () => clearInterval(interval)
+    return () => {
+      clearInterval(interval)
+      // Al cambiar/deseleccionar, la referencia vieja no debe seguir disparando consultas.
+      if (actualizarDetallePedidoRef.current === actualizarDetallePedido) {
+        actualizarDetallePedidoRef.current = null
+      }
+    }
   }, [pedidoSeleccionado?.id])
 
   // ── 3. Suscripción en Tiempo Real con Supabase (Cadetes y Pedidos) ───────────
@@ -194,18 +200,28 @@ function MapTestContent() {
     // a `anon`. La señal por broadcast no trae la fila, así que en vez de
     // parchar el estado local se recarga desde la API, que ya devuelve los
     // pedidos con sus datos completos.
+    // Agrupar ráfagas de avisos: un solo refresco por ventana de 250 ms.
+    let timerRefresco: ReturnType<typeof setTimeout> | undefined
+    const refrescar = () => {
+      if (timerRefresco) return
+      timerRefresco = setTimeout(() => {
+        timerRefresco = undefined
+        recargarActivos()
+        void actualizarDetallePedidoRef.current?.()
+      }, 250)
+    }
     const clientePedidos = crearClienteEscucha()
     const canalPedidos = clientePedidos?.channel(CANAL_PEDIDOS)
       .on('broadcast', { event: 'cambio' }, (mensaje) => {
         const payload = mensaje.payload as { id?: unknown } | undefined
         if (!esAvisoPedidosValido(payload)) return
         if (pedidoSeleccionado?.id && typeof payload?.id === 'string' && payload.id !== pedidoSeleccionado.id) return
-        recargarActivos()
-        actualizarDetallePedidoRef.current?.()
+        refrescar()
       })
       .subscribe()
 
     return () => {
+      if (timerRefresco) clearTimeout(timerRefresco)
       supabaseAnon.removeChannel(canal)
       if (canalPedidos) clientePedidos?.removeChannel(canalPedidos)
     }

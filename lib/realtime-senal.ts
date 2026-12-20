@@ -26,7 +26,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import { emitirContado } from './monitor-consumo'
+import { emitirContado, type CategoriaPresupuesto, type ReservadorGlobal } from './monitor-consumo'
 
 function obtenerUrlYClave(): { url: string; clave: string } | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL
@@ -50,10 +50,11 @@ export async function emitirSenal(
   canal: string,
   evento: string,
   payload: Record<string, unknown>,
-  adicional?: string | string[]
-): Promise<boolean> {
+  adicional?: string | string[],
+  categoria: CategoriaPresupuesto = 'otros'
+): Promise<{ descontado: boolean; publicado: boolean }> {
   const topics = [canal, ...(Array.isArray(adicional) ? adicional : adicional ? [adicional] : [])]
-  return emitirSenales(topics.map((topic) => ({ topic, event: evento, payload })))
+  return emitirSenales(topics.map((topic) => ({ topic, event: evento, payload })), categoria)
 }
 
 /**
@@ -63,11 +64,12 @@ export async function emitirSenal(
  * conexiones salientes del servidor.
  */
 export async function emitirSenales(
-  mensajes: { topic: string; event: string; payload: Record<string, unknown> }[]
-): Promise<boolean> {
-  if (!mensajes.length) return false
+  mensajes: { topic: string; event: string; payload: Record<string, unknown> }[],
+  categoria: CategoriaPresupuesto = 'otros'
+): Promise<{ descontado: boolean; publicado: boolean }> {
+  if (!mensajes.length) return { descontado: false, publicado: false }
   const config = obtenerUrlYClave()
-  if (!config) return false
+  if (!config) return { descontado: false, publicado: false }
 
   const enviar = async () => {
     const res = await fetch(`${config.url}/realtime/v1/api/broadcast`, {
@@ -85,7 +87,19 @@ export async function emitirSenales(
     if (!res.ok) throw new Error('Realtime respondió ' + res.status)
   }
 
-  return emitirContado(enviar, mensajes.length)
+  // Reserva global por bloques contra Supabase. El import es dinámico y sólo
+  // corre del lado del servidor, que es el único que emite: el cliente nunca
+  // ejecuta esta ruta.
+  const reservarGlobal: ReservadorGlobal = async (cat, unidades) => {
+    const { obtenerSupabaseAdmin } = await import('./supabase-admin')
+    const { data, error } = await obtenerSupabaseAdmin().rpc('reservar_presupuesto_realtime', {
+      p_categoria: cat,
+      p_unidades: unidades,
+    })
+    if (error) throw error
+    return Number(data || 0)
+  }
+  return emitirContado(enviar, mensajes.length, categoria, reservarGlobal)
 }
 
 /**

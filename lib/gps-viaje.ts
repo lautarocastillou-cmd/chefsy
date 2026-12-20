@@ -2,6 +2,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { guardarEnCache, obtenerDeCache, leerConCache } from './cache-servidor'
 import { intervaloViaje } from './consumo'
+import { modoPresupuesto } from './monitor-consumo'
 import { emitirSenal } from './realtime-senal'
 import {
   canalActualFlota,
@@ -70,7 +71,13 @@ export async function prepararGps(db:SupabaseClient,id:string,lat:number,lng:num
     return data.filter(v=>v.cadete_id.toLowerCase()===id)
   }, valor => valor !== null)
   if (!viajes) return {intervaloMs:5000, viajes:[]}
-  return { intervaloMs:intervaloViaje(lat,lng,viajes.map(v=>v.coordenadas)), viajes }
+  const base = intervaloViaje(lat, lng, viajes.map((v) => v.coordenadas))
+  // Degradación por presupuesto GPS: en ahorro/emergencia el cadete mismo
+  // espacía sus envíos en la próxima respuesta, sin tocar la app.
+  const modo = modoPresupuesto('gps')
+  const intervaloMs =
+    modo === 'ahorro' ? Math.max(base, 8000) : modo === 'emergencia' || modo === 'limite' ? Math.max(base, 15000) : base
+  return { intervaloMs, viajes }
 }
 
 // ── ¿Hay alguien mirando? ─────────────────────────────────────────────────────
@@ -139,7 +146,8 @@ export async function avisarGps(
     canalActualFlota(SECRETO, t),
   ].filter((n): n is string => n !== null)
   if (!canales.length) return false
-  return emitirSenal(canales[0], 'posicion', { ...punto }, canales.slice(1))
+  const resultado = await emitirSenal(canales[0], 'posicion', { ...punto }, canales.slice(1), 'gps')
+  return resultado.publicado
 }
 
 const finito=(v:number|null|undefined)=>typeof v==='number'&&Number.isFinite(v)?v:null

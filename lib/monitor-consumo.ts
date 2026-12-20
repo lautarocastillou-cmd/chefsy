@@ -63,72 +63,173 @@ const proceso = globalThis as Proceso
 const monitor = proceso.chefsyConsumo ??= crearMonitor()
 export const resumenConsumo = monitor.resumen
 
-// ── Avisos por Realtime ──────────────────────────────────────────────────────
-// Supabase cobra un mensaje por cada aviso enviado más uno por cada pantalla que
-// lo reciba. El servidor no sabe cuántas hay escuchando: se estima con tres,
-// generoso para un local con pocas motos en calle y una o dos cajas abiertas.
-// El límite cuenta avisos, no bytes, y se mide por instancia: Vercel puede
-// repartir los envíos entre varias. Cada una frena su parte y la Usage de
-// Supabase sigue siendo la cifra que manda.
-const OYENTES_POR_AVISO = 3
-const CUOTA_MENSUAL = 2_000_000
-// Se deja de avisar antes de llegar al tope para que no se corte el servicio.
-const UMBRAL_AVISOS = Math.floor(CUOTA_MENSUAL * 0.7 / OYENTES_POR_AVISO)
-const DIAS_VENTANA = 30
+// ── Avisos por Realtime: presupuesto global por bloques ─────────────────────
+// Supabase cobra un mensaje por envío y uno por pantalla que lo recibe. El
+// servidor no sabe cuántas hay escuchando: se estima con tres por tema
+// publicado. El contador local por instancia no alcanza como límite global
+// (Vercel reparte instancias y cada una reinicia su memoria), así que cada
+// instancia reserva bloques de presupuesto compartido contra Supabase (RPC
+// reservar_presupuesto_realtime) y descuenta de su saldo local en memoria,
+// sin una consulta a la base por punto GPS.
+//
+// Categorías separadas para que el tracking nunca consuma lo reservado a
+// pedidos/cocina/caja. El total reservable (1,4 M) deja 600 mil de margen
+// dentro de la cuota de 2 M del plan gratuito. Si la reserva global falla
+// (p. ej. migración todavía no aplicada), se sigue con el tope local por
+// categoría y se marca respaldoLocal para verlo en el panel.
 
-export function crearContadorRealtime(ahora = Date.now) {
-  const dias = new Map<number, number>()
-  function ventana() {
-    const dia = Math.floor(ahora() / 86_400_000)
-    for (const d of dias.keys()) if (d <= dia - DIAS_VENTANA) dias.delete(d)
-    return dia
+export type CategoriaPresupuesto = 'gps' | 'operaciones' | 'otros'
+/** descontado: se cobró presupuesto. publicado: el endpoint aceptó el envío. */
+export type ResultadoEmision = { descontado: boolean; publicado: boolean }
+export type ReservadorGlobal = (categoria: CategoriaPresupuesto, unidades: number) => Promise<number>
+export type ModoPresupuesto = 'normal' | 'preventivo' | 'ahorro' | 'emergencia' | 'limite'
+
+const PRESUPUESTOS: Record<CategoriaPresupuesto, number> = {
+  gps: 800_000,
+  operaciones: 400_000,
+  otros: 200_000,
+}
+const CUOTA_MENSUAL = 2_000_000
+const MENSAJES_POR_TEMA = 3
+const TAM_BLOQUE = 1000
+
+export function crearContadorRealtime(reservarGlobalCtor?: ReservadorGlobal) {
+  type EstadoCategoria = { saldo: number; reservado: number; usado: number }
+  const categorias: Record<CategoriaPresupuesto, EstadoCategoria> = {
+    gps: { saldo: 0, reservado: 0, usado: 0 },
+    operaciones: { saldo: 0, reservado: 0, usado: 0 },
+    otros: { saldo: 0, reservado: 0, usado: 0 },
   }
-  function emitidos() {
-    const dia = ventana()
-    let total = 0
-    for (const n of dias.values()) total += n
-    return { dia, total }
+  let exitosas = 0
+  let fallidas = 0
+  let evitadas = 0
+  let respaldoLocal = false
+  let cola: Promise<void> = Promise.resolve()
+
+  function conCola<T>(fn: () => Promise<T>): Promise<T> {
+    const run = cola.then(fn, fn)
+    cola = run.then(() => undefined, () => undefined)
+    return run
   }
+  function modoDe(categoria: CategoriaPresupuesto): ModoPresupuesto {
+    const { reservado } = categorias[categoria]
+    const presupuesto = PRESUPUESTOS[categoria]
+    if (reservado >= presupuesto) return 'limite'
+    const pct = reservado / presupuesto
+    if (pct >= 0.9) return 'emergencia'
+    if (pct >= 0.75) return 'ahorro'
+    if (pct >= 0.6) return 'preventivo'
+    return 'normal'
+  }
+  async function reservarBloque(
+    categoria: CategoriaPresupuesto,
+    minimo: number,
+    reservarGlobal?: ReservadorGlobal,
+  ) {
+    const estado = categorias[categoria]
+    const bloque = Math.max(TAM_BLOQUE, minimo)
+    let otorgado = 0
+    let falloReserva = false
+    const reservar = reservarGlobal ?? reservarGlobalCtor
+    if (reservar) {
+      try {
+        otorgado = await reservar(categoria, bloque)
+      } catch {
+        falloReserva = true
+      }
+    }
+    if (!reservar || falloReserva) {
+      if (!respaldoLocal) {
+        respaldoLocal = true
+        console.warn('[Realtime] Reserva global no disponible: se usa el tope local por instancia.')
+      }
+      otorgado = Math.min(bloque, Math.max(0, PRESUPUESTOS[categoria] - estado.reservado))
+    }
+    estado.saldo += otorgado
+    estado.reservado += otorgado
+    return otorgado
+  }
+
   return {
-    /** Falso cuando ya se emitió de más este mes: conviene volver al reloj de respaldo. */
-    disponible: () => emitidos().total < UMBRAL_AVISOS,
+    modo: modoDe,
+    disponible: (categoria: CategoriaPresupuesto = 'gps') =>
+      categorias[categoria].reservado < PRESUPUESTOS[categoria],
     /**
-     * Cuenta los avisos antes de enviarlos. Se cobra uno por canal publicado, y
-     * una sola llamada puede publicar en varios. Si después falla la red, ya
-     * quedó contado: se prefiere frenarse un poco antes antes que pasarse.
+     * Descuenta presupuesto antes de enviar: si la red falla igual quedó
+     * descontado (conservador), pero el campo publicado distingue ese caso.
      */
-    async emitir(enviar: () => Promise<void>, canales = 1) {
-      const { dia, total } = emitidos()
-      if (total + canales > UMBRAL_AVISOS) return false
-      dias.set(dia, (dias.get(dia) ?? 0) + canales)
-      await ejecutarMedido(enviar)
-      return true
+    async emitir(
+      enviar: () => Promise<void>,
+      canales = 1,
+      categoria: CategoriaPresupuesto = 'otros',
+      reservarGlobal?: ReservadorGlobal,
+    ): Promise<ResultadoEmision> {
+      const unidades = Math.max(1, canales) * MENSAJES_POR_TEMA
+      const estado = categorias[categoria]
+      if (estado.saldo < unidades) {
+        await conCola(async () => {
+          if (estado.saldo < unidades) await reservarBloque(categoria, unidades, reservarGlobal)
+        })
+      }
+      if (estado.saldo < unidades) {
+        evitadas++
+        return { descontado: false, publicado: false }
+      }
+      estado.saldo -= unidades
+      estado.usado += unidades
+      try {
+        await enviar()
+        exitosas++
+        return { descontado: true, publicado: true }
+      } catch (error) {
+        fallidas++
+        console.warn('[Realtime] No se pudo emitir la señal:', error)
+        return { descontado: true, publicado: false }
+      }
     },
     resumen() {
-      const { total } = emitidos()
+      const detalle = (categoria: CategoriaPresupuesto) => {
+        const e = categorias[categoria]
+        return {
+          presupuesto: PRESUPUESTOS[categoria],
+          reservado: e.reservado,
+          usado: e.usado,
+          saldo: e.saldo,
+          restante: Math.max(0, PRESUPUESTOS[categoria] - e.reservado),
+          modo: modoDe(categoria),
+        }
+      }
+      const porCategoria = {
+        gps: detalle('gps'),
+        operaciones: detalle('operaciones'),
+        otros: detalle('otros'),
+      }
       return {
-        avisos: total,
-        mensajesEstimados: total * OYENTES_POR_AVISO,
+        categorias: porCategoria,
+        modo: modoDe('gps'),
+        mensajesEstimados: porCategoria.gps.usado + porCategoria.operaciones.usado + porCategoria.otros.usado,
+        reservadoTotal: porCategoria.gps.reservado + porCategoria.operaciones.reservado + porCategoria.otros.reservado,
+        presupuestoTotal:
+          PRESUPUESTOS.gps + PRESUPUESTOS.operaciones + PRESUPUESTOS.otros,
         cuotaMensual: CUOTA_MENSUAL,
-        umbralAvisos: UMBRAL_AVISOS,
+        publicacionesExitosas: exitosas,
+        publicacionesFallidas: fallidas,
+        publicacionesEvitadas: evitadas,
+        respaldoLocal,
       }
     },
   }
 }
 
-// La señal es una optimización, nunca una garantía: un fallo acá no puede
-// interrumpir la posición que la disparó.
-async function ejecutarMedido(enviar: () => Promise<void>) {
-  try {
-    await enviar()
-  } catch (error) {
-    console.warn('[Realtime] No se pudo emitir la señal:', error)
-  }
-}
-
 const realtime = proceso.chefsyRealtime ??= crearContadorRealtime()
-export const realtimeDisponible = () => realtime.disponible()
-export const emitirContado = (enviar: () => Promise<void>, canales = 1) => realtime.emitir(enviar, canales)
+export const realtimeDisponible = (categoria: CategoriaPresupuesto = 'gps') => realtime.disponible(categoria)
+export const modoPresupuesto = (categoria: CategoriaPresupuesto = 'gps') => realtime.modo(categoria)
+export const emitirContado = (
+  enviar: () => Promise<void>,
+  canales = 1,
+  categoria: CategoriaPresupuesto = 'otros',
+  reservarGlobal?: ReservadorGlobal,
+): Promise<ResultadoEmision> => realtime.emitir(enviar, canales, categoria, reservarGlobal)
 export const resumenRealtime = () => realtime.resumen()
 
 export const fetchMedido: typeof fetch = async (input, init) => {

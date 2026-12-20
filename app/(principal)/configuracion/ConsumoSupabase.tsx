@@ -33,6 +33,13 @@ export default function ConsumoSupabase() {
     return () => { activo = false; clearTimeout(reloj); ac.abort() }
   }, [revision])
   const filas = datos?.filas ?? []
+  const etiquetaModo: Record<string, string> = {
+    normal: 'Normal',
+    preventivo: 'Preventivo',
+    ahorro: 'Ahorro',
+    emergencia: 'Emergencia',
+    limite: 'Límite alcanzado',
+  }
   const tarjeta = 'rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900'
   return <div className="space-y-4">
     <section className={tarjeta}>
@@ -91,24 +98,32 @@ export default function ConsumoSupabase() {
     {datos && <section className={tarjeta} aria-labelledby="consumo-realtime">
       <h2 id="consumo-realtime" className="text-lg font-bold">Avisos en vivo (Realtime)</h2>
       <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-        Cada posición de un cadete en viaje publica un aviso por cada pedido abierto y uno por la flota.
-        Supabase cobra un mensaje por el envío y uno por cada pantalla que lo reciba. Al llegar al 70 % de la cuota
-        mensual se dejan de publicar y los mapas vuelven al refresco por reloj.
+        Presupuesto global por bloques, separado por categoría: GPS, operaciones de pedidos/caja y otros.
+        Supabase cobra un mensaje por el envío y uno por cada pantalla que lo reciba (acá se estiman 3 por tema).
+        Al agotarse el presupuesto GPS, los mapas vuelven al refresco por reloj sin tocar las operaciones.
       </p>
       <div className="mt-4 grid gap-3 sm:grid-cols-3">
         {([
-          ['Avisos de esta instancia', numero(datos.realtime.avisos)],
-          ['Mensajes estimados (30 días)', numero(datos.realtime.mensajesEstimados)],
-          ['Cuota mensual del plan', numero(datos.realtime.cuotaMensual)],
+          ['Modo GPS actual', etiquetaModo[datos.realtime.modo]],
+          ['Reservado GPS', numero(datos.realtime.categorias.gps.reservado) + ' / ' + numero(datos.realtime.categorias.gps.presupuesto)],
+          ['Reservado operaciones', numero(datos.realtime.categorias.operaciones.reservado) + ' / ' + numero(datos.realtime.categorias.operaciones.presupuesto)],
+          ['Reservado otros', numero(datos.realtime.categorias.otros.reservado) + ' / ' + numero(datos.realtime.categorias.otros.presupuesto)],
+          ['Publicaciones exitosas', numero(datos.realtime.publicacionesExitosas)],
+          ['Evitadas por presupuesto', numero(datos.realtime.publicacionesEvitadas)],
         ] as const).map(([texto, valor]) => <div key={texto} className="rounded-xl bg-slate-100 p-3 dark:bg-slate-800">
           <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">{texto}</p>
           <p className="mt-1 text-xl font-bold tabular-nums">{valor}</p>
         </div>)}
       </div>
       <p role="status" className="mt-3 text-sm font-semibold">
-        {datos.realtime.avisos >= datos.realtime.umbralAvisos
-          ? 'Se llegó al tope de esta instancia: los mapas siguen por el reloj de respaldo.'
-          : 'Publicando en vivo. Restan ' + numero(datos.realtime.umbralAvisos - datos.realtime.avisos) + ' avisos antes del tope de esta instancia.'}
+        {datos.realtime.respaldoLocal
+          ? 'La reserva global no está disponible: se está usando el tope local por instancia. Revisar la migración de presupuesto.'
+          : datos.realtime.modo === 'limite'
+            ? 'Presupuesto GPS agotado: el seguimiento muestra la última posición guardada y sigue por el reloj de respaldo.'
+            : 'Quedan ' + numero(datos.realtime.categorias.gps.restante) + ' mensajes estimados de GPS por reservar en este ciclo.'}
+      </p>
+      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+        Publicaciones fallidas de red en esta instancia: {numero(datos.realtime.publicacionesFallidas)}. El consumo es por instancia hasta contrastarlo con Usage de Supabase.
       </p>
     </section>}
   </div>
