@@ -34,6 +34,19 @@ export async function POST(request: Request) {
   const referencia = body?.codigo
   if (!esCodigoValido(referencia)) return fallo('Revisá la referencia.', 400)
   try {
+    if (body.accion === 'reenviar') {
+      if (typeof body.id !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(body.id)
+        || !Number.isInteger(body.envios) || body.envios < 0 || body.envios >= 4) {
+        return fallo('Actualizá la lista de solicitudes.', 400)
+      }
+      const { data, error } = await obtenerSupabaseAdmin().rpc('club_reencolar_admin', {
+        solicitud: body.id, referencia, intentos: body.envios,
+      })
+      if (error?.code === 'PGRST202') return fallo('Aplicá la migración 040 en Supabase.', 503)
+      if (error) throw error
+      return data ? Response.json({ enCola: true }, { headers })
+        : fallo('No se pudo reenviar. Actualizá la lista y verificá que haya pasado un minuto desde el último envío.', 409)
+    }
     if (body.accion === 'rechazar') {
       const { data, error } = await obtenerSupabaseAdmin().rpc('rechazar_solicitud_pin', {
         p_codigo: referencia, p_actor: sesion.usuario,
