@@ -189,6 +189,10 @@ export function crearContadorRealtime(
     if (pct >= 0.6) return 'preventivo'
     return 'normal'
   }
+  function esperaBackoff(fallos: number) {
+    const base = fallos <= 1 ? BLOQUEO_FALLO_MS : fallos === 2 ? 30000 : fallos === 3 ? 60000 : 120000
+    return base + Math.floor(Math.random() * 1000)
+  }
   function conCola<T>(categoria: CategoriaPresupuesto, fn: () => Promise<T>): Promise<T> {
     const run = colas[categoria].then(fn, fn)
     colas[categoria] = run.then(() => undefined, () => undefined)
@@ -234,12 +238,22 @@ export function crearContadorRealtime(
       if (categoria === 'gps') {
         // Sin RPC sana no hay presupuesto GPS nuevo: se publica sólo con
         // saldo ya reservado y se reintenta espaciado, no por punto.
-        bloqueosHasta[categoria] = ahora() + BLOQUEO_FALLO_MS
+        bloqueosHasta[categoria] = ahora() + esperaBackoff(fallosReserva[categoria])
+        return 0
+      }
+      // Un agotamiento ya confirmado por la RPC no se reabre con contingencia:
+      // una caída posterior de la comunicación no resucita presupuesto.
+      const globalConocido = globalPorCategoria[categoria]
+      if (globalConocido && globalConocido.reservadoGlobal >= globalConocido.presupuesto) {
+        bloqueosHasta[categoria] = ahora() + esperaBackoff(fallosReserva[categoria])
         return 0
       }
       const cupoRespaldo = Math.max(0, LIMITE_RESPALDO[categoria] - respaldoUsado[categoria])
       otorgado = Math.min(bloque, cupoRespaldo)
       respaldoUsado[categoria] += otorgado
+      if (otorgado === 0) {
+        bloqueosHasta[categoria] = ahora() + esperaBackoff(fallosReserva[categoria])
+      }
     } else if (otorgado === 0) {
       // La RPC confirmó agotamiento: no volver a preguntar por cada punto.
       bloqueosHasta[categoria] = ahora() + BLOQUEO_AGOTADO_MS

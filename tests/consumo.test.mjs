@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {esperaRastreo,enviarPosicion,unirConsultas,intervaloViaje} from '../lib/consumo.ts'
+import {esperaRastreo,esperaSeguimiento,enviarPosicion,unirConsultas,intervaloViaje} from '../lib/consumo.ts'
 import {registrarTramo} from '../lib/tramo-cadete.ts'
 import {guardarEnCache,obtenerDeCache,invalidarCache} from '../lib/cache-servidor.ts'
 
@@ -70,4 +70,16 @@ test('la entrega más cercana acelera el GPS sin enviar ruido ni repetir puntos 
     assert.equal(enviarPosicion(p,p.lat,p.lng,45000,ms),true)
   }
   assert.equal(enviarPosicion(p,destino(300).latitud,-65,30000,espera()),false)
+})
+
+test('seguimiento con canal saludable baja el respaldo a 30 o 45 segundos',()=>{
+ const ahora=100000
+ assert.equal(esperaSeguimiento('en_camino',true,true,0,ahora-5000,ahora),30000)
+ assert.equal(esperaSeguimiento('en_camino',false,true,0,ahora-5000,ahora),45000)
+ assert.equal(esperaSeguimiento('en_camino',true,true,0,ahora-30000,ahora),10000)
+ assert.equal(esperaSeguimiento('en_camino',true,true,0,0,ahora),10000)
+ assert.equal(esperaSeguimiento('en_camino',true,false,0,ahora-1000,ahora),5000)
+ assert.equal(esperaSeguimiento('en_camino',false,false,0,ahora-1000,ahora),10000)
+ assert.equal(esperaSeguimiento('entregado',true,true,0,ahora,ahora),0)
+ assert.equal(esperaSeguimiento('en_camino',true,true,2,ahora,ahora),20000)
 })

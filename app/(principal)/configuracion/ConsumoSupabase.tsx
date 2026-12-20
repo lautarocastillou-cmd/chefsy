@@ -118,13 +118,13 @@ export default function ConsumoSupabase() {
       </div>
       <p role="status" className="mt-3 text-sm font-semibold">
         {datos.realtime.respaldoLocal
-          ? 'La reserva global no está disponible: se está usando el tope local por instancia. Revisar la migración de presupuesto.'
-          : datos.realtime.modo === 'limite'
+          ? 'La reserva global no responde para alguna categoría: el GPS sigue sólo con saldo ya reservado y operaciones tiene contingencia acotada.'
+          : (datos.realtime.modoGlobal ?? datos.realtime.modo) === 'limite'
             ? 'Presupuesto GPS agotado: el seguimiento muestra la última posición guardada y sigue por el reloj de respaldo.'
             : 'Quedan ' + numero(datos.realtime.categorias.gps.restanteGlobal ?? datos.realtime.categorias.gps.restante) + ' mensajes estimados de GPS por reservar en este ciclo.'}
       </p>
       <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-        Publicaciones fallidas de red en esta instancia: {numero(datos.realtime.publicacionesFallidas)}. El consumo es por instancia hasta contrastarlo con Usage de Supabase.
+        Salud de la reserva global: {datos.realtime.respaldoLocal ? 'sin conexión (respaldo local acotado en operaciones)' : 'saludable'}. Publicaciones fallidas de red en esta instancia: {numero(datos.realtime.publicacionesFallidas)}. El consumo local es por instancia hasta contrastarlo con Usage de Supabase.
       </p>
     </section>}
   </div>

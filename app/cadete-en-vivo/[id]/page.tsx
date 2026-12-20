@@ -3,7 +3,7 @@
 import { memo, use, useEffect, useState, useRef } from 'react'
 import dynamic from 'next/dynamic'
 import { Pedido } from '@/tipos'
-import { esperaRastreo } from '@/lib/consumo'
+import { esperaRastreo, esperaSeguimiento } from '@/lib/consumo'
 import { canalRastreo, crearClienteEscucha } from '@/lib/pedidos-broadcast'
 import { leerCanalesEnVivo, leerPuntoEnVivo, type PuntoEnVivo } from '@/lib/rastreo-en-vivo'
 import { debeMostrarDestinoDirecto } from '@/lib/rastreo-estado'
@@ -193,6 +193,8 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
     let activo=true, ocupado=false, pendiente=false, conectado=false
     let estado='', proxima=false, fallos=0, ultimo=0
     let ultimoPunto=0
+    let ultimoPuntoEnVivo=0
+    let ultimoAvisoEscucha=0
     let etag: string | null = null
     let asignado:string|null=null
     // El punto en vivo entra por el canal y se dibuja sin volver a pedir el
@@ -202,6 +204,7 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
       if(!activo || document.hidden || estado!=='en_camino' || !asignado || punto.cadete_id!==asignado ||
         punto.t<=ultimoPunto) return
       ultimoPunto=punto.t
+      ultimoPuntoEnVivo=Date.now()
       const coords={latitud:punto.latitud,longitud:punto.longitud}
       setPedido(prev=>prev && prev.estado==='en_camino' && prev.cadete_id===punto.cadete_id
         ? {...prev,gps_t:punto.t,cadete_gps_activo:true,cadete_coordenadas:coords,
@@ -219,6 +222,8 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
     // servidor deja de publicar para no gastar mensajes sin nadie que los vea.
     const avisarEscucha=()=>{
       if(document.hidden || estado!=='en_camino') return
+      if(Date.now()-ultimoAvisoEscucha<55000) return
+      ultimoAvisoEscucha=Date.now()
       void fetch('/api/public/rastreo',{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({id:pedidoId}),cache:'no-store',keepalive:true}).catch(()=>{})
     }
@@ -354,7 +359,7 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
         // Con el canal en vivo conectado el reloj es sólo un respaldo: recupera
         // señales perdidas y cambios de paradas, ya no el movimiento. Sin él
         // (sin cuota de mensajes, Realtime caído) sigue siendo la única fuente.
-        const espera=esperaRastreo(estado,proxima,conectado,fallos)
+        const espera=esperaSeguimiento(estado,proxima,conectado,fallos,ultimoPuntoEnVivo,Date.now())
         programar(pendiente && espera?Math.max(200,3200-(Date.now()-ultimo)):espera)
       }
     }

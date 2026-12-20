@@ -7,6 +7,23 @@ export function esperaRastreo(estado:string, proxima:boolean, conectado:boolean,
   return estado==='nuevo'?90_000:estado==='en_cocina'?60_000:30_000
 }
 
+/**
+ * Espera del reloj de respaldo del seguimiento público. Estar suscripto no
+ * alcanza: si las posiciones llegan recientes, el poll baja a 30/45 s y el
+ * movimiento lo sigue marcando Realtime; si están atrasadas, vuelve a 10 s.
+ */
+export function esperaSeguimiento(
+  estado: string, proxima: boolean, conectado: boolean, fallos: number,
+  ultimoPuntoEnVivo: number, ahora: number,
+) {
+  if (estado === 'entregado' || estado === 'cancelado') return 0
+  if (fallos) return esperaRastreo(estado, proxima, conectado, fallos)
+  if (estado !== 'en_camino' || !conectado) return esperaRastreo(estado, proxima, conectado, fallos)
+  const edad = ultimoPuntoEnVivo > 0 ? ahora - ultimoPuntoEnVivo : Infinity
+  if (edad <= 15000) return proxima ? 30000 : 45000
+  return 10000
+}
+
 export function enviarPosicion(prev:{lat:number;lng:number;cuando:number}|null,lat:number,lng:number,ahora:number, intervalo=8000) {
   if (!prev) return true
   const lapso=ahora-prev.cuando
