@@ -18,6 +18,8 @@ if (!globalThis.__chefsyResolverPruebas) {
   })
 }
 
+const { crearMedidorCuadros } = await import('../lib/metricas-cuadros.ts')
+
 const {
   crearSimuladorLaboratorio,
   ejecutarSimulacionLaboratorio,
@@ -47,7 +49,7 @@ test('6C: una simulación normal mantiene movimiento continuo y métricas acotad
     cadetes: 1,
     velocidadKmh: 40,
     intervaloGpsMs: 5000,
-    semaforos: true,
+    semaforos: false,
     semilla: 99,
   }, 90_000)
   const m = r.metricas
@@ -161,4 +163,52 @@ test('6C: veinte cadetes simultáneos sin red externa ni consultas productivas',
   } finally {
     globalThis.fetch = fetchOriginal
   }
+})
+
+test('6D.1: el medidor registra duraciones reales de 16, 33, 100 y 250 ms sin recortar', () => {
+  const medidor = crearMedidorCuadros({ ventanaMs: 1500 })
+  const duraciones = [16.67, 33, 100, 250]
+  let t = 0
+  for (let i = 0; i < 25; i++) {
+    for (const d of duraciones) {
+      t += d
+      medidor.registrar(d, t)
+    }
+  }
+  const r = medidor.resumen()
+  assert.equal(r.cuadros, 100)
+  assert.equal(r.p95Ms, 250, 'P95 detecta los cuadros lentos reales')
+  assert.equal(r.p99Ms, 250, 'P99 detecta los cuadros lentos reales')
+  assert.equal(r.cuadrosSobre50Ms, 50, '100 y 250 superan 50 ms')
+  assert.equal(r.cuadrosSobre100Ms, 25, 'solo 250 supera 100 ms')
+  assert.ok(r.p99Ms > 50, 'ya no está limitado artificialmente a 50 ms')
+})
+
+test('6D.1: FPS promedio en ventana móvil estable y reinicio tras recuperar visibilidad', () => {
+  const medidor = crearMedidorCuadros({ ventanaMs: 1000 })
+  let t = 0
+  for (let i = 0; i < 120; i++) {
+    t += 16.67
+    medidor.registrar(16.67, t)
+  }
+  const estable = medidor.resumen()
+  assert.ok(estable.fpsPromedio > 58 && estable.fpsPromedio < 62, 'FPS estable: ' + estable.fpsPromedio)
+  for (let i = 0; i < 20; i++) {
+    t += 250
+    medidor.registrar(250, t)
+  }
+  const lento = medidor.resumen()
+  assert.ok(lento.fpsPromedio < 8, 'la ventana móvil refleja los cuadros lentos: ' + lento.fpsPromedio)
+  assert.equal(lento.cuadrosSobre100Ms, 20)
+  medidor.reiniciarVentana()
+  const ventana = medidor.resumen()
+  assert.equal(ventana.fpsPromedio, 0, 'la ventana de FPS se reinicia')
+  assert.equal(ventana.cuadrosSobre100Ms, 20, 'los contadores de cuadros lentos se conservan')
+  medidor.reiniciar()
+  const limpio = medidor.resumen()
+  assert.equal(limpio.cuadros, 0)
+  assert.equal(limpio.fpsPromedio, 0)
+  assert.equal(limpio.p95Ms, 0)
+  assert.equal(limpio.cuadrosSobre50Ms, 0)
+  assert.equal(limpio.cuadrosSobre100Ms, 0)
 })

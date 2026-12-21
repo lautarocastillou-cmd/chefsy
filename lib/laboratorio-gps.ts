@@ -314,6 +314,7 @@ type CadeteSimulado = {
   cambioRealizado: boolean
   cambioContador: number
   aciertosTrasUltimoCambio: number
+  primeraMuestraRecibida: boolean
 }
 
 export type EstadoCadeteLaboratorio = {
@@ -551,6 +552,7 @@ export function crearSimuladorLaboratorio(configEntrada: Partial<ConfiguracionLa
         ultimaRecepcionMs: 0,
         siguienteRespaldoMs: umbralesSaludGps(intervalo, false).respaldoMs,
         cambioRealizado: false, cambioContador: 0, aciertosTrasUltimoCambio: 0,
+        primeraMuestraRecibida: false,
       }
       cadete.eventos = crearEventos(cadete, rng, intervalo)
       // Polilínea verdadera usada para desviación y latencia (1 muestra por segundo).
@@ -604,6 +606,7 @@ export function crearSimuladorLaboratorio(configEntrada: Partial<ConfiguracionLa
              cadete.eventos[cadete.siguienteEvento].llegadaMs <= tiempoSimuladoMs) {
         const ev = cadete.eventos[cadete.siguienteEvento++]
         metricas.muestrasRecibidas++
+        cadete.primeraMuestraRecibida = true
         const ok = cadete.reproductor.agregar(
           ev.punto, ev.tServidor, tiempoSimuladoMs, cadete.rutaPlan, 0,
           { intervalo, precision: ev.precision },
@@ -635,7 +638,7 @@ export function crearSimuladorLaboratorio(configEntrada: Partial<ConfiguracionLa
       cadete.ultimaVerdad = verdad
 
       const met = cadete.reproductor.metricas()
-      if (tiempoSimuladoMs > 2000 && verdad.velocidadMs > 1 && met.velocidad < 0.5 && teniaPendiente) {
+      if (cadete.primeraMuestraRecibida && verdad.velocidadMs > 1 && met.velocidad < 0.5) {
         metricas.tiempoDetenidoIncorrectoMs += dt
       }
       if (!teniaPendiente && movimientoVisual > 0.0001) {

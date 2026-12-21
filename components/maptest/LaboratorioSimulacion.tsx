@@ -24,6 +24,7 @@ import {
   type SimuladorLaboratorio,
 } from '@/lib/laboratorio-gps'
 import type { CalidadSenal } from '@/lib/trayecto-gps'
+import { crearMedidorCuadros, type ResumenCuadros } from '@/lib/metricas-cuadros'
 
 const COLORES_CADETE = [
   '#10b981', '#38bdf8', '#f59e0b', '#f472b6', '#a78bfa',
@@ -42,9 +43,7 @@ const MULTIPLICADORES = [0.5, 1, 2, 4]
 
 type EstadoUI = {
   metricas: MetricasLaboratorio
-  fpsPromedio: number
-  p95CuadroMs: number
-  cuadrosMedidos: number
+  cuadros: ResumenCuadros
 }
 
 function formatearDuracion(ms: number) {
@@ -135,7 +134,8 @@ export default function LaboratorioSimulacion() {
   const [corriendo, setCorriendo] = useState(false)
   const [mapoListo, setMapoListo] = useState(false)
   const [estadoUI, setEstadoUI] = useState<EstadoUI>(() => ({
-    metricas: completoLaboratorio(null), fpsPromedio: 0, p95CuadroMs: 0, cuadrosMedidos: 0,
+    metricas: completoLaboratorio(null),
+    cuadros: { fpsPromedio: 0, p95Ms: 0, p99Ms: 0, cuadros: 0, cuadrosSobre50Ms: 0, cuadrosSobre100Ms: 0, ventanaMs: 1500 },
   }))
 
   const contenedorMapaRef = useRef<HTMLDivElement>(null)
@@ -144,6 +144,7 @@ export default function LaboratorioSimulacion() {
   const capaMarcadoresRef = useRef<any>(null)
   const marcadoresRef = useRef<Record<string, any>>({})
   const simuladorRef = useRef<SimuladorLaboratorio | null>(null)
+  const medidorCuadrosRef = useRef(crearMedidorCuadros())
 
   useEffect(() => { configRef.current = config }, [config])
 
@@ -214,7 +215,11 @@ export default function LaboratorioSimulacion() {
 
   const inicializarSimulacion = useCallback((nuevaConfig: ConfiguracionLaboratorio) => {
     simuladorRef.current = crearSimuladorLaboratorio(nuevaConfig)
-    setEstadoUI({ metricas: completoLaboratorio(simuladorRef.current.estado()), fpsPromedio: 0, p95CuadroMs: 0, cuadrosMedidos: 0 })
+    medidorCuadrosRef.current.reiniciar()
+    setEstadoUI({
+      metricas: completoLaboratorio(simuladorRef.current.estado()),
+      cuadros: medidorCuadrosRef.current.resumen(),
+    })
     dibujarEscenario()
     const resultado = simuladorRef.current.estado()
     const capa = capaMarcadoresRef.current
@@ -244,49 +249,58 @@ export default function LaboratorioSimulacion() {
     let raf = 0
     let ultimo = performance.now()
     let ultimoReporte = performance.now()
-    let inicioVentana = ultimo
-    let cuadrosVentana = 0
-    const duracionesCuadro: number[] = []
     let cancelado = false
+
+    const alCambiarVisibilidad = () => {
+      const ahora = performance.now()
+      // No medir el tiempo oculto ni arrastrar el primer delta al volver.
+      medidorCuadrosRef.current.reiniciarVentana()
+      ultimo = ahora
+      ultimoReporte = ahora
+    }
 
     const paso = (ahora: number) => {
       if (cancelado) return
-      const deltaReal = Math.min(50, Math.max(0, ahora - ultimo))
+      if (document.hidden) {
+        ultimo = ahora
+        raf = requestAnimationFrame(paso)
+        return
+      }
+      const deltaReal = Math.max(0, ahora - ultimo)
       ultimo = ahora
+      // Para física/animación protegemos saltos por pestaña oculta o bloqueos;
+      // las métricas de rendimiento usan la duración REAL sin recortar.
+      const deltaSimulacion = Math.min(50, deltaReal)
       const multiplicador = configRef.current.multiplicadorTiempo
       const simulador = simuladorRef.current
       if (simulador) {
-        simulador.avanzarSimulacion(deltaReal * multiplicador)
+        medidorCuadrosRef.current.registrar(deltaReal, ahora)
+        simulador.avanzarSimulacion(deltaSimulacion * multiplicador)
         const estado = simulador.estado()
         for (const c of estado.cadetes) {
           const marcador = marcadoresRef.current[c.id]
           if (marcador) marcador.setLatLng([c.visible[0], c.visible[1]])
         }
-        cuadrosVentana++
-        duracionesCuadro.push(deltaReal)
-        if (duracionesCuadro.length > 180) duracionesCuadro.shift()
         if (ahora - ultimoReporte >= 250) {
-          const transcurrido = ahora - inicioVentana
-          const fpsPromedio = transcurrido > 0 ? cuadrosVentana * 1000 / transcurrido : 0
-          const ordenadas = [...duracionesCuadro].sort((a, b) => a - b)
-          const p95 = ordenadas[Math.min(ordenadas.length - 1, Math.floor(ordenadas.length * 0.95))] ?? 0
           setEstadoUI({
             metricas: estado.metricas,
-            fpsPromedio,
-            p95CuadroMs: p95,
-            cuadrosMedidos: cuadrosVentana,
+            cuadros: medidorCuadrosRef.current.resumen(),
           })
           ultimoReporte = ahora
-          inicioVentana = ahora
-          cuadrosVentana = 0
         }
       }
       raf = requestAnimationFrame(paso)
     }
+
+    document.addEventListener('visibilitychange', alCambiarVisibilidad)
+    medidorCuadrosRef.current.reiniciarVentana()
+    ultimo = performance.now()
+    ultimoReporte = ultimo
     raf = requestAnimationFrame(paso)
     return () => {
       cancelado = true
       cancelAnimationFrame(raf)
+      document.removeEventListener('visibilitychange', alCambiarVisibilidad)
     }
   }, [corriendo, mapoListo])
 
@@ -466,8 +480,10 @@ export default function LaboratorioSimulacion() {
               <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
                 <Gauge size={12} /> Rendimiento
               </div>
-              <Dato etiqueta="FPS promedio" valor={estadoUI.fpsPromedio > 0 ? estadoUI.fpsPromedio.toFixed(1) : '—'} clase={estadoUI.fpsPromedio >= 55 ? 'text-emerald-300' : estadoUI.fpsPromedio >= 30 ? 'text-amber-300' : 'text-rose-300'} />
-              <Dato etiqueta="P95 tiempo por cuadro" valor={estadoUI.p95CuadroMs > 0 ? estadoUI.p95CuadroMs.toFixed(1) + ' ms' : '—'} />
+              <Dato etiqueta="FPS promedio (ventana móvil)" valor={estadoUI.cuadros.fpsPromedio > 0 ? estadoUI.cuadros.fpsPromedio.toFixed(1) : '—'} clase={estadoUI.cuadros.fpsPromedio >= 55 ? 'text-emerald-300' : estadoUI.cuadros.fpsPromedio >= 30 ? 'text-amber-300' : 'text-rose-300'} />
+              <Dato etiqueta="P95 · P99 tiempo por cuadro" valor={estadoUI.cuadros.cuadros > 0 ? estadoUI.cuadros.p95Ms.toFixed(1) + ' · ' + estadoUI.cuadros.p99Ms.toFixed(1) + ' ms' : '—'} clase={estadoUI.cuadros.p99Ms > 100 ? 'text-rose-300' : estadoUI.cuadros.p99Ms > 50 ? 'text-amber-300' : 'text-white'} />
+              <Dato etiqueta="Cuadros > 50 ms · > 100 ms" valor={String(estadoUI.cuadros.cuadrosSobre50Ms) + ' · ' + String(estadoUI.cuadros.cuadrosSobre100Ms)} clase={estadoUI.cuadros.cuadrosSobre100Ms > 0 ? 'text-rose-300' : estadoUI.cuadros.cuadrosSobre50Ms > 0 ? 'text-amber-300' : 'text-emerald-300'} />
+              <Dato etiqueta="Cuadros medidos" valor={String(estadoUI.cuadros.cuadros)} />
               <Dato etiqueta="Procesamiento del motor" valor={m.procesamientoMotorPromedioMs.toFixed(3) + ' ms/paso'} />
               <Dato etiqueta="Cadetes activos" valor={String(m.cadetesActivos)} />
             </section>
