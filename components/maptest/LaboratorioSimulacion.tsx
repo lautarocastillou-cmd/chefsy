@@ -5,12 +5,10 @@ import 'leaflet/dist/leaflet.css'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import {
-  Activity, ArrowLeft, FlaskConical, Gauge, Pause, Play, RefreshCw,
-  Route, SlidersHorizontal, WifiOff,
+  Activity, ArrowLeft, ChevronDown, ChevronUp, Eye, EyeOff, FlaskConical, Gauge,
+  Pause, Play, RefreshCw, Route, SlidersHorizontal, WifiOff,
 } from 'lucide-react'
-import {
-  MAPA_ATTRIBUTION, MAPA_SUBDOMAINS, MAPA_TILES_URL,
-} from '@/lib/ubicacion'
+import { MAPA_ATTRIBUTION, MAPA_SUBDOMAINS, MAPA_TILES_URL } from '@/lib/ubicacion'
 import {
   CONFIGURACION_LABORATORIO_DEFECTO,
   CONSTANTES_LABORATORIO,
@@ -40,6 +38,11 @@ const PRECISIONES = [
 ]
 const CADETES = [1, 5, 10, 20]
 const MULTIPLICADORES = [0.5, 1, 2, 4]
+const TABS_MOVILES: { id: 'simulacion' | 'metricas' | 'escenario'; texto: string }[] = [
+  { id: 'simulacion', texto: 'Simulación' },
+  { id: 'metricas', texto: 'Métricas' },
+  { id: 'escenario', texto: 'Escenario' },
+]
 
 type EstadoUI = {
   metricas: MetricasLaboratorio
@@ -128,14 +131,20 @@ function completoLaboratorio(resultado: ResultadoLaboratorio | null): MetricasLa
   }
 }
 
+function resumenCuadrosVacio(): ResumenCuadros {
+  return { fpsPromedio: 0, p95Ms: 0, p99Ms: 0, cuadros: 0, cuadrosSobre50Ms: 0, cuadrosSobre100Ms: 0, ventanaMs: 1500 }
+}
+
 export default function LaboratorioSimulacion() {
   const [config, setConfig] = useState<ConfiguracionLaboratorio>(CONFIGURACION_LABORATORIO_DEFECTO)
   const configRef = useRef(config)
   const [corriendo, setCorriendo] = useState(false)
   const [mapoListo, setMapoListo] = useState(false)
+  const [panelesVisibles, setPanelesVisibles] = useState(true)
+  const [hojaAbierta, setHojaAbierta] = useState(false)
+  const [seccionHoja, setSeccionHoja] = useState<'simulacion' | 'metricas' | 'escenario'>('simulacion')
   const [estadoUI, setEstadoUI] = useState<EstadoUI>(() => ({
-    metricas: completoLaboratorio(null),
-    cuadros: { fpsPromedio: 0, p95Ms: 0, p99Ms: 0, cuadros: 0, cuadrosSobre50Ms: 0, cuadrosSobre100Ms: 0, ventanaMs: 1500 },
+    metricas: completoLaboratorio(null), cuadros: resumenCuadrosVacio(),
   }))
 
   const contenedorMapaRef = useRef<HTMLDivElement>(null)
@@ -145,8 +154,41 @@ export default function LaboratorioSimulacion() {
   const marcadoresRef = useRef<Record<string, any>>({})
   const simuladorRef = useRef<SimuladorLaboratorio | null>(null)
   const medidorCuadrosRef = useRef(crearMedidorCuadros())
+  const limitesRutaRef = useRef<any>(null)
+  const panelesVisiblesRef = useRef(true)
+  const hojaAbiertaRef = useRef(false)
 
   useEffect(() => { configRef.current = config }, [config])
+  useEffect(() => { panelesVisiblesRef.current = panelesVisibles }, [panelesVisibles])
+  useEffect(() => { hojaAbiertaRef.current = hojaAbierta }, [hojaAbierta])
+
+  const ajustarEncuadre = useCallback(() => {
+    const mapa = mapaRef.current
+    const limites = limitesRutaRef.current
+    const contenedor = contenedorMapaRef.current
+    if (!mapa || !limites?.isValid() || !contenedor) return
+    const ancho = contenedor.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1024)
+    const alto = contenedor.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 768)
+    const movil = ancho < 768
+    let topLeft: [number, number]
+    let bottomRight: [number, number]
+    if (movil) {
+      topLeft = [16, 136]
+      bottomRight = [16, hojaAbiertaRef.current ? Math.min(alto * 0.44, 360) + 16 : 86]
+    } else if (panelesVisiblesRef.current) {
+      topLeft = [324, 92]
+      bottomRight = [332, 54]
+    } else {
+      topLeft = [24, 92]
+      bottomRight = [24, 54]
+    }
+    mapa.fitBounds(limites, {
+      paddingTopLeft: topLeft,
+      paddingBottomRight: bottomRight,
+      maxZoom: 16,
+      animate: false,
+    })
+  }, [])
 
   useEffect(() => {
     if (!contenedorMapaRef.current || mapaRef.current) return
@@ -171,17 +213,27 @@ export default function LaboratorioSimulacion() {
     capaMarcadoresRef.current = L.layerGroup().addTo(mapa)
     mapaRef.current = mapa
     setMapoListo(true)
-    const timer = setTimeout(() => mapa.invalidateSize(), 120)
+    const timer = setTimeout(() => {
+      mapa.invalidateSize()
+      ajustarEncuadre()
+    }, 120)
+    const alRedimensionar = () => {
+      mapa.invalidateSize()
+      ajustarEncuadre()
+    }
+    window.addEventListener('resize', alRedimensionar)
     return () => {
       clearTimeout(timer)
+      window.removeEventListener('resize', alRedimensionar)
       mapa.remove()
       mapaRef.current = null
       capaRutasRef.current = null
       capaMarcadoresRef.current = null
       marcadoresRef.current = {}
+      limitesRutaRef.current = null
       setMapoListo(false)
     }
-  }, [])
+  }, [ajustarEncuadre])
 
   const dibujarEscenario = useCallback(() => {
     const mapa = mapaRef.current
@@ -208,10 +260,9 @@ export default function LaboratorioSimulacion() {
       marcador.bindTooltip(ruta.id, { permanent: false, direction: 'top' })
       marcadoresRef.current[ruta.id] = marcador
     })
-    if (limites.isValid()) {
-      mapa.fitBounds(limites, { padding: [40, 40], maxZoom: 16, animate: false })
-    }
-  }, [])
+    limitesRutaRef.current = limites.isValid() ? limites : null
+    ajustarEncuadre()
+  }, [ajustarEncuadre])
 
   const inicializarSimulacion = useCallback((nuevaConfig: ConfiguracionLaboratorio) => {
     simuladorRef.current = crearSimuladorLaboratorio(nuevaConfig)
@@ -222,10 +273,8 @@ export default function LaboratorioSimulacion() {
     })
     dibujarEscenario()
     const resultado = simuladorRef.current.estado()
-    const capa = capaMarcadoresRef.current
-    if (capa) {
-      const actualizar = (id: string, lat: number, lng: number) => marcadoresRef.current[id]?.setLatLng([lat, lng])
-      resultado.cadetes.forEach(c => actualizar(c.id, c.visible[0], c.visible[1]))
+    if (capaMarcadoresRef.current) {
+      resultado.cadetes.forEach(c => marcadoresRef.current[c.id]?.setLatLng([c.visible[0], c.visible[1]]))
     }
   }, [dibujarEscenario])
 
@@ -234,6 +283,12 @@ export default function LaboratorioSimulacion() {
     setCorriendo(false)
     inicializarSimulacion(config)
   }, [config, mapoListo, inicializarSimulacion])
+
+  useEffect(() => {
+    if (!mapoListo) return
+    const timer = setTimeout(ajustarEncuadre, 220)
+    return () => clearTimeout(timer)
+  }, [panelesVisibles, hojaAbierta, mapoListo, ajustarEncuadre])
 
   const actualizarConfig = useCallback(<K extends keyof ConfiguracionLaboratorio>(clave: K, valor: ConfiguracionLaboratorio[K]) => {
     setConfig(prev => normalizarConfiguracionLaboratorio({ ...prev, [clave]: valor }))
@@ -268,8 +323,6 @@ export default function LaboratorioSimulacion() {
       }
       const deltaReal = Math.max(0, ahora - ultimo)
       ultimo = ahora
-      // Para física/animación protegemos saltos por pestaña oculta o bloqueos;
-      // las métricas de rendimiento usan la duración REAL sin recortar.
       const deltaSimulacion = Math.min(50, deltaReal)
       const multiplicador = configRef.current.multiplicadorTiempo
       const simulador = simuladorRef.current
@@ -307,12 +360,231 @@ export default function LaboratorioSimulacion() {
   const m = estadoUI.metricas
   const intervaloEfectivo = useMemo(() => intervaloEfectivoLaboratorio(config), [config])
 
+  const renderControles = () => (
+    <>
+      <section className="grid grid-cols-2 gap-2">
+        <Selector
+          etiqueta="Velocidad"
+          valor={config.velocidadKmh}
+          opciones={VELOCIDADES.map(v => ({ valor: v, texto: v + ' km/h' }))}
+          onChange={v => actualizarConfig('velocidadKmh', Number(v))}
+        />
+        <Selector
+          etiqueta="Multiplicador"
+          valor={config.multiplicadorTiempo}
+          opciones={MULTIPLICADORES.map(v => ({ valor: v, texto: v + '×' }))}
+          onChange={v => actualizarConfig('multiplicadorTiempo', Number(v))}
+        />
+        <Selector
+          etiqueta="Intervalo GPS"
+          valor={config.intervaloGpsMs}
+          opciones={INTERVALOS.map(v => ({ valor: v, texto: (v / 1000).toLocaleString('es-AR') + ' s' }))}
+          onChange={v => actualizarConfig('intervaloGpsMs', Number(v))}
+        />
+        <Selector
+          etiqueta="Cadetes"
+          valor={config.cadetes}
+          opciones={CADETES.map(v => ({ valor: v, texto: String(v) }))}
+          onChange={v => actualizarConfig('cadetes', Number(v))}
+        />
+        <Selector
+          etiqueta="Modo presupuesto"
+          valor={config.modoPresupuesto}
+          opciones={[
+            { valor: 'normal', texto: 'Normal' },
+            { valor: 'ahorro', texto: 'Ahorro' },
+            { valor: 'emergencia', texto: 'Emergencia' },
+          ]}
+          onChange={v => actualizarConfig('modoPresupuesto', v as ModoPresupuestoLab)}
+        />
+        <Selector
+          etiqueta="Precisión GPS"
+          valor={config.precisionGpsM}
+          opciones={PRECISIONES.map(p => ({ valor: p.valor, texto: p.texto }))}
+          onChange={v => actualizarConfig('precisionGpsM', Number(v))}
+        />
+      </section>
+
+      <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5 space-y-2">
+        <label className="block">
+          <span className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+            <span>Jitter de red</span>
+            <span className="font-mono text-slate-300">{config.jitterRedMs} ms</span>
+          </span>
+          <input
+            type="range" min={0} max={2000} step={100}
+            value={config.jitterRedMs}
+            onChange={e => actualizarConfig('jitterRedMs', Number(e.target.value))}
+            className="w-full accent-emerald-500"
+          />
+        </label>
+        <label className="block">
+          <span className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+            <span>Pérdida de paquetes</span>
+            <span className="font-mono text-slate-300">{config.perdidaPaquetesPct}%</span>
+          </span>
+          <input
+            type="range" min={0} max={60} step={5}
+            value={config.perdidaPaquetesPct}
+            onChange={e => actualizarConfig('perdidaPaquetesPct', Number(e.target.value))}
+            className="w-full accent-emerald-500"
+          />
+        </label>
+        <label className="block">
+          <span className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+            <span>Semilla determinista</span>
+            <span className="font-mono text-slate-300">{config.semilla}</span>
+          </span>
+          <input
+            type="number" value={config.semilla}
+            onChange={e => actualizarConfig('semilla', Number(e.target.value))}
+            className="w-full rounded-lg border border-white/10 bg-slate-950/80 px-2.5 py-1.5 text-[11px] font-mono text-slate-100 outline-none focus:border-emerald-500/60"
+          />
+        </label>
+      </div>
+
+      <section className="space-y-1.5">
+        <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">Condiciones</span>
+        <div className="grid grid-cols-2 gap-1.5">
+          <Interruptor activo={config.senalIrregular} etiqueta="Señal irregular" onChange={v => actualizarConfig('senalIrregular', v)} />
+          <Interruptor activo={config.semaforos} etiqueta="Semáforos" onChange={v => actualizarConfig('semaforos', v)} />
+          <Interruptor activo={config.detencionProlongada} etiqueta="Detención larga" onChange={v => actualizarConfig('detencionProlongada', v)} />
+          <Interruptor activo={config.recuperacionSenal} etiqueta="Recuperación señal" onChange={v => actualizarConfig('recuperacionSenal', v)} />
+          <Interruptor activo={config.correccionBrusca} etiqueta="Corrección brusca" onChange={v => actualizarConfig('correccionBrusca', v)} />
+          <Interruptor activo={config.desvio} etiqueta="Desvío" onChange={v => actualizarConfig('desvio', v)} />
+          <Interruptor activo={config.fueraDeOrden} etiqueta="Fuera de orden" onChange={v => actualizarConfig('fueraDeOrden', v)} />
+          <Interruptor activo={config.cambioCadete} etiqueta="Cambio cadete" onChange={v => actualizarConfig('cambioCadete', v)} />
+        </div>
+      </section>
+
+      <div className="flex items-center justify-between rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-2 text-[10px]">
+        <span className="font-semibold text-emerald-200/80">Cadencia efectiva</span>
+        <span className="font-mono font-bold text-emerald-300">{intervaloEfectivo / 1000} s</span>
+      </div>
+    </>
+  )
+
+  const renderTransporte = () => (
+    <div className="flex gap-2">
+      <button
+        type="button"
+        onClick={() => setCorriendo(c => !c)}
+        className={'flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-colors ' +
+          (corriendo ? 'bg-amber-500/20 text-amber-200 hover:bg-amber-500/30' : 'bg-emerald-600 text-white hover:bg-emerald-500')}
+      >
+        {corriendo ? <Pause size={14} /> : <Play size={14} />}
+        <span>{corriendo ? 'Pausar' : 'Reproducir'}</span>
+      </button>
+      <button
+        type="button"
+        onClick={reiniciar}
+        className="flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-bold text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+        title="Reiniciar simulación"
+      >
+        <RefreshCw size={14} />
+        <span>Reiniciar</span>
+      </button>
+    </div>
+  )
+
+  const renderResumenSimulacion = () => (
+    <div className="space-y-2.5">
+      {renderTransporte()}
+      <p className="text-[11px] leading-relaxed text-slate-400">
+        El escenario usa rutas sintéticas en SFVC y semilla determinista. Reproducir o pausar no cambia los datos productivos.
+      </p>
+      <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
+        <Dato etiqueta="Tiempo simulado" valor={formatearDuracion(m.tiempoSimuladoMs)} clase="text-emerald-300" />
+        <Dato etiqueta="Cadencia efectiva" valor={formatearDuracion(m.intervaloEfectivoMs)} />
+        <Dato etiqueta="Cadetes activos" valor={String(m.cadetesActivos)} />
+        <Dato etiqueta="Calidad de señal" valor={m.calidadSenal} clase={colorCalidad(m.calidadSenal)} />
+        <Dato etiqueta="Buffer promedio" valor={formatearDuracion(m.bufferPromedioMs)} />
+        <Dato etiqueta="Estado" valor={corriendo ? 'En ejecución' : 'En pausa'} clase={corriendo ? 'text-emerald-300' : 'text-slate-300'} />
+      </div>
+    </div>
+  )
+
+  const renderMetricas = () => (
+    <>
+      <section className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
+        <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+          <Gauge size={12} /> Rendimiento
+        </div>
+        <Dato
+          etiqueta="FPS promedio (ventana móvil)"
+          valor={estadoUI.cuadros.fpsPromedio > 0 ? estadoUI.cuadros.fpsPromedio.toFixed(1) : '—'}
+          clase={estadoUI.cuadros.fpsPromedio >= 55 ? 'text-emerald-300' : estadoUI.cuadros.fpsPromedio >= 30 ? 'text-amber-300' : 'text-rose-300'}
+        />
+        <Dato
+          etiqueta="P95 · P99 tiempo por cuadro"
+          valor={estadoUI.cuadros.cuadros > 0 ? estadoUI.cuadros.p95Ms.toFixed(1) + ' · ' + estadoUI.cuadros.p99Ms.toFixed(1) + ' ms' : '—'}
+          clase={estadoUI.cuadros.p99Ms > 100 ? 'text-rose-300' : estadoUI.cuadros.p99Ms > 50 ? 'text-amber-300' : 'text-white'}
+        />
+        <Dato
+          etiqueta="Cuadros > 50 ms · > 100 ms"
+          valor={String(estadoUI.cuadros.cuadrosSobre50Ms) + ' · ' + String(estadoUI.cuadros.cuadrosSobre100Ms)}
+          clase={estadoUI.cuadros.cuadrosSobre100Ms > 0 ? 'text-rose-300' : estadoUI.cuadros.cuadrosSobre50Ms > 0 ? 'text-amber-300' : 'text-emerald-300'}
+        />
+        <Dato etiqueta="Cuadros medidos" valor={String(estadoUI.cuadros.cuadros)} />
+        <Dato etiqueta="Procesamiento del motor" valor={m.procesamientoMotorPromedioMs.toFixed(3) + ' ms/paso'} />
+        <Dato etiqueta="Cadetes activos" valor={String(m.cadetesActivos)} />
+      </section>
+
+      <section className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
+        <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+          <WifiOff size={12} /> Señal y muestras
+        </div>
+        <Dato etiqueta="Calidad de señal" valor={m.calidadSenal} clase={colorCalidad(m.calidadSenal)} />
+        <Dato etiqueta="Intervalo efectivo" valor={formatearDuracion(m.intervaloEfectivoMs)} />
+        <Dato etiqueta="Muestras recibidas" valor={String(m.muestrasRecibidas) + ' / ' + String(m.muestrasProgramadas)} />
+        <Dato etiqueta="Paquetes perdidos" valor={String(m.paquetesPerdidos)} clase={m.paquetesPerdidos ? 'text-amber-300' : 'text-white'} />
+        <Dato etiqueta="Muestras descartadas" valor={String(m.muestrasDescartadas)} />
+        <Dato etiqueta="Correcciones importantes" valor={String(m.correccionesImportantes)} />
+        <Dato etiqueta="Consultas respaldo simuladas" valor={String(m.consultasRespaldoSimuladas)} />
+        <Dato etiqueta="Cambios de cadete" valor={String(m.cambiosCadete)} />
+      </section>
+
+      <section className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
+        <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+          <Route size={12} /> Movimiento
+        </div>
+        <Dato etiqueta="Buffer promedio · máx." valor={formatearDuracion(m.bufferPromedioMs) + ' · ' + formatearDuracion(m.bufferMaximoMs)} />
+        <Dato etiqueta="Mayor salto visual" valor={m.mayorSaltoVisualM.toFixed(2) + ' m'} clase={m.mayorSaltoVisualM > 5 ? 'text-amber-300' : 'text-white'} />
+        <Dato etiqueta="Desviación de velocidad" valor={m.desviacionVelocidadKmh.toFixed(1) + ' km/h'} />
+        <Dato etiqueta="Desviación de trayectoria" valor={m.desviacionTrayectoriaM.toFixed(1) + ' m'} />
+        <Dato etiqueta="Latencia visual" valor={formatearDuracion(m.latenciaVisualMs)} />
+        <Dato etiqueta="Detenido incorrectamente" valor={formatearDuracion(m.tiempoDetenidoIncorrectoMs)} clase={m.tiempoDetenidoIncorrectoMs > 1000 ? 'text-amber-300' : 'text-white'} />
+        <Dato etiqueta="Movimiento ficticio" valor={formatearDuracion(m.movimientoFicticioMs)} clase={m.movimientoFicticioMs === 0 ? 'text-emerald-300' : 'text-rose-300'} />
+      </section>
+
+      <p className="text-[10px] leading-relaxed text-slate-500">
+        Todo el escenario corre en memoria. No consulta Supabase, no escribe pedidos, no publica en canales y no pide rutas a OSRM. Cambiar un control reinicia la simulación en pausa.
+      </p>
+    </>
+  )
+
+  const contenidoHojaMovil = () => {
+    if (seccionHoja === 'metricas') return renderMetricas()
+    if (seccionHoja === 'escenario') return <div className="space-y-3">{renderControles()}</div>
+    return renderResumenSimulacion()
+  }
+
   return (
-    <main className="fixed inset-0 w-full h-full overflow-hidden bg-slate-950 text-white">
+    <main className={'laboratorio-mapa fixed inset-0 w-full h-full overflow-hidden bg-slate-950 text-white' + (panelesVisibles ? ' lab-paneles-visibles' : '')}>
+      <style>{`
+        .laboratorio-mapa .leaflet-bottom.leaflet-right { right: 12px; bottom: 12px; transition: right .2s, bottom .2s; }
+        @media (min-width: 768px) {
+          .laboratorio-mapa.lab-paneles-visibles .leaflet-bottom.leaflet-right { right: 326px; bottom: 18px; }
+        }
+        @media (max-width: 767px) {
+          .laboratorio-mapa .leaflet-bottom.leaflet-right { right: 12px; bottom: 86px; }
+          .laboratorio-mapa .leaflet-control-attribution { display: none; }
+        }
+      `}</style>
       <div ref={contenedorMapaRef} className="absolute inset-0 z-0" />
 
       <header className="absolute top-3 left-3 right-3 z-40 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
-        <div className="pointer-events-auto flex items-center gap-3 rounded-2xl border border-white/10 bg-slate-950/90 px-4 py-2.5 shadow-2xl">
+        <div className="pointer-events-auto flex items-center gap-3 rounded-2xl border border-white/10 bg-slate-950/[0.92] px-4 py-2.5 shadow-2xl">
           <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/15">
             <FlaskConical size={16} className="text-emerald-300" />
           </div>
@@ -326,201 +598,117 @@ export default function LaboratorioSimulacion() {
             <p className="text-[11px] text-slate-400">Datos sintéticos · Sin Supabase ni producción</p>
           </div>
         </div>
-        <Link
-          href="/maptest"
-          className="pointer-events-auto flex items-center gap-1.5 rounded-xl border border-white/10 bg-slate-950/90 px-3 py-2 text-xs font-bold text-slate-300 shadow-xl transition-colors hover:text-white"
-        >
-          <ArrowLeft size={14} />
-          <span>Mapa en vivo</span>
-        </Link>
+        <div className="pointer-events-auto flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setPanelesVisibles(v => !v)}
+            className="hidden items-center gap-1.5 rounded-xl border border-white/10 bg-slate-950/[0.92] px-3 py-2 text-xs font-bold text-slate-300 shadow-xl transition-colors hover:text-white md:flex"
+            title={panelesVisibles ? 'Ocultar paneles y ver el mapa completo' : 'Mostrar paneles laterales'}
+          >
+            {panelesVisibles ? <EyeOff size={14} /> : <Eye size={14} />}
+            <span>{panelesVisibles ? 'Mapa completo' : 'Mostrar paneles'}</span>
+          </button>
+          <Link
+            href="/maptest"
+            className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-slate-950/[0.92] px-3 py-2 text-xs font-bold text-slate-300 shadow-xl transition-colors hover:text-white"
+          >
+            <ArrowLeft size={14} />
+            <span>Mapa en vivo</span>
+          </Link>
+        </div>
       </header>
 
-      <aside className="absolute left-3 right-3 top-[76px] z-30 max-h-[42vh] pointer-events-none md:bottom-3 md:right-auto md:max-h-none md:w-[292px]">
-        <div className="pointer-events-auto flex max-h-[42vh] flex-col overflow-hidden rounded-2xl border border-white/10 bg-slate-950/92 shadow-2xl backdrop-blur-sm md:h-full md:max-h-none">
-          <div className="flex items-center gap-2 border-b border-white/10 px-3.5 py-2.5">
-            <SlidersHorizontal size={14} className="text-emerald-400" />
-            <span className="text-[11px] font-black uppercase tracking-wider text-slate-300">Escenario</span>
-          </div>
-          <div className="flex gap-2 border-b border-white/10 p-2.5">
+      {/* Controles compactos de reproducción en celular */}
+      <div className="absolute right-3 top-[74px] z-40 flex items-center gap-1.5 pointer-events-none md:hidden">
+        <button
+          type="button"
+          onClick={() => setCorriendo(c => !c)}
+          aria-label={corriendo ? 'Pausar simulación' : 'Reproducir simulación'}
+          className={'pointer-events-auto flex h-10 w-10 items-center justify-center rounded-xl border shadow-xl ' +
+            (corriendo ? 'border-amber-400/40 bg-amber-500/20 text-amber-200' : 'border-emerald-400/40 bg-emerald-600 text-white')}
+        >
+          {corriendo ? <Pause size={17} /> : <Play size={17} />}
+        </button>
+        <button
+          type="button"
+          onClick={reiniciar}
+          aria-label="Reiniciar simulación"
+          className="pointer-events-auto flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-slate-950/[0.92] text-slate-200 shadow-xl"
+        >
+          <RefreshCw size={16} />
+        </button>
+      </div>
+
+      {/* Paneles laterales de escritorio, plegables */}
+      {panelesVisibles && (
+        <>
+          <aside className="absolute left-3 top-[76px] bottom-3 z-30 hidden w-[292px] pointer-events-none md:block">
+            <div className="pointer-events-auto flex h-full flex-col overflow-hidden rounded-2xl border border-white/10 bg-slate-950/[0.92] shadow-2xl backdrop-blur-sm">
+              <div className="flex items-center gap-2 border-b border-white/10 px-3.5 py-2.5">
+                <SlidersHorizontal size={14} className="text-emerald-400" />
+                <span className="text-[11px] font-black uppercase tracking-wider text-slate-300">Escenario</span>
+              </div>
+              <div className="border-b border-white/10 p-2.5">{renderTransporte()}</div>
+              <div className="flex-1 space-y-3 overflow-y-auto p-3.5">{renderControles()}</div>
+            </div>
+          </aside>
+
+          <aside className="absolute right-3 top-[76px] bottom-3 z-30 hidden w-[300px] pointer-events-none md:block">
+            <div className="pointer-events-auto flex h-full flex-col overflow-hidden rounded-2xl border border-white/10 bg-slate-950/[0.92] shadow-2xl backdrop-blur-sm">
+              <div className="flex items-center justify-between border-b border-white/10 px-3.5 py-2.5">
+                <div className="flex items-center gap-2">
+                  <Activity size={14} className="text-emerald-400" />
+                  <span className="text-[11px] font-black uppercase tracking-wider text-slate-300">Métricas</span>
+                </div>
+                <span className="font-mono text-[11px] font-bold text-emerald-300">{formatearDuracion(m.tiempoSimuladoMs)}</span>
+              </div>
+              <div className="flex-1 space-y-2.5 overflow-y-auto p-3.5">{renderMetricas()}</div>
+            </div>
+          </aside>
+        </>
+      )}
+
+      {/* Hoja inferior desplegable en celular */}
+      <section className="absolute inset-x-2 bottom-2 z-40 pointer-events-none md:hidden">
+        <div className={'pointer-events-auto overflow-hidden rounded-2xl border border-white/10 bg-slate-950/[0.95] shadow-2xl transition-[max-height] duration-200 ' +
+          (hojaAbierta ? 'max-h-[44vh]' : 'max-h-[62px]')}>
+          <div className="flex items-center gap-1 p-2">
+            {TABS_MOVILES.map(tab => {
+              const activa = hojaAbierta && seccionHoja === tab.id
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    if (activa) setHojaAbierta(false)
+                    else {
+                      setSeccionHoja(tab.id)
+                      setHojaAbierta(true)
+                    }
+                  }}
+                  className={'flex-1 rounded-xl px-2 py-2 text-[11px] font-bold transition-colors ' +
+                    (activa ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-500/30' : 'text-slate-400 hover:text-white border border-transparent')}
+                >
+                  {tab.texto}
+                </button>
+              )
+            })}
             <button
               type="button"
-              onClick={() => setCorriendo(c => !c)}
-              className={'flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-colors ' +
-                (corriendo ? 'bg-amber-500/20 text-amber-200 hover:bg-amber-500/30' : 'bg-emerald-600 text-white hover:bg-emerald-500')}
+              onClick={() => setHojaAbierta(v => !v)}
+              aria-label={hojaAbierta ? 'Cerrar panel' : 'Abrir panel'}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-slate-300"
             >
-              {corriendo ? <Pause size={14} /> : <Play size={14} />}
-              <span>{corriendo ? 'Pausar' : 'Reproducir'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={reiniciar}
-              className="flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-bold text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
-              title="Reiniciar simulación"
-            >
-              <RefreshCw size={14} />
-              <span>Reiniciar</span>
+              {hojaAbierta ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
             </button>
           </div>
-
-          <div className="flex-1 space-y-3 overflow-y-auto p-3.5">
-            <section className="grid grid-cols-2 gap-2">
-              <Selector
-                etiqueta="Velocidad"
-                valor={config.velocidadKmh}
-                opciones={VELOCIDADES.map(v => ({ valor: v, texto: v + ' km/h' }))}
-                onChange={v => actualizarConfig('velocidadKmh', Number(v))}
-              />
-              <Selector
-                etiqueta="Multiplicador"
-                valor={config.multiplicadorTiempo}
-                opciones={MULTIPLICADORES.map(v => ({ valor: v, texto: v + '×' }))}
-                onChange={v => actualizarConfig('multiplicadorTiempo', Number(v))}
-              />
-              <Selector
-                etiqueta="Intervalo GPS"
-                valor={config.intervaloGpsMs}
-                opciones={INTERVALOS.map(v => ({ valor: v, texto: (v / 1000).toLocaleString('es-AR') + ' s' }))}
-                onChange={v => actualizarConfig('intervaloGpsMs', Number(v))}
-              />
-              <Selector
-                etiqueta="Cadetes"
-                valor={config.cadetes}
-                opciones={CADETES.map(v => ({ valor: v, texto: String(v) }))}
-                onChange={v => actualizarConfig('cadetes', Number(v))}
-              />
-              <Selector
-                etiqueta="Modo presupuesto"
-                valor={config.modoPresupuesto}
-                opciones={[
-                  { valor: 'normal', texto: 'Normal' },
-                  { valor: 'ahorro', texto: 'Ahorro' },
-                  { valor: 'emergencia', texto: 'Emergencia' },
-                ]}
-                onChange={v => actualizarConfig('modoPresupuesto', v as ModoPresupuestoLab)}
-              />
-              <Selector
-                etiqueta="Precisión GPS"
-                valor={config.precisionGpsM}
-                opciones={PRECISIONES.map(p => ({ valor: p.valor, texto: p.texto }))}
-                onChange={v => actualizarConfig('precisionGpsM', Number(v))}
-              />
-            </section>
-
-            <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5 space-y-2">
-              <label className="block">
-                <span className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                  <span>Jitter de red</span>
-                  <span className="font-mono text-slate-300">{config.jitterRedMs} ms</span>
-                </span>
-                <input
-                  type="range" min={0} max={2000} step={100}
-                  value={config.jitterRedMs}
-                  onChange={e => actualizarConfig('jitterRedMs', Number(e.target.value))}
-                  className="w-full accent-emerald-500"
-                />
-              </label>
-              <label className="block">
-                <span className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                  <span>Pérdida de paquetes</span>
-                  <span className="font-mono text-slate-300">{config.perdidaPaquetesPct}%</span>
-                </span>
-                <input
-                  type="range" min={0} max={50} step={5}
-                  value={config.perdidaPaquetesPct}
-                  onChange={e => actualizarConfig('perdidaPaquetesPct', Number(e.target.value))}
-                  className="w-full accent-emerald-500"
-                />
-              </label>
-              <label className="block">
-                <span className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                  <span>Semilla determinista</span>
-                  <span className="font-mono text-slate-300">{config.semilla}</span>
-                </span>
-                <input
-                  type="number" value={config.semilla}
-                  onChange={e => actualizarConfig('semilla', Number(e.target.value))}
-                  className="w-full rounded-lg border border-white/10 bg-slate-950/80 px-2.5 py-1.5 text-[11px] font-mono text-slate-100 outline-none focus:border-emerald-500/60"
-                />
-              </label>
+          {hojaAbierta && (
+            <div className="max-h-[calc(44vh-56px)] overflow-y-auto border-t border-white/10 p-3.5">
+              {contenidoHojaMovil()}
             </div>
-
-            <section className="space-y-1.5">
-              <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">Condiciones</span>
-              <div className="grid grid-cols-2 gap-1.5">
-                <Interruptor activo={config.senalIrregular} etiqueta="Señal irregular" onChange={v => actualizarConfig('senalIrregular', v)} />
-                <Interruptor activo={config.semaforos} etiqueta="Semáforos" onChange={v => actualizarConfig('semaforos', v)} />
-                <Interruptor activo={config.detencionProlongada} etiqueta="Detención larga" onChange={v => actualizarConfig('detencionProlongada', v)} />
-                <Interruptor activo={config.recuperacionSenal} etiqueta="Recuperación señal" onChange={v => actualizarConfig('recuperacionSenal', v)} />
-                <Interruptor activo={config.correccionBrusca} etiqueta="Corrección brusca" onChange={v => actualizarConfig('correccionBrusca', v)} />
-                <Interruptor activo={config.desvio} etiqueta="Desvío" onChange={v => actualizarConfig('desvio', v)} />
-                <Interruptor activo={config.fueraDeOrden} etiqueta="Fuera de orden" onChange={v => actualizarConfig('fueraDeOrden', v)} />
-                <Interruptor activo={config.cambioCadete} etiqueta="Cambio cadete" onChange={v => actualizarConfig('cambioCadete', v)} />
-              </div>
-            </section>
-
-            <div className="flex items-center justify-between rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-2 text-[10px]">
-              <span className="font-semibold text-emerald-200/80">Cadencia efectiva</span>
-              <span className="font-mono font-bold text-emerald-300">{intervaloEfectivo / 1000} s</span>
-            </div>
-          </div>
+          )}
         </div>
-      </aside>
-
-      <aside className="absolute left-3 right-3 bottom-3 z-30 max-h-[40vh] pointer-events-none md:left-auto md:right-3 md:top-[76px] md:max-h-none md:w-[300px]">
-        <div className="pointer-events-auto flex max-h-[40vh] flex-col overflow-hidden rounded-2xl border border-white/10 bg-slate-950/92 shadow-2xl backdrop-blur-sm md:h-full md:max-h-none">
-          <div className="flex items-center justify-between border-b border-white/10 px-3.5 py-2.5">
-            <div className="flex items-center gap-2">
-              <Activity size={14} className="text-emerald-400" />
-              <span className="text-[11px] font-black uppercase tracking-wider text-slate-300">Métricas</span>
-            </div>
-            <span className="font-mono text-[11px] font-bold text-emerald-300">{formatearDuracion(m.tiempoSimuladoMs)}</span>
-          </div>
-          <div className="flex-1 space-y-2.5 overflow-y-auto p-3.5">
-            <section className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
-              <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                <Gauge size={12} /> Rendimiento
-              </div>
-              <Dato etiqueta="FPS promedio (ventana móvil)" valor={estadoUI.cuadros.fpsPromedio > 0 ? estadoUI.cuadros.fpsPromedio.toFixed(1) : '—'} clase={estadoUI.cuadros.fpsPromedio >= 55 ? 'text-emerald-300' : estadoUI.cuadros.fpsPromedio >= 30 ? 'text-amber-300' : 'text-rose-300'} />
-              <Dato etiqueta="P95 · P99 tiempo por cuadro" valor={estadoUI.cuadros.cuadros > 0 ? estadoUI.cuadros.p95Ms.toFixed(1) + ' · ' + estadoUI.cuadros.p99Ms.toFixed(1) + ' ms' : '—'} clase={estadoUI.cuadros.p99Ms > 100 ? 'text-rose-300' : estadoUI.cuadros.p99Ms > 50 ? 'text-amber-300' : 'text-white'} />
-              <Dato etiqueta="Cuadros > 50 ms · > 100 ms" valor={String(estadoUI.cuadros.cuadrosSobre50Ms) + ' · ' + String(estadoUI.cuadros.cuadrosSobre100Ms)} clase={estadoUI.cuadros.cuadrosSobre100Ms > 0 ? 'text-rose-300' : estadoUI.cuadros.cuadrosSobre50Ms > 0 ? 'text-amber-300' : 'text-emerald-300'} />
-              <Dato etiqueta="Cuadros medidos" valor={String(estadoUI.cuadros.cuadros)} />
-              <Dato etiqueta="Procesamiento del motor" valor={m.procesamientoMotorPromedioMs.toFixed(3) + ' ms/paso'} />
-              <Dato etiqueta="Cadetes activos" valor={String(m.cadetesActivos)} />
-            </section>
-
-            <section className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
-              <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                <WifiOff size={12} /> Señal y muestras
-              </div>
-              <Dato etiqueta="Calidad de señal" valor={m.calidadSenal} clase={colorCalidad(m.calidadSenal)} />
-              <Dato etiqueta="Intervalo efectivo" valor={formatearDuracion(m.intervaloEfectivoMs)} />
-              <Dato etiqueta="Muestras recibidas" valor={String(m.muestrasRecibidas) + ' / ' + String(m.muestrasProgramadas)} />
-              <Dato etiqueta="Paquetes perdidos" valor={String(m.paquetesPerdidos)} clase={m.paquetesPerdidos ? 'text-amber-300' : 'text-white'} />
-              <Dato etiqueta="Muestras descartadas" valor={String(m.muestrasDescartadas)} />
-              <Dato etiqueta="Correcciones importantes" valor={String(m.correccionesImportantes)} />
-              <Dato etiqueta="Consultas respaldo simuladas" valor={String(m.consultasRespaldoSimuladas)} />
-              <Dato etiqueta="Cambios de cadete" valor={String(m.cambiosCadete)} />
-            </section>
-
-            <section className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
-              <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                <Route size={12} /> Movimiento
-              </div>
-              <Dato etiqueta="Buffer promedio · máx." valor={formatearDuracion(m.bufferPromedioMs) + ' · ' + formatearDuracion(m.bufferMaximoMs)} />
-              <Dato etiqueta="Mayor salto visual" valor={m.mayorSaltoVisualM.toFixed(2) + ' m'} clase={m.mayorSaltoVisualM > 5 ? 'text-amber-300' : 'text-white'} />
-              <Dato etiqueta="Desviación de velocidad" valor={m.desviacionVelocidadKmh.toFixed(1) + ' km/h'} />
-              <Dato etiqueta="Desviación de trayectoria" valor={m.desviacionTrayectoriaM.toFixed(1) + ' m'} />
-              <Dato etiqueta="Latencia visual" valor={formatearDuracion(m.latenciaVisualMs)} />
-              <Dato etiqueta="Detenido incorrectamente" valor={formatearDuracion(m.tiempoDetenidoIncorrectoMs)} clase={m.tiempoDetenidoIncorrectoMs > 1000 ? 'text-amber-300' : 'text-white'} />
-              <Dato etiqueta="Movimiento ficticio" valor={formatearDuracion(m.movimientoFicticioMs)} clase={m.movimientoFicticioMs === 0 ? 'text-emerald-300' : 'text-rose-300'} />
-            </section>
-
-            <p className="text-[10px] leading-relaxed text-slate-500">
-              Todo el escenario corre en memoria. No consulta Supabase, no escribe pedidos, no publica en canales y no pide rutas a OSRM. Cambiar un control reinicia la simulación en pausa.
-            </p>
-          </div>
-        </div>
-      </aside>
+      </section>
     </main>
   )
 }
