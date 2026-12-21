@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import * as maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { UBICACION_LOCAL, calcularDistanciaKm, obtenerRutaConduccion } from '@/lib/ubicacion'
-import { Bike, Navigation, Compass, Layers, ShieldCheck, Eye, Sparkles } from 'lucide-react'
+import { Bike, Navigation, Compass, Layers, ShieldCheck, Eye } from 'lucide-react'
 
 // Configuración obligatoria del Web Worker autohospedado en /public/lib/maplibre
 // Esto resuelve el error "Worker failed to load" en Next.js Turbopack

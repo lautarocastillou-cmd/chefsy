@@ -1,0 +1,164 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+
+if (!globalThis.__chefsyResolverPruebas) {
+  globalThis.__chefsyResolverPruebas = true
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      try {
+        return nextResolve(specifier, context)
+      } catch (error) {
+        if (error?.code === 'ERR_MODULE_NOT_FOUND' && specifier.startsWith('.')) {
+          return nextResolve(specifier + '.ts', context)
+        }
+        throw error
+      }
+    },
+  })
+}
+
+const {
+  crearSimuladorLaboratorio,
+  ejecutarSimulacionLaboratorio,
+  generarRutaSintetica,
+  intervaloEfectivoLaboratorio,
+  normalizarConfiguracionLaboratorio,
+  CONSTANTES_LABORATORIO,
+} = await import('../lib/laboratorio-gps.ts')
+
+test('6C: rutas sintéticas deterministas y ubicadas en SFVC', () => {
+  const r1 = generarRutaSintetica(1234, 0)
+  const r2 = generarRutaSintetica(1234, 0)
+  const r3 = generarRutaSintetica(1235, 0)
+  assert.deepEqual(r1, r2)
+  assert.notDeepEqual(r1, r3)
+  assert.ok(r1.length >= 8)
+  for (const [lat, lng] of r1) {
+    assert.ok(Math.abs(lat - CONSTANTES_LABORATORIO.LAT_LOCAL) < 0.02)
+    assert.ok(Math.abs(lng - CONSTANTES_LABORATORIO.LNG_LOCAL) < 0.02)
+  }
+  const rutas = [0, 1, 2].map(i => JSON.stringify(generarRutaSintetica(1234, i)))
+  assert.equal(new Set(rutas).size, 3, 'cada cadete tiene su recorrido propio')
+})
+
+test('6C: una simulación normal mantiene movimiento continuo y métricas acotadas', () => {
+  const r = ejecutarSimulacionLaboratorio({
+    cadetes: 1,
+    velocidadKmh: 40,
+    intervaloGpsMs: 5000,
+    semaforos: true,
+    semilla: 99,
+  }, 90_000)
+  const m = r.metricas
+  assert.ok(m.muestrasRecibidas >= 10, 'llegaron muestras: ' + m.muestrasRecibidas)
+  assert.ok(m.mayorSaltoVisualM < 1.5, 'sin saltos visuales: ' + m.mayorSaltoVisualM)
+  assert.ok(m.tiempoDetenidoIncorrectoMs < 3000, 'no se congela circulando: ' + m.tiempoDetenidoIncorrectoMs)
+  assert.equal(m.movimientoFicticioMs, 0, 'no hay movimiento sin cola confirmada')
+  assert.ok(m.desviacionTrayectoriaM < 12, 'sigue la trayectoria sintética: ' + m.desviacionTrayectoriaM)
+  assert.ok(m.bufferPromedioMs < 1000, 'red estable sin demora excesiva: ' + m.bufferPromedioMs)
+  assert.equal(m.cadetesActivos, 1)
+  assert.ok(Number.isFinite(m.procesamientoMotorPromedioMs) && m.procesamientoMotorPromedioMs >= 0)
+  assert.equal(r.cadetes.length, 1)
+})
+
+test('6C: la simulación es determinista con la misma semilla', () => {
+  const cfg = { cadetes: 1, intervaloGpsMs: 2500, jitterRedMs: 700, perdidaPaquetesPct: 15, semilla: 777, semaforos: true }
+  const r1 = ejecutarSimulacionLaboratorio(cfg, 30_000)
+  const r2 = ejecutarSimulacionLaboratorio(cfg, 30_000)
+  for (const clave of ['muestrasRecibidas', 'muestrasDescartadas', 'paquetesPerdidos', 'mayorSaltoVisualM', 'desviacionTrayectoriaM', 'bufferPromedioMs', 'consultasRespaldoSimuladas']) {
+    assert.equal(r1.metricas[clave], r2.metricas[clave], clave)
+  }
+  const pos1 = r1.cadetes.map(c => c.visible)
+  const pos2 = r2.cadetes.map(c => c.visible)
+  assert.deepEqual(pos1, pos2)
+})
+
+test('6C: jitter, pérdida y fuera de orden aumentan el buffer y las descartadas sin romper el movimiento', () => {
+  const estable = ejecutarSimulacionLaboratorio({
+    cadetes: 1, intervaloGpsMs: 2500, semilla: 55, semaforos: false,
+  }, 60_000)
+  const adverso = ejecutarSimulacionLaboratorio({
+    cadetes: 1, intervaloGpsMs: 2500, jitterRedMs: 900, perdidaPaquetesPct: 20,
+    senalIrregular: true, fueraDeOrden: true, semilla: 55, semaforos: false,
+  }, 60_000)
+  assert.ok(adverso.metricas.paquetesPerdidos > 0, 'se simulan pérdidas')
+  assert.ok(adverso.metricas.bufferPromedioMs > estable.metricas.bufferPromedioMs,
+    'el buffer crece en red adversa')
+  assert.ok(adverso.metricas.muestrasDescartadas > 0, 'se descartan muestras viejas o inválidas')
+  assert.ok(adverso.metricas.mayorSaltoVisualM < 4, 'sin teletransportes: ' + adverso.metricas.mayorSaltoVisualM)
+  assert.equal(adverso.metricas.movimientoFicticioMs, 0)
+})
+
+test('6C: los modos de presupuesto espacian la cadencia efectiva', () => {
+  const normal = normalizarConfiguracionLaboratorio({ intervaloGpsMs: 2500, modoPresupuesto: 'normal' })
+  const ahorro = normalizarConfiguracionLaboratorio({ intervaloGpsMs: 2500, modoPresupuesto: 'ahorro' })
+  const emergencia = normalizarConfiguracionLaboratorio({ intervaloGpsMs: 2500, modoPresupuesto: 'emergencia' })
+  assert.equal(intervaloEfectivoLaboratorio(normal), 2500)
+  assert.equal(intervaloEfectivoLaboratorio(ahorro), 8000)
+  assert.equal(intervaloEfectivoLaboratorio(emergencia), 15_000)
+  const rNormal = ejecutarSimulacionLaboratorio({ ...normal, cadetes: 1, semilla: 11, semaforos: false }, 60_000)
+  const rAhorro = ejecutarSimulacionLaboratorio({ ...ahorro, cadetes: 1, semilla: 11, semaforos: false }, 60_000)
+  assert.ok(rNormal.metricas.muestrasRecibidas > rAhorro.metricas.muestrasRecibidas)
+})
+
+test('6C: escenarios de corrección, desvío, recuperación y cambio de cadete', () => {
+  const r = ejecutarSimulacionLaboratorio({
+    cadetes: 1, intervaloGpsMs: 2500, semaforos: false,
+    correccionBrusca: true, desvio: true, recuperacionSenal: true, cambioCadete: true,
+    fueraDeOrden: true, semilla: 42,
+  }, 95_000)
+  const m = r.metricas
+  assert.ok(m.correccionesImportantes >= 2, 'corrección brusca y recuperación registradas')
+  assert.equal(m.cambiosCadete, 1)
+  assert.ok(m.muestrasDescartadas >= 1)
+  assert.ok(m.mayorSaltoVisualM < 30, 'la recuperación no produce un salto absurdo: ' + m.mayorSaltoVisualM)
+  assert.equal(m.movimientoFicticioMs, 0)
+})
+
+test('6C: detención prolongada y semáforos se reflejan en el estado simulado', () => {
+  const sim = crearSimuladorLaboratorio({
+    cadetes: 1, intervaloGpsMs: 2500, semaforos: true, detencionProlongada: true,
+    velocidadKmh: 40, semilla: 8,
+  })
+  let huboSemaforo = false
+  let huboProlongada = false
+  let quietoVisualMientrasVerdadero = 0
+  for (let t = 0; t < 120_000; t += 16) {
+    sim.avanzarSimulacion(16)
+    if (t % 160 === 0) {
+      const c = sim.estado().cadetes[0]
+      if (c.detenido) huboProlongada = huboProlongada || c.prolongada
+      if (c.detenido && !c.prolongada) huboSemaforo = true
+      if (c.velocidadVerdaderaMs > 1 && c.velocidadVisualMs < 0.5 && t > 3000) quietoVisualMientrasVerdadero++
+    }
+  }
+  assert.ok(huboProlongada, 'se simula la detención prolongada')
+  assert.ok(huboProlongada || huboSemaforo)
+  const m = sim.estado().metricas
+  assert.ok(m.muestrasDescartadas >= 0)
+  assert.ok(quietoVisualMientrasVerdadero < 50)
+})
+
+test('6C: veinte cadetes simultáneos sin red externa ni consultas productivas', async () => {
+  const fetchOriginal = globalThis.fetch
+  let llamadasFetch = 0
+  globalThis.fetch = async () => { llamadasFetch++; throw new Error('fetch prohibido en simulación') }
+  try {
+    const inicio = Date.now()
+    const r = ejecutarSimulacionLaboratorio({
+      cadetes: 20, intervaloGpsMs: 5000, velocidadKmh: 40, semilla: 314,
+      semaforos: false, jitterRedMs: 300, perdidaPaquetesPct: 10,
+    }, 25_000)
+    const duracion = Date.now() - inicio
+    assert.equal(llamadasFetch, 0, 'la simulación no usa la red')
+    assert.equal(r.metricas.cadetesActivos, 20)
+    assert.equal(r.cadetes.length, 20)
+    assert.equal(new Set(r.cadetes.map(c => c.id)).size, 20)
+    assert.ok(r.metricas.muestrasRecibidas >= 60)
+    assert.ok(r.metricas.mayorSaltoVisualM < 5)
+    assert.ok(duracion < 5000, 'procesamiento oportuno en Node: ' + duracion + ' ms')
+  } finally {
+    globalThis.fetch = fetchOriginal
+  }
+})
