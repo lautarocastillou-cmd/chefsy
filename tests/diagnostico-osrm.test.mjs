@@ -58,8 +58,14 @@ const correrScript = (args, opciones = {}) => new Promise((resolve) => {
 
 test('8A: diagnóstico OSRM local con mock loopback, privacidad y rechazo de servidor externo', async () => {
   const peticiones = []
+  let redirigir = false
   const servidor = createServer((req, res) => {
     peticiones.push(req.url || '')
+    if (redirigir && req.url !== '/destino') {
+      res.writeHead(307, { Location: '/destino' })
+      res.end()
+      return
+    }
     res.setHeader('Content-Type', 'application/json')
     if (req.url.startsWith('/route/v1/')) {
       res.end(JSON.stringify({ code: 'Ok', routes: [{ distance: 100, duration: 10 }] }))
@@ -172,6 +178,11 @@ test('8A: diagnóstico OSRM local con mock loopback, privacidad y rechazo de ser
     assert.notEqual(externo.status, 0)
     assert.match(externo.stderr, /loopback|externo/i)
     assert.equal(peticiones.length, 0, 'rechaza servidor externo antes de cualquier solicitud')
+    redirigir = true
+    const redireccion = await correrScript([script, '--archivo=' + archivo, '--base=' + base], { env })
+    assert.notEqual(redireccion.status, 0)
+    assert.ok(peticiones.length > 0)
+    assert.ok(!peticiones.includes('/destino'), 'el diagnóstico no sigue redirecciones')
 
     const fuente = await readFile(script, 'utf8')
     assert.doesNotMatch(fuente, /@supabase\/|createClient|XMLHttpRequest/)

@@ -134,7 +134,7 @@ async function pedirJson(url) {
   const inicio = performance.now()
   let res
   try {
-    res = await fetch(url, { signal: AbortSignal.timeout(10_000) })
+    res = await fetch(url, { signal: AbortSignal.timeout(10_000), redirect: 'error' })
   } catch (error) {
     throw new Error('OSRM local no respondió: ' + String(error?.message || error))
   }
