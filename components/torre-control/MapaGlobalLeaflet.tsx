@@ -1,6 +1,7 @@
 'use client'
 import { moverMarcador, senalarResincronizacion, tocaActualizarRuta } from '@/lib/movimiento-mapa'
 import { crearReproductorGps, proyectarGps } from '@/lib/trayecto-gps'
+import { extraGpsDesdePunto, opcionesGpsIniciales } from '@/lib/entrada-gps'
 import { leerPuntoEnVivo, type PuntoEnVivo } from '@/lib/rastreo-en-vivo'
 import { motoEnFoco, proximaParada } from '@/lib/tramo-visible'
 
@@ -102,6 +103,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
   const visiblesRef = useRef<Record<string, { lat: number; lng: number; rumbo: number }>>({})
   // Marca de tiempo del servidor de la última muestra aceptada por cadete.
   const marcasRef = useRef<Record<string, number>>({})
+  const intervalosRef = useRef<Record<string, number | null>>({})
   // Los reproductores corren en un solo bucle compartido (ver más abajo).
   const ultimoCuadroRef = useRef(0)
   const animFrameRef = useRef<number | null>(null)
@@ -263,6 +265,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
       reproductoresRef.current = {}
       visiblesRef.current = {}
       marcasRef.current = {}
+      intervalosRef.current = {}
       ultimoRenderCadetesRef.current = {}
       firmasMarcadorCadeteRef.current = {}
       firmasPopupCadeteRef.current = {}
@@ -288,6 +291,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
       if (!estado) continue
       visiblesRef.current[id] = { lat: estado.punto[0], lng: estado.punto[1], rumbo: estado.rumbo }
       moverMarcador(map, marker, estado.punto[0], estado.punto[1], seguir(id), estado.final)
+      if (estado.resincronizado) senalarResincronizacion(marker)
       aplicarRotacionCadete(id, estado.rumbo)
       marker.getElement()?.classList.toggle('en-movimiento', !estado.final)
 
@@ -358,12 +362,14 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
     for (const crudo of puntosEnVivo) {
       const punto = leerPuntoEnVivo(crudo)
       const id = punto?.cadete_id
+      if (punto && id) intervalosRef.current[id] = punto.intervalo ?? intervalosRef.current[id] ?? null
       const reproductor = id ? reproductoresRef.current[id] : undefined
       const marker = id ? markersRef.current.cadetes[id] : undefined
       if (!punto || !id || !reproductor || !marker) continue
       if (punto.t <= (marcasRef.current[id] ?? 0)) continue
       if (reproductor.agregar([punto.latitud, punto.longitud], punto.t, performance.now(),
-          rutasGeometriaRef.current[id] ?? [], indicesRutaRef.current[id] || 0)) {
+          rutasGeometriaRef.current[id] ?? [], indicesRutaRef.current[id] || 0,
+          extraGpsDesdePunto(punto))) {
         marcasRef.current[id] = punto.t
         despertarRef.current()
       }
@@ -394,6 +400,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
         delete reproductoresRef.current[id]
         delete visiblesRef.current[id]
         delete marcasRef.current[id]
+        delete intervalosRef.current[id]
         delete ultimoRenderCadetesRef.current[id]
         delete firmasMarcadorCadeteRef.current[id]
         delete firmasPopupCadeteRef.current[id]
@@ -446,7 +453,10 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
       const marcaAnterior = marcasRef.current[idCadete] ?? 0
       let reproductor = reproductoresRef.current[idCadete]
       if (!reproductor) {
-        reproductor = crearReproductorGps([targetLat, targetLng], marca, cadete.heading ?? 0)
+        reproductor = crearReproductorGps(
+          [targetLat, targetLng], marca, cadete.heading ?? 0,
+          opcionesGpsIniciales(intervalosRef.current[idCadete]),
+        )
         reproductoresRef.current[idCadete] = reproductor
         visiblesRef.current[idCadete] = { lat: targetLat, lng: targetLng, rumbo: cadete.heading ?? 0 }
         marcasRef.current[idCadete] = marca
@@ -455,7 +465,11 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
         // ya llegó por el canal en vivo, el reproductor lo descarta solo por
         // ser más viejo: nunca se retrocede.
         if (reproductor.agregar([targetLat, targetLng], marca, performance.now(),
-            rutasGeometriaRef.current[idCadete] ?? [], indicesRutaRef.current[idCadete] || 0)) {
+            rutasGeometriaRef.current[idCadete] ?? [], indicesRutaRef.current[idCadete] || 0,
+            extraGpsDesdePunto({
+              accuracy: cadete.accuracy ?? null,
+              intervalo: intervalosRef.current[idCadete] ?? null,
+            }))) {
           marcasRef.current[idCadete] = marca
         }
         despertarRef.current()

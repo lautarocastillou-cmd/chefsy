@@ -88,6 +88,7 @@ export type ContextoPedido = {
   conservarPunto: boolean
   conservarEstadoGps: boolean
   marcaGps: number
+  cadeteCambio: boolean
 }
 
 export type OpcionesSeguimientoPublico = {
@@ -535,7 +536,8 @@ export function crearSeguimientoPublico(opciones: OpcionesSeguimientoPublico): C
       // El reinicio por cambio de cadete ocurre ANTES de comparar sellos: el
       // cadete nuevo puede traer un updated_at más viejo que el anterior y aun
       // así su estado y coordenadas deben aplicarse como nueva asignación.
-      if (cadeteAsignado && cadeteAsignado !== cadeteNuevo) resetearCadete()
+      const cadeteCambio = Boolean(cadeteAsignado && cadeteAsignado !== cadeteNuevo)
+      if (cadeteCambio) resetearCadete()
       cadeteAsignado = cadeteNuevo
       const gpsT = Number(data.gps_t)
       const gpsTValido = Number.isFinite(gpsT) && gpsT > 0
@@ -586,7 +588,7 @@ export function crearSeguimientoPublico(opciones: OpcionesSeguimientoPublico): C
         (data.tipoEntrega ?? 'delivery') === 'delivery'
       if (!requiereGps) suspenderGps()
       avisar()
-      opciones.alPedido?.(data, { conservarPunto, conservarEstadoGps, marcaGps: ultimoPunto })
+      opciones.alPedido?.(data, { conservarPunto, conservarEstadoGps, marcaGps: ultimoPunto, cadeteCambio })
       if (estado === 'entregado' || estado === 'cancelado') {
         cerrarVivos()
         detener()

@@ -1,6 +1,7 @@
 'use client'
 
 import { crearReproductorGps, proyectarGps } from '@/lib/trayecto-gps'
+import { extraGpsDesdePedido, opcionesGpsIniciales } from '@/lib/entrada-gps'
 import { moverMarcador, senalarResincronizacion, tocaActualizarRuta } from '@/lib/movimiento-mapa'
 import { memo, useEffect, useRef, useState } from 'react'
 import { esTramoPropio } from '@/lib/tramo-visible'
@@ -337,7 +338,8 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
 
     const reproductor = reproductorRef.current
     if (reproductor && !reproductor.agregar([targetLat, targetLng], pedido.gps_t ?? 0, ahora,
-        mostrarRuta ? rutaGeometriaRef.current : [], indiceRutaRef.current)) return
+        mostrarRuta ? rutaGeometriaRef.current : [], indiceRutaRef.current,
+        extraGpsDesdePedido(pedido))) return
 
     const rutaActualMatching = rutaGeometriaRef.current
     if (rutaActualMatching && rutaActualMatching.length >= 2) {
@@ -452,7 +454,7 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
       posicionAnimadaRef.current = { latitud: destinoLat, longitud: destinoLng, rumbo: rumboInicial }
       reproductorRef.current = crearReproductorGps(
         [destinoLat, destinoLng], pedido.gps_t ?? 0, rumboInicial,
-        { intervaloEsperadoMs: pedido.gps_intervalo ?? undefined },
+        opcionesGpsIniciales(pedido.gps_intervalo),
       )
 
       const cadeteIcon = L.divIcon({
@@ -480,12 +482,13 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
     }
 
     elementosCadeteRef.current?.root?.classList.add('cadete-en-movimiento')
-    reproductorRef.current?.reproducir((latActual, lngActual, rumbo, final, timestamp) => {
+    reproductorRef.current?.reproducir((latActual, lngActual, rumbo, final, timestamp, resincronizado) => {
       const marcador = markersRef.current.cadete
       if (!marcador || !leafletMapRef.current) return
       posicionAnimadaRef.current = { latitud: latActual, longitud: lngActual, rumbo }
       moverMarcador(leafletMapRef.current, marcador, latActual, lngActual,
         modoCamaraRef.current === 'cadete', final, true)
+      if (resincronizado) senalarResincronizacion(marcador)
       aplicarRotacionAlElemento(rumbo)
       if (final) elementosCadeteRef.current?.root?.classList.remove('cadete-en-movimiento')
 
