@@ -182,7 +182,7 @@ async function cargarRastreo(idReal:string,pedidoIdRaw:string,modo:string) {
     const [gps, viaje, relacionados] = await Promise.all([
       conViaje ? supabase
         .from('cadetes')
-        .select('gps_activo, lat, lng, nombre, updated_at')
+        .select('gps_activo, lat, lng, nombre, updated_at, accuracy')
         .or(`id.ilike.${data.cadete_id},nombre.ilike.${data.cadete_id}`)
         .maybeSingle() : null,
       conViaje ? supabase

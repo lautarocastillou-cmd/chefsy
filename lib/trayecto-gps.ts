@@ -68,7 +68,7 @@ export function prepararTrayecto(inicio: Punto, fin: Punto, ruta: Punto[], desde
   return { metros, posicion }
 }
 
-type Dibujar = (lat: number, lng: number, rumbo: number, final: boolean, ahora: number) => void
+type Dibujar = (lat: number, lng: number, rumbo: number, final: boolean, ahora: number, resincronizado?: boolean) => void
 
 export type OpcionesReproductorGps = {
   intervaloEsperadoMs?: number
@@ -90,7 +90,7 @@ type Tramo = {
   camino: ReturnType<typeof prepararTrayecto>
   ms: number
   recorrido: number
-  tipo: 'normal' | 'transicion' | 'salto'
+  tipo: 'normal' | 'transicion' | 'resync'
 }
 
 const numeroFinito = (v: unknown): number | null =>
@@ -141,8 +141,10 @@ export function crearReproductorGps(
   const velocidadMaximaMs = limitar(opciones.velocidadMaximaMs ?? 25, 5, 50)
   const reanudacionBaseMs = limitar(opciones.reanudacionMs ?? 15_000, 3000, 120_000)
   let colchonObjetivoMs = bufferMinimoMs
+  let perdidaRecienteMs = 0
   let ultimaTransicion = false
   let ultimoPasoMs = 0
+  let resincronizaciones = 0
 
   const esSenalVencida = (edadMuestra: number) =>
     edadMuestra > intervaloEsperadoMs + Math.max(80, Math.min(600, intervaloEsperadoMs * 0.05))
@@ -160,6 +162,7 @@ export function crearReproductorGps(
   }
 
   function actualizarCalidad(lapsoServidor: number, ahoraLocal: number, extra?: ExtraMuestraGps) {
+    const intervaloPrevio = intervaloEsperadoMs
     const declarado = numeroFinito(extra?.intervalo)
     if (declarado !== null && declarado >= 1000 && declarado <= 60_000) {
       intervaloEsperadoMs = declarado
@@ -168,22 +171,40 @@ export function crearReproductorGps(
         ? Math.round(lapsoServidor)
         : Math.round(limitar(intervaloEsperadoMs * 0.7 + lapsoServidor * 0.3, 1000, 60_000))
     }
+    let irregularidad = 0
     if (ultimaLlegadaMs !== null && lapsoServidor >= 0) {
       const gapLlegada = ahoraLocal - ultimaLlegadaMs
-      if (gapLlegada > 0) {
-        const irregularidad = Math.min(15_000, Math.abs(lapsoServidor - gapLlegada))
-        jitterMs = jitterMs * 0.7 + irregularidad * 0.3
-      }
+      if (gapLlegada > 0) irregularidad = Math.min(15_000, Math.abs(lapsoServidor - gapLlegada))
     }
-    const ratio = jitterMs / Math.max(1000, intervaloEsperadoMs)
+    // Un hueco mayor que la cadencia esperada indica pérdida o silencio parcial
+    // del emisor. Se conserva un colchón extra unos cuantos ciclos para no
+    // congelar la moto con el próximo paquete perdido.
+    const hueco = muestrasAceptadas > 0 && lapsoServidor > intervaloPrevio * 1.45
+      ? Math.min(15_000, lapsoServidor - intervaloPrevio)
+      : 0
+    if (hueco > 0) {
+      perdidaRecienteMs = Math.max(perdidaRecienteMs * 0.85, Math.min(bufferMaximoMs, hueco))
+    } else {
+      perdidaRecienteMs *= 0.88
+      if (perdidaRecienteMs < 80) perdidaRecienteMs = 0
+    }
+    const observado = Math.max(irregularidad, hueco * 0.6)
+    if (ultimaLlegadaMs !== null || hueco > 0) {
+      jitterMs = jitterMs * 0.7 + Math.min(15_000, observado) * 0.3
+    }
+    const ratio = (jitterMs + perdidaRecienteMs * 0.35) / Math.max(1000, intervaloEsperadoMs)
     calidad = ratio <= 0.06 ? 'excelente'
       : ratio <= 0.16 ? 'buena'
       : ratio <= 0.35 ? 'variable'
       : 'irregular'
     const precision = numeroFinito(extra?.precision)
-    const extraPrecision = precision !== null && precision > 25 ? Math.min(1200, precision * 20) : 0
+    const extraPrecision = precision !== null && precision > 15
+      ? Math.min(1000, (precision - 15) * 20)
+      : 0
     colchonObjetivoMs = limitar(
-      bufferMinimoMs + jitterMs * 4 + extraPrecision, bufferMinimoMs, bufferMaximoMs,
+      bufferMinimoMs + jitterMs * 2 + perdidaRecienteMs + extraPrecision,
+      bufferMinimoMs,
+      bufferMaximoMs,
     )
     ultimaLlegadaMs = ahoraLocal
   }
@@ -203,7 +224,7 @@ export function crearReproductorGps(
     const directa = prepararTrayecto(destino, fin, [], 0).metros
     if (directa < 1) return false
 
-    const umbralReanudacion = Math.max(reanudacionBaseMs, intervaloEsperadoMs * 2.5)
+    const umbralReanudacion = Math.max(reanudacionBaseMs, intervaloEsperadoMs * 1.5)
     const actividadMs = ahora - ultimaActividadMs
     const reanudacion = muestrasAceptadas > 0 && actividadMs > umbralReanudacion
 
@@ -236,26 +257,29 @@ export function crearReproductorGps(
     const msNormal = Math.max(1000, Math.min(30_000, lapsoSeguro, camino.metros * 1000))
     const velocidadNormal = camino.metros * 1000 / msNormal
     const recuperacionGrande = camino.metros > 250 && velocidadNormal > velocidadMaximaMs * 1.25
-    const saltoNecesario = reanudacion && camino.metros > 1000
+    // Las recuperaciones de cientos de metros no se animan a velocidad
+    // absurda: se resincroniza la posición con una señal visual diferenciada.
+    const requiereResync = (reanudacion && camino.metros > 60) ||
+      (recuperacionGrande && camino.metros > 120) || camino.metros > 600
+    const requiereTransicion = !requiereResync && (reanudacion || recuperacionGrande)
 
-    if (reanudacion || recuperacionGrande) {
-      // Volver después de mucho tiempo o confirmar un desplazamiento enorme no
-      // debe reproducir historial ni recorrer kilómetros en cámara lenta.
+    if (requiereResync) {
       cola.length = 0
-      if (saltoNecesario) {
-        const caminoSalto = prepararTrayecto(visible, fin, [], 0)
-        cola.push({ camino: caminoSalto, ms: 1, recorrido: 0, tipo: 'salto' })
-        ultimaTransicion = true
-        velocidad = 0
-        cuadro = ahora
-      } else {
-        const msTransicion = limitar(300 + Math.sqrt(Math.max(1, camino.metros)) * 18, 300, 900)
-        const caminoTrans = prepararTrayecto(visible, fin, [], 0)
-        cola.push({ camino: caminoTrans, ms: msTransicion, recorrido: 0, tipo: 'transicion' })
-        ultimaTransicion = caminoTrans.metros > 40
-        if (velocidad > 0) velocidad = Math.min(velocidad, caminoTrans.metros * 1000 / msTransicion)
-        cuadro = ahora
-      }
+      const caminoResync = prepararTrayecto(visible, fin, [], 0)
+      cola.push({ camino: caminoResync, ms: 1, recorrido: 0, tipo: 'resync' })
+      ultimaTransicion = true
+      velocidad = 0
+      cuadro = ahora
+    } else if (requiereTransicion) {
+      cola.length = 0
+      const caminoTrans = prepararTrayecto(visible, fin, [], 0)
+      const msTransicion = limitar(
+        caminoTrans.metros * 1000 / Math.max(1, velocidadMaximaMs * 0.9), 300, 2500,
+      )
+      cola.push({ camino: caminoTrans, ms: msTransicion, recorrido: 0, tipo: 'transicion' })
+      ultimaTransicion = true
+      if (velocidad > 0) velocidad = Math.min(velocidad, velocidadMaximaMs * 0.9)
+      cuadro = ahora
     } else {
       if (!cola.length) cuadro = ahora
       // Acotar memoria ante una ráfaga excepcional, conservando la posición visible.
@@ -298,17 +322,18 @@ export function crearReproductorGps(
       visible = destino
       cola.length = 0
       velocidad = 0
-      return { punto: visible, rumbo, final: true }
+      return { punto: visible, rumbo, final: true, resincronizado: false }
     }
 
-    if (tramo.tipo === 'salto') {
+    if (tramo.tipo === 'resync') {
       visible = tramo.camino.posicion(1)
       const dx = (destino[1] - tramo.camino.posicion(0)[1]) * Math.cos(destino[0] * Math.PI / 180)
       const dy = destino[0] - tramo.camino.posicion(0)[0]
       if (Math.hypot(dx, dy) > 1e-12) rumbo = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360
       cola.length = 0
       velocidad = 0
-      return { punto: visible, rumbo, final: true }
+      resincronizaciones++
+      return { punto: visible, rumbo, final: true, resincronizado: true }
     }
 
     const edadMuestra = Math.max(0, ahora - llegada)
@@ -360,7 +385,7 @@ export function crearReproductorGps(
       visible = destino
       velocidad = 0
     }
-    return { punto: visible, rumbo, final: !cola.length }
+    return { punto: visible, rumbo, final: !cola.length, resincronizado: false }
   }
 
   function detener() {
@@ -377,7 +402,7 @@ export function crearReproductorGps(
   function paso(ahora: number, completar = false) {
     if (completar || ahora - cuadro >= intervalo) {
       const estado = avanzar(ahora, completar)
-      if (estado) pintar(...estado.punto, estado.rumbo, estado.final, ahora)
+      if (estado) pintar(...estado.punto, estado.rumbo, estado.final, ahora, Boolean(estado.resincronizado))
     }
     if (!cola.length) detener()
     else raf = requestAnimationFrame(paso)
@@ -414,6 +439,8 @@ export function crearReproductorGps(
       velocidad,
       rumbo,
       ultimaTransicion,
+      resincronizaciones,
+      perdidaRecienteMs,
       dtMs: ultimoPasoMs,
     }),
   }

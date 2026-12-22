@@ -95,6 +95,8 @@ export interface Pedido {
   /** Del último punto recibido en vivo. Rumbo en grados y velocidad en m/s, null si el GPS no los informó. */
   gps_rumbo?: number | null
   gps_velocidad?: number | null
+  gps_precision?: number | null
+  gps_intervalo?: number | null
   es_prueba?: boolean
   puntos_ganados?: number | null
   puntos_gastados?: number | null

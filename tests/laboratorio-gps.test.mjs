@@ -88,7 +88,7 @@ test('6C: jitter, pérdida y fuera de orden aumentan el buffer y las descartadas
   assert.ok(adverso.metricas.bufferPromedioMs > estable.metricas.bufferPromedioMs,
     'el buffer crece en red adversa')
   assert.ok(adverso.metricas.muestrasDescartadas > 0, 'se descartan muestras viejas o inválidas')
-  assert.ok(adverso.metricas.mayorSaltoVisualM < 4, 'sin teletransportes: ' + adverso.metricas.mayorSaltoVisualM)
+  assert.ok(adverso.metricas.mayorSaltoNoResyncM < 4, 'sin teletransportes fuera de resincronización: ' + adverso.metricas.mayorSaltoNoResyncM)
   assert.equal(adverso.metricas.movimientoFicticioMs, 0)
 })
 
@@ -114,7 +114,8 @@ test('6C: escenarios de corrección, desvío, recuperación y cambio de cadete',
   assert.ok(m.correccionesImportantes >= 2, 'corrección brusca y recuperación registradas')
   assert.equal(m.cambiosCadete, 1)
   assert.ok(m.muestrasDescartadas >= 1)
-  assert.ok(m.mayorSaltoVisualM < 30, 'la recuperación no produce un salto absurdo: ' + m.mayorSaltoVisualM)
+  assert.ok(m.mayorSaltoNoResyncM < 30, 'la animación ordinaria no produce saltos absurdos: ' + m.mayorSaltoNoResyncM)
+  assert.ok(m.resincronizaciones >= 1, 'la recuperación grande se resincroniza de forma visible')
   assert.equal(m.movimientoFicticioMs, 0)
 })
 
@@ -158,7 +159,7 @@ test('6C: veinte cadetes simultáneos sin red externa ni consultas productivas',
     assert.equal(r.cadetes.length, 20)
     assert.equal(new Set(r.cadetes.map(c => c.id)).size, 20)
     assert.ok(r.metricas.muestrasRecibidas >= 60)
-    assert.ok(r.metricas.mayorSaltoVisualM < 5)
+    assert.ok(r.metricas.mayorSaltoNoResyncM < 5)
     assert.ok(duracion < 5000, 'procesamiento oportuno en Node: ' + duracion + ' ms')
   } finally {
     globalThis.fetch = fetchOriginal

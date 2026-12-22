@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useEffect, useRef, useState, useCallback } from 'react'
-import { moverMarcador } from '@/lib/movimiento-mapa'
+import { moverMarcador, senalarResincronizacion } from '@/lib/movimiento-mapa'
 import { crearReproductorGps } from '@/lib/trayecto-gps'
 import { detectarDispositivoModesto } from '@/hooks/useAnimacionesSuaves'
 import { UBICACION_LOCAL, CARTO_VOYAGER_URL, CARTO_ATTRIBUTION } from '@/lib/ubicacion'
@@ -200,10 +200,11 @@ export default function MapaSeguimientoCadetePublico({
     if (!verRastro && polylineRef.current?.getLatLngs().length) polylineRef.current.setLatLngs([])
   }, [verRastro])
 
-  const actualizarMarcadorEnMapa = useCallback((lat: number, lng: number, rumbo: number, final: boolean) => {
+  const actualizarMarcadorEnMapa = useCallback((lat: number, lng: number, rumbo: number, final: boolean, resincronizado = false) => {
     const icono = iconoRef.current
     if (!icono || !mapInstanceRef.current || !motoMarkerRef.current) return
     moverMarcador(mapInstanceRef.current, motoMarkerRef.current, lat, lng, seguirMotoRef.current, final, true)
+    if (resincronizado) senalarResincronizacion(motoMarkerRef.current)
     if (final) icono.raiz.classList.remove('en-movimiento')
     const grados = Math.round(rumbo)
     if (grados === icono.rumbo) return
@@ -217,11 +218,14 @@ export default function MapaSeguimientoCadetePublico({
     const reproductor = reproductorRef.current
     if (!posicion || !reproductor) return
     const marca = Date.parse(posicion.updated_at ?? '') || 0
-    if (!reproductor.agregar([Number(posicion.lat), Number(posicion.lng)], marca, performance.now())) return
+    if (!reproductor.agregar(
+      [Number(posicion.lat), Number(posicion.lng)], marca, performance.now(), [], 0,
+      { precision: posicion.accuracy ?? null },
+    )) return
     iconoRef.current?.raiz.classList.add('en-movimiento')
-    reproductor.reproducir((lat, lng, rumbo, final) => {
+    reproductor.reproducir((lat, lng, rumbo, final, _ahora, resincronizado) => {
       posActualRef.current = { lat, lng, rumbo }
-      actualizarMarcadorEnMapa(lat, lng, rumbo, final)
+      actualizarMarcadorEnMapa(lat, lng, rumbo, final, Boolean(resincronizado))
     }, detectarDispositivoModesto())
   }, [posicion?.lat, posicion?.lng, posicion?.updated_at, actualizarMarcadorEnMapa])
 

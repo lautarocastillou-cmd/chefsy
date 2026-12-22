@@ -667,3 +667,14 @@ html[data-calidad-panel="extrema"] :is(.animate-pulse,.animate-in,.animate-out) 
   animation-duration: 1ms !important;
   animation-iteration-count: 1 !important;
 }
+
+
+/* Resincronización visual del marcador tras una recuperación GPS grande. */
+@keyframes chefsy-gps-resync {
+  0% { opacity: 0.15; filter: drop-shadow(0 0 0 rgba(16, 185, 129, 0)); }
+  45% { opacity: 0.65; filter: drop-shadow(0 0 12px rgba(16, 185, 129, 0.9)); }
+  100% { opacity: 1; filter: drop-shadow(0 0 0 rgba(16, 185, 129, 0)); }
+}
+.chefsy-gps-resync {
+  animation: chefsy-gps-resync 560ms ease-out;
+}

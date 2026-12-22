@@ -342,6 +342,8 @@ export type MetricasLaboratorio = {
   consultasRespaldoSimuladas: number
   cambiosCadete: number
   mayorSaltoVisualM: number
+  mayorSaltoNoResyncM: number
+  resincronizaciones: number
   tiempoDetenidoIncorrectoMs: number
   movimientoFicticioMs: number
   desviacionVelocidadKmh: number
@@ -394,6 +396,8 @@ export function crearSimuladorLaboratorio(configEntrada: Partial<ConfiguracionLa
     consultasRespaldoSimuladas: 0,
     cambiosCadete: 0,
     mayorSaltoVisualM: 0,
+    mayorSaltoNoResyncM: 0,
+    resincronizaciones: 0,
     tiempoDetenidoIncorrectoMs: 0,
     movimientoFicticioMs: 0,
     desviacionVelocidadKmh: 0,
@@ -577,6 +581,7 @@ export function crearSimuladorLaboratorio(configEntrada: Partial<ConfiguracionLa
       tiempoSimuladoMs: 0, pasosSimulados: 0, muestrasProgramadas: 0, paquetesPerdidos: 0,
       muestrasRecibidas: 0, muestrasDescartadas: 0, correccionesImportantes: 0,
       consultasRespaldoSimuladas: 0, cambiosCadete: 0, mayorSaltoVisualM: 0,
+      mayorSaltoNoResyncM: 0, resincronizaciones: 0,
       tiempoDetenidoIncorrectoMs: 0, movimientoFicticioMs: 0, desviacionVelocidadKmh: 0,
       desviacionTrayectoriaM: 0, latenciaVisualMs: 0, bufferPromedioMs: 0,
       bufferMaximoMs: 0, procesamientoMotorMs: 0, procesamientoMotorPromedioMs: 0,
@@ -631,6 +636,11 @@ export function crearSimuladorLaboratorio(configEntrada: Partial<ConfiguracionLa
       if (estado) {
         movimientoVisual = distanciaPuntos(estadoAnterior, estado.punto)
         if (movimientoVisual > metricas.mayorSaltoVisualM) metricas.mayorSaltoVisualM = movimientoVisual
+        if (estado.resincronizado) {
+          metricas.resincronizaciones++
+        } else if (movimientoVisual > metricas.mayorSaltoNoResyncM) {
+          metricas.mayorSaltoNoResyncM = movimientoVisual
+        }
         cadete.ultimoVisible = estado.punto
         cadete.rumboVisual = estado.rumbo
       }

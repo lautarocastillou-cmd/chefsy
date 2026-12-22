@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { crearReproductorGps, prepararTrayecto, proyectarGps } from '../lib/trayecto-gps.ts'
-import { moverMarcador } from '../lib/movimiento-mapa.ts'
+import { moverMarcador, senalarResincronizacion } from '../lib/movimiento-mapa.ts'
 
 test('con ritmo estable sigue en movimiento al llegar la próxima muestra y no acumula atraso', () => {
   for (const ms of [2000, 3000, 5000, 10000, 30000]) {
@@ -300,6 +300,8 @@ test('6B: una recuperación enorme usa transición corta y no reproduce historia
   const estado = gps.avanzar(300_016)
   assert.deepEqual(estado.punto, lejano)
   assert.equal(estado.final, true)
+  assert.equal(estado.resincronizado, true, 'la recuperación enorme marca resincronización visual')
+  assert.equal(gps.metricas().resincronizaciones, 1)
   assert.equal(gps.avanzar(310_000), undefined)
 })
 
@@ -334,4 +336,95 @@ test('6B: aceleración, crucero sostenido y frenado progresivo', () => {
   const ultimos = velocidades.filter(x => x.t > finalEn - 500 && x.t < finalEn)
   assert.ok(ultimos.some(x => x.v < 2.5 || x.v < crucero[crucero.length - 1].v * 0.5),
     'frena progresivamente antes de detenerse: ' + ultimos.map(x => x.v.toFixed(2)).join(','))
+})
+
+test('6D.3: recuperaciones de cientos de metros se resincronizan sin animación ultrarrápida', () => {
+  const gps = crearReproductorGps(a, 1000)
+  assert.equal(gps.agregar(metro(20, 0), 3500, 0), true)
+  for (let t = 16; t < 800; t += 16) gps.avanzar(t)
+  const lejano = metro(350, 0)
+  assert.equal(gps.agregar(lejano, 40_000, 40_000), true)
+  const salto = gps.avanzar(40_016)
+  assert.equal(salto.resincronizado, true)
+  assert.deepEqual(salto.punto, lejano)
+  assert.equal(salto.final, true)
+  assert.equal(gps.avanzar(40_032), undefined, 'no anima cientos de metros en milisegundos')
+})
+
+test('6D.3: una recuperación moderada anima con velocidad visual acotada', () => {
+  const gps = crearReproductorGps(a, 1000)
+  assert.equal(gps.agregar(metro(10, 0), 3500, 0), true)
+  for (let t = 16; t < 500; t += 16) gps.avanzar(t)
+  const destino = metro(40, 0)
+  assert.equal(gps.agregar(destino, 21_000, 20_000), true)
+  let anterior = gps.avanzar(20_016).punto
+  let maxPaso = 0
+  let finalEn = null
+  for (let t = 20_032; t < 25_000; t += 16) {
+    const estado = gps.avanzar(t)
+    if (!estado) break
+    const paso = distanciaLocal(anterior, estado.punto)
+    maxPaso = Math.max(maxPaso, paso)
+    assert.equal(estado.resincronizado, false)
+    anterior = estado.punto
+    if (estado.final) { finalEn = t; break }
+  }
+  assert.ok(maxPaso < 0.6, 'velocidad visual acotada: ' + maxPaso)
+  assert.ok(finalEn !== null && finalEn < 24_000, 'transición corta termina: ' + finalEn)
+  assert.ok(distanciaLocal(anterior, destino) < 0.5)
+})
+
+test('6D.3: pérdida de un paquete agranda la reserva y evita el congelamiento siguiente', () => {
+  const gps = crearReproductorGps(a, 1000)
+  const p = (i) => metro((i + 1) * 25, 0)
+  assert.equal(gps.agregar(p(0), 3500, 0, [], 0, { intervalo: 2500 }), true)
+  assert.equal(gps.agregar(p(1), 6000, 2500, [], 0, { intervalo: 2500 }), true)
+  // Se pierde la muestra de 8,5 s y llega la de 11 s.
+  assert.equal(gps.agregar(p(3), 11_000, 5000, [], 0, { intervalo: 2500 }), true)
+  assert.ok(gps.metricas().colchonObjetivoMs > 2000, 'la pérdida aumenta el colchón: ' + gps.metricas().colchonObjetivoMs)
+  assert.ok(gps.metricas().perdidaRecienteMs > 0)
+  // Siguiente muestra llega a los 13,5 s; simulamos frames durante todo el hueco.
+  let t = 5016
+  let anterior = gps.avanzar(t)?.punto ?? a
+  let quietos = 0
+  for (; t <= 13_500; t += 16) {
+    const estado = gps.avanzar(t)
+    if (!estado) break
+    const paso = distanciaLocal(anterior, estado.punto)
+    if (paso < 0.0005) quietos++
+    anterior = estado.punto
+  }
+  assert.ok(quietos <= 2, 'no se congela durante el hueco de pérdida: ' + quietos)
+  assert.equal(gps.agregar(p(5), 13_500, 13_500, [], 0, { intervalo: 2500 }), true)
+})
+
+test('6D.3: precisión GPS e intervalo esperado se propagan al reproductor', () => {
+  const gps = crearReproductorGps(a, 1000, 0, { intervaloEsperadoMs: 15_000 })
+  assert.equal(gps.metricas().intervaloEsperadoMs, 15_000)
+  assert.equal(gps.agregar(metro(20, 0), 3500, 0, [], 0, { intervalo: 8000, precision: 8 }), true)
+  assert.equal(gps.metricas().intervaloEsperadoMs, 8000)
+
+  const buena = crearReproductorGps(a, 1000)
+  const mala = crearReproductorGps(a, 1000)
+  assert.equal(buena.agregar(metro(25, 0), 3500, 0, [], 0, { precision: 5 }), true)
+  assert.equal(mala.agregar(metro(25, 0), 3500, 0, [], 0, { precision: 45 }), true)
+  assert.ok(mala.metricas().colchonObjetivoMs > buena.metricas().colchonObjetivoMs,
+    'peor precisión => mayor reserva visual')
+})
+
+test('6D.3: la señal visual de resincronización se aplica al marcador', () => {
+  const clases = new Set()
+  const element = {
+    classList: {
+      remove: (c) => clases.delete(c),
+      add: (c) => clases.add(c),
+    },
+    offsetWidth: 0,
+  }
+  const marcador = { getElement: () => element }
+  senalarResincronizacion(marcador)
+  assert.ok(clases.has('chefsy-gps-resync'))
+  clases.delete('chefsy-gps-resync')
+  senalarResincronizacion(marcador)
+  assert.ok(clases.has('chefsy-gps-resync'))
 })

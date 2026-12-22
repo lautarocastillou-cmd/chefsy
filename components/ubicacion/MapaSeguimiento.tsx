@@ -1,7 +1,7 @@
 'use client'
 
 import { crearReproductorGps, proyectarGps } from '@/lib/trayecto-gps'
-import { moverMarcador, tocaActualizarRuta } from '@/lib/movimiento-mapa'
+import { moverMarcador, senalarResincronizacion, tocaActualizarRuta } from '@/lib/movimiento-mapa'
 import { memo, useEffect, useRef, useState } from 'react'
 import { esTramoPropio } from '@/lib/tramo-visible'
 import { Pedido } from '@/tipos'
@@ -450,7 +450,10 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
       // esperaría al primer giro y arrancaría apuntando al Norte.
       const rumboInicial = typeof pedido.gps_rumbo === 'number' && Number.isFinite(pedido.gps_rumbo) ? pedido.gps_rumbo : 0
       posicionAnimadaRef.current = { latitud: destinoLat, longitud: destinoLng, rumbo: rumboInicial }
-      reproductorRef.current = crearReproductorGps([destinoLat, destinoLng], pedido.gps_t ?? 0, rumboInicial)
+      reproductorRef.current = crearReproductorGps(
+        [destinoLat, destinoLng], pedido.gps_t ?? 0, rumboInicial,
+        { intervaloEsperadoMs: pedido.gps_intervalo ?? undefined },
+      )
 
       const cadeteIcon = L.divIcon({
         html: generarHtmlCadete(rumboInicial),

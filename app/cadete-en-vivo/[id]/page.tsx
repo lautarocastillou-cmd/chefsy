@@ -246,6 +246,12 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
         setPedido(prev => ({
           gps_t: marcaGps,
           cadete_gps_activo: conservarEstadoGps && prev ? prev.cadete_gps_activo : data.cadete_gps_activo,
+          gps_precision: conservarPunto && prev
+            ? prev.gps_precision
+            : (data.cadete_precision != null && Number.isFinite(Number(data.cadete_precision))
+                ? Number(data.cadete_precision)
+                : null),
+          gps_intervalo: conservarPunto && prev ? prev.gps_intervalo : (prev?.gps_intervalo ?? null),
           id: data.id,
           cliente: data.cliente,
           telefono: data.telefono ?? '',
@@ -292,7 +298,8 @@ export default function CadeteEnVivoPage({ params }: { params: Promise<{ id: str
         const coords = { latitud: punto.latitud, longitud: punto.longitud }
         setPedido(prev => prev && prev.estado === 'en_camino' && String(prev.cadete_id ?? '').trim().toLowerCase() === punto.cadete_id
           ? { ...prev, gps_t: punto.t, cadete_gps_activo: true, cadete_coordenadas: coords,
-              gps_rumbo: punto.rumbo, gps_velocidad: punto.velocidad }
+              gps_rumbo: punto.rumbo, gps_velocidad: punto.velocidad,
+              gps_precision: punto.precision, gps_intervalo: punto.intervalo }
           : prev)
       },
       alLimpiarPedido: () => setPedido(null),

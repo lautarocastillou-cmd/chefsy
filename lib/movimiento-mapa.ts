@@ -35,3 +35,13 @@ export function moverMarcador(
 export function tocaActualizarRuta(ahora: number, ultimo: number, ligero: boolean, final: boolean) {
   return final || ahora - ultimo >= (ligero ? 500 : 250)
 }
+
+
+/** Señal visual breve cuando una recuperación grande resincroniza el marcador. */
+export function senalarResincronizacion(marcador: Pick<Marker, 'getElement'>) {
+  const el = marcador.getElement?.() as HTMLElement | null
+  if (!el) return
+  el.classList.remove('chefsy-gps-resync')
+  void el.offsetWidth
+  el.classList.add('chefsy-gps-resync')
+}

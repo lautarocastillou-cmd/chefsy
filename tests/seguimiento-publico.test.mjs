@@ -935,3 +935,72 @@ test('6A: primer aviso inmediato, cierre de GPS al quedar sin cadete y restaurac
   assert.equal(h.canales.activos(CANAL_PEDIDO).length, 1)
   h.control.cerrar()
 })
+
+test('6D.3: reasignación a nuevo cadete aplica su posición aunque su gps_t sea anterior al anterior', async () => {
+  let cuerpo = datos({ cadete_id: 'juan', gps_t: 1_000, cadete_coordenadas: { latitud: -28.46, longitud: -65.79 } })
+  const h = await montar({
+    autoSuscribir: true,
+    primero: respuesta(cuerpo),
+    responder: () => respuesta(cuerpo),
+  })
+  h.canales.emitirPosicion(HOY, punto(5_000, {
+    intervalo: 5_000, velocidad: 8, latitud: -28.465, longitud: -65.785,
+  }))
+  await asentar()
+  assert.equal(h.diagnostico().ultimoSelloGps, 5_000)
+  cuerpo = datos({
+    cadete_id: 'maria',
+    cadete_nombre: 'María',
+    gps_t: 1_200,
+    cadete_gps_activo: true,
+    cadete_coordenadas: { latitud: -28.45, longitud: -65.7 },
+  })
+  h.canales.emitirCambio(CANAL_PEDIDO)
+  await h.reloj.avanzar(3_200)
+  const ultimo = h.eventos.pedidos.at(-1)
+  assert.equal(h.diagnostico().cadeteAsignado, 'maria')
+  assert.equal(ultimo.contexto.conservarPunto, false, 'la nueva asignación no conserva coordenadas del cadete anterior')
+  assert.equal(ultimo.contexto.conservarEstadoGps, false)
+  assert.equal(ultimo.contexto.marcaGps, 1_200)
+  assert.equal(h.diagnostico().ultimoPunto, 1_200)
+  assert.deepEqual(ultimo.data.cadete_coordenadas, { latitud: -28.45, longitud: -65.7 })
+})
+
+test('6D.3: primera respuesta HTTP tras detención prolongada actualiza la moto y sale del modo detenido', async () => {
+  let gpsT = 1_000
+  let movido = false
+  const h = await montar({
+    autoSuscribir: true,
+    primero: respuesta(datos({ gps_t: gpsT })),
+    responder: () => {
+      gpsT += 10_000
+      return respuesta(datos({
+        gps_t: gpsT,
+        cadete_gps_activo: true,
+        cadete_coordenadas: movido
+          ? { latitud: -28.455, longitud: -65.78 }
+          : { latitud: -28.46, longitud: -65.79 },
+      }))
+    },
+  })
+  await h.reloj.avanzar(2_500)
+  h.canales.emitirPosicion(HOY, punto(4_500, {
+    intervalo: 5_000, velocidad: 0, latitud: -28.46, longitud: -65.79,
+  }))
+  await asentar()
+  await h.reloj.avanzar(30_000)
+  await h.reloj.avanzar(10_000)
+  assert.equal(h.diagnostico().detencionFase, 'confirmada')
+  await h.reloj.avanzar(45_000)
+  assert.equal(h.diagnostico().detencionProlongada, true)
+  const antes = h.llamadas.length
+  movido = true
+  await h.reloj.avanzar(60_000)
+  assert.equal(h.llamadas.length, antes + 1, 'la primera respuesta tras la detención prolongada sale del modo económico')
+  const d = h.diagnostico()
+  assert.equal(d.detencionFase, 'ninguna')
+  const ultimo = h.eventos.pedidos.at(-1)
+  assert.equal(ultimo.contexto.conservarPunto, false, 'actualiza la posición real de la moto')
+  assert.deepEqual(ultimo.data.cadete_coordenadas, { latitud: -28.455, longitud: -65.78 })
+  assert.equal(d.esperaProgramada, 10_000, 'sin Realtime vuelve al respaldo corto')
+})

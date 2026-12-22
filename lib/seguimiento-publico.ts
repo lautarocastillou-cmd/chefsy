@@ -532,6 +532,11 @@ export function crearSeguimientoPublico(opciones: OpcionesSeguimientoPublico): C
       etag = res.headers.get('ETag')
       estado = data.estado
       const cadeteNuevo = data.cadete_id == null ? null : String(data.cadete_id).trim().toLowerCase()
+      // El reinicio por cambio de cadete ocurre ANTES de comparar sellos: el
+      // cadete nuevo puede traer un updated_at más viejo que el anterior y aun
+      // así su estado y coordenadas deben aplicarse como nueva asignación.
+      if (cadeteAsignado && cadeteAsignado !== cadeteNuevo) resetearCadete()
+      cadeteAsignado = cadeteNuevo
       const gpsT = Number(data.gps_t)
       const gpsTValido = Number.isFinite(gpsT) && gpsT > 0
       const coords = coordenadasValidas(data.cadete_coordenadas)
@@ -539,8 +544,6 @@ export function crearSeguimientoPublico(opciones: OpcionesSeguimientoPublico): C
       const haySelloPrevio = ultimoSelloGps > 0
       const gpsMasNuevo = !haySelloPrevio || (gpsTValido && gpsT > ultimoSelloGps)
       const conservarEstadoGps = haySelloPrevio && !gpsMasNuevo
-      if (cadeteAsignado && cadeteAsignado !== cadeteNuevo) resetearCadete()
-      cadeteAsignado = cadeteNuevo
       if (gpsMasNuevo && gpsTValido) ultimoSelloGps = Math.max(ultimoSelloGps, gpsT)
       if (gpsMasNuevo) {
         if (!cadeteAsignado) {

@@ -1,5 +1,5 @@
 'use client'
-import { moverMarcador, tocaActualizarRuta } from '@/lib/movimiento-mapa'
+import { moverMarcador, senalarResincronizacion, tocaActualizarRuta } from '@/lib/movimiento-mapa'
 import { crearReproductorGps, proyectarGps } from '@/lib/trayecto-gps'
 import { leerPuntoEnVivo, type PuntoEnVivo } from '@/lib/rastreo-en-vivo'
 import { motoEnFoco, proximaParada } from '@/lib/tramo-visible'
