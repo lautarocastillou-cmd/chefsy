@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -163,6 +163,8 @@ test('7A: prepara dataset desde filas de pedidos sin PII y con etiquetas de simu
   assert.equal(resumen.rutasDescartadas, 1)
   assert.equal(resumen.duplicadosEliminados, 0)
   assert.equal(resumen.puntosInvalidos, 2)
+  assert.equal(resumen.duracionTotalObservadaMs, 110_000)
+  assert.equal(resumen.huecosObservacion15s, 2)
   const ids = dataset.recorridos.map(r => r.id)
   assert.deepEqual(ids, ['local-0001', 'local-0002', 'local-0003'])
   for (const r of dataset.recorridos) {
@@ -229,7 +231,7 @@ test('7A: validación estricta del formato versionado y rechazo de PII/datos rec
   assert.throws(() => validarDatasetHistorial({ ...base, recorridos: [{ ...base.recorridos[0], muestras: [{ t: T0, lat: latBase, lng: lngBase, precision: -2 }, { t: T0 + 5, lat: latBase, lng: lngBase }] }] }), /precisión/i)
 })
 
-test('7A: script local offline prepara archivo privado fuera del repo sin usar red', async () => {
+test('7A: script local offline prepara archivos privados fechados sin sobrescribir y sin red', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'chefsy-historial-'))
   try {
     const entrada = path.join(dir, 'filas.json')
@@ -238,35 +240,71 @@ test('7A: script local offline prepara archivo privado fuera del repo sin usar r
       id: 'NO-GUARDAR', cadete_id: 'NO-GUARDAR', cliente: 'Privado',
       ruta_historial: [
         { t: T0, ...punto(0) }, { t: T0 + 10_000, ...punto(50) },
-        { t: T0 + 20_000, ...punto(100) },
+        { t: T0 + 45_000, ...punto(100) },
       ],
     }]
     await writeFile(entrada, JSON.stringify(filas), 'utf8')
     const script = fileURLToPath(new URL('../scripts/preparar-recorridos-historicos.mjs', import.meta.url))
-    const salidaConsola = execFileSync(process.execPath, [
-      script, '--entrada=' + entrada, '--salida=' + salida, '--limite=5',
-    ], { encoding: 'utf8' })
+    const args = [script, '--entrada=' + entrada, '--salida=' + salida, '--limite=5', '--fecha=2026-12-22']
+    const salidaConsola = execFileSync(process.execPath, args, { encoding: 'utf8' })
     assert.match(salidaConsola, /Dataset histórico local preparado/)
     assert.match(salidaConsola, /Tamaño estimado/)
     assert.match(salidaConsola, /tamaño real escrito/)
     assert.match(salidaConsola, /Archivo local privado/)
-    const archivo = path.join(salida, 'recorridos-historicos-v1.json')
-    const texto = await readFile(archivo, 'utf8')
-    assert.equal(texto.includes('NO-GUARDAR'), false)
-    assert.equal(texto.includes('Privado'), false)
-    const dataset = parsearDatasetHistorial(texto)
+    assert.match(salidaConsola, /Cantidad de muestras/)
+    assert.match(salidaConsola, /Duración observada total: 45\.0 s/)
+    assert.match(salidaConsola, /huecos de observación > 15 s: 1/)
+    assert.doesNotMatch(salidaConsola, /-28\.46|-65\.77|NO-GUARDAR|Privado/)
+    const archivos1 = await readdir(salida)
+    assert.deepEqual(archivos1, ['recorridos-2026-12-22-001.json'])
+    const archivo1 = path.join(salida, archivos1[0])
+    const texto1 = await readFile(archivo1, 'utf8')
+    assert.equal(texto1.includes('NO-GUARDAR'), false)
+    assert.equal(texto1.includes('Privado'), false)
+    const dataset = parsearDatasetHistorial(texto1)
     assert.equal(dataset.origen, 'archivo-local')
     assert.equal(dataset.recorridos.length, 1)
     assert.equal(dataset.recorridos[0].id, 'local-0001')
+
+    // Una segunda ejecución crea un archivo nuevo y no sobrescribe el primero.
+    const salidaConsola2 = execFileSync(process.execPath, args, { encoding: 'utf8' })
+    assert.match(salidaConsola2, /recorridos-2026-12-22-002\.json/)
+    const archivos2 = (await readdir(salida)).sort()
+    assert.deepEqual(archivos2, [
+      'recorridos-2026-12-22-001.json',
+      'recorridos-2026-12-22-002.json',
+    ])
+    assert.equal(await readFile(archivo1, 'utf8'), texto1, 'el archivo previo no se modificó')
+
     const sinArgs = spawnSync(process.execPath, [script], { encoding: 'utf8' })
     assert.equal(sinArgs.status, 0)
     assert.match(sinArgs.stdout, /Uso offline/)
+    assert.match(sinArgs.stdout, /--extraer --limite=10/)
     const dentroRepo = spawnSync(process.execPath, [
       script, '--entrada=' + entrada, '--salida=' + path.resolve(fileURLToPath(new URL('../', import.meta.url)), 'public', 'historial'),
     ], { encoding: 'utf8' })
     assert.notEqual(dentroRepo.status, 0)
     assert.match(dentroRepo.stderr, /fuera del repositorio|public/i)
+
+    // La extracción no se ejecuta sola: sin credenciales falla antes de consultar.
+    const sinCredenciales = spawnSync(process.execPath, [script, '--extraer'], {
+      encoding: 'utf8',
+      env: { ...process.env, NEXT_PUBLIC_SUPABASE_URL: '', SUPABASE_SERVICE_ROLE_KEY: '' },
+    })
+    assert.notEqual(sinCredenciales.status, 0)
+    assert.match(sinCredenciales.stderr, /Faltan NEXT_PUBLIC_SUPABASE_URL/)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('7A/7B.1D: extracción piloto mínima preparada sin SELECT * ni sobrescritura', async () => {
+  const script = await readFile(new URL('../scripts/preparar-recorridos-historicos.mjs', import.meta.url), 'utf8')
+  assert.match(script, /const LIMITE_DEFECTO = EXTRAER \? 10 : LIMITE_EXTRACCION_DEFECTO/)
+  assert.match(script, /\.select\('cadete_id,ruta_historial,en_camino_at,entregado_at'\)/)
+  assert.doesNotMatch(script, /\.select\(['"]\*['"]\)/)
+  assert.match(script, /\.limit\(LIMITE\)/)
+  assert.match(script, /flag: 'wx'/)
+  assert.match(script, /recorridos-' \+ fecha \+ '-' \+ String\(n\)\.padStart\(3, '0'\) \+ '\.json'/)
+  assert.doesNotMatch(script, /NOMBRE_ARCHIVO/)
 })

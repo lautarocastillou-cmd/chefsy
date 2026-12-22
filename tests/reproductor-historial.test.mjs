@@ -233,6 +233,13 @@ test('7B: la vista histórica está protegida por admin, importa localmente y no
   assert.match(ui, /Reconstrucción simulada/)
   assert.match(ui, /md:hidden/)
   assert.match(ui, /md:block/)
+  const bloqueImportacion = ui.slice(ui.indexOf('const alElegirArchivo'), ui.indexOf('const fijarTiempo'))
+  const indiceReset = bloqueImportacion.indexOf('setMapaExterno(false)')
+  assert.ok(indiceReset >= 0, 'la importación desactiva el mapa externo')
+  assert.ok(indiceReset < bloqueImportacion.indexOf('setDataset('), 'desactiva mosaicos antes de encuadrar')
+  assert.ok(indiceReset < bloqueImportacion.indexOf('setRecorridoId('), 'desactiva mosaicos antes de cambiar recorrido')
+  assert.match(bloqueImportacion, /removeLayer\(capaTilesRef\.current\)/)
+  assert.match(bloqueImportacion, /capaTilesRef\.current = null/)
 })
 
 test('7B: las etiquetas del historial cubren las categorías de selección 7A', async () => {

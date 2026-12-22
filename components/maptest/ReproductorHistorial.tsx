@@ -551,6 +551,13 @@ export default function ReproductorHistorial() {
       const texto = await archivo.text()
       const nuevoDataset = parsearDatasetHistorial(texto)
       if (!nuevoDataset.recorridos.length) throw new Error('El archivo no contiene recorridos para reproducir')
+      // Privacidad: antes de encuadrar coordenadas nuevas, retirar mosaicos externos.
+      const mapa = mapaRef.current
+      if (capaTilesRef.current && mapa?.hasLayer(capaTilesRef.current)) {
+        mapa.removeLayer(capaTilesRef.current)
+      }
+      capaTilesRef.current = null
+      setMapaExterno(false)
       cancelarTransicionesHistorial()
       setDataset(nuevoDataset)
       setNombreArchivo(archivo.name)

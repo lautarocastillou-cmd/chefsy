@@ -55,12 +55,39 @@ const entero = (valor, defecto, min, max) => {
 
 const RAIZ_REPO = path.resolve(fileURLToPath(new URL('../', import.meta.url)))
 const DIRECTORIO_DEFECTO = path.join(homedir(), '.chefsy', 'historial-local')
-const NOMBRE_ARCHIVO = 'recorridos-historicos-v1.json'
 const ENTRADA = opcion('entrada', '')
 const EXTRAER = argumentos.includes('--extraer')
-const LIMITE = entero(opcion('limite', String(LIMITE_EXTRACCION_DEFECTO)), LIMITE_EXTRACCION_DEFECTO, 1, LIMITE_EXTRACCION_MAX)
+const LIMITE_DEFECTO = EXTRAER ? 10 : LIMITE_EXTRACCION_DEFECTO
+const LIMITE = entero(opcion('limite', String(LIMITE_DEFECTO)), LIMITE_DEFECTO, 1, LIMITE_EXTRACCION_MAX)
 const SALIDA_CRUDA = opcion('salida', DIRECTORIO_DEFECTO)
 const ORIGEN_ARG = opcion('origen', '')
+const FECHA_ARG = opcion('fecha', '')
+
+const fechaLocalIso = (d) => {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const dia = String(d.getDate()).padStart(2, '0')
+  return y + '-' + m + '-' + dia
+}
+const FECHA = FECHA_ARG || fechaLocalIso(new Date())
+if (!/^\d{4}-\d{2}-\d{2}$/.test(FECHA) || !Number.isFinite(Date.parse(FECHA + 'T00:00:00Z'))) {
+  throw new Error('La fecha de salida debe tener formato YYYY-MM-DD')
+}
+
+async function escribirArchivoExclusivo(directorio, fecha, texto) {
+  for (let n = 1; n <= 999; n++) {
+    const nombre = 'recorridos-' + fecha + '-' + String(n).padStart(3, '0') + '.json'
+    const archivo = path.join(directorio, nombre)
+    try {
+      await writeFile(archivo, texto, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+      return archivo
+    } catch (error) {
+      if (error?.code === 'EEXIST') continue
+      throw error
+    }
+  }
+  throw new Error('Se agotaron los nombres disponibles para la fecha ' + fecha)
+}
 
 function validarDirectorioPrivado(dir) {
   const abs = path.resolve(dir)
@@ -118,9 +145,11 @@ function imprimirResumen(dataset, resumen, estimadoBytes, realesBytes, archivo) 
   console.log('Dataset histórico local preparado (formato ' + FORMATO_HISTORIAL + ', versión ' + dataset.version + ')')
   console.log('Origen: ' + dataset.origen + ' — recorridos: ' + resumen.rutasValidas +
     ' — descartados: ' + resumen.rutasDescartadas)
-  console.log('Puntos: entrada=' + resumen.puntosEntrada + ', válidos=' + resumen.puntosValidos +
-    ', inválidos=' + resumen.puntosInvalidos + ', duplicados=' + resumen.duplicadosEliminados +
-    ', conflictos de timestamp=' + resumen.conflictosTimestamp + ', reordenados=' + resumen.puntosReordenados)
+  console.log('Cantidad de muestras: entrada=' + resumen.puntosEntrada + ', válidas=' + resumen.puntosValidos +
+    ', inválidas=' + resumen.puntosInvalidos + ', duplicadas=' + resumen.duplicadosEliminados +
+    ', conflictos de timestamp=' + resumen.conflictosTimestamp + ', reordenadas=' + resumen.puntosReordenados)
+  console.log('Duración observada total: ' + (resumen.duracionTotalObservadaMs / 1000).toFixed(1) +
+    ' s — huecos de observación > 15 s: ' + resumen.huecosObservacion15s)
   console.log('Por etiqueta: ' + (Object.keys(resumen.porEtiqueta).sort().map(k => k + '=' + resumen.porEtiqueta[k]).join(', ') || 'ninguna'))
   console.log('Tamaño estimado del JSON: ' + estimadoBytes + ' bytes — tamaño real escrito: ' + realesBytes + ' bytes')
   console.log('Archivo local privado: ' + archivo)
@@ -130,8 +159,8 @@ function imprimirResumen(dataset, resumen, estimadoBytes, realesBytes, archivo) 
 async function main() {
   if (!ENTRADA && !EXTRAER) {
     console.log('Uso offline:  node scripts/preparar-recorridos-historicos.mjs --entrada=<filas.json> [--limite=40] [--salida=<dir privado>]')
-    console.log('Uso extracción: node --env-file=.env.local scripts/preparar-recorridos-historicos.mjs --extraer --limite=40 [--salida=<dir privado>]')
-    console.log('Directorio privado por defecto: ' + DIRECTORIO_DEFECTO)
+    console.log('Uso extracción piloto: node --env-file=.env.local scripts/preparar-recorridos-historicos.mjs --extraer --limite=10 [--salida=<dir privado>]')
+    console.log('Directorio privado por defecto: ' + DIRECTORIO_DEFECTO + ' (archivos fechados y sin sobrescritura)')
     return
   }
   if (ENTRADA && EXTRAER) throw new Error('Usar un solo modo: --entrada o --extraer')
@@ -147,8 +176,7 @@ async function main() {
   const texto = serializarDatasetHistorial(dataset)
   const estimadoBytes = tamanoJsonBytes(dataset)
   await mkdir(directorio, { recursive: true, mode: 0o700 })
-  const archivo = path.join(directorio, NOMBRE_ARCHIVO)
-  await writeFile(archivo, texto, { encoding: 'utf8', mode: 0o600 })
+  const archivo = await escribirArchivoExclusivo(directorio, FECHA, texto)
   const datos = await stat(archivo)
   imprimirResumen(dataset, resumen, estimadoBytes, datos.size, archivo)
 }

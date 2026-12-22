@@ -517,6 +517,8 @@ export type ResumenPreparacion = {
   duplicadosEliminados: number
   conflictosTimestamp: number
   puntosReordenados: number
+  duracionTotalObservadaMs: number
+  huecosObservacion15s: number
   porEtiqueta: Record<string, number>
 }
 
@@ -544,6 +546,8 @@ export function prepararDatasetDesdeFilasPedidos(
     duplicadosEliminados: 0,
     conflictosTimestamp: 0,
     puntosReordenados: 0,
+    duracionTotalObservadaMs: 0,
+    huecosObservacion15s: 0,
     porEtiqueta: {},
   }
 
@@ -622,6 +626,9 @@ export function prepararDatasetDesdeFilasPedidos(
     recorridos.push(recorrido)
     resumen.rutasValidas++
     resumen.puntosValidos += c.muestras.length
+    const metricasRuta = resumirRecorrido(c.muestras)
+    resumen.duracionTotalObservadaMs += metricasRuta.duracionMs
+    resumen.huecosObservacion15s += metricasRuta.huecosMas15s
     for (const etiqueta of etiquetas) resumen.porEtiqueta[etiqueta] = (resumen.porEtiqueta[etiqueta] ?? 0) + 1
   }
 
