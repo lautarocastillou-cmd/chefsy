@@ -517,7 +517,8 @@ test('6E.2: la transición se cancela y reduced-motion mueve sin espera', () => 
 
   resincronizarMarcador(marcador, () => { movimientos++ }, { reducido: true, programar, cancelar })
   assert.equal(movimientos, 1, 'reduced-motion actualiza de inmediato')
-  assert.ok(clases.has('chefsy-gps-resync'))
+  assert.ok(clases.has('chefsy-gps-resync-quieto'))
+  assert.ok(!clases.has('chefsy-gps-resync'), 'reduced-motion no activa la animación CSS')
 })
 
 test('6F.1: Astra A — duplicado con el mismo timestamp no confirma el salto', () => {
@@ -674,4 +675,168 @@ test('6F.2: un latido no altera la cola y la pestaña oculta consolida sin perde
   assert.ok(distanciaLocal(oculto.punto, metro(350, 0)) < 0.01, 'consolida en la última posición')
   assert.equal(gps.pendiente(), false)
   assert.equal(gps.avanzar(30_032), undefined)
+})
+
+const crearRelojFalso = () => {
+  let ahora = 0
+  let id = 0
+  const timers = new Map()
+  return {
+    programar: (fn, ms) => {
+      const n = ++id
+      timers.set(n, { fn, en: ahora + Math.max(0, ms) })
+      return n
+    },
+    cancelar: (n) => { timers.delete(n) },
+    avanzar: (ms) => {
+      const destino = ahora + ms
+      for (;;) {
+        let siguiente = null
+        for (const [n, timer] of timers) {
+          if (timer.en <= destino && (!siguiente || timer.en < siguiente[1].en)) {
+            siguiente = [n, timer]
+          }
+        }
+        if (!siguiente) break
+        timers.delete(siguiente[0])
+        ahora = Math.max(ahora, siguiente[1].en)
+        siguiente[1].fn()
+      }
+      ahora = destino
+    },
+    pendientes: () => timers.size,
+  }
+}
+
+const crearMarcadorDomFalso = () => {
+  const clases = new Set()
+  const el = {
+    style: { transition: '', opacity: '' },
+    classList: {
+      remove: (...cs) => cs.forEach(c => clases.delete(c)),
+      add: (c) => clases.add(c),
+    },
+    getBoundingClientRect: () => ({}),
+  }
+  return { marcador: { getElement: () => el }, el, clases }
+}
+
+const crearCircleFalso = () => {
+  return {
+    options: { opacity: 1, fillOpacity: 1, color: '#ffffff', weight: 2, fillColor: '#10b981', radius: 6 },
+    _radius: 6,
+    _latlng: [0, 0],
+    getElement: () => undefined,
+    getRadius() { return this._radius },
+    setRadius(r) { this._radius = r; this.options.radius = r },
+    setStyle(estilo) { Object.assign(this.options, estilo) },
+    setLatLng(p) { this._latlng = p },
+  }
+}
+
+test('6F.3: puntos nuevos a los 30, 80 y 150 ms de salida cancelan sin saltos', () => {
+  for (const corte of [30, 80, 150]) {
+    const reloj = crearRelojFalso()
+    const { marcador, el, clases } = crearMarcadorDomFalso()
+    let posicion = 'inicial'
+    resincronizarMarcador(marcador, () => { posicion = 'resync-viejo' }, {
+      programar: reloj.programar, cancelar: reloj.cancelar, salidaMs: 160, entradaMs: 280,
+    })
+    assert.equal(el.style.opacity, '0')
+    reloj.avanzar(corte)
+    assert.equal(posicion, 'inicial', 'el movimiento viejo espera la salida a los ' + corte + ' ms')
+    cancelarResincronizacion(marcador)
+    posicion = 'nuevo-' + corte
+    assert.equal(el.style.opacity, '', 'al cancelar no queda opacidad a medias')
+    assert.equal(el.style.transition, '')
+    assert.equal(clases.size, 0)
+    assert.equal(reloj.pendientes(), 0, 'no quedan temporizadores al cancelar')
+    reloj.avanzar(1000)
+    assert.equal(posicion, 'nuevo-' + corte, 'prevalece la última posición válida')
+  }
+})
+
+test('6F.3: una nueva resincronización durante la salida descarta el destino viejo', () => {
+  const reloj = crearRelojFalso()
+  const { marcador, el } = crearMarcadorDomFalso()
+  let posicion = 'inicial'
+  resincronizarMarcador(marcador, () => { posicion = 'viejo' }, {
+    programar: reloj.programar, cancelar: reloj.cancelar, salidaMs: 160, entradaMs: 280,
+  })
+  reloj.avanzar(80)
+  resincronizarMarcador(marcador, () => { posicion = 'ultimo' }, {
+    programar: reloj.programar, cancelar: reloj.cancelar, salidaMs: 160, entradaMs: 280,
+  })
+  reloj.avanzar(1000)
+  assert.equal(posicion, 'ultimo')
+  assert.equal(el.style.opacity, '')
+  assert.equal(el.style.transition, '')
+  assert.equal(reloj.pendientes(), 0)
+})
+
+test('6F.3: CircleMarker comparte desvanecer, mover oculto, señal y restaurar', () => {
+  const reloj = crearRelojFalso()
+  const circle = crearCircleFalso()
+  let movimientos = 0
+  resincronizarMarcador(circle, () => {
+    movimientos++
+    circle.setLatLng([-28.46, -65.79])
+  }, { programar: reloj.programar, cancelar: reloj.cancelar, salidaMs: 160, entradaMs: 280 })
+  assert.equal(circle.options.opacity, 0)
+  assert.equal(circle.options.fillOpacity, 0)
+  assert.equal(movimientos, 0)
+  reloj.avanzar(159)
+  assert.equal(movimientos, 0)
+  reloj.avanzar(1)
+  assert.equal(movimientos, 1)
+  assert.deepEqual(circle._latlng, [-28.46, -65.79])
+  assert.equal(circle.options.opacity, 1)
+  assert.equal(circle.options.color, '#fbbf24')
+  assert.ok(circle._radius > 6)
+  reloj.avanzar(304)
+  assert.equal(circle.options.color, '#ffffff')
+  assert.equal(circle.options.weight, 2)
+  assert.equal(circle.options.opacity, 1)
+  assert.equal(circle.options.fillOpacity, 1)
+  assert.equal(circle._radius, 6)
+  assert.equal(reloj.pendientes(), 0)
+})
+
+test('6F.3: CircleMarker cancela a mitad de salida y restaura su estilo base', () => {
+  const reloj = crearRelojFalso()
+  const circle = crearCircleFalso()
+  let posicion = 'inicial'
+  resincronizarMarcador(circle, () => { posicion = 'viejo' }, {
+    programar: reloj.programar, cancelar: reloj.cancelar, salidaMs: 160, entradaMs: 280,
+  })
+  reloj.avanzar(80)
+  cancelarResincronizacion(circle)
+  posicion = 'nuevo'
+  assert.equal(circle.options.opacity, 1)
+  assert.equal(circle.options.fillOpacity, 1)
+  assert.equal(circle.options.color, '#ffffff')
+  assert.equal(circle._radius, 6)
+  assert.equal(reloj.pendientes(), 0)
+  reloj.avanzar(1000)
+  assert.equal(posicion, 'nuevo')
+})
+
+test('6F.3: reduced-motion no activa la animación CSS de senalarResincronizacion', () => {
+  const original = globalThis.window
+  globalThis.window = { matchMedia: () => ({ matches: true }) }
+  try {
+    const reloj = crearRelojFalso()
+    const { marcador, clases } = crearMarcadorDomFalso()
+    senalarResincronizacion(marcador, {
+      programar: reloj.programar, cancelar: reloj.cancelar,
+    })
+    assert.ok(!clases.has('chefsy-gps-resync'), 'no agrega la clase animada')
+    assert.ok(clases.has('chefsy-gps-resync-quieto'), 'usa señal estática')
+    reloj.avanzar(600)
+    assert.equal(clases.size, 0, 'limpia la clase al terminar')
+    assert.equal(reloj.pendientes(), 0)
+  } finally {
+    if (original === undefined) delete globalThis.window
+    else globalThis.window = original
+  }
 })

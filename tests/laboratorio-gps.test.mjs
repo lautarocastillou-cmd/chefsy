@@ -394,9 +394,16 @@ test('6E.3: la UI del laboratorio usa A/B asíncrono, duración 90/120 s y seña
   assert.doesNotMatch(ui, /compararMotoresLaboratorio\(/)
   assert.match(ui, /duracionAB/)
   assert.match(ui, /Calculando comparación A\/B/)
-  assert.match(ui, /capaSenalesRef/)
+  assert.match(ui, /resincronizarMarcador/)
+  assert.match(ui, /cancelarResincronizacion/)
+  assert.doesNotMatch(ui, /capaSenalesRef/)
   assert.match(ui, /Resincronización/)
+  assert.match(ui, /Resync lógico/)
+  assert.match(ui, /transición visual efectiva/)
   assert.match(ui, /textoFlota/)
+  const css = await fs.readFile(new URL('../app/globals.css', import.meta.url), 'utf8')
+  assert.match(css, /\.chefsy-gps-resync-quieto/)
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.chefsy-gps-resync/)
 })
 
 test('6E.4: baseline Astra reproduce latencia y salto con cero resincronizaciones', () => {

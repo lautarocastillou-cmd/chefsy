@@ -24,6 +24,7 @@ import {
   type SimuladorLaboratorio,
 } from '@/lib/laboratorio-gps'
 import type { CalidadSenal } from '@/lib/trayecto-gps'
+import { cancelarResincronizacion, resincronizarMarcador } from '@/lib/movimiento-mapa'
 import { crearMedidorCuadros, type ResumenCuadros } from '@/lib/metricas-cuadros'
 
 const COLORES_CADETE = [
@@ -174,9 +175,8 @@ export default function LaboratorioSimulacion() {
   const mapaRef = useRef<any>(null)
   const capaRutasRef = useRef<any>(null)
   const capaMarcadoresRef = useRef<any>(null)
-  const capaSenalesRef = useRef<any>(null)
   const marcadoresRef = useRef<Record<string, any>>({})
-  const senalesResyncRef = useRef<{ marcador: any; inicio: number }[]>([])
+  const ultimaVisibleRef = useRef<Record<string, [number, number]>>({})
   const resyncVistosRef = useRef<Record<string, number>>({})
   const ultimaSenalResyncRef = useRef(-Infinity)
   const simuladorRef = useRef<SimuladorLaboratorio | null>(null)
@@ -238,7 +238,6 @@ export default function LaboratorioSimulacion() {
     L.control.zoom({ position: 'bottomright' }).addTo(mapa)
     capaRutasRef.current = L.layerGroup().addTo(mapa)
     capaMarcadoresRef.current = L.layerGroup().addTo(mapa)
-    capaSenalesRef.current = L.layerGroup().addTo(mapa)
     mapaRef.current = mapa
     setMapoListo(true)
     const timer = setTimeout(() => {
@@ -253,13 +252,15 @@ export default function LaboratorioSimulacion() {
     return () => {
       clearTimeout(timer)
       window.removeEventListener('resize', alRedimensionar)
+      for (const marcador of Object.values(marcadoresRef.current)) {
+        cancelarResincronizacion(marcador)
+      }
       mapa.remove()
       mapaRef.current = null
       capaRutasRef.current = null
       capaMarcadoresRef.current = null
-      capaSenalesRef.current = null
       marcadoresRef.current = {}
-      senalesResyncRef.current = []
+      ultimaVisibleRef.current = {}
       resyncVistosRef.current = {}
       limitesRutaRef.current = null
       setMapoListo(false)
@@ -273,12 +274,14 @@ export default function LaboratorioSimulacion() {
     const simulador = simuladorRef.current
     if (!mapa || !capaRutas || !capaMarcadores || !simulador) return
     const L: typeof import('leaflet') = require('leaflet')
+    for (const marcador of Object.values(marcadoresRef.current)) {
+      cancelarResincronizacion(marcador)
+    }
     capaRutas.clearLayers()
     capaMarcadores.clearLayers()
-    capaSenalesRef.current?.clearLayers()
-    senalesResyncRef.current = []
     resyncVistosRef.current = {}
     marcadoresRef.current = {}
+    ultimaVisibleRef.current = {}
     const limites = L.latLngBounds([])
     const rutas = simulador.rutas()
     rutas.forEach((ruta, indice) => {
@@ -293,6 +296,7 @@ export default function LaboratorioSimulacion() {
       }).addTo(capaMarcadores)
       marcador.bindTooltip(ruta.id, { permanent: false, direction: 'top' })
       marcadoresRef.current[ruta.id] = marcador
+      ultimaVisibleRef.current[ruta.id] = [ruta.puntos[0][0], ruta.puntos[0][1]]
     })
     limitesRutaRef.current = limites.isValid() ? limites : null
     ajustarEncuadre()
@@ -301,9 +305,6 @@ export default function LaboratorioSimulacion() {
   const inicializarSimulacion = useCallback((nuevaConfig: ConfiguracionLaboratorio) => {
     simuladorRef.current = crearSimuladorLaboratorio(nuevaConfig)
     medidorCuadrosRef.current.reiniciar()
-    capaSenalesRef.current?.clearLayers()
-    senalesResyncRef.current = []
-    resyncVistosRef.current = {}
     ultimaSenalResyncRef.current = -Infinity
     setEstadoUI({
       metricas: completoLaboratorio(simuladorRef.current.estado()),
@@ -313,7 +314,14 @@ export default function LaboratorioSimulacion() {
     dibujarEscenario()
     const resultado = simuladorRef.current.estado()
     if (capaMarcadoresRef.current) {
-      resultado.cadetes.forEach(c => marcadoresRef.current[c.id]?.setLatLng([c.visible[0], c.visible[1]]))
+      resultado.cadetes.forEach(c => {
+        const marcador = marcadoresRef.current[c.id]
+        if (marcador) {
+          cancelarResincronizacion(marcador)
+          marcador.setLatLng([c.visible[0], c.visible[1]])
+        }
+        ultimaVisibleRef.current[c.id] = [c.visible[0], c.visible[1]]
+      })
     }
   }, [dibujarEscenario])
 
@@ -396,41 +404,30 @@ export default function LaboratorioSimulacion() {
         medidorCuadrosRef.current.registrar(deltaReal, ahora)
         simulador.avanzarSimulacion(deltaSimulacion * multiplicador)
         const estado = simulador.estado()
-        const capaSenales = capaSenalesRef.current
-        const mapa = mapaRef.current
         let huboResync = false
         for (const cadete of estado.cadetes) {
           const marcador = marcadoresRef.current[cadete.id]
-          if (marcador) marcador.setLatLng([cadete.visible[0], cadete.visible[1]])
+          const destino: [number, number] = [cadete.visible[0], cadete.visible[1]]
+          const anterior = ultimaVisibleRef.current[cadete.id]
+          const cambioPosicion = !anterior ||
+            anterior[0] !== destino[0] || anterior[1] !== destino[1]
           const vistos = resyncVistosRef.current[cadete.id] ?? 0
           if (cadete.resincronizaciones > vistos) {
             resyncVistosRef.current[cadete.id] = cadete.resincronizaciones
             huboResync = true
-            if (capaSenales && mapa) {
-              const L: typeof import('leaflet') = require('leaflet')
-              const anillo = L.circleMarker([cadete.visible[0], cadete.visible[1]], {
-                radius: 10, color: '#fbbf24', weight: 3, fill: false, opacity: 0.95, interactive: false,
-              }).addTo(capaSenales)
-              senalesResyncRef.current.push({ marcador: anillo, inicio: ahora })
+            if (marcador) {
+              resincronizarMarcador(marcador, () => marcador.setLatLng(destino))
             }
+            ultimaVisibleRef.current[cadete.id] = destino
+          } else if (cambioPosicion) {
+            if (marcador) {
+              cancelarResincronizacion(marcador)
+              marcador.setLatLng(destino)
+            }
+            ultimaVisibleRef.current[cadete.id] = destino
           }
         }
         if (huboResync) ultimaSenalResyncRef.current = ahora
-        const senales = senalesResyncRef.current
-        for (let i = senales.length - 1; i >= 0; i--) {
-          const senal = senales[i]
-          const fraccion = (ahora - senal.inicio) / 700
-          if (fraccion >= 1) {
-            senal.marcador.remove()
-            senales.splice(i, 1)
-          } else {
-            senal.marcador.setRadius(10 + fraccion * 26)
-            senal.marcador.setStyle({
-              opacity: 0.95 * (1 - fraccion),
-              weight: Math.max(1, 3 - fraccion * 2),
-            })
-          }
-        }
         if (ahora - ultimoReporte >= 250) {
           setEstadoUI({
             metricas: estado.metricas,
@@ -452,10 +449,6 @@ export default function LaboratorioSimulacion() {
       cancelado = true
       cancelAnimationFrame(raf)
       document.removeEventListener('visibilitychange', alCambiarVisibilidad)
-      for (const senal of senalesResyncRef.current) {
-        if (senal.marcador?._map) senal.marcador.remove()
-      }
-      senalesResyncRef.current = []
     }
   }, [corriendo, mapoListo])
 
@@ -670,7 +663,7 @@ export default function LaboratorioSimulacion() {
         <Dato etiqueta="Buffer promedio · máx." valor={formatearDuracion(m.bufferPromedioMs) + ' · ' + formatearDuracion(m.bufferMaximoMs)} />
         <Dato etiqueta="Mayor salto visual" valor={m.mayorSaltoVisualM.toFixed(2) + ' m'} clase={m.mayorSaltoVisualM > 5 ? 'text-amber-300' : 'text-white'} />
         <Dato etiqueta="Mayor salto sin resincronización" valor={m.mayorSaltoNoResyncM.toFixed(2) + ' m'} clase={m.mayorSaltoNoResyncM > 5 ? 'text-amber-300' : 'text-white'} />
-        <Dato etiqueta="Resincronizaciones (flota · cadete)" valor={String(m.resincronizaciones) + ' · ' + m.resincronizacionesPorCadete.toFixed(1) + '/cad'} />
+        <Dato etiqueta="Resync lógico (flota · cadete)" valor={String(m.resincronizaciones) + ' · ' + m.resincronizacionesPorCadete.toFixed(1) + '/cad'} />
         <Dato etiqueta="Desviación de velocidad" valor={m.desviacionVelocidadKmh.toFixed(1) + ' km/h'} />
         <Dato etiqueta="Variación de velocidad" valor={m.variacionVelocidadKmh.toFixed(1) + ' km/h·s'} />
         <Dato etiqueta="Vibración en detención (cadete · flota · %)" valor={textoFlota(m.vibracionDetencionMs, m.vibracionDetencionFlotaMs, m.porcentajeVibracionDetencion)} clase={m.vibracionDetencionMs > 500 ? 'text-amber-300' : 'text-emerald-300'} />
@@ -692,7 +685,7 @@ export default function LaboratorioSimulacion() {
       )}
 
       <p className="text-[10px] leading-relaxed text-slate-500">
-        Todo el escenario corre en memoria. No consulta Supabase, no escribe pedidos, no publica en canales y no pide rutas a OSRM. Cambiar un control reinicia la simulación en pausa.
+        Todo el escenario corre en memoria. No consulta Supabase, no escribe pedidos, no publica en canales y no pide rutas a OSRM. Cambiar un control reinicia la simulación en pausa. Las resincronizaciones miden el control lógico del motor; la transición visual efectiva se valida por separado en los mapas.
       </p>
     </>
   )
@@ -716,7 +709,7 @@ export default function LaboratorioSimulacion() {
     const filas: { etiqueta: string; nuevo: string; legado: string }[] = [
       { etiqueta: 'Mayor salto visual', nuevo: n.mayorSaltoVisualM.toFixed(2) + ' m', legado: b.mayorSaltoVisualM.toFixed(2) + ' m' },
       { etiqueta: 'Salto sin resync', nuevo: n.mayorSaltoNoResyncM.toFixed(2) + ' m', legado: b.mayorSaltoNoResyncM.toFixed(2) + ' m' },
-      { etiqueta: 'Resincronizaciones (flota · /cad)', nuevo: String(n.resincronizaciones) + ' · ' + n.resincronizacionesPorCadete.toFixed(2), legado: String(b.resincronizaciones) + ' · ' + b.resincronizacionesPorCadete.toFixed(2) },
+      { etiqueta: 'Resync lógico (flota · /cad)', nuevo: String(n.resincronizaciones) + ' · ' + n.resincronizacionesPorCadete.toFixed(2), legado: String(b.resincronizaciones) + ' · ' + b.resincronizacionesPorCadete.toFixed(2) },
       tiempoFila('Detenido con cola (cadete · %)',
         formatearDuracion(n.tiempoDetenidoIncorrectoMs) + ' · ' + pct(n.porcentajeTiempoDetenidoIncorrecto),
         formatearDuracion(b.tiempoDetenidoIncorrectoMs) + ' · ' + pct(b.porcentajeTiempoDetenidoIncorrecto)),
@@ -771,7 +764,7 @@ export default function LaboratorioSimulacion() {
           </table>
         </div>
         <p className="text-[10px] leading-relaxed text-slate-500">
-          Ambos motores reciben el mismo calendario completo (coordenadas, timestamps, orden y precisión), con llegadas siempre posteriores a la generación GPS. El motor anterior se ejecuta aislado sólo dentro del laboratorio.
+          Ambos motores reciben el mismo calendario completo (coordenadas, timestamps, orden y precisión), con llegadas siempre posteriores a la generación GPS. El motor anterior se ejecuta aislado sólo dentro del laboratorio. El resync mostrado es control lógico; la presentación visual se valida con la transición compartida de marcadores.
         </p>
       </div>
     )

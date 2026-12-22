@@ -101,7 +101,7 @@ const fmtCorrecciones = (grupo, motor) =>
   fmt(promedio(grupo, motor, 'correccionesRetenidas'), 1) + ' retenidas'
 
 const tablaEncabezado = () => {
-  console.log('| Valor | Motor | Salto máx. (m) | Salto sin resync (m) | Resync (flota · /cad) | Detenido con cola (ms/cad · flota ms · %) | Esperando datos (ms/cad · flota ms · %) | Mov. ficticio (ms/cad · flota ms · %) | Latencia (ms total · cola · espera) | Desv. tray. (m) | Desv. vel. (km/h) | Var. vel. (km/h·s) | Vibración (ms/cad · flota ms · %) | Correcciones (flota · aplicadas · retenidas) | Buffer prom. (ms) | Proc. (ms/paso) | Descartadas |')
+  console.log('| Valor | Motor | Salto máx. (m) | Salto sin resync (m) | Resync lógico (flota · /cad) | Detenido con cola (ms/cad · flota ms · %) | Esperando datos (ms/cad · flota ms · %) | Mov. ficticio (ms/cad · flota ms · %) | Latencia (ms total · cola · espera) | Desv. tray. (m) | Desv. vel. (km/h) | Var. vel. (km/h·s) | Vibración (ms/cad · flota ms · %) | Correcciones (flota · aplicadas · retenidas) | Buffer prom. (ms) | Proc. (ms/paso) | Descartadas |')
   console.log('|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|')
 }
 
@@ -135,7 +135,7 @@ const imprimirGrupo = (titulo, mapa) => {
 const ejecutarBaseline = () => {
   console.log('## Baseline Astra — 1 cadete, 40 km/h, ' + (duracionMs / 1000) +
     ' s, sin semáforos, jitter ni pérdidas, semilla ' + SEMILLA)
-  console.log('| Intervalo (ms) | Motor | Salto máx. (m) | Salto sin resync (m) | Resync | Latencia (s) | Latencia cola (s) | Latencia espera (s) | Det. esperando datos (ms/cad) | Det. con cola (ms/cad) | Desv. tray. (m) | Desv. vel. (km/h) | Var. vel. (km/h·s) | Calendario igual |')
+  console.log('| Intervalo (ms) | Motor | Salto máx. (m) | Salto sin resync (m) | Resync lógico | Latencia (s) | Latencia cola (s) | Latencia espera (s) | Det. esperando datos (ms/cad) | Det. con cola (ms/cad) | Desv. tray. (m) | Desv. vel. (km/h) | Var. vel. (km/h·s) | Calendario igual |')
   console.log('|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|')
   for (const intervaloGpsMs of intervalos) {
     const comp = compararMotoresLaboratorio({
@@ -161,7 +161,7 @@ const ejecutarBaseline = () => {
 
   console.log('\n## Recuperación de señal 45–65 s — 1 cadete, 40 km/h, ' + (duracionMs / 1000) +
     ' s, semáforos, jitter y pérdidas en cero salvo el corte de 45 a 65 s')
-  console.log('| Intervalo (ms) | Motor | Resync | Salto máx. (m) | Salto sin resync (m) | Latencia (s) | Det. esperando datos (ms/cad) | Correcciones (total · apl. · ret.) | Var. vel. (km/h·s) | Presentación controlada | Calendario igual |')
+  console.log('| Intervalo (ms) | Motor | Resync lógico | Salto máx. (m) | Salto sin resync (m) | Latencia (s) | Det. esperando datos (ms/cad) | Correcciones (total · apl. · ret.) | Var. vel. (km/h·s) | Presentación controlada | Calendario igual |')
   console.log('|---:|---|---:|---:|---:|---:|---:|---:|---:|---|---|')
   for (const intervaloGpsMs of intervalos) {
     const comp = compararMotoresLaboratorio({
@@ -263,6 +263,7 @@ console.log(
   '— eventos de calendario:', eventosCalendario,
 )
 console.log('Métricas de tiempo normalizadas por cadete; también se muestra el acumulado de flota y el porcentaje sobre tiempo-cadete simulado.')
+console.log('Resync lógico: conteo de control del motor. La transición visual efectiva se valida aparte con resincronizarMarcador (DOM y CircleMarker).')
 
 for (const resumen of escenariosResumen) {
   console.log('\n# Escenario: ' + resumen.escenario)
@@ -271,7 +272,7 @@ for (const resumen of escenariosResumen) {
 
 if (mostrarTodo) {
   console.log('\n### Detalle por combinación')
-  console.log('| Escenario | Intervalo | Jitter | Pérdida | Cadetes | Motor | Salto máx. | Sin resync | Resync (flota · /cad) | Detenido con cola (cad · flota · %) | Esperando datos (cad · flota · %) | Ficticio (cad · flota · %) | Latencia (total · cola · espera) | Desv. tray. | Desv. vel. | Var. vel. | Vibración (cad · flota · %) | Correcciones (flota · apl. · ret.) | Buffer | Proc. |')
+  console.log('| Escenario | Intervalo | Jitter | Pérdida | Cadetes | Motor | Salto máx. | Sin resync | Resync lógico (flota · /cad) | Detenido con cola (cad · flota · %) | Esperando datos (cad · flota · %) | Ficticio (cad · flota · %) | Latencia (total · cola · espera) | Desv. tray. | Desv. vel. | Var. vel. | Vibración (cad · flota · %) | Correcciones (flota · apl. · ret.) | Buffer | Proc. |')
   console.log('|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|')
   for (const f of filas) {
     for (const motor of ['nuevo', 'legado']) {

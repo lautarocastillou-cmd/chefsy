@@ -678,3 +678,13 @@ html[data-calidad-panel="extrema"] :is(.animate-pulse,.animate-in,.animate-out) 
 .chefsy-gps-resync {
   animation: chefsy-gps-resync 560ms ease-out;
 }
+.chefsy-gps-resync-quieto {
+  animation: none;
+  filter: drop-shadow(0 0 8px rgba(16, 185, 129, 0.85));
+}
+@media (prefers-reduced-motion: reduce) {
+  .chefsy-gps-resync {
+    animation: none;
+    filter: drop-shadow(0 0 8px rgba(16, 185, 129, 0.85));
+  }
+}
