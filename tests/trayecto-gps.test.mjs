@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { crearReproductorGps, prepararTrayecto, proyectarGps } from '../lib/trayecto-gps.ts'
-import { cancelarResincronizacion, moverMarcador, resincronizarMarcador, senalarResincronizacion } from '../lib/movimiento-mapa.ts'
+import { actualizarDestinoResincronizacion, cancelarResincronizacion, moverMarcador, resincronizarMarcador, senalarResincronizacion } from '../lib/movimiento-mapa.ts'
 
 test('con ritmo estable sigue en movimiento al llegar la próxima muestra y no acumula atraso', () => {
   for (const ms of [2000, 3000, 5000, 10000, 30000]) {
@@ -688,6 +688,7 @@ const crearRelojFalso = () => {
       return n
     },
     cancelar: (n) => { timers.delete(n) },
+    ahora: () => ahora,
     avanzar: (ms) => {
       const destino = ahora + ms
       for (;;) {
@@ -924,4 +925,106 @@ test('6F.4: recuperación con cola simultánea, duplicados y atrasos mezclados p
   }
   assert.ok(final.final)
   assert.ok(distanciaLocal(final.punto, metro(400, 0)) < 0.01, 'prevalece 400 m, no 380 ni 350')
+})
+
+test('6F.5: otra resincronización durante la salida actualiza el destino sin reiniciar el temporizador', () => {
+  const reloj = crearRelojFalso()
+  const { marcador, el } = crearMarcadorDomFalso()
+  let posicion = 'inicial'
+  resincronizarMarcador(marcador, () => { posicion = 'primera' }, {
+    programar: reloj.programar, cancelar: reloj.cancelar, salidaMs: 160, entradaMs: 280,
+  })
+  reloj.avanzar(80)
+  resincronizarMarcador(marcador, () => { posicion = 'segunda' }, {
+    programar: reloj.programar, cancelar: reloj.cancelar, salidaMs: 160, entradaMs: 280,
+  })
+  assert.equal(posicion, 'inicial')
+  reloj.avanzar(79)
+  assert.equal(posicion, 'inicial', 'aún no se cumplió la salida original')
+  reloj.avanzar(1)
+  assert.equal(posicion, 'segunda', 'la salida vence a los 160 ms originales, sin reiniciar el temporizador')
+  assert.equal(el.style.opacity, '1')
+})
+
+test('6F.5: integración motor real + transición con cuadros de 16 y 33 ms no salta visible', () => {
+  for (const cuadroMs of [16, 33]) {
+    const reloj = crearRelojFalso()
+    const { marcador, el, clases } = crearMarcadorDomFalso()
+    const inicial = metro(50, 0)
+    let aplicado = metro(0, 0)
+    let movimientos = 0
+    let movioOculto = false
+    let aplicadoAlOcultarse = null
+    let elapsedTransicion = null
+    let clockTransicion = null
+    let clockAplicado = null
+    let ultimoEstadoRecibido = null
+    const ahoraBase = performance.now()
+    const gps = crearReproductorGps(metro(0, 0), 1000, 0, { intervaloEsperadoMs: 5000 })
+    // Primera muestra normal y asentamiento en 50 m.
+    assert.equal(gps.agregar(inicial, 5000, ahoraBase + 5000, [], 0, { intervalo: 5000 }), true)
+    for (let t = 5000 + 16; t <= 12_000; t += 16) gps.avanzar(ahoraBase + t)
+    aplicado = inicial
+    // Recuperación 300 m + muestra normal 350 m, ambas antes del siguiente cuadro.
+    assert.equal(gps.agregar(metro(300, 0), 30_000, ahoraBase + 30_000, [], 0, { intervalo: 5000 }), true)
+    assert.equal(gps.agregar(metro(350, 0), 35_000, ahoraBase + 30_001, [], 0, { intervalo: 5000 }), true)
+
+    const manejarEstado = (paso, elapsed) => {
+      ultimoEstadoRecibido = paso
+      const mover = () => {
+        movimientos++
+        if (el.style.opacity === '0') {
+          movioOculto = true
+          aplicadoAlOcultarse = paso.punto
+          clockAplicado = reloj.ahora()
+        }
+        aplicado = paso.punto
+      }
+      if (paso.resincronizado) {
+        elapsedTransicion = elapsed
+        clockTransicion = reloj.ahora()
+        resincronizarMarcador(marcador, mover, {
+          programar: reloj.programar, cancelar: reloj.cancelar, salidaMs: 160, entradaMs: 280,
+        })
+      } else if (!actualizarDestinoResincronizacion(marcador, mover)) {
+        mover()
+      }
+    }
+
+    let final = null
+    let verificadoOculto = false
+    for (let elapsed = cuadroMs; elapsed <= 12_000; elapsed += cuadroMs) {
+      const pendienteEsperado = ultimoEstadoRecibido
+      reloj.avanzar(cuadroMs)
+      if (movioOculto && !verificadoOculto) {
+        verificadoOculto = true
+        assert.ok(aplicadoAlOcultarse && pendienteEsperado, 'había un destino pendiente')
+        assert.ok(distanciaLocal(aplicadoAlOcultarse, pendienteEsperado.punto) < 1e-9,
+          'al ocultarse aplica el último destino actualizado, no el primero')
+      }
+      const paso = gps.avanzar(ahoraBase + 30_000 + elapsed)
+      if (!paso) break
+      if (elapsedTransicion !== null && elapsed < elapsedTransicion + 160) {
+        assert.ok(distanciaLocal(aplicado, inicial) < 1e-9,
+          'sin desplazamiento mientras sigue en salida a ' + cuadroMs + ' ms')
+        assert.equal(el.style.opacity, '0')
+      }
+      manejarEstado(paso, elapsed)
+      final = paso
+      if (paso.final) break
+    }
+    assert.ok(final && final.final, 'el motor termina el tramo normal')
+    assert.ok(distanciaLocal(aplicado, metro(350, 0)) < 0.01,
+      'termina en la última posición confirmada (350 m) a ' + cuadroMs + ' ms')
+    assert.equal(movioOculto, true, 'el movimiento de la recuperación ocurre con el marcador oculto')
+    const demoraSalida = clockAplicado - clockTransicion
+    assert.ok(demoraSalida >= 160 && demoraSalida <= 160 + cuadroMs,
+      'la salida no se reinicia ni sufre starvation: ' + demoraSalida)
+    reloj.avanzar(2000)
+    assert.equal(reloj.pendientes(), 0, 'temporizadores limpios')
+    assert.equal(el.style.opacity, '')
+    assert.equal(el.style.transition, '')
+    assert.equal(clases.size, 0)
+    assert.ok(movimientos > 1, 'continúa el movimiento normal tras reaparecer')
+  }
 })

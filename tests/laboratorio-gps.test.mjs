@@ -395,6 +395,7 @@ test('6E.3: la UI del laboratorio usa A/B asíncrono, duración 90/120 s y seña
   assert.match(ui, /duracionAB/)
   assert.match(ui, /Calculando comparación A\/B/)
   assert.match(ui, /resincronizarMarcador/)
+  assert.match(ui, /actualizarDestinoResincronizacion/)
   assert.match(ui, /cancelarResincronizacion/)
   assert.doesNotMatch(ui, /capaSenalesRef/)
   assert.match(ui, /Resincronización/)

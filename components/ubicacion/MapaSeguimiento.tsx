@@ -2,7 +2,7 @@
 
 import { crearReproductorGps, proyectarGps } from '@/lib/trayecto-gps'
 import { extraGpsDesdePedido, opcionesGpsIniciales } from '@/lib/entrada-gps'
-import { cancelarResincronizacion, moverMarcador, resincronizarMarcador, tocaActualizarRuta } from '@/lib/movimiento-mapa'
+import { actualizarDestinoResincronizacion, cancelarResincronizacion, moverMarcador, resincronizarMarcador, tocaActualizarRuta } from '@/lib/movimiento-mapa'
 import { memo, useEffect, useRef, useState } from 'react'
 import { esTramoPropio } from '@/lib/tramo-visible'
 import { Pedido } from '@/tipos'
@@ -507,8 +507,7 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
       }
       if (resincronizado) {
         resincronizarMarcador(marcador, moverVisual)
-      } else {
-        cancelarResincronizacion(marcador)
+      } else if (!actualizarDestinoResincronizacion(marcador, moverVisual)) {
         moverVisual()
       }
     }, ligero)

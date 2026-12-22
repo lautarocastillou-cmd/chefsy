@@ -1,5 +1,5 @@
 'use client'
-import { cancelarResincronizacion, moverMarcador, resincronizarMarcador, tocaActualizarRuta } from '@/lib/movimiento-mapa'
+import { actualizarDestinoResincronizacion, cancelarResincronizacion, moverMarcador, resincronizarMarcador, tocaActualizarRuta } from '@/lib/movimiento-mapa'
 import { crearReproductorGps, proyectarGps } from '@/lib/trayecto-gps'
 import { extraGpsDesdePunto, opcionesGpsIniciales } from '@/lib/entrada-gps'
 import { leerPuntoEnVivo, type PuntoEnVivo } from '@/lib/rastreo-en-vivo'
@@ -309,8 +309,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
       }
       if (estado.resincronizado) {
         resincronizarMarcador(marker, moverVisual)
-      } else {
-        cancelarResincronizacion(marker)
+      } else if (!actualizarDestinoResincronizacion(marker, moverVisual)) {
         moverVisual()
       }
       if (!estado.final) pendiente = true

@@ -189,9 +189,11 @@ export type OpcionesTransicionResincronizacion = {
 
 type EstadoTransicion = {
   token: number
+  fase: 'salida' | 'entrada'
   temporizador?: unknown
   cancelar: (id: unknown) => void
   programar: (fn: () => void, ms: number) => unknown
+  moverPendiente: () => void
 }
 
 const transiciones = new WeakMap<object, EstadoTransicion>()
@@ -200,9 +202,9 @@ const transiciones = new WeakMap<object, EstadoTransicion>()
  * Transición controlada de recuperación compartida por los mapas reales
  * (Marker DOM) y el laboratorio (CircleMarker en canvas): desvanece el
  * marcador, mueve a la última posición confirmada cuando ya está oculto y lo
- * reaparece con el halo. Si llega una muestra nueva, otra resincronización o
- * se desmonta el mapa, la transición pendiente se cancela sin aplicar el
- * movimiento viejo.
+ * reaparece con el halo. Mientras dura la salida, las actualizaciones de
+ * destino se acumulan en el movimiento pendiente sin cancelar ni reiniciar el
+ * temporizador; al quedar oculto se aplica la última posición válida.
  */
 export function resincronizarMarcador(
   marcador: MarcadorResincronizable,
@@ -230,12 +232,22 @@ export function resincronizarMarcador(
     return
   }
 
+  const existente = transiciones.get(clave)
+  if (existente && existente.fase === 'salida') {
+    // Otra resincronización durante la salida actualiza el destino pendiente
+    // sin reiniciar el desvanecimiento ya iniciado.
+    existente.moverPendiente = mover
+    return
+  }
+
   cancelarResincronizacion(marcador)
   const estado: EstadoTransicion = {
     token: 1,
+    fase: 'salida',
     temporizador: undefined,
     cancelar,
     programar,
+    moverPendiente: mover,
   }
   transiciones.set(clave, estado)
   const salidaMs = Math.max(0, opciones.salidaMs ?? 160)
@@ -252,7 +264,10 @@ export function resincronizarMarcador(
   estado.temporizador = programar(() => {
     if (transiciones.get(clave) !== estado) return
     estado.temporizador = undefined
-    mover()
+    const moverOculto = estado.moverPendiente
+    estado.fase = 'entrada'
+    estado.moverPendiente = () => {}
+    moverOculto()
     senalarResincronizacion(marcador, {
       reducido: false,
       programar,
@@ -278,6 +293,28 @@ export function resincronizarMarcador(
       }
     }, entradaMs + 24)
   }, salidaMs)
+}
+
+/**
+ * Consume un cuadro normal del marcador sin cancelar una transición en curso.
+ * Durante la salida actualiza el destino pendiente (se moverá cuando el
+ * marcador ya esté oculto); durante la entrada continúa el movimiento normal
+ * conservando la opacidad y el halo. Devuelve true si la transición se hizo
+ * cargo del movimiento.
+ */
+export function actualizarDestinoResincronizacion(
+  marcador: MarcadorResincronizable | null | undefined,
+  mover: () => void,
+): boolean {
+  if (!marcador) return false
+  const estado = transiciones.get(marcador as object)
+  if (!estado) return false
+  if (estado.fase === 'salida') {
+    estado.moverPendiente = mover
+    return true
+  }
+  mover()
+  return true
 }
 
 export function cancelarResincronizacion(

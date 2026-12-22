@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useEffect, useRef, useState, useCallback } from 'react'
-import { cancelarResincronizacion, moverMarcador, resincronizarMarcador } from '@/lib/movimiento-mapa'
+import { actualizarDestinoResincronizacion, cancelarResincronizacion, moverMarcador, resincronizarMarcador } from '@/lib/movimiento-mapa'
 import { crearReproductorGps } from '@/lib/trayecto-gps'
 import { detectarDispositivoModesto } from '@/hooks/useAnimacionesSuaves'
 import { UBICACION_LOCAL, CARTO_VOYAGER_URL, CARTO_ATTRIBUTION } from '@/lib/ubicacion'
@@ -218,8 +218,7 @@ export default function MapaSeguimientoCadetePublico({
     }
     if (resincronizado) {
       resincronizarMarcador(marcador, moverVisual)
-    } else {
-      cancelarResincronizacion(marcador)
+    } else if (!actualizarDestinoResincronizacion(marcador, moverVisual)) {
       moverVisual()
     }
   }, [])

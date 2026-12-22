@@ -36,7 +36,8 @@ test('6E.1: MapaSeguimiento público conecta extra GPS, intervalo inicial y resi
   assert.match(fuente, /reproductor\.agregar\(\[[^\]]+\], pedido\.gps_t \?\? 0, ahora,[\s\S]*extraGpsDesdePedido\(pedido\)\)\) return/)
   assert.match(fuente, /\.reproducir\(\(latActual, lngActual, rumbo, final, timestamp, resincronizado\) =>/)
   assert.match(fuente, /if \(resincronizado\) \{\s*resincronizarMarcador\(marcador, moverVisual\)/)
-  assert.match(fuente, /cancelarResincronizacion\(marcador\)/)
+  assert.match(fuente, /actualizarDestinoResincronizacion\(marcador, moverVisual\)/)
+  assert.match(fuente, /cancelarResincronizacion\(markersRef\.current\.cadete\)/)
 })
 
 test('6E.1: MapaGlobalLeaflet conecta Realtime y respaldo con extra y resincronización', async () => {
@@ -47,7 +48,8 @@ test('6E.1: MapaGlobalLeaflet conecta Realtime y respaldo con extra y resincroni
   assert.match(fuente, /extraGpsDesdePunto\(punto\)\)\) \{/)
   assert.match(fuente, /extraGpsDesdePunto\(\{\s*accuracy: cadete\.accuracy \?\? null,\s*intervalo: intervalosRef\.current\[idCadete\] \?\? null,/)
   assert.match(fuente, /if \(estado\.resincronizado\) \{\s*resincronizarMarcador\(marker, moverVisual\)/)
-  assert.match(fuente, /cancelarResincronizacion\(marker\)/)
+  assert.match(fuente, /actualizarDestinoResincronizacion\(marker, moverVisual\)/)
+  assert.match(fuente, /cancelarResincronizacion\(markersRef\.current\.cadetes\[id\]\)/)
   assert.match(fuente, /delete intervalosRef\.current\[id\]/)
 })
 
@@ -63,4 +65,22 @@ test('6E.1: cambio de cadete no hereda intervalo ni precisión del anterior', as
   assert.match(controlador, /cadeteCambio = Boolean\(cadeteAsignado && cadeteAsignado !== cadeteNuevo\)/)
   assert.match(controlador, /alPedido\?\.\(data, \{[^}]*cadeteCambio \}\)/)
   assert.match(pagina, /gps_intervalo: cadeteCambio\s*\? null/)
+})
+
+test('6F.5: los mapas reales y el laboratorio actualizan destino durante la salida', async () => {
+  const fuentes = await Promise.all([
+    leer('../components/ubicacion/MapaSeguimiento.tsx'),
+    leer('../components/torre-control/MapaGlobalLeaflet.tsx'),
+    leer('../components/cadeteria/MapaSeguimientoCadetePublico.tsx'),
+    leer('../components/maptest/LaboratorioSimulacion.tsx'),
+  ])
+  for (const fuente of fuentes) {
+    assert.match(fuente, /actualizarDestinoResincronizacion/)
+    assert.doesNotMatch(fuente, /else \{\s*cancelarResincronizacion/)
+  }
+  // La cancelación completa sigue reservada a limpieza, desmontaje o cambio de cadete.
+  assert.match(fuentes[0], /cancelarResincronizacion\(markersRef\.current\.cadete\)/)
+  assert.match(fuentes[1], /cancelarResincronizacion\(markersRef\.current\.cadetes\[id\]\)/)
+  assert.match(fuentes[2], /cancelarResincronizacion\(motoMarkerRef\.current\)/)
+  assert.match(fuentes[3], /cancelarResincronizacion\(marcador\)/)
 })

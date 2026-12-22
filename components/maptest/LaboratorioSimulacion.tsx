@@ -24,7 +24,7 @@ import {
   type SimuladorLaboratorio,
 } from '@/lib/laboratorio-gps'
 import type { CalidadSenal } from '@/lib/trayecto-gps'
-import { cancelarResincronizacion, resincronizarMarcador } from '@/lib/movimiento-mapa'
+import { actualizarDestinoResincronizacion, cancelarResincronizacion, resincronizarMarcador } from '@/lib/movimiento-mapa'
 import { crearMedidorCuadros, type ResumenCuadros } from '@/lib/metricas-cuadros'
 
 const COLORES_CADETE = [
@@ -421,8 +421,8 @@ export default function LaboratorioSimulacion() {
             ultimaVisibleRef.current[cadete.id] = destino
           } else if (cambioPosicion) {
             if (marcador) {
-              cancelarResincronizacion(marcador)
-              marcador.setLatLng(destino)
+              const mover = () => marcador.setLatLng(destino)
+              if (!actualizarDestinoResincronizacion(marcador, mover)) mover()
             }
             ultimaVisibleRef.current[cadete.id] = destino
           }
