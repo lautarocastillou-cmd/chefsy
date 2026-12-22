@@ -519,3 +519,76 @@ test('6E.2: la transición se cancela y reduced-motion mueve sin espera', () => 
   assert.equal(movimientos, 1, 'reduced-motion actualiza de inmediato')
   assert.ok(clases.has('chefsy-gps-resync'))
 })
+
+test('6F.1: Astra A — duplicado con el mismo timestamp no confirma el salto', () => {
+  const gps = crearReproductorGps(metro(0, 0), 1000, 0, { intervaloEsperadoMs: 5000 })
+  assert.equal(gps.agregar(metro(1000, 0), 5000, 5000, [], 0, { intervalo: 5000, precision: 8 }), false)
+  assert.equal(gps.agregar(metro(1000, 0), 5000, 5016, [], 0, { intervalo: 5000, precision: 8 }), false,
+    'el mismo timestamp no es una confirmación independiente')
+  assert.equal(gps.metricas().resincronizaciones, 0)
+  assert.equal(gps.pendiente(), false)
+})
+
+test('6F.1: Astra B — timestamp anterior no confirma el salto', () => {
+  const gps = crearReproductorGps(metro(0, 0), 1000, 0, { intervaloEsperadoMs: 5000 })
+  assert.equal(gps.agregar(metro(1000, 0), 5000, 5000, [], 0, { intervalo: 5000, precision: 8 }), false)
+  assert.equal(gps.agregar(metro(1001, 0), 4000, 6000, [], 0, { intervalo: 5000, precision: 8 }), false,
+    'un timestamp atrasado no confirma la sospecha')
+  assert.equal(gps.agregar(metro(1001, 0), 6000, 4000, [], 0, { intervalo: 5000, precision: 8 }), false,
+    'una llegada local no monotónica tampoco confirma')
+  assert.equal(gps.metricas().resincronizaciones, 0)
+  assert.equal(gps.pendiente(), false)
+})
+
+test('6F.1: Astra C — un latido válido invalida la sospecha vieja', () => {
+  const gps = crearReproductorGps(metro(0, 0), 1000, 0, { intervaloEsperadoMs: 5000 })
+  assert.equal(gps.agregar(metro(1000, 0), 5000, 5000, [], 0, { intervalo: 5000, precision: 8 }), false)
+  assert.equal(gps.agregar(metro(0, 0), 10_000, 10_000, [], 0, { intervalo: 5000, precision: 8 }), false,
+    'el latido se procesa como lectura válida')
+  assert.equal(gps.agregar(metro(1000, 0), 15_000, 15_000, [], 0, { intervalo: 5000, precision: 8 }), false,
+    'la lectura posterior inicia una sospecha nueva y no reutiliza la anterior')
+  assert.equal(gps.metricas().resincronizaciones, 0)
+  assert.equal(gps.pendiente(), false)
+})
+
+test('6F.1: una recuperación legítima confirmada sigue resincronizando', () => {
+  const gps = crearReproductorGps(metro(0, 0), 1000, 0, { intervaloEsperadoMs: 5000 })
+  assert.equal(gps.agregar(metro(50, 0), 5000, 5000, [], 0, { intervalo: 5000 }), true)
+  assert.equal(gps.agregar(metro(100, 0), 10_000, 10_000, [], 0, { intervalo: 5000 }), true)
+  assert.equal(gps.agregar(metro(1100, 0), 35_000, 35_000, [], 0, { intervalo: 5000 }), false)
+  assert.equal(gps.agregar(metro(1120, 0), 40_000, 40_000, [], 0, { intervalo: 5000 }), true)
+  const estado = gps.avanzar(40_016)
+  assert.equal(estado.resincronizado, true)
+  assert.deepEqual(estado.punto, metro(1120, 0))
+})
+
+test('6F.1: la vigencia de la sospecha es adaptativa al intervalo esperado', () => {
+  const crear = (intervaloEsperadoMs) => {
+    const gps = crearReproductorGps(metro(0, 0), 1000, 0, { intervaloEsperadoMs })
+    assert.equal(gps.agregar(metro(300, 0), 5000, 5000, [], 0, { intervalo: intervaloEsperadoMs }), false)
+    // Mismo punto 17 s después en reloj local, 5 s después en reloj servidor.
+    const confirmada = gps.agregar(metro(300, 0), 7000, 22_000, [], 0, { intervalo: intervaloEsperadoMs })
+    return { gps, confirmada }
+  }
+  const corta = crear(5000)
+  assert.equal(corta.confirmada, false, 'cadencia corta: la sospecha de 17 s ya venció')
+  const larga = crear(15_000)
+  assert.equal(larga.confirmada, true, 'cadencia larga: la ventana acompaña al intervalo')
+  assert.equal(larga.gps.avanzar(22_016).resincronizado, true)
+})
+
+test('6F.1: lecturas válidas contradictorias, incluidas filtradas, invalidan la sospecha', () => {
+  // Lectura normal aceptada cerca del origen.
+  const gpsNormal = crearReproductorGps(metro(0, 0), 1000, 0, { intervaloEsperadoMs: 15_000 })
+  assert.equal(gpsNormal.agregar(metro(1000, 0), 5000, 5000, [], 0, { intervalo: 15_000 }), false)
+  assert.equal(gpsNormal.agregar(metro(20, 0), 6000, 6000, [], 0, { intervalo: 15_000 }), true)
+  assert.equal(gpsNormal.agregar(metro(1000, 0), 30_000, 30_000, [], 0, { intervalo: 15_000 }), false,
+    'la sospecha antigua no reaparece tras una lectura válida')
+
+  // Microdesplazamiento filtrado por precisión baja: también invalida.
+  const gpsFiltrado = crearReproductorGps(metro(0, 0), 1000, 0, { intervaloEsperadoMs: 30_000 })
+  assert.equal(gpsFiltrado.agregar(metro(1000, 0), 5000, 5000, [], 0, { intervalo: 30_000, precision: 45 }), false)
+  assert.equal(gpsFiltrado.agregar(metro(20, 0), 6000, 6000, [], 0, { intervalo: 30_000, precision: 45 }), false)
+  assert.equal(gpsFiltrado.agregar(metro(1000, 0), 30_000, 30_000, [], 0, { intervalo: 30_000, precision: 45 }), false,
+    'el filtro de ruido invalida la sospecha pendiente')
+})

@@ -93,6 +93,13 @@ type Tramo = {
   tipo: 'normal' | 'transicion' | 'resync'
 }
 
+type SospechaGps = {
+  punto: Punto
+  tServidor: number
+  llegadaMs: number
+  precision: number
+}
+
 const numeroFinito = (v: unknown): number | null =>
   typeof v === 'number' && Number.isFinite(v) ? v : null
 
@@ -119,7 +126,8 @@ export function crearReproductorGps(
   let llegada = arranque
   let cuadro = arranque
   let velocidad = 0
-  let sospechoso: Punto | undefined
+  let sospechoso: SospechaGps | undefined
+  let ultimaLlegadaMonotonaMs = -Infinity
   let raf: number | null = null
   let pintar: Dibujar = () => {}
   let intervalo = 15
@@ -217,6 +225,27 @@ export function crearReproductorGps(
     ultimaLlegadaMs = ahoraLocal
   }
 
+  const crearSospecha = (
+    punto: Punto,
+    tServidor: number,
+    llegadaMs: number,
+    precision: number,
+  ): SospechaGps => ({
+    punto: [punto[0], punto[1]],
+    tServidor,
+    llegadaMs,
+    precision,
+  })
+
+  const vigenciaSospechaMs = (sospecha: SospechaGps) => {
+    // La ventana crece con la cadencia esperada, el jitter observado y la
+    // incertidumbre de la lectura; una sospecha vieja no confirma un salto.
+    const margenRed = Math.min(20_000, jitterMs * 2 + perdidaRecienteMs * 1.5)
+    const margenPrecision = Math.min(15_000, sospecha.precision * 120)
+    const base = Math.max(10_000, intervaloEsperadoMs * 2.5)
+    return limitar(base + margenRed + margenPrecision, 8_000, 60_000)
+  }
+
   function agregar(
     fin: Punto,
     t: number,
@@ -226,6 +255,8 @@ export function crearReproductorGps(
     extra?: ExtraMuestraGps,
   ) {
     if (t && marcaServidor && t <= marcaServidor) return false
+    const llegadaMonotona = Math.max(ahora, ultimaLlegadaMonotonaMs)
+    ultimaLlegadaMonotonaMs = llegadaMonotona
     if (!fin.every(Number.isFinite) || Math.abs(fin[0]) > 90 || Math.abs(fin[1]) > 180) return false
     const lapso = t && marcaServidor ? t - marcaServidor : Math.max(0, ahora - llegada)
     const lapsoSeguro = Number.isFinite(lapso) && lapso > 0 ? lapso : 1000
@@ -233,7 +264,9 @@ export function crearReproductorGps(
     if (directa < 1) {
       // Latido quieto o duplicado: el emisor sigue vivo aunque no cambie la
       // posición; actualizar tiempos evita que el próximo movimiento parezca
-      // una recuperación gigantesca tras una detención prolongada.
+      // una recuperación gigantesca tras una detención prolongada. También es
+      // una lectura válida que contradice cualquier salto pendiente.
+      sospechoso = undefined
       marcaServidor = t || marcaServidor
       llegada = ahora
       ultimaActividadMs = ahora
@@ -254,6 +287,9 @@ export function crearReproductorGps(
         : 8
       const velocidadTolerada = precision !== null && precision >= 30 ? 8 : 3
       if (cola.length === 0 && directa <= umbralRuido && velocidadImplicada < velocidadTolerada) {
+        // Microdesplazamiento filtrado: sigue siendo una lectura válida cerca
+        // de la posición confirmada e invalida una sospecha pendiente.
+        sospechoso = undefined
         marcaServidor = t || marcaServidor
         llegada = ahora
         ultimaActividadMs = ahora
@@ -276,12 +312,61 @@ export function crearReproductorGps(
     const sospechaPorRuta = reanudacion && fueraDeRutaM > 120 && camino.metros > 100
     const sospechaPorVelocidad = camino.metros > umbralSalto
     if (sospechaPorVelocidad || sospechaPorRuta) {
-      if (!sospechoso || prepararTrayecto(sospechoso, fin, [], 0).metros > 100) {
-        sospechoso = fin
+      const nuevaSospecha = crearSospecha(
+        fin, t || marcaServidor, llegadaMonotona, precisionMetros,
+      )
+      if (!sospechoso) {
+        sospechoso = nuevaSospecha
         return false
       }
+      // Una confirmación debe ser una lectura independiente y estrictamente
+      // posterior; un duplicado o un timestamp atrasado no confirman nada.
+      if (!t || t <= sospechoso.tServidor || ahora < sospechoso.llegadaMs ||
+          llegadaMonotona < sospechoso.llegadaMs) {
+        return false
+      }
+      const precisionSospecha = Math.max(sospechoso.precision, precisionMetros)
+      const toleranciaConfirmacion = Math.max(
+        100, Math.min(250, 100 + precisionSospecha * 1.25),
+      )
+      const distanciaSospecha = prepararTrayecto(sospechoso.punto, fin, [], 0).metros
+      if (distanciaSospecha <= toleranciaConfirmacion) {
+        const deltaSospechaSeg = Math.max(0, (t - sospechoso.tServidor) / 1000)
+        const velocidadParMaxMs = Math.max(45, velocidadMaximaMs * 1.8)
+        const ruidoPar = Math.max(15, Math.min(toleranciaConfirmacion, 15 + precisionSospecha * 2))
+        const distanciaPermitidaPar = Math.min(
+          toleranciaConfirmacion,
+          ruidoPar + velocidadParMaxMs * deltaSospechaSeg,
+        )
+        // Consistencia física frente al último punto confirmado: dos lecturas
+        // nuevas no convierten en real un teletransporte imposible. El margen
+        // es amplio (216 km/h) para no bloquear recuperaciones legítimas tras
+        // silencios largos, pero descarta duplicados inmediatos de 1 km.
+        const velocidadRecuperacionMaxMs = Math.max(60, velocidadMaximaMs * 2.4)
+        const deltaBaseMs = Math.max(0, t - marcaServidor)
+        const distanciaBase = prepararTrayecto(destino, fin, [], 0).metros
+        const distanciaPermitidaBase = velocidadRecuperacionMaxMs * (deltaBaseMs / 1000) +
+          Math.min(50, precisionSospecha * 0.5)
+        const vigente = llegadaMonotona - sospechoso.llegadaMs <=
+          vigenciaSospechaMs(sospechoso)
+        const consistencia = distanciaSospecha <= distanciaPermitidaPar &&
+          distanciaBase <= distanciaPermitidaBase
+        if (vigente && consistencia) {
+          sospechoso = undefined
+          // Confirmación aceptada: sigue el flujo normal (resync/transición).
+        } else {
+          sospechoso = nuevaSospecha
+          return false
+        }
+      } else {
+        sospechoso = nuevaSospecha
+        return false
+      }
+    } else {
+      // Cualquier lectura aceptada (o no sospechosa) deja sin efecto una
+      // sospecha anterior.
+      sospechoso = undefined
     }
-    sospechoso = undefined
 
     const intervaloReferencia = numeroFinito(extra?.intervalo) ??
       (muestrasAceptadas === 0 ? lapsoSeguro : intervaloEsperadoMs)
