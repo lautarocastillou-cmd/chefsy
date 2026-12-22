@@ -63,7 +63,7 @@ const COLORES_CAPA: { clave: keyof CapasHistorial; texto: string; color: string;
   { clave: 'gps', texto: 'Posiciones GPS registradas', color: '#10b981' },
   { clave: 'actual', texto: 'Movimiento motor actual', color: '#fbbf24', nota: 'simulado' },
   { clave: 'legado', texto: 'Movimiento motor anterior', color: '#e5e7eb', nota: 'simulado' },
-  { clave: 'interrupciones', texto: 'Interrupciones (> 15 s)', color: '#c084fc' },
+  { clave: 'interrupciones', texto: 'Huecos de observación (> 15 s)', color: '#c084fc' },
   { clave: 'resync', texto: 'Resincronizaciones', color: '#f87171', nota: 'simuladas' },
 ]
 
@@ -77,8 +77,9 @@ function formatearTiempoRel(ms: number) {
   return minutos + ':' + String(segundos).padStart(2, '0')
 }
 
-function formatearDuracion(ms: number | null) {
-  if (ms === null || !Number.isFinite(ms) || ms < 0) return '—'
+function formatearDuracion(ms: number | null | undefined) {
+  if (ms === null || ms === undefined) return 'N/D'
+  if (!Number.isFinite(ms) || ms < 0) return '—'
   if (ms < 60_000) {
     const s = ms / 1000
     return (s < 10 ? s.toFixed(1) : Math.round(s)) + ' s'
@@ -91,7 +92,8 @@ function formatearIntervalo(ms: number | null) {
   return ms < 1000 ? Math.round(ms) + ' ms' : (ms / 1000).toFixed(1) + ' s'
 }
 
-function formatearMetros(m: number) {
+function formatearMetros(m: number | null | undefined) {
+  if (m === null || m === undefined) return 'N/D'
   if (!Number.isFinite(m)) return '—'
   return m < 1000 ? m.toFixed(1) + ' m' : (m / 1000).toFixed(2) + ' km'
 }
@@ -171,7 +173,7 @@ export default function ReproductorHistorial() {
         marcas.push({
           pct: (prev.t - inicio) / duracionVisible * 100,
           color: '#c084fc',
-          titulo: 'Interrupción ' + formatearIntervalo(gap),
+          titulo: 'Hueco de observación ' + formatearIntervalo(gap),
         })
       }
     }
@@ -791,6 +793,9 @@ export default function ReproductorHistorial() {
               <Clock size={12} /> Datos observados
             </div>
             <Dato etiqueta="Duración observada" valor={formatearDuracion(resumenInmediato.duracionMs)} />
+            <Dato etiqueta="Movimiento observado" valor={formatearDuracion(resumenInmediato.movimientoObservadoMs)} />
+            <Dato etiqueta="Detención observada" valor={formatearDuracion(resumenInmediato.detencionObservadaMs)} />
+            <Dato etiqueta="Hueco de observación (> 15 s)" valor={formatearDuracion(resumenInmediato.huecoObservacionMs)} />
             <Dato etiqueta="Distancia observada" valor={formatearMetros(resumenInmediato.distanciaM)} />
             <Dato etiqueta="Puntos GPS" valor={String(resumenInmediato.puntos)} />
             <Dato etiqueta="Intervalo mediano · P95" valor={formatearIntervalo(resumenInmediato.intervaloMedianoMs) + ' · ' + formatearIntervalo(resumenInmediato.intervaloP95Ms)} />
@@ -818,13 +823,16 @@ export default function ReproductorHistorial() {
                   </thead>
                   <tbody>
                     {([
-                      ['Mayor salto con resync', formatearMetros(analisis.actual.mayorSaltoVisualM), formatearMetros(analisis.legado.mayorSaltoVisualM)],
-                      ['Mayor salto sin resync', formatearMetros(analisis.actual.mayorSaltoSinResyncM), formatearMetros(analisis.legado.mayorSaltoSinResyncM)],
-                      ['Resincronizaciones', String(analisis.actual.resincronizaciones), String(analisis.legado.resincronizaciones)],
+                      ['Mayor salto con resync (m/s)', analisis.actual.mayorSaltoVisualMps.toFixed(1), analisis.legado.mayorSaltoVisualMps.toFixed(1)],
+                      ['Mayor salto sin resync (m/s)', analisis.actual.mayorSaltoSinResyncMps.toFixed(1), analisis.legado.mayorSaltoSinResyncMps.toFixed(1)],
+                      ['Recuperaciones (resync)', String(analisis.actual.recuperaciones), String(analisis.legado.recuperaciones)],
                       ['Resync por km', analisis.actual.resincronizacionesPorKm.toFixed(2), analisis.legado.resincronizacionesPorKm.toFixed(2)],
-                      ['Esperando datos', formatearDuracion(analisis.actual.tiempoEsperandoDatosMs), formatearDuracion(analisis.legado.tiempoEsperandoDatosMs)],
-                      ['Detenido con cola', formatearDuracion(analisis.actual.tiempoDetenidoConColaMs), formatearDuracion(analisis.legado.tiempoDetenidoConColaMs)],
-                      ['Latencia estimada', formatearDuracion(analisis.actual.latenciaEstimadaMs), formatearDuracion(analisis.legado.latenciaEstimadaMs)],
+                      ['Espera inicial', formatearDuracion(analisis.actual.tiempoEsperaInicialMs), formatearDuracion(analisis.legado.tiempoEsperaInicialMs)],
+                      ['Espera motor sin cola', formatearDuracion(analisis.actual.tiempoEsperandoDatosMs), formatearDuracion(analisis.legado.tiempoEsperandoDatosMs)],
+                      ['Congelamiento con cola', formatearDuracion(analisis.actual.tiempoDetenidoConColaMs), formatearDuracion(analisis.legado.tiempoDetenidoConColaMs)],
+                      ['Latencia simulada (N/D si no se estima)', formatearDuracion(analisis.actual.latenciaEstimadaMs), formatearDuracion(analisis.legado.latenciaEstimadaMs)],
+                      ['Atraso prom. vs última obs.', formatearMetros(analisis.actual.atrasoPromedioUltimaObservadaM), formatearMetros(analisis.legado.atrasoPromedioUltimaObservadaM)],
+                      ['Antigüedad prom. del dato', formatearDuracion(analisis.actual.antiguedadPromedioDatoMs), formatearDuracion(analisis.legado.antiguedadPromedioDatoMs)],
                     ] as [string, string, string][]).map(([etiqueta, actual, legado]) => (
                       <tr key={etiqueta} className="border-t border-white/5">
                         <td className="py-1 text-slate-400">{etiqueta}</td>
@@ -835,7 +843,10 @@ export default function ReproductorHistorial() {
                   </tbody>
                 </table>
                 <div className="mt-2 space-y-1 border-t border-white/5 pt-2 text-[10px] text-slate-400">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Período de vaciado (simulado)</p>
                   <Dato etiqueta="Vaciado de cola (actual · legado)" valor={formatearDuracion(analisis.actual.duracionVaciadoColaMs) + ' · ' + formatearDuracion(analisis.legado.duracionVaciadoColaMs)} />
+                  <Dato etiqueta="Vaciado: congelamiento con cola (actual · legado)" valor={formatearDuracion(analisis.actual.vaciado.tiempoDetenidoConColaMs) + ' · ' + formatearDuracion(analisis.legado.vaciado.tiempoDetenidoConColaMs)} />
+                  <Dato etiqueta="Vaciado: salto máx. sin resync (m/s)" valor={analisis.actual.vaciado.mayorSaltoSinResyncMps.toFixed(1) + ' · ' + analisis.legado.vaciado.mayorSaltoSinResyncMps.toFixed(1)} />
                   <Dato etiqueta="Duración total visual" valor={formatearDuracion(analisis.duracionTotalVisualMs)} />
                   <Dato etiqueta="Distancia pendiente (actual · legado)" valor={formatearMetros(analisis.actual.distanciaPendienteM) + ' · ' + formatearMetros(analisis.legado.distanciaPendienteM)} clase={(analisis.actual.distanciaPendienteM > 0.01 || analisis.legado.distanciaPendienteM > 0.01) ? 'text-amber-300' : 'text-white'} />
                   <Dato etiqueta="Puntos rechazados (actual · legado)" valor={String(analisis.actual.eventosRechazados) + ' · ' + String(analisis.legado.eventosRechazados)} />
@@ -858,7 +869,8 @@ export default function ReproductorHistorial() {
             <p className="mt-2 text-[10px] leading-relaxed text-slate-500">
               Motor actual y legado reciben el mismo calendario observado. Movimiento y métricas son una reconstrucción simulada;
               el historial persistido tiene menor frecuencia que el flujo Realtime original. Tras la última muestra se continúa
-              vaciando la cola sin inventar muestras ni forzar puntos rechazados, con límite de seguridad.
+              vaciando la cola sin inventar muestras ni forzar puntos rechazados, con límite de seguridad. Los huecos de
+              observación no se interpretan automáticamente como pérdida de señal; los saltos se comparan normalizados por tiempo.
             </p>
           </section>
 

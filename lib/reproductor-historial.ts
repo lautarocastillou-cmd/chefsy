@@ -1,6 +1,9 @@
 import {
+  UMBRAL_HUECO_OBSERVACION_MS,
+  clasificarIntervaloHistorial,
   distanciaMetros,
   resumirRecorrido,
+  type ClaseIntervaloHistorial,
   type MuestraHistorial,
   type RecorridoHistorial,
   type ResumenObservadoRecorrido,
@@ -15,7 +18,7 @@ export const PASO_SIMULACION_HISTORIAL_MS = 64
 export const MAX_CUADROS_POR_MOTOR = 50_000
 export const MAX_DURACION_SIMULACION_HISTORIAL_MS = 6 * 60 * 60 * 1000
 export const MAX_VACIADO_COLA_HISTORIAL_MS = 120_000
-export const UMBRAL_INTERRUPCION_HISTORIAL_MS = 15_000
+export const UMBRAL_INTERRUPCION_HISTORIAL_MS = UMBRAL_HUECO_OBSERVACION_MS
 
 export type CuadroMotorHistorial = {
   /** Tiempo relativo al inicio del recorrido observado. */
@@ -55,7 +58,9 @@ export type MarcaInterrupcionHistorial = {
 export type MetricasVaciadoColaHistorial = {
   duracionMs: number
   mayorSaltoVisualM: number
+  mayorSaltoVisualMps: number
   mayorSaltoSinResyncM: number
+  mayorSaltoSinResyncMps: number
   tiempoDetenidoConColaMs: number
   resincronizaciones: number
 }
@@ -71,11 +76,25 @@ export type MetricasMotorHistorial = {
   cuadros: CuadroMotorHistorial[]
   marcasResync: MarcaResyncHistorial[]
   resincronizaciones: number
+  recuperaciones: number
   resincronizacionesPorKm: number
+  /** Salto visual máximo normalizado por tiempo (m/s); comparable entre pasos. */
+  mayorSaltoVisualMps: number
+  mayorSaltoSinResyncMps: number
   mayorSaltoVisualM: number
   mayorSaltoSinResyncM: number
+  /** Clasificación observada del recorrido (misma para ambos motores). */
+  movimientoObservadoMs: number
+  detencionObservadaMs: number
+  huecoObservacionMs: number
+  /** Categorías de tiempo del motor durante el período observado. */
+  tiempoEsperaInicialMs: number
   tiempoEsperandoDatosMs: number
   tiempoDetenidoConColaMs: number
+  /** Antigüedad media del último dato observado y atraso medio respecto a él. */
+  antiguedadPromedioDatoMs: number | null
+  atrasoPromedioUltimaObservadaM: number | null
+  /** Latencia simulada de reproducción: llegada visual - timestamp de muestra. */
   latenciaEstimadaMs: number | null
   calendarioFirma: string
   eventosCalendario: number
@@ -90,6 +109,13 @@ export type MetricasMotorHistorial = {
   ultimaMuestraRechazada: MuestraRechazadaHistorial | null
 }
 
+export type ClasificacionObservadaHistorial = {
+  duracionMs: number
+  movimientoObservadoMs: number
+  detencionObservadaMs: number
+  huecoObservacionMs: number
+}
+
 export type AnalisisRecorridoHistorial = {
   recorridoId: string
   /** Duración del historial observado (compatibilidad). */
@@ -98,6 +124,7 @@ export type AnalisisRecorridoHistorial = {
   /** Máximo entre observado y el vaciado visual de cola de ambos motores. */
   duracionTotalVisualMs: number
   observadas: ResumenObservadoRecorrido
+  clasificacionObservada: ClasificacionObservadaHistorial
   marcasInterrupciones: MarcaInterrupcionHistorial[]
   actual: MetricasMotorHistorial
   legado: MetricasMotorHistorial
@@ -105,8 +132,9 @@ export type AnalisisRecorridoHistorial = {
     calendarioIgual: boolean
     mismasMuestras: boolean
     eventosCalendario: number
-    deltaLatenciaMs: number
+    deltaLatenciaMs: number | null
     deltaMaxSaltoSinResyncM: number
+    deltaMaxSaltoSinResyncMps: number
   }
 }
 
@@ -209,6 +237,29 @@ export function simularMotorHistorial(
     throw new Error('El recorrido supera la duración máxima permitida para el análisis local')
   }
 
+  const resumenObservado = resumirRecorrido(muestras)
+  const clasesIntervalo: ClaseIntervaloHistorial[] = []
+  for (let i = 1; i < muestras.length; i++) {
+    clasesIntervalo.push(clasificarIntervaloHistorial(muestras[i - 1], muestras[i]))
+  }
+  const intervaloEnTiempo = (tRelMs: number): { clase: ClaseIntervaloHistorial; indice: number } => {
+    if (!clasesIntervalo.length) return { clase: 'detencion', indice: 0 }
+    let lo = 0
+    let hi = muestras.length - 1
+    let idx = 0
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1
+      if (muestras[mid].t - inicioMs <= tRelMs) {
+        idx = mid
+        lo = mid + 1
+      } else {
+        hi = mid - 1
+      }
+    }
+    const indice = Math.max(0, Math.min(clasesIntervalo.length - 1, idx))
+    return { clase: clasesIntervalo[indice], indice }
+  }
+
   const baseLocal = performance.now()
   const rumboInicial = rumboEntre(muestras[0], muestras[1])
   const motor = crearMotorHistorial(tipo, muestras[0], rumboInicial)
@@ -221,19 +272,23 @@ export function simularMotorHistorial(
   let tiempoMetricasPrevio = 0
   let mayorSaltoVisualM = 0
   let mayorSaltoSinResyncM = 0
+  let mayorSaltoVisualMps = 0
+  let mayorSaltoSinResyncMps = 0
   let resincronizaciones = 0
+  let tiempoEsperaInicialMs = 0
   let tiempoEsperandoDatosMs = 0
   let tiempoDetenidoConColaMs = 0
-  let sumaLatenciaPonderada = 0
-  let tiempoLatenciaTotal = 0
+  let sumaAtrasoPonderado = 0
+  let sumaAntiguedadPonderada = 0
+  let latenciaTotalMs = 0
+  let latenciaCuentas = 0
   let eventosRechazados = 0
   let ultimaMuestraRechazada: MuestraRechazadaHistorial | null = null
 
-  let ultimaObs: { punto: Punto; tServidor: number } = {
-    punto: inicial,
-    tServidor: muestras[0].t,
-  }
-  let velocidadReferenciaMps = 0
+  let ultimaObsPunto: Punto = inicial
+  let ultimaObsRelMs = 0
+  let ultimoPuntoAceptado: Punto = inicial
+  let muestrasPendientesLatencia: { relMs: number; punto: Punto }[] = []
 
   const pasoMs = Math.max(1, Math.min(1000, Math.floor(opciones.pasoMs ?? PASO_SIMULACION_HISTORIAL_MS)))
   const maxCuadros = Math.max(2, Math.floor(opciones.maxCuadros ?? MAX_CUADROS_POR_MOTOR))
@@ -296,38 +351,63 @@ export function simularMotorHistorial(
     if (marcasResync.length < 5000) {
       marcasResync.push({ tRelMs: tResync, lat: visible[0], lng: visible[1] })
     }
+    // Las muestras anteriores que el resync saltó ya no se alcanzarán;
+    // conservar sólo las cercanas al nuevo punto o las posteriores al evento.
+    muestrasPendientesLatencia = muestrasPendientesLatencia.filter(item =>
+      item.relMs >= tResync ||
+      distanciaMetros(
+        { lat: item.punto[0], lng: item.punto[1] },
+        { lat: visible[0], lng: visible[1] },
+      ) < 0.5,
+    )
     return tResync
   }
 
-  // ── Período observado: desde la primera hasta la última muestra ────────────
+  const revisarLatencia = (tActual: number) => {
+    if (!muestrasPendientesLatencia.length) return
+    const restantes: { relMs: number; punto: Punto }[] = []
+    for (const item of muestrasPendientesLatencia) {
+      if (distanciaMetros(
+        { lat: visible[0], lng: visible[1] },
+        { lat: item.punto[0], lng: item.punto[1] },
+      ) < 0.5) {
+        latenciaTotalMs += Math.max(0, tActual - item.relMs)
+        latenciaCuentas++
+      } else {
+        restantes.push(item)
+      }
+    }
+    muestrasPendientesLatencia = restantes
+  }
+
+  // ── Período observado ───────────────────────────────────────────────────────
   while (true) {
     const dt = tObj - tiempoMetricasPrevio
     const pendienteAntes = motor.pendiente()
     eventosEntregadosEstePaso.length = 0
-    // Las muestras observadas se entregan en su timestamp relativo real,
-    // conservando los huecos; no se generan puntos intermedios.
     while (indiceEvento < muestras.length &&
            muestras[indiceEvento].t - inicioMs <= tObj + 1e-9) {
       const m = muestras[indiceEvento]
       const relMs = m.t - inicioMs
       const ahoraEvento = baseLocal + Math.max(0, relMs)
       const extra = m.precision !== undefined ? { precision: m.precision } : undefined
-      const anterior = ultimaObs
       const aceptada = motor.agregar([m.lat, m.lng], m.t, ahoraEvento, [], 0, extra)
-      if (!aceptada) {
-        eventosRechazados++
-        ultimaMuestraRechazada = { tRelMs: relMs, lat: m.lat, lng: m.lng }
+      if (aceptada) {
+        ultimoPuntoAceptado = [m.lat, m.lng]
+        muestrasPendientesLatencia.push({ relMs, punto: [m.lat, m.lng] })
+      } else {
+        const esLatidoCercano = distanciaMetros(
+          { lat: ultimoPuntoAceptado[0], lng: ultimoPuntoAceptado[1] },
+          { lat: m.lat, lng: m.lng },
+        ) < 1.5
+        if (!esLatidoCercano) {
+          eventosRechazados++
+          ultimaMuestraRechazada = { tRelMs: relMs, lat: m.lat, lng: m.lng }
+        }
       }
       eventosEntregadosEstePaso.push({ relMs, punto: [m.lat, m.lng] })
-      const dtObs = (m.t - anterior.tServidor) / 1000
-      if (dtObs > 0) {
-        const distObs = distanciaMetros(
-          { lat: anterior.punto[0], lng: anterior.punto[1] },
-          { lat: m.lat, lng: m.lng },
-        )
-        velocidadReferenciaMps = distObs / dtObs
-      }
-      ultimaObs = { punto: [m.lat, m.lng], tServidor: m.t }
+      ultimaObsPunto = [m.lat, m.lng]
+      ultimaObsRelMs = relMs
       indiceEvento++
     }
 
@@ -342,6 +422,14 @@ export function simularMotorHistorial(
         )
         visible = estado.punto
         rumbo = estado.rumbo
+        if (dt > 0) {
+          const dtSeg = dt / 1000
+          const saltoMps = movimiento / dtSeg
+          if (saltoMps > mayorSaltoVisualMps) mayorSaltoVisualMps = saltoMps
+          if (!estado.resincronizado && saltoMps > mayorSaltoSinResyncMps) {
+            mayorSaltoSinResyncMps = saltoMps
+          }
+        }
         if (movimiento > mayorSaltoVisualM) mayorSaltoVisualM = movimiento
         if (estado.resincronizado) {
           registrarResync(tObj)
@@ -349,24 +437,24 @@ export function simularMotorHistorial(
         } else if (movimiento > mayorSaltoSinResyncM) {
           mayorSaltoSinResyncM = movimiento
         }
+        revisarLatencia(tObj)
       }
     }
 
     if (dt > 0) {
-      if (!pendienteAntes && movimiento < 0.001) {
-        tiempoEsperandoDatosMs += dt
+      const { clase, indice: indiceIntervalo } = intervaloEnTiempo(tiempoMetricasPrevio)
+      if (clase === 'movimiento' && !pendienteAntes && movimiento < 0.001) {
+        if (indiceIntervalo === 0) tiempoEsperaInicialMs += dt
+        else tiempoEsperandoDatosMs += dt
       } else if (pendienteAntes && movimiento < 0.001) {
         tiempoDetenidoConColaMs += dt
       }
       const distaUltima = distanciaMetros(
         { lat: visible[0], lng: visible[1] },
-        { lat: ultimaObs.punto[0], lng: ultimaObs.punto[1] },
+        { lat: ultimaObsPunto[0], lng: ultimaObsPunto[1] },
       )
-      const latencia = distaUltima > 0.5 && velocidadReferenciaMps > 0.1
-        ? (distaUltima / velocidadReferenciaMps) * 1000
-        : 0
-      sumaLatenciaPonderada += latencia * dt
-      tiempoLatenciaTotal += dt
+      sumaAtrasoPonderado += distaUltima * dt
+      sumaAntiguedadPonderada += Math.max(0, tObj - ultimaObsRelMs) * dt
     }
 
     tiempoMetricasPrevio = tObj
@@ -386,14 +474,16 @@ export function simularMotorHistorial(
 
   const distanciaPendienteAlCierreObservadoM = distanciaMetros(
     { lat: visible[0], lng: visible[1] },
-    { lat: ultimaObs.punto[0], lng: ultimaObs.punto[1] },
+    { lat: ultimaObsPunto[0], lng: ultimaObsPunto[1] },
   )
 
-  // ── Período de vaciado de cola: sin muestras nuevas ni extrapolación ───────
+  // ── Período de vaciado de cola: sin muestras nuevas ni extrapolación ────────
   const vaciado: MetricasVaciadoColaHistorial = {
     duracionMs: 0,
     mayorSaltoVisualM: 0,
+    mayorSaltoVisualMps: 0,
     mayorSaltoSinResyncM: 0,
+    mayorSaltoSinResyncMps: 0,
     tiempoDetenidoConColaMs: 0,
     resincronizaciones: 0,
   }
@@ -422,6 +512,13 @@ export function simularMotorHistorial(
       visible = estado.punto
       rumbo = estado.rumbo
       if (movimiento > vaciado.mayorSaltoVisualM) vaciado.mayorSaltoVisualM = movimiento
+      if (dt > 0) {
+        const saltoMps = movimiento / (dt / 1000)
+        if (saltoMps > vaciado.mayorSaltoVisualMps) vaciado.mayorSaltoVisualMps = saltoMps
+        if (!estado.resincronizado && saltoMps > vaciado.mayorSaltoSinResyncMps) {
+          vaciado.mayorSaltoSinResyncMps = saltoMps
+        }
+      }
       if (estado.resincronizado) {
         vaciado.resincronizaciones++
         resincronizaciones++
@@ -430,9 +527,16 @@ export function simularMotorHistorial(
           marcasResync.push({ tRelMs: tDrenaje, lat: visible[0], lng: visible[1] })
         }
         resyncDrenaje = true
+        muestrasPendientesLatencia = muestrasPendientesLatencia.filter(item =>
+          distanciaMetros(
+            { lat: item.punto[0], lng: item.punto[1] },
+            { lat: visible[0], lng: visible[1] },
+          ) < 0.5,
+        )
       } else if (movimiento > vaciado.mayorSaltoSinResyncM) {
         vaciado.mayorSaltoSinResyncM = movimiento
       }
+      revisarLatencia(tDrenaje)
     }
     if (pendienteAntes && movimiento < 0.001) {
       vaciado.tiempoDetenidoConColaMs += dt
@@ -457,23 +561,33 @@ export function simularMotorHistorial(
 
   const distanciaPendienteM = distanciaMetros(
     { lat: visible[0], lng: visible[1] },
-    { lat: ultimaObs.punto[0], lng: ultimaObs.punto[1] },
+    { lat: ultimaObsPunto[0], lng: ultimaObsPunto[1] },
   )
-  const resumen = resumirRecorrido(muestras)
-  const km = resumen.distanciaM / 1000
+  const km = resumenObservado.distanciaM / 1000
   return {
     motor: tipo,
     cuadros,
     marcasResync,
     resincronizaciones,
+    recuperaciones: resincronizaciones,
     resincronizacionesPorKm: km > 0 ? resincronizaciones / km : 0,
+    mayorSaltoVisualMps,
+    mayorSaltoSinResyncMps,
     mayorSaltoVisualM,
     mayorSaltoSinResyncM,
+    movimientoObservadoMs: resumenObservado.movimientoObservadoMs,
+    detencionObservadaMs: resumenObservado.detencionObservadaMs,
+    huecoObservacionMs: resumenObservado.huecoObservacionMs,
+    tiempoEsperaInicialMs,
     tiempoEsperandoDatosMs,
     tiempoDetenidoConColaMs,
-    latenciaEstimadaMs: tiempoLatenciaTotal > 0
-      ? sumaLatenciaPonderada / tiempoLatenciaTotal
+    antiguedadPromedioDatoMs: tiempoMetricasPrevio > 0
+      ? sumaAntiguedadPonderada / tiempoMetricasPrevio
       : null,
+    atrasoPromedioUltimaObservadaM: tiempoMetricasPrevio > 0
+      ? sumaAtrasoPonderado / tiempoMetricasPrevio
+      : null,
+    latenciaEstimadaMs: latenciaCuentas > 0 ? latenciaTotalMs / latenciaCuentas : null,
     calendarioFirma: firmaCalendarioHistorial(muestras),
     eventosCalendario: muestras.length,
     duracionObservadaMs,
@@ -508,6 +622,12 @@ export function analizarRecorridoHistorial(recorrido: RecorridoHistorial): Anali
     duracionObservadaMs: duracionMs,
     duracionTotalVisualMs,
     observadas,
+    clasificacionObservada: {
+      duracionMs,
+      movimientoObservadoMs: observadas.movimientoObservadoMs,
+      detencionObservadaMs: observadas.detencionObservadaMs,
+      huecoObservacionMs: observadas.huecoObservacionMs,
+    },
     marcasInterrupciones,
     actual,
     legado,
@@ -517,8 +637,9 @@ export function analizarRecorridoHistorial(recorrido: RecorridoHistorial): Anali
       eventosCalendario: muestras.length,
       deltaLatenciaMs: actual.latenciaEstimadaMs !== null && legado.latenciaEstimadaMs !== null
         ? actual.latenciaEstimadaMs - legado.latenciaEstimadaMs
-        : 0,
+        : null,
       deltaMaxSaltoSinResyncM: actual.mayorSaltoSinResyncM - legado.mayorSaltoSinResyncM,
+      deltaMaxSaltoSinResyncMps: actual.mayorSaltoSinResyncMps - legado.mayorSaltoSinResyncMps,
     },
   }
 }

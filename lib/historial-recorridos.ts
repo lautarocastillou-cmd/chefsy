@@ -11,6 +11,9 @@ export const MIN_MUESTRAS_RECORRIDO = 2
 export const TAMANO_MAXIMO_IMPORTACION_BYTES = 20 * 1024 * 1024
 export const LIMITE_EXTRACCION_DEFECTO = 40
 export const LIMITE_EXTRACCION_MAX = 200
+export const UMBRAL_HUECO_OBSERVACION_MS = 15_000
+export const UMBRAL_DETENCION_DISTANCIA_M = 15
+export const UMBRAL_DETENCION_VELOCIDAD_MPS = 2
 
 export const ETIQUETAS_PERMITIDAS = [
   'corto',
@@ -223,6 +226,8 @@ const percentil = (ordenados: number[], q: number): number | null => {
   return lo === hi ? ordenados[lo] : ordenados[lo] + (ordenados[hi] - ordenados[lo]) * (i - lo)
 }
 
+export type ClaseIntervaloHistorial = 'movimiento' | 'detencion' | 'hueco'
+
 export type ResumenObservadoRecorrido = {
   puntos: number
   inicioMs: number
@@ -237,6 +242,26 @@ export type ResumenObservadoRecorrido = {
   huecosMas30s: number
   huecosMas60s: number
   tienePrecision: boolean
+  /** Movimiento respaldado por GPS, sin huecos de observación. */
+  movimientoObservadoMs: number
+  /** Muestras consistentes sin desplazamiento relevante. */
+  detencionObservadaMs: number
+  /** Intervalo largo sin registros suficientes; no implica caída de conexión. */
+  huecoObservacionMs: number
+}
+
+export function clasificarIntervaloHistorial(
+  anterior: MuestraHistorial,
+  actual: MuestraHistorial,
+): ClaseIntervaloHistorial {
+  const dt = actual.t - anterior.t
+  if (!(dt > 0)) return 'detencion'
+  if (dt > UMBRAL_HUECO_OBSERVACION_MS) return 'hueco'
+  const dist = distanciaMetros(anterior, actual)
+  if (dist <= UMBRAL_DETENCION_DISTANCIA_M && (dist / dt) * 1000 <= UMBRAL_DETENCION_VELOCIDAD_MPS) {
+    return 'detencion'
+  }
+  return 'movimiento'
 }
 
 export function resumirRecorrido(muestras: MuestraHistorial[]): ResumenObservadoRecorrido {
@@ -245,7 +270,7 @@ export function resumirRecorrido(muestras: MuestraHistorial[]): ResumenObservado
       puntos: 0, inicioMs: 0, finMs: 0, duracionMs: 0, distanciaM: 0,
       intervaloMedianoMs: null, intervaloP95Ms: null, intervaloMaximoMs: null,
       huecosMas10s: 0, huecosMas15s: 0, huecosMas30s: 0, huecosMas60s: 0,
-      tienePrecision: false,
+      tienePrecision: false, movimientoObservadoMs: 0, detencionObservadaMs: 0, huecoObservacionMs: 0,
     }
   }
   const intervalos: number[] = []
@@ -254,6 +279,9 @@ export function resumirRecorrido(muestras: MuestraHistorial[]): ResumenObservado
   let huecosMas15s = 0
   let huecosMas30s = 0
   let huecosMas60s = 0
+  let movimientoObservadoMs = 0
+  let detencionObservadaMs = 0
+  let huecoObservacionMs = 0
   for (let i = 1; i < muestras.length; i++) {
     const dt = muestras[i].t - muestras[i - 1].t
     if (dt > 0) {
@@ -262,6 +290,10 @@ export function resumirRecorrido(muestras: MuestraHistorial[]): ResumenObservado
       if (dt > 15_000) huecosMas15s++
       if (dt > 30_000) huecosMas30s++
       if (dt > 60_000) huecosMas60s++
+      const clase = clasificarIntervaloHistorial(muestras[i - 1], muestras[i])
+      if (clase === 'hueco') huecoObservacionMs += dt
+      else if (clase === 'detencion') detencionObservadaMs += dt
+      else movimientoObservadoMs += dt
     }
     distanciaM += distanciaMetros(muestras[i - 1], muestras[i])
   }
@@ -277,6 +309,7 @@ export function resumirRecorrido(muestras: MuestraHistorial[]): ResumenObservado
     intervaloMaximoMs: ordenados.length ? ordenados[ordenados.length - 1] : null,
     huecosMas10s, huecosMas15s, huecosMas30s, huecosMas60s,
     tienePrecision: muestras.some(m => m.precision !== undefined),
+    movimientoObservadoMs, detencionObservadaMs, huecoObservacionMs,
   }
 }
 

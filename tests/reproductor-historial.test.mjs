@@ -105,7 +105,10 @@ test('7B: recuperación con hueco real marca interrupción y resync simulado', (
   assert.ok(a.actual.mayorSaltoVisualM > 100, 'el salto de recuperación es visible')
   assert.ok(a.actual.mayorSaltoSinResyncM < 5)
   assert.equal(a.legado.resincronizaciones, 0)
-  assert.ok(a.actual.tiempoEsperandoDatosMs > 10_000)
+  assert.equal(a.clasificacionObservada.huecoObservacionMs, 25_000)
+  assert.equal(a.actual.huecoObservacionMs, 25_000)
+  assert.ok(a.actual.tiempoEsperandoDatosMs < 10_000, 'el hueco no se cuenta como espera de datos')
+  assert.equal(a.actual.recuperaciones, a.actual.resincronizaciones)
   assert.ok(a.comparacion.calendarioIgual)
   assert.ok(a.comparacion.eventosCalendario === 5)
 })
@@ -211,6 +214,14 @@ test('7B: la vista histórica está protegida por admin, importa localmente y no
   assert.match(ui, /distanciaPendienteM/)
   assert.match(ui, /vaciadoTruncado/)
   assert.match(ui, /VELOCIDADES_HISTORIAL/)
+  assert.match(ui, /movimientoObservadoMs/)
+  assert.match(ui, /detencionObservadaMs/)
+  assert.match(ui, /huecoObservacionMs/)
+  assert.match(ui, /tiempoEsperaInicialMs/)
+  assert.match(ui, /tiempoEsperandoDatosMs/)
+  assert.match(ui, /tiempoDetenidoConColaMs/)
+  assert.match(ui, /mayorSaltoVisualMps/)
+  assert.match(ui, /N\/D/)
   assert.match(ui, /moverTiempo\(-5000\)/)
   assert.match(ui, /moverTiempo\(5000\)/)
   assert.match(ui, /type="range"/)
@@ -314,6 +325,8 @@ test('7B.1B: recorrido mínimo consume la cola y termina en la última muestra',
   assert.ok(Math.abs(final.lat - muestra(5000, 50).lat) < 0.01, 'termina en 50 m, no en 0 m')
   assert.ok(m.distanciaPendienteM < 0.01)
   assert.ok(m.distanciaPendienteAlCierreObservadoM > 0.01, 'al cierre observado aún había cola pendiente')
+  assert.ok(m.latenciaEstimadaMs !== null && m.latenciaEstimadaMs > 1000,
+    'la latencia simulada no puede ser de 8 ms: ' + m.latenciaEstimadaMs)
   assert.equal(m.vaciado.distanciaRecorridaM, undefined)
 })
 
@@ -352,4 +365,85 @@ test('7B.1B: el vaciado de cola respeta el límite de seguridad y lo informa', (
   assert.equal(m.duracionTotalVisualMs, 5100)
   assert.ok(m.distanciaPendienteM > 0)
   assert.equal(m.cuadros[m.cuadros.length - 1].t, 5100)
+})
+
+test('7B.1C: Astra — moto detenida con GPS válido es detención observada, no espera de datos', () => {
+  const muestras = [muestra(0, 0), muestra(5000, 0), muestra(10_000, 0)]
+  const a = analizarRecorridoHistorial(recorrido('local-0008', muestras, ['corto', 'detenido-prolongado']))
+  assert.equal(a.observadas.duracionMs, 10_000)
+  assert.equal(a.observadas.movimientoObservadoMs, 0)
+  assert.equal(a.observadas.detencionObservadaMs, 10_000)
+  assert.equal(a.observadas.huecoObservacionMs, 0)
+  assert.deepEqual(a.clasificacionObservada, {
+    duracionMs: 10_000, movimientoObservadoMs: 0, detencionObservadaMs: 10_000, huecoObservacionMs: 0,
+  })
+  for (const motor of [a.actual, a.legado]) {
+    assert.equal(motor.movimientoObservadoMs, 0)
+    assert.equal(motor.detencionObservadaMs, 10_000)
+    assert.equal(motor.huecoObservacionMs, 0)
+    assert.equal(motor.tiempoEsperaInicialMs, 0)
+    assert.equal(motor.tiempoEsperandoDatosMs, 0, 'no clasifica la detención como espera de datos')
+    assert.equal(motor.tiempoDetenidoConColaMs, 0)
+    assert.equal(motor.eventosRechazados, 0, 'latidos válidos no son puntos rechazados')
+    assert.equal(motor.ultimaMuestraRechazada, null)
+    assert.equal(motor.distanciaPendienteM, 0)
+    assert.ok(motor.antiguedadPromedioDatoMs !== null && motor.antiguedadPromedioDatoMs > 2000)
+  }
+  // Sin movimiento aceptado no hay llegada visual que medir: null => N/D en la UI.
+  assert.equal(a.actual.latenciaEstimadaMs, null)
+  assert.equal(a.legado.latenciaEstimadaMs, null)
+})
+
+test('7B.1C: movimiento continuo normaliza saltos por tiempo y distingue latencia de antigüedad', () => {
+  const muestras = Array.from({ length: 10 }, (_, i) => muestra(i * 2500, i * 25))
+  const a = analizarRecorridoHistorial(recorrido('local-0009', muestras))
+  assert.equal(a.observadas.movimientoObservadoMs, 22_500)
+  assert.equal(a.observadas.detencionObservadaMs, 0)
+  assert.equal(a.observadas.huecoObservacionMs, 0)
+  const m = a.actual
+  assert.ok(m.tiempoEsperaInicialMs > 1000 && m.tiempoEsperaInicialMs <= 2600,
+    'espera inicial acotada: ' + m.tiempoEsperaInicialMs)
+  assert.ok(m.latenciaEstimadaMs !== null && m.latenciaEstimadaMs > 0)
+  assert.ok(m.atrasoPromedioUltimaObservadaM !== null && m.atrasoPromedioUltimaObservadaM > 0)
+  assert.ok(m.antiguedadPromedioDatoMs !== null && m.antiguedadPromedioDatoMs > 500)
+  assert.ok(m.mayorSaltoVisualMps > 0)
+  assert.ok(m.mayorSaltoSinResyncMps > 0)
+  // El salto bruto por cuadro y el normalizado por tiempo son coherentes con paso de 64 ms.
+  assert.ok(Math.abs(m.mayorSaltoSinResyncM - m.mayorSaltoSinResyncMps * PASO_SIMULACION_HISTORIAL_MS / 1000) < 1e-6)
+  assert.ok(Math.abs(m.vaciado.mayorSaltoSinResyncM - m.vaciado.mayorSaltoSinResyncMps * PASO_SIMULACION_HISTORIAL_MS / 1000) < 1e-6)
+  assert.equal(m.eventosRechazados, 0)
+})
+
+test('7B.1C: silencio/hueco de observación no se confunde con pérdida de señal ni con espera del motor', () => {
+  const muestras = [
+    muestra(0, 0), muestra(5000, 50), muestra(30_000, 300), muestra(35_000, 350),
+  ]
+  const a = analizarRecorridoHistorial(recorrido('local-0010', muestras))
+  assert.equal(a.observadas.movimientoObservadoMs, 10_000)
+  assert.equal(a.observadas.detencionObservadaMs, 0)
+  assert.equal(a.observadas.huecoObservacionMs, 25_000)
+  assert.equal(a.observadas.movimientoObservadoMs + a.observadas.detencionObservadaMs + a.observadas.huecoObservacionMs,
+    a.observadas.duracionMs)
+  const m = a.actual
+  assert.equal(m.huecoObservacionMs, 25_000)
+  assert.ok(m.tiempoEsperandoDatosMs < 10_000, 'la espera del motor no absorbe el hueco')
+  assert.ok(m.tiempoEsperaInicialMs > 1000)
+  assert.ok(m.antiguedadPromedioDatoMs !== null && m.antiguedadPromedioDatoMs > 5000,
+    'la antigüedad del dato refleja el hueco')
+  assert.ok(m.atrasoPromedioUltimaObservadaM !== null && Number.isFinite(m.atrasoPromedioUltimaObservadaM))
+  assert.ok(m.latenciaEstimadaMs !== null && m.latenciaEstimadaMs > 0)
+  assert.ok(m.mayorSaltoVisualMps > m.mayorSaltoSinResyncMps * 100, 'el salto de resync queda normalizado aparte')
+  assert.equal(m.recuperaciones, 1)
+})
+
+test('7B.1C: un último punto rechazado deja latencia N/D si no hubo llegada visual', () => {
+  const muestras = [muestra(0, 0), muestra(5000, 1000)]
+  const a = analizarRecorridoHistorial(recorrido('local-0011', muestras))
+  const m = a.actual
+  assert.ok(m.eventosRechazados >= 1)
+  assert.ok(m.ultimaMuestraRechazada)
+  assert.equal(m.ultimaMuestraRechazada.tRelMs, 5000)
+  assert.ok(m.distanciaPendienteM > 900)
+  assert.equal(m.latenciaEstimadaMs, null, 'sin muestra aceptada alcanzada no se inventa latencia cero')
+  assert.equal(m.tiempoEsperaInicialMs, 5000)
 })
