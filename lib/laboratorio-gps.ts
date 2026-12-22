@@ -1019,6 +1019,7 @@ export type OpcionesComparacionAsincrona = {
   alProgreso?: (progreso: number) => void
   cancelado?: () => boolean
   pasosPorLote?: number
+  opcionesMotor?: OpcionesReproductorGps
 }
 
 const mismoEventoCalendario = (a: EventoCalendarioLaboratorio, b: EventoCalendarioLaboratorio) =>
@@ -1123,7 +1124,8 @@ export async function compararMotoresLaboratorioAsync(
     Number.isFinite(opciones.pasosPorLote) ? opciones.pasosPorLote! : lotePorDefecto,
   ) || lotePorDefecto))
   const simuladorNuevo = crearSimuladorLaboratorio(
-    { ...base, motor: 'nuevo' }, { duracionMaximaMs: duracion },
+    { ...base, motor: 'nuevo' },
+    { duracionMaximaMs: duracion, opcionesMotor: opciones.opcionesMotor },
   )
   const simuladorLegado = crearSimuladorLaboratorio(
     { ...base, motor: 'legado' }, { duracionMaximaMs: duracion },

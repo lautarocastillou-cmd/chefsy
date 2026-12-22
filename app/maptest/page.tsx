@@ -3,6 +3,7 @@
 import { Suspense } from 'react'
 import dynamic from 'next/dynamic'
 import { useSearchParams } from 'next/navigation'
+import { normalizarPerfilMotorGps, perfilMotorGpsActivo } from '@/lib/perfil-motor-gps'
 
 const MapTestEnVivo = dynamic(
   () => import('@/components/maptest/MapTestEnVivo'),
@@ -43,8 +44,9 @@ const ReproductorHistorial = dynamic(
 function MapTestSelector() {
   const searchParams = useSearchParams()
   const modo = searchParams.get('modo')
-  if (modo === 'simulacion') return <LaboratorioSimulacion />
-  if (modo === 'historial') return <ReproductorHistorial />
+  const perfilInicial = normalizarPerfilMotorGps(searchParams.get('perfil'), perfilMotorGpsActivo())
+  if (modo === 'simulacion') return <LaboratorioSimulacion perfilInicial={perfilInicial} />
+  if (modo === 'historial') return <ReproductorHistorial perfilInicial={perfilInicial} />
   return <MapTestEnVivo />
 }
 

@@ -28,7 +28,17 @@ const cal = await import('../lib/calibracion-historial.ts')
 const {
   ejecutarSimulacionLaboratorio,
   compararMotoresLaboratorio,
+  compararMotoresLaboratorioAsync,
 } = await import('../lib/laboratorio-gps.ts')
+const {
+  PERFILES_MOTOR_GPS,
+  esPerfilMotorGps,
+  normalizarPerfilMotorGps,
+  opcionesMotorGps,
+  opcionesPerfilMotorGps,
+  perfilMotorGpsActivo,
+} = await import('../lib/perfil-motor-gps.ts')
+const { opcionesGpsIniciales } = await import('../lib/entrada-gps.ts')
 
 const T0 = Date.UTC(2026, 11, 20, 12, 0, 0)
 const latBase = -28.4628
@@ -137,11 +147,9 @@ test('7D: evaluador por pedido, segmentos únicos, folds y robustez por grupos c
 })
 
 test('7D: integridad sintética 6F/6F.5 y baseline sin ruido en opciones candidatas', () => {
-  const candidata = {
-    transicionMaxMs: 30_000, velocidadTransicionMaximaMs: 3,
-    toleranciaReanudacionMs: 1000, factorVelocidadMin: 0.95,
-  }
-  for (const opciones of [{}, candidata]) {
+  const candidata = opcionesPerfilMotorGps('calibrado')
+  const candidata95 = { ...candidata, factorVelocidadMin: 0.95 }
+  for (const opciones of [{}, candidata, candidata95]) {
     const integridad = cal.verificarIntegridadSintetica(opciones)
     const nombres = integridad.map(i => i.nombre)
     assert.ok(integridad.every(i => i.ok), 'integridad con ' + JSON.stringify(opciones))
@@ -191,6 +199,142 @@ test('7D: variaciones de cadencia sintéticas y propagación de opciones al labo
   }
 })
 
+test('7D cierre: perfil centralizado reversible conserva defaults y opciones específicas', () => {
+  const calibrado = opcionesPerfilMotorGps('calibrado')
+  assert.deepEqual(calibrado, {
+    transicionMaxMs: 30_000,
+    velocidadTransicionMaximaMs: 3,
+    toleranciaReanudacionMs: 1000,
+    factorVelocidadMin: 0.8,
+  })
+  assert.deepEqual(PERFILES_MOTOR_GPS.actual, {})
+  assert.deepEqual(opcionesPerfilMotorGps('actual'), {})
+  assert.deepEqual(opcionesPerfilMotorGps('estable'), {})
+  assert.equal(perfilMotorGpsActivo(), 'actual', 'producción sigue en perfil actual hasta auditoría')
+  assert.deepEqual(opcionesMotorGps('calibrado', {
+    intervaloEsperadoMs: 8000,
+    factorVelocidadMin: 0.9,
+  }), { ...calibrado, intervaloEsperadoMs: 8000, factorVelocidadMin: 0.9 })
+
+  assert.deepEqual(opcionesGpsIniciales(8000), { intervaloEsperadoMs: 8000 })
+  assert.deepEqual(opcionesGpsIniciales(null), {})
+  assert.deepEqual(opcionesGpsIniciales(8000, 'calibrado'), {
+    ...calibrado,
+    intervaloEsperadoMs: 8000,
+  })
+  assert.deepEqual(opcionesGpsIniciales(null, 'calibrado'), calibrado)
+  assert.equal(esPerfilMotorGps('actual'), true)
+  assert.equal(esPerfilMotorGps('calibrado'), true)
+  assert.equal(esPerfilMotorGps('otro'), false)
+  assert.equal(normalizarPerfilMotorGps('otro'), 'actual')
+  assert.equal(normalizarPerfilMotorGps('calibrado'), 'calibrado')
+  assert.equal(normalizarPerfilMotorGps('estable'), 'estable')
+})
+
+test('7D cierre: señal adversa reducida y selección reproducible sin depender del ID', () => {
+  const configRapida = { semillas: [10], intervalosGpsMs: [2500], duracionMs: 12_000 }
+  const advBase = cal.evaluarSenalAdversa({}, configRapida)
+  assert.equal(advBase.semillas.length, 1)
+  assert.equal(advBase.intervalos.length, 1)
+  assert.equal(advBase.intervalos[0].intervaloGpsMs, 2500)
+  for (const clave of [
+    'esperaDatosMediaGlobalMs', 'latenciaMediaGlobalMs', 'resincronizacionesMediaGlobal',
+    'movimientoFicticioMedioGlobalMs',
+  ]) {
+    assert.ok(Number.isFinite(advBase[clave]) && advBase[clave] >= 0, clave)
+  }
+  const advCal = cal.evaluarSenalAdversa(opcionesPerfilMotorGps('calibrado'), configRapida)
+  assert.ok(Number.isFinite(advCal.esperaDatosMediaGlobalMs))
+  assert.equal(advCal.movimientoFicticioMedioGlobalMs, 0)
+
+  const ref = { latenciaPonderadaMs: 12_000, senalAdversaEsperaGlobalMs: 1000 }
+  const base = {
+    opciones: {},
+    esperaMovimientoMs: 100_000,
+    resincronizaciones: 2,
+    objetivosCumplidos: 6,
+    objetivosTotal: 6,
+    baselineOk: true,
+    integridadOk: true,
+    matrizOk: true,
+    regresionesCriticas: [],
+  }
+  const variantes = [
+    { ...base, id: 'z', latenciaPonderadaMs: 12_400, senalAdversaEsperaGlobalMs: 1050 },
+    { ...base, id: 'a', latenciaPonderadaMs: 11_250, senalAdversaEsperaGlobalMs: 1060 },
+    { ...base, id: 'b', latenciaPonderadaMs: 11_000, senalAdversaEsperaGlobalMs: 1180 },
+  ]
+  const sel = cal.seleccionarPerfilCalibrado(ref, variantes)
+  assert.equal(sel.id, 'a')
+  assert.deepEqual(sel.criterios, {
+    incrementoLatenciaHistoricaMaxMs: 250,
+    regresionEsperaAdversaMaxPct: 15,
+  })
+  assert.equal(sel.motivos.find(m => m.id === 'z').elegible, false)
+  assert.match(sel.motivos.find(m => m.id === 'z').razones.join(' '), /incremento de latencia/)
+  assert.equal(sel.motivos.find(m => m.id === 'a').elegible, true)
+  assert.equal(sel.motivos.find(m => m.id === 'b').elegible, false)
+  assert.match(sel.motivos.find(m => m.id === 'b').razones.join(' '), /señal adversa/)
+
+  const renombradas = variantes.map((v, i) => ({ ...v, id: ['x', 'y', 'w'][i] }))
+  assert.equal(cal.seleccionarPerfilCalibrado(ref, renombradas).id, 'y', 'no depende del ID')
+  const empatadas = [
+    { ...base, id: 'primera', latenciaPonderadaMs: 11_500, senalAdversaEsperaGlobalMs: 1100 },
+    { ...base, id: 'segunda', latenciaPonderadaMs: 11_100, senalAdversaEsperaGlobalMs: 1080 },
+  ]
+  assert.equal(cal.seleccionarPerfilCalibrado(ref, empatadas).id, 'segunda')
+  const critica = [
+    { ...base, id: 'critica', latenciaPonderadaMs: 11_500, senalAdversaEsperaGlobalMs: 1050, regresionesCriticas: ['vibración'] },
+  ]
+  assert.equal(cal.seleccionarPerfilCalibrado(ref, critica).id, null)
+})
+
+test('7D cierre: selector reversible activa calibrado por variable opcional y vuelve a actual', () => {
+  const modulo = new URL('../lib/perfil-motor-gps.ts', import.meta.url).href
+  const codigo = 'const m = await import(' + JSON.stringify(modulo) + '); ' +
+    'console.log(JSON.stringify({ perfil: m.perfilMotorGpsActivo(), opciones: m.opcionesMotorGpsActivo({ intervaloEsperadoMs: 8000 }) }));'
+  const baseEnv = { ...process.env }
+  delete baseEnv.NEXT_PUBLIC_CHEFSY_PERFIL_GPS
+  const sinVariable = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '--eval', codigo], {
+    encoding: 'utf8', env: baseEnv,
+  }))
+  assert.deepEqual(sinVariable, {
+    perfil: 'actual',
+    opciones: { intervaloEsperadoMs: 8000 },
+  })
+  const calibrado = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '--eval', codigo], {
+    encoding: 'utf8',
+    env: { ...baseEnv, NEXT_PUBLIC_CHEFSY_PERFIL_GPS: 'calibrado' },
+  }))
+  assert.deepEqual(calibrado, {
+    perfil: 'calibrado',
+    opciones: {
+      transicionMaxMs: 30_000,
+      velocidadTransicionMaximaMs: 3,
+      toleranciaReanudacionMs: 1000,
+      factorVelocidadMin: 0.8,
+      intervaloEsperadoMs: 8000,
+    },
+  })
+})
+
+test('7D cierre: comparación asíncrona del laboratorio propaga el perfil al motor nuevo', async () => {
+  const config = {
+    cadetes: 1, velocidadKmh: 40, intervaloGpsMs: 5000,
+    jitterRedMs: 0, perdidaPaquetesPct: 0, semilla: 20261220,
+    semaforos: false, detencionProlongada: false, recuperacionSenal: false,
+    correccionBrusca: false, desvio: false, fueraDeOrden: false, cambioCadete: false,
+  }
+  const opcionesMotor = { bufferMinimoMs: 1000, factorVelocidadMin: 0.95 }
+  const comp = await compararMotoresLaboratorioAsync(config, 30_000, { opcionesMotor })
+  const compBase = await compararMotoresLaboratorioAsync(config, 30_000)
+  assert.ok(comp && compBase)
+  assert.notEqual(comp.nuevo.latenciaVisualMs, compBase.nuevo.latenciaVisualMs)
+  for (const clave of ['latenciaVisualMs', 'mayorSaltoVisualM', 'resincronizaciones', 'bufferPromedioMs']) {
+    assert.equal(comp.legado[clave], compBase.legado[clave], 'legado no cambia: ' + clave)
+  }
+})
+
 test('7D: banco CLI offline, JSON/markdown, privacidad y salida fuera del repositorio', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'chefsy-calibracion-'))
   try {
@@ -206,18 +350,27 @@ test('7D: banco CLI offline, JSON/markdown, privacidad y salida fuera del reposi
     const json = JSON.parse(jsonTexto)
     assert.equal(json.ejecucionRapida, true)
     assert.equal(json.dataset.recorridos, 4)
-    assert.equal(json.recomendacionExperimental, 'equilibrada')
     assert.equal(json.perspectiva.totales.posicionesUnicas, 11)
     assert.equal(json.perspectiva.totales.segmentosUnicos, 8)
     assert.equal(json.perspectiva.foldCalibracion.length + json.perspectiva.foldValidacion.length, 4)
-    assert.equal(json.finalistas.length, 5)
-    for (const f of json.finalistas) {
+    assert.equal(json.variantes.length, 3)
+    assert.deepEqual(json.variantes.map(v => v.opciones.factorVelocidadMin), [0.65, 0.8, 0.95])
+    for (const f of json.variantes) {
       assert.equal(f.objetivos.length, 6)
       assert.equal(f.integridad.every(i => i.ok), true)
       assert.equal(f.baselineSintetico.cumpleReferencia, true)
       assert.equal(f.cadencias.intervalos.length, 3)
+      assert.equal(f.senalAdversa.intervalos.length, 1)
       assert.equal(f.matriz, null)
     }
+    assert.equal(json.seleccion.provisional, true)
+    assert.equal(json.seleccion.motivos.length, 3)
+    assert.equal(typeof json.seleccion.id, 'string')
+    const varianteElegida = json.variantes.find(v => v.id === json.seleccion.id)
+    assert.ok(varianteElegida, 'la selección referencia una variante evaluada')
+    assert.deepEqual(json.seleccion.opciones, varianteElegida.opciones)
+    assert.equal(json.perfilCalibradoCentral.factorVelocidadMin, 0.8)
+    assert.equal(json.criteriosSeleccion.incrementoLatenciaHistoricaMaxMs, 250)
     assert.equal(/"lat"\s*:|"lng"\s*:/.test(jsonTexto), false)
     assert.equal(jsonTexto.includes(String(latBase)), false)
     assert.equal(jsonTexto.includes(String(lngBase)), false)
@@ -227,8 +380,10 @@ test('7D: banco CLI offline, JSON/markdown, privacidad y salida fuera del reposi
       encoding: 'utf8', env,
     })
     assert.match(md, /# Calibración experimental/)
-    assert.match(md, /Recomendación experimental \(NO activada en producción\)/)
-    assert.match(md, /### Validación en laboratorio sintético/)
+    assert.match(md, /Selección (preliminar|reproducible) \(NO activada en producción\)/)
+    assert.match(md, /### Matriz sintética completa/)
+    assert.match(md, /### Robustez ante señal adversa/)
+    assert.match(md, /### Selección reproducible/)
     assert.match(md, /### Variaciones de cadencia/)
     assert.match(md, /### Pliegues agrupados y robustez/)
     assert.match(md, /## Límites del banco/)

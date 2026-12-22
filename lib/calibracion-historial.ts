@@ -480,6 +480,7 @@ export type MetricasSinteticasAgregadas = {
   vibracionDetencionMediaMs: number
   movimientoFicticioTotalMs: number
   desviacionTrayectoriaMediaM: number
+  desviacionVelocidadMediaKmh: number
   variacionVelocidadMediaKmh: number
   procesamientoPromedioMsPaso: number
 }
@@ -501,8 +502,8 @@ export function evaluarMatrizSintetica(
     const claves = [
       'mayorSaltoVisualM', 'mayorSaltoNoResyncM', 'resincronizaciones', 'latenciaVisualMs',
       'tiempoDetenidoEsperandoDatosMs', 'tiempoDetenidoIncorrectoMs', 'vibracionDetencionMs',
-      'movimientoFicticioMs', 'desviacionTrayectoriaM', 'variacionVelocidadKmh',
-      'procesamientoMotorPromedioMs',
+      'movimientoFicticioMs', 'desviacionTrayectoriaM', 'desviacionVelocidadKmh',
+      'variacionVelocidadKmh', 'procesamientoMotorPromedioMs',
     ] as const
     const sumas: Record<string, number> = Object.fromEntries(claves.map(k => [k, 0]))
     let combinaciones = 0
@@ -539,6 +540,7 @@ export function evaluarMatrizSintetica(
       vibracionDetencionMediaMs: prom('vibracionDetencionMs'),
       movimientoFicticioTotalMs: prom('movimientoFicticioMs'),
       desviacionTrayectoriaMediaM: prom('desviacionTrayectoriaM'),
+      desviacionVelocidadMediaKmh: prom('desviacionVelocidadKmh'),
       variacionVelocidadMediaKmh: prom('variacionVelocidadKmh'),
       procesamientoPromedioMsPaso: prom('procesamientoMotorPromedioMs'),
     }
@@ -738,4 +740,195 @@ export function evaluarCadenciasSinteticas(opcionesMotor: OpcionesReproductorGps
     }
   })
   return { intervalos }
+}
+
+// ── Señal adversa y selección reproducible de cierre 7D ────────────────────
+
+export type ConfiguracionSenalAdversa = {
+  semillas?: number[]
+  intervalosGpsMs?: number[]
+  duracionMs?: number
+  velocidadKmh?: number
+  jitterRedMs?: number
+  perdidaPaquetesPct?: number
+}
+
+export const SENAL_ADVERSA_DEFECTO = {
+  semillas: [10, 11, 12, 13, 14, 15],
+  intervalosGpsMs: [2500, 5000, 8000],
+  duracionMs: 90_000,
+  velocidadKmh: 40,
+  jitterRedMs: 3000,
+  perdidaPaquetesPct: 30,
+} as const
+
+export type ResultadoSenalAdversaIntervalo = {
+  intervaloGpsMs: number
+  esperaDatosMediaMs: number
+  latenciaMediaMs: number
+  resincronizacionesMedias: number
+  movimientoFicticioMedioMs: number
+}
+
+export type ResultadoSenalAdversa = {
+  semillas: number[]
+  duracionMs: number
+  intervalos: ResultadoSenalAdversaIntervalo[]
+  esperaDatosMediaGlobalMs: number
+  latenciaMediaGlobalMs: number
+  resincronizacionesMediaGlobal: number
+  movimientoFicticioMedioGlobalMs: number
+}
+
+export function evaluarSenalAdversa(
+  opcionesMotor: OpcionesReproductorGps,
+  configuracion: ConfiguracionSenalAdversa = {},
+): ResultadoSenalAdversa {
+  const semillas = configuracion.semillas ?? [...SENAL_ADVERSA_DEFECTO.semillas]
+  const intervalosGpsMs = configuracion.intervalosGpsMs ?? [...SENAL_ADVERSA_DEFECTO.intervalosGpsMs]
+  const duracionMs = configuracion.duracionMs ?? SENAL_ADVERSA_DEFECTO.duracionMs
+  const velocidadKmh = configuracion.velocidadKmh ?? SENAL_ADVERSA_DEFECTO.velocidadKmh
+  const jitterRedMs = configuracion.jitterRedMs ?? SENAL_ADVERSA_DEFECTO.jitterRedMs
+  const perdidaPaquetesPct = configuracion.perdidaPaquetesPct ??
+    SENAL_ADVERSA_DEFECTO.perdidaPaquetesPct
+  const avg = (valores: number[]) =>
+    valores.length ? valores.reduce((total, valor) => total + valor, 0) / valores.length : 0
+
+  const intervalos: ResultadoSenalAdversaIntervalo[] = intervalosGpsMs.map(intervaloGpsMs => {
+    const esperas: number[] = []
+    const latencias: number[] = []
+    const resincronizaciones: number[] = []
+    const ficticios: number[] = []
+    for (const semilla of semillas) {
+      const resultado = ejecutarSimulacionLaboratorio({
+        cadetes: 1,
+        velocidadKmh,
+        intervaloGpsMs,
+        jitterRedMs,
+        perdidaPaquetesPct,
+        semilla,
+        ...FLAGS_LIMPIO,
+      }, duracionMs, { opcionesMotor })
+      const m = resultado.metricas
+      esperas.push(m.tiempoDetenidoEsperandoDatosMs)
+      latencias.push(m.latenciaVisualMs)
+      resincronizaciones.push(m.resincronizaciones)
+      ficticios.push(m.movimientoFicticioMs)
+    }
+    return {
+      intervaloGpsMs,
+      esperaDatosMediaMs: avg(esperas),
+      latenciaMediaMs: avg(latencias),
+      resincronizacionesMedias: avg(resincronizaciones),
+      movimientoFicticioMedioMs: avg(ficticios),
+    }
+  })
+
+  return {
+    semillas: [...semillas],
+    duracionMs,
+    intervalos,
+    esperaDatosMediaGlobalMs: avg(intervalos.map(i => i.esperaDatosMediaMs)),
+    latenciaMediaGlobalMs: avg(intervalos.map(i => i.latenciaMediaMs)),
+    resincronizacionesMediaGlobal: avg(intervalos.map(i => i.resincronizacionesMedias)),
+    movimientoFicticioMedioGlobalMs: avg(intervalos.map(i => i.movimientoFicticioMedioMs)),
+  }
+}
+
+export const CRITERIOS_SELECCION_CIERRE_7D = {
+  incrementoLatenciaHistoricaMaxMs: 250,
+  regresionEsperaAdversaMaxPct: 15,
+} as const
+
+export type VarianteCierre7D = {
+  id: string
+  opciones: OpcionesReproductorGps
+  esperaMovimientoMs: number
+  latenciaPonderadaMs: number | null
+  resincronizaciones: number
+  objetivosCumplidos: number
+  objetivosTotal: number
+  baselineOk: boolean
+  integridadOk: boolean
+  matrizOk: boolean
+  regresionesCriticas: string[]
+  senalAdversaEsperaGlobalMs: number
+}
+
+export type MotivoSeleccionCierre7D = {
+  id: string
+  elegible: boolean
+  razones: string[]
+}
+
+export type ResultadoSeleccionCierre7D = {
+  id: string | null
+  criterios: typeof CRITERIOS_SELECCION_CIERRE_7D
+  motivos: MotivoSeleccionCierre7D[]
+}
+
+/**
+ * Selección reproducible de cierre: no depende del ID de la variante. Primero
+ * exige objetivos históricos, baseline sin ruido, integridad 6F/6F.5 y matriz
+ * sin regresiones críticas; después acota el incremento de latencia histórica
+ * y la regresión media de espera ante señal adversa. Entre elegibles prioriza
+ * menor espera adversa, luego menor latencia histórica y luego menor espera.
+ */
+export function seleccionarPerfilCalibrado(
+  referencia: {
+    latenciaPonderadaMs: number | null
+    senalAdversaEsperaGlobalMs: number
+  },
+  variantes: VarianteCierre7D[],
+): ResultadoSeleccionCierre7D {
+  const motivos: MotivoSeleccionCierre7D[] = []
+  const elegibles: VarianteCierre7D[] = []
+
+  for (const variante of variantes) {
+    const razones: string[] = []
+    if (variante.objetivosCumplidos !== variante.objetivosTotal) {
+      razones.push('no cumple todos los objetivos históricos (' +
+        variante.objetivosCumplidos + '/' + variante.objetivosTotal + ')')
+    }
+    if (!variante.baselineOk) razones.push('baseline sintético sin ruido alterado')
+    if (!variante.integridadOk) razones.push('falla integridad sintética 6F/6F.5')
+    if (!variante.matrizOk) razones.push('matriz sintética con regresión crítica o sin evaluar')
+    if (variante.regresionesCriticas.length) {
+      razones.push('regresiones críticas: ' + variante.regresionesCriticas.join('; '))
+    }
+    const latenciaBase = referencia.latenciaPonderadaMs
+    if (variante.latenciaPonderadaMs === null || latenciaBase === null) {
+      razones.push('latencia histórica N/D')
+    } else {
+      const incremento = variante.latenciaPonderadaMs - latenciaBase
+      if (incremento > CRITERIOS_SELECCION_CIERRE_7D.incrementoLatenciaHistoricaMaxMs) {
+        razones.push('incremento de latencia histórica +' + incremento.toFixed(0) +
+          ' ms supera presupuesto de ' +
+          CRITERIOS_SELECCION_CIERRE_7D.incrementoLatenciaHistoricaMaxMs + ' ms')
+      }
+    }
+    const esperaAdversaBase = referencia.senalAdversaEsperaGlobalMs
+    if (esperaAdversaBase <= 0) {
+      razones.push('referencia de espera adversa inválida')
+    } else {
+      const regresionPct = (variante.senalAdversaEsperaGlobalMs / esperaAdversaBase - 1) * 100
+      if (regresionPct > CRITERIOS_SELECCION_CIERRE_7D.regresionEsperaAdversaMaxPct) {
+        razones.push('regresión media de espera ante señal adversa +' +
+          regresionPct.toFixed(1) + '% supera ' +
+          CRITERIOS_SELECCION_CIERRE_7D.regresionEsperaAdversaMaxPct + '%')
+      }
+    }
+    const elegible = razones.length === 0
+    motivos.push({ id: variante.id, elegible, razones })
+    if (elegible) elegibles.push(variante)
+  }
+
+  if (!elegibles.length) return { id: null, criterios: CRITERIOS_SELECCION_CIERRE_7D, motivos }
+  elegibles.sort((a, b) =>
+    a.senalAdversaEsperaGlobalMs - b.senalAdversaEsperaGlobalMs ||
+    (a.latenciaPonderadaMs ?? Infinity) - (b.latenciaPonderadaMs ?? Infinity) ||
+    a.esperaMovimientoMs - b.esperaMovimientoMs ||
+    a.id.localeCompare(b.id),
+  )
+  return { id: elegibles[0].id, criterios: CRITERIOS_SELECCION_CIERRE_7D, motivos }
 }

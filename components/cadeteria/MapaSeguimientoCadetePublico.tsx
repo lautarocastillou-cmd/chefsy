@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react'
 import { actualizarDestinoResincronizacion, cancelarResincronizacion, moverMarcador, resincronizarMarcador } from '@/lib/movimiento-mapa'
 import { crearReproductorGps } from '@/lib/trayecto-gps'
+import { opcionesGpsIniciales } from '@/lib/entrada-gps'
 import { detectarDispositivoModesto } from '@/hooks/useAnimacionesSuaves'
 import { UBICACION_LOCAL, CARTO_VOYAGER_URL, CARTO_ATTRIBUTION } from '@/lib/ubicacion'
 import { Bike, Navigation, Compass, Layers, LocateFixed, Store } from 'lucide-react'
@@ -157,7 +158,7 @@ export default function MapaSeguimientoCadetePublico({
     }
     posActualRef.current = { lat: initialLat, lng: initialLng, rumbo: posicion?.heading ?? 0 }
     reproductorRef.current = crearReproductorGps([initialLat, initialLng],
-      Date.parse(posicion?.updated_at ?? '') || 0, posicion?.heading ?? 0)
+      Date.parse(posicion?.updated_at ?? '') || 0, posicion?.heading ?? 0, opcionesGpsIniciales())
 
     // InvalidateSize continuo
     const invalidate = () => {

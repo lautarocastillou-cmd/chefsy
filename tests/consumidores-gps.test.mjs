@@ -1,11 +1,29 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
-import {
+import { registerHooks } from 'node:module'
+
+if (!globalThis.__chefsyResolverPruebas) {
+  globalThis.__chefsyResolverPruebas = true
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      try {
+        return nextResolve(specifier, context)
+      } catch (error) {
+        if (error?.code === 'ERR_MODULE_NOT_FOUND' && specifier.startsWith('.')) {
+          return nextResolve(specifier + '.ts', context)
+        }
+        throw error
+      }
+    },
+  })
+}
+
+const {
   extraGpsDesdePedido,
   extraGpsDesdePunto,
   opcionesGpsIniciales,
-} from '../lib/entrada-gps.ts'
+} = await import('../lib/entrada-gps.ts')
 
 const leer = (ruta) => fs.readFile(new URL(ruta, import.meta.url), 'utf8')
 
@@ -83,4 +101,30 @@ test('6F.5: los mapas reales y el laboratorio actualizan destino durante la sali
   assert.match(fuentes[1], /cancelarResincronizacion\(markersRef\.current\.cadetes\[id\]\)/)
   assert.match(fuentes[2], /cancelarResincronizacion\(motoMarkerRef\.current\)/)
   assert.match(fuentes[3], /cancelarResincronizacion\(marcador\)/)
+})
+
+
+test('7D cierre: perfil centralizado compartido y preview calibrado en maptest', async () => {
+  const [entrada, publico, lab, historial, pagina, perfil] = await Promise.all([
+    leer('../lib/entrada-gps.ts'),
+    leer('../components/cadeteria/MapaSeguimientoCadetePublico.tsx'),
+    leer('../components/maptest/LaboratorioSimulacion.tsx'),
+    leer('../components/maptest/ReproductorHistorial.tsx'),
+    leer('../app/maptest/page.tsx'),
+    leer('../lib/perfil-motor-gps.ts'),
+  ])
+  assert.match(entrada, /from '\.\/perfil-motor-gps'/)
+  assert.match(entrada, /return opcionesMotorGps\(perfil, opcionesMuestra\)/)
+  assert.match(publico, /import \{ opcionesGpsIniciales \} from '@\/lib\/entrada-gps'/)
+  assert.match(publico, /crearReproductorGps\([\s\S]*opcionesGpsIniciales\(\)\)/)
+  assert.match(lab, /PERFILES_MOTOR_GPS_PRUEBA/)
+  assert.match(lab, /crearSimuladorLaboratorio\(nuevaConfig, \{[\s\S]{0,120}opcionesMotor: opcionesPerfilMotorGps\(perfil\)/)
+  assert.match(lab, /compararMotoresLaboratorioAsync\([\s\S]{0,260}opcionesMotor: opcionesPerfilMotorGps\(perfil\)/)
+  assert.match(historial, /analizarRecorridoHistorial\(ruta, \{[\s\S]{0,80}opcionesPerfilMotorGps\(perfil\)/)
+  assert.match(pagina, /normalizarPerfilMotorGps\(searchParams\.get\('perfil'\)/)
+  assert.match(pagina, /<LaboratorioSimulacion perfilInicial=\{perfilInicial\} \/>/)
+  assert.match(pagina, /<ReproductorHistorial perfilInicial=\{perfilInicial\} \/>/)
+  assert.match(perfil, /NEXT_PUBLIC_CHEFSY_PERFIL_GPS/)
+  assert.match(perfil, /PERFIL_MOTOR_GPS_PRODUCCION: PerfilMotorGps = 'actual'/)
+  assert.match(perfil, /factorVelocidadMin: 0\.8/)
 })

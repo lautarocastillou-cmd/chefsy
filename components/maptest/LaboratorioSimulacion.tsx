@@ -24,6 +24,12 @@ import {
   type SimuladorLaboratorio,
 } from '@/lib/laboratorio-gps'
 import type { CalidadSenal } from '@/lib/trayecto-gps'
+import {
+  PERFILES_MOTOR_GPS_PRUEBA,
+  normalizarPerfilMotorGps,
+  opcionesPerfilMotorGps,
+  type PerfilMotorGps,
+} from '@/lib/perfil-motor-gps'
 import { actualizarDestinoResincronizacion, cancelarResincronizacion, resincronizarMarcador } from '@/lib/movimiento-mapa'
 import { crearMedidorCuadros, type ResumenCuadros } from '@/lib/metricas-cuadros'
 
@@ -154,8 +160,9 @@ function resumenCuadrosVacio(): ResumenCuadros {
   return { fpsPromedio: 0, p95Ms: 0, p99Ms: 0, cuadros: 0, cuadrosSobre50Ms: 0, cuadrosSobre100Ms: 0, ventanaMs: 1500 }
 }
 
-export default function LaboratorioSimulacion() {
+export default function LaboratorioSimulacion({ perfilInicial = 'actual' }: { perfilInicial?: PerfilMotorGps } = {}) {
   const [config, setConfig] = useState<ConfiguracionLaboratorio>(CONFIGURACION_LABORATORIO_DEFECTO)
+  const [perfil, setPerfil] = useState<PerfilMotorGps>(() => normalizarPerfilMotorGps(perfilInicial, 'actual'))
   const configRef = useRef(config)
   const [corriendo, setCorriendo] = useState(false)
   const [mapoListo, setMapoListo] = useState(false)
@@ -303,7 +310,9 @@ export default function LaboratorioSimulacion() {
   }, [ajustarEncuadre])
 
   const inicializarSimulacion = useCallback((nuevaConfig: ConfiguracionLaboratorio) => {
-    simuladorRef.current = crearSimuladorLaboratorio(nuevaConfig)
+    simuladorRef.current = crearSimuladorLaboratorio(nuevaConfig, {
+      opcionesMotor: opcionesPerfilMotorGps(perfil),
+    })
     medidorCuadrosRef.current.reiniciar()
     ultimaSenalResyncRef.current = -Infinity
     setEstadoUI({
@@ -323,13 +332,13 @@ export default function LaboratorioSimulacion() {
         ultimaVisibleRef.current[c.id] = [c.visible[0], c.visible[1]]
       })
     }
-  }, [dibujarEscenario])
+  }, [dibujarEscenario, perfil])
 
   useEffect(() => {
     if (!mapoListo) return
     setCorriendo(false)
     inicializarSimulacion(config)
-  }, [config, mapoListo, inicializarSimulacion])
+  }, [config, perfil, mapoListo, inicializarSimulacion])
 
   useEffect(() => {
     if (!mapoListo) return
@@ -351,6 +360,7 @@ export default function LaboratorioSimulacion() {
     void compararMotoresLaboratorioAsync(configRef.current, duracionAB, {
       cancelado: () => cancelado,
       alProgreso: (progreso) => { if (!cancelado) setProgresoAB(progreso) },
+      opcionesMotor: opcionesPerfilMotorGps(perfil),
     }).then((resultado) => {
       if (cancelado || !resultado) return
       setComparacion(resultado)
@@ -362,7 +372,7 @@ export default function LaboratorioSimulacion() {
       setComparacion(null)
     })
     return () => { cancelado = true }
-  }, [modoAB, config, duracionAB])
+  }, [modoAB, config, duracionAB, perfil])
 
   const actualizarConfig = useCallback(<K extends keyof ConfiguracionLaboratorio>(clave: K, valor: ConfiguracionLaboratorio[K]) => {
     setConfig(prev => normalizarConfiguracionLaboratorio({ ...prev, [clave]: valor }))
@@ -497,6 +507,12 @@ export default function LaboratorioSimulacion() {
           valor={config.precisionGpsM}
           opciones={PRECISIONES.map(p => ({ valor: p.valor, texto: p.texto }))}
           onChange={v => actualizarConfig('precisionGpsM', Number(v))}
+        />
+        <Selector
+          etiqueta="Perfil motor"
+          valor={perfil}
+          opciones={PERFILES_MOTOR_GPS_PRUEBA.map(p => ({ valor: p.id, texto: p.etiqueta }))}
+          onChange={v => setPerfil(normalizarPerfilMotorGps(v))}
         />
         <Selector
           etiqueta="Duración A/B"

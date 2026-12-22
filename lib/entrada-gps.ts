@@ -1,3 +1,4 @@
+import { opcionesMotorGps, type PerfilMotorGps } from './perfil-motor-gps'
 import type { OpcionesReproductorGps } from './trayecto-gps'
 
 const numero = (v: unknown): number | null => {
@@ -28,10 +29,14 @@ export function extraGpsDesdePunto(punto?: {
   }
 }
 
-/** Opciones iniciales del reproductor a partir del intervalo conocido. */
-export function opcionesGpsIniciales(intervalo?: number | null): OpcionesReproductorGps {
+/** Opciones iniciales del reproductor: perfil compartido + intervalo conocido. */
+export function opcionesGpsIniciales(
+  intervalo?: number | null,
+  perfil?: PerfilMotorGps,
+): OpcionesReproductorGps {
   const valor = numero(intervalo)
-  return valor !== null && valor >= 1000 && valor <= 120000
+  const opcionesMuestra = valor !== null && valor >= 1000 && valor <= 120000
     ? { intervaloEsperadoMs: Math.round(valor) }
     : {}
+  return opcionesMotorGps(perfil, opcionesMuestra)
 }

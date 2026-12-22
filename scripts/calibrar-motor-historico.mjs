@@ -32,8 +32,11 @@ const {
   evaluarMatrizSintetica,
   verificarIntegridadSintetica,
   evaluarCadenciasSinteticas,
+  evaluarSenalAdversa,
+  seleccionarPerfilCalibrado,
   OBJETIVOS_CALIBRACION,
 } = await import('../lib/calibracion-historial.ts')
+const { PERFILES_MOTOR_GPS } = await import('../lib/perfil-motor-gps.ts')
 
 const argumentos = process.argv.slice(2)
 const opcion = (nombre, defecto) => {
@@ -155,34 +158,21 @@ const ETAPAS = [
   },
 ]
 
-const FINALISTAS = [
-  {
-    id: 'espera-minima',
-    nombre: 'Espera mínima',
-    opciones: { transicionMaxMs: TMAX, velocidadTransicionMaximaMs: 2, toleranciaReanudacionMs: 1000, factorVelocidadMin: 0.95 },
-  },
-  {
-    id: 'espera-equilibrada',
-    nombre: 'Espera equilibrada',
-    opciones: { transicionMaxMs: TMAX, velocidadTransicionMaximaMs: 2.5, toleranciaReanudacionMs: 1000, factorVelocidadMin: 0.95 },
-  },
-  {
-    id: 'equilibrada',
-    nombre: 'Equilibrada',
-    opciones: { transicionMaxMs: TMAX, velocidadTransicionMaximaMs: 3, toleranciaReanudacionMs: 1000, factorVelocidadMin: 0.95 },
-  },
-  {
-    id: 'latencia-baja',
-    nombre: 'Latencia baja',
-    opciones: { transicionMaxMs: TMAX, velocidadTransicionMaximaMs: 3.25, toleranciaReanudacionMs: 1000, factorVelocidadMin: 0.95 },
-  },
-  {
-    id: 'latencia-minima',
-    nombre: 'Latencia mínima',
-    opciones: { transicionMaxMs: TMAX, velocidadTransicionMaximaMs: 3.5, toleranciaReanudacionMs: 1000, factorVelocidadMin: 0.95 },
-  },
-]
-const ID_RECOMENDADO = 'equilibrada'
+const OPCIONES_BASE_CIERRE = {
+  transicionMaxMs: TMAX,
+  velocidadTransicionMaximaMs: 3,
+  toleranciaReanudacionMs: 1000,
+}
+const VARIANTES_CIERRE = [0.65, 0.8, 0.95].map(factorVelocidadMin => ({
+  id: 'factor-' + factorVelocidadMin.toFixed(2),
+  etiqueta: 'Factor mínimo ' + factorVelocidadMin.toFixed(2),
+  opciones: { ...OPCIONES_BASE_CIERRE, factorVelocidadMin },
+}))
+const OPCIONES_SENAL_ADVERSA_RAPIDA = {
+  semillas: [10],
+  intervalosGpsMs: [2500],
+  duracionMs: 15_000,
+}
 
 const fmtMs = (v, dec = 0) => v === null || v === undefined || !Number.isFinite(v) ? 'N/D' : v.toFixed(dec)
 const fmtSeg = (v, dec = 2) => v === null || v === undefined || !Number.isFinite(v) ? 'N/D' : (v / 1000).toFixed(dec)
@@ -227,84 +217,119 @@ async function main() {
   const baselineSintetico = evaluarBaselineSintetico({})
   const integridadBase = verificarIntegridadSintetica({})
   const cadenciasBase = evaluarCadenciasSinteticas({})
+  const configSenalAdversa = RAPIDO ? OPCIONES_SENAL_ADVERSA_RAPIDA : {}
+  const senalAdversaBase = evaluarSenalAdversa({}, configSenalAdversa)
   let matrizBase = null
   if (!RAPIDO) matrizBase = evaluarMatrizSintetica({})
 
-  const agregarRegresionesMatriz = (matriz, base, regresiones) => {
+  const agregarRegresionesMatriz = (matriz, base, regresiones, criticas) => {
     const revisarEscenario = (nombre, cand, ref) => {
-      const relativo = (valor, baseValor) => baseValor > 0 ? (valor - baseValor) / baseValor : null
-      const agregarSi = (etiqueta, actual, referencia, tolerancia = 0.01, absoluta = 0) => {
+      const agregarSi = (etiqueta, actual, referencia, tolerancia, absoluta, critica) => {
         const margen = Math.max(absoluta, referencia > 0 ? referencia * tolerancia : 0)
         if (actual > referencia + margen) {
-          const rel = relativo(actual, referencia)
+          const rel = referencia > 0 ? (actual - referencia) / referencia : null
           const detalle = rel === null ? '' : ' (' + (rel >= 0 ? '+' : '') + (rel * 100).toFixed(1) + '%)'
-          regresiones.push(etiqueta + ' ' + nombre + ': ' + fmtNum(actual, 2) + ' vs ' + fmtNum(referencia, 2) + detalle)
+          const mensaje = etiqueta + ' ' + nombre + ': ' + fmtNum(actual, 2) + ' vs ' +
+            fmtNum(referencia, 2) + detalle
+          regresiones.push(mensaje)
+          if (critica) criticas.push(mensaje)
         }
       }
-      agregarSi('espera de datos', cand.esperaDatosMediaMs, ref.esperaDatosMediaMs, 0.01)
-      agregarSi('latencia visual', cand.latenciaVisualMediaMs, ref.latenciaVisualMediaMs, 0.01)
-      agregarSi('resyncs', cand.resincronizacionesMedias, ref.resincronizacionesMedias, 0.01)
-      agregarSi('salto sin resync', cand.saltoNoResyncMaxMedioM, ref.saltoNoResyncMaxMedioM, 0.02, 0.01)
-      agregarSi('salto visual', cand.saltoVisualMaxMedioM, ref.saltoVisualMaxMedioM, 0.02, 0.01)
-      agregarSi('vibración en reposo', cand.vibracionDetencionMediaMs, ref.vibracionDetencionMediaMs, 0, 0.5)
-      agregarSi('congelamiento con cola', cand.congelamientoColaMediaMs, ref.congelamientoColaMediaMs, 0, 0.5)
+      agregarSi('espera de datos', cand.esperaDatosMediaMs, ref.esperaDatosMediaMs, 0.01, 0, false)
+      agregarSi('latencia visual', cand.latenciaVisualMediaMs, ref.latenciaVisualMediaMs, 0.01, 0, false)
+      agregarSi('resyncs', cand.resincronizacionesMedias, ref.resincronizacionesMedias, 0.01, 0, false)
+      agregarSi('congelamiento con cola', cand.congelamientoColaMediaMs, ref.congelamientoColaMediaMs, 0, 0.5, true)
+      agregarSi('salto sin resync', cand.saltoNoResyncMaxMedioM, ref.saltoNoResyncMaxMedioM, 0.02, 0.01, true)
+      agregarSi('salto visual', cand.saltoVisualMaxMedioM, ref.saltoVisualMaxMedioM, 0.02, 0.01, true)
+      agregarSi('vibración en reposo', cand.vibracionDetencionMediaMs, ref.vibracionDetencionMediaMs, 0, 0.5, true)
+      agregarSi('desviación de trayectoria', cand.desviacionTrayectoriaMediaM, ref.desviacionTrayectoriaMediaM, 0.1, 0.01, true)
+      agregarSi('CPU', cand.procesamientoPromedioMsPaso, ref.procesamientoPromedioMsPaso, 0.3, 0.0001, true)
       if (cand.movimientoFicticioTotalMs > 0.01) {
-        regresiones.push('movimiento ficticio ' + nombre + ': ' + fmtNum(cand.movimientoFicticioTotalMs, 4) + ' ms')
+        const mensaje = 'movimiento ficticio ' + nombre + ': ' +
+          fmtNum(cand.movimientoFicticioTotalMs, 4) + ' ms'
+        regresiones.push(mensaje)
+        criticas.push(mensaje)
       }
-      agregarSi('desviación de trayectoria', cand.desviacionTrayectoriaMediaM, ref.desviacionTrayectoriaMediaM, 0.1, 0.01)
-      agregarSi('CPU', cand.procesamientoPromedioMsPaso, ref.procesamientoPromedioMsPaso, 0.3, 0.0001)
     }
     revisarEscenario('limpia', matriz.limpio, base.limpio)
     revisarEscenario('estrés', matriz.estres, base.estres)
   }
 
-  const finalistas = []
-  for (const finalista of FINALISTAS) {
-    const ev = evaluarCandidatoCalibracion(perspectiva, finalista.opciones, finalista.id, 'actual')
+  const variantes = []
+  for (const definicion of VARIANTES_CIERRE) {
+    const ev = evaluarCandidatoCalibracion(perspectiva, definicion.opciones, definicion.id, 'actual')
     const objetivos = evaluarObjetivosHistoricos(ev, baseActual)
-    const baseline = evaluarBaselineSintetico(finalista.opciones)
-    const integridad = verificarIntegridadSintetica(finalista.opciones)
-    const cadencias = evaluarCadenciasSinteticas(finalista.opciones)
+    const baseline = evaluarBaselineSintetico(definicion.opciones)
+    const integridad = verificarIntegridadSintetica(definicion.opciones)
+    const cadencias = evaluarCadenciasSinteticas(definicion.opciones)
+    const senalAdversa = evaluarSenalAdversa(definicion.opciones, configSenalAdversa)
     let matriz = null
     const regresiones = []
+    const regresionesCriticas = []
     if (!baseline.cumpleReferencia) {
-      regresiones.push('baseline sintético sin ruido alterado (Δlat ' +
+      const mensaje = 'baseline sintético sin ruido alterado (Δlat ' +
         fmtMs(baseline.maxDeltaLatenciaMs, 1) + ' ms, Δsalto ' +
-        fmtNum(baseline.maxDeltaSaltoM, 4) + ' m)')
+        fmtNum(baseline.maxDeltaSaltoM, 4) + ' m)'
+      regresiones.push(mensaje)
+      regresionesCriticas.push(mensaje)
     }
     const fallasIntegridad = integridad.filter(i => !i.ok).map(i => i.nombre)
     if (fallasIntegridad.length) {
-      regresiones.push('falla integridad sintética 6F/6F.5: ' + fallasIntegridad.join(', '))
+      const mensaje = 'falla integridad sintética 6F/6F.5: ' + fallasIntegridad.join(', ')
+      regresiones.push(mensaje)
+      regresionesCriticas.push(mensaje)
     }
     if (!RAPIDO && matrizBase) {
-      matriz = evaluarMatrizSintetica(finalista.opciones)
+      matriz = evaluarMatrizSintetica(definicion.opciones)
       if (!matriz.limpio.mismasMuestras || !matriz.limpio.calendarioIgual ||
           !matriz.estres.mismasMuestras || !matriz.estres.calendarioIgual) {
-        regresiones.push('calendario o muestras distintas en matriz')
+        const mensaje = 'calendario o muestras distintas en matriz'
+        regresiones.push(mensaje)
+        regresionesCriticas.push(mensaje)
       }
-      agregarRegresionesMatriz(matriz, matrizBase, regresiones)
+      agregarRegresionesMatriz(matriz, matrizBase, regresiones, regresionesCriticas)
     }
-    finalistas.push({
-      id: finalista.id,
-      nombre: finalista.nombre,
-      opciones: finalista.opciones,
+    variantes.push({
+      id: definicion.id,
+      etiqueta: definicion.etiqueta,
+      opciones: definicion.opciones,
       evaluacion: ev,
       objetivos,
       objetivosCumplidos: objetivos.filter(o => o.ok).length,
+      objetivosTotal: objetivos.length,
       baselineSintetico: baseline,
       integridad,
       cadencias,
       matriz,
+      senalAdversa,
       regresiones,
+      regresionesCriticas,
     })
   }
 
-  finalistas.sort((a, b) => {
-    if (b.objetivosCumplidos !== a.objetivosCumplidos) return b.objetivosCumplidos - a.objetivosCumplidos
-    const wa = a.evaluacion.porPedido.esperaMovimientoMs
-    const wb = b.evaluacion.porPedido.esperaMovimientoMs
-    return wa - wb
-  })
+  const seleccion = seleccionarPerfilCalibrado({
+    latenciaPonderadaMs: baseActual.porPedido.latenciaPonderadaMs,
+    senalAdversaEsperaGlobalMs: senalAdversaBase.esperaDatosMediaGlobalMs,
+  }, variantes.map(v => ({
+    id: v.id,
+    opciones: v.opciones,
+    esperaMovimientoMs: v.evaluacion.porPedido.esperaMovimientoMs,
+    latenciaPonderadaMs: v.evaluacion.porPedido.latenciaPonderadaMs,
+    resincronizaciones: v.evaluacion.porPedido.resincronizaciones,
+    objetivosCumplidos: v.objetivosCumplidos,
+    objetivosTotal: v.objetivosTotal,
+    baselineOk: v.baselineSintetico.cumpleReferencia,
+    integridadOk: v.integridad.every(i => i.ok),
+    matrizOk: RAPIDO || (Boolean(v.matriz) && v.regresionesCriticas.length === 0),
+    regresionesCriticas: v.regresionesCriticas,
+    senalAdversaEsperaGlobalMs: v.senalAdversa.esperaDatosMediaGlobalMs,
+  })))
+  const varianteSeleccionada = variantes.find(v => v.id === seleccion.id) ?? null
+  const mismoPerfil = (a, b) => JSON.stringify(
+    Object.entries(a).sort(([x], [y]) => x.localeCompare(y)),
+  ) === JSON.stringify(Object.entries(b).sort(([x], [y]) => x.localeCompare(y)))
+  const seleccionCoincidePerfilCentral = varianteSeleccionada !== null &&
+    mismoPerfil(varianteSeleccionada.opciones, PERFILES_MOTOR_GPS.calibrado)
 
   const duracionTrabajoMs = performance.now() - inicio
   const reporte = {
@@ -328,21 +353,32 @@ async function main() {
     legado: sanitizarEvaluacion(legado),
     integridadBase,
     cadenciasBase,
-    recomendacionExperimental: ID_RECOMENDADO,
+    senalAdversaBase,
+    criteriosSeleccion: seleccion.criterios,
+    seleccion: {
+      id: seleccion.id,
+      opciones: varianteSeleccionada?.opciones ?? null,
+      motivos: seleccion.motivos,
+      provisional: RAPIDO,
+      coincidePerfilCentralizado: seleccionCoincidePerfilCentral,
+    },
+    perfilCalibradoCentral: PERFILES_MOTOR_GPS.calibrado,
     etapas,
-    finalistas: finalistas.map(f => ({
-      id: f.id,
-      nombre: f.nombre,
-      opciones: f.opciones,
-      evaluacion: sanitizarEvaluacion(f.evaluacion),
-      objetivos: f.objetivos,
-      objetivosCumplidos: f.objetivosCumplidos,
-      baselineSintetico: f.baselineSintetico,
-      integridad: f.integridad,
-      cadencias: f.cadencias,
-      matriz: f.matriz,
+    variantes: variantes.map(v => ({
+      id: v.id,
+      etiqueta: v.etiqueta,
+      opciones: v.opciones,
+      evaluacion: sanitizarEvaluacion(v.evaluacion),
+      objetivos: v.objetivos,
+      objetivosCumplidos: v.objetivosCumplidos,
+      baselineSintetico: v.baselineSintetico,
+      integridad: v.integridad,
+      cadencias: v.cadencias,
+      senalAdversa: v.senalAdversa,
+      matriz: v.matriz,
       matrizBase: RAPIDO ? null : matrizBase,
-      regresiones: f.regresiones,
+      regresiones: v.regresiones,
+      regresionesCriticas: v.regresionesCriticas,
     })),
     duracionTrabajoMs,
     ejecucionRapida: RAPIDO,
@@ -413,93 +449,163 @@ async function main() {
     ].join(' | ') + ' |')
   }
   lineas.push('')
-  lineas.push('## Cinco finalistas (ordenados por objetivos cumplidos y continuidad)')
+  lineas.push('## Tres variantes de cierre — resultados históricos')
   lineas.push('')
-  lineas.push('| # | Configuración | Parámetros | Espera mov. pedido (s) | Mejora espera | Resync pedido | Latencia pond. pedido (s) | Congelado (ms) | Pendiente final (m) | Salto sin resync máx. (m/s) | Objetivos | Vaciado pedido (s) | Atraso pond. (m) |')
-  lineas.push('|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|')
-  finalistas.forEach((f, i) => {
-    const m = f.evaluacion.porPedido
-    lineas.push('| ' + [
-      String(i + 1),
-      f.nombre + ' (' + f.id + ')' + (f.id === ID_RECOMENDADO ? ' — recomendada' : ''),
-      JSON.stringify(f.opciones),
-      fmtSeg(m.esperaMovimientoMs, 1),
-      pctMejora(m.esperaMovimientoMs, baseActual.porPedido.esperaMovimientoMs),
-      String(m.resincronizaciones),
-      fmtSeg(m.latenciaPonderadaMs, 2),
-      fmtMs(m.congelamientoColaMs, 0),
-      fmtNum(m.distanciaPendienteFinalM, 2),
-      fmtNum(m.mayorSaltoSinResyncMaxMps, 2),
-      f.objetivosCumplidos + '/' + f.objetivos.length,
-      fmtSeg(m.tiempoVaciadoMs, 1),
-      fmtNum(m.atrasoPonderadoM, 2),
-    ].join(' | ') + ' |')
-  })
-  const recomendada = finalistas.find(f => f.id === ID_RECOMENDADO)
-  if (recomendada) {
-    const rm = recomendada.evaluacion.porPedido
-    lineas.push('')
-    lineas.push('Recomendación experimental (NO activada en producción): **' + recomendada.nombre + '** (' + recomendada.id + '). ' +
-      'Espera durante movimiento ' + fmtSeg(rm.esperaMovimientoMs, 1) + ' s (' + pctMejora(rm.esperaMovimientoMs, baseActual.porPedido.esperaMovimientoMs) + ' menos), ' +
-      'latencia ponderada ' + fmtSeg(rm.latenciaPonderadaMs, 2) + ' s (base ' + fmtSeg(baseActual.porPedido.latenciaPonderadaMs, 2) + ' s), ' +
-      'resyncs ' + rm.resincronizaciones + ' (base ' + baseActual.porPedido.resincronizaciones + '), congelado ' + fmtMs(rm.congelamientoColaMs, 0) + ' ms, ' +
-      'pendiente final ' + fmtNum(rm.distanciaPendienteFinalM, 2) + ' m, objetivos ' + recomendada.objetivosCumplidos + '/' + recomendada.objetivos.length + '.')
-  }
-  lineas.push('')
-  lineas.push('### Validación en laboratorio sintético')
-  lineas.push('')
-  lineas.push('Matriz de 256 comparaciones por escenario: intervalos 2,5/5/8/15 s · jitter 0/1/3/5 s · pérdida 0/10/30/60 % · 1/20 cadetes (90 s simulados, semilla 20261220). ' +
-    'Limpia sin eventos; estrés con semáforos, detención prolongada, recuperación de señal, corrección brusca, desvío, fuera de orden y cambio de cadete. ' +
-    'Integridad = duplicados, timestamps atrasados, latidos, ráfagas, cola preservada en resync y pestaña oculta (6F/6F.5).')
-  lineas.push('')
-  lineas.push('| Configuración | Baseline sin ruido (Δlat / Δsalto) | Integridad 6F/6F.5 | Limpia: espera / latencia · resyncs · salto sin resync | Estrés: espera / latencia · resyncs · vibración · salto sin resync | Mov. ficticio limpio / estrés (ms) | CPU estrés (ms/paso) | Regresiones y tradeoffs |')
-  lineas.push('|---|---|---|---|---|---:|---:|---|')
-  const filaValidacion = (nombre, baseline, integridad, matriz, regresiones) => {
-    const integ = integridad.every(i => i.ok) ? 'sí' : 'no (' + integridad.filter(i => !i.ok).map(i => i.nombre).join(', ') + ')'
-    const limpio = matriz
-      ? fmtSeg(matriz.limpio.esperaDatosMediaMs, 2) + ' / ' + fmtSeg(matriz.limpio.latenciaVisualMediaMs, 2) + ' s · ' +
-        fmtNum(matriz.limpio.resincronizacionesMedias, 2) + ' · ' + fmtNum(matriz.limpio.saltoNoResyncMaxMedioM, 2) + ' m'
-      : 'no ejecutada (--rapido)'
-    const estres = matriz
-      ? fmtSeg(matriz.estres.esperaDatosMediaMs, 2) + ' / ' + fmtSeg(matriz.estres.latenciaVisualMediaMs, 2) + ' s · ' +
-        fmtNum(matriz.estres.resincronizacionesMedias, 2) + ' · ' + fmtMs(matriz.estres.vibracionDetencionMediaMs, 1) + ' ms · ' +
-        fmtNum(matriz.estres.saltoNoResyncMaxMedioM, 2) + ' m'
-      : 'no ejecutada (--rapido)'
-    const fict = matriz ? fmtNum(matriz.limpio.movimientoFicticioTotalMs, 4) + ' / ' + fmtNum(matriz.estres.movimientoFicticioTotalMs, 4) : 'N/D'
-    const cpu = matriz ? fmtNum(matriz.estres.procesamientoPromedioMsPaso, 4) : 'N/D'
-    const reg = regresiones.length ? regresiones.join('; ') : 'ninguna'
+  lineas.push('| Configuración | Parámetros | Espera pedido / único (s) | Resync pedido / único | Latencia pond. pedido / único (s) | Atraso pond. (m) | Corrección mediana / máx. (m) | Congelado (ms) | Pendiente final (m) | Vaciado pedido (s) | Objetivos |')
+  lineas.push('|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|')
+  const filaHistorica = (nombre, params, ev, etiquetaObjetivos) => {
+    const m = ev.porPedido
+    const u = ev.segmentosUnicos
     return '| ' + [
       nombre,
-      baseline,
-      integ,
-      limpio,
-      estres,
-      fict,
-      cpu,
-      reg,
+      params,
+      fmtSeg(m.esperaMovimientoMs, 1) + ' / ' + fmtSeg(u.esperaMovimientoMs, 1),
+      String(m.resincronizaciones) + ' / ' + String(u.resincronizaciones),
+      fmtSeg(m.latenciaPonderadaMs, 2) + ' / ' + fmtSeg(u.latenciaPonderadaMs, 2),
+      fmtNum(m.atrasoPonderadoM, 2),
+      fmtNum(m.correccionDistanciaMedianaM, 2) + ' / ' + fmtNum(m.correccionDistanciaMaximaM, 2),
+      fmtMs(m.congelamientoColaMs, 0),
+      fmtNum(m.distanciaPendienteFinalM, 2),
+      fmtSeg(m.tiempoVaciadoMs, 1),
+      etiquetaObjetivos,
     ].join(' | ') + ' |'
   }
-  const baseNoRuido = baselineSintetico.cumpleReferencia
-    ? 'sí'
-    : 'no (Δlat ' + fmtMs(baselineSintetico.maxDeltaLatenciaMs, 1) + ' ms / Δsalto ' + fmtNum(baselineSintetico.maxDeltaSaltoM, 4) + ' m)'
-  lineas.push(filaValidacion(
-    'Actual sin cambios', baseNoRuido, integridadBase, matrizBase,
-    matrizBase ? [] : ['matriz no ejecutada'],
-  ))
-  for (const f of finalistas) {
-    const delta = (f.baselineSintetico.cumpleReferencia ? 'sí' : 'no') +
-      ' (' + fmtMs(f.baselineSintetico.maxDeltaLatenciaMs, 1) + ' ms / ' + fmtNum(f.baselineSintetico.maxDeltaSaltoM, 4) + ' m)'
-    lineas.push(filaValidacion(
-      f.id + (f.id === ID_RECOMENDADO ? ' (recomendada)' : ''),
-      delta,
-      f.integridad,
-      f.matriz,
-      f.regresiones,
+  lineas.push(filaHistorica('Actual sin cambios', '{}', baseActual, '—'))
+  for (const v of variantes) {
+    lineas.push(filaHistorica(
+      v.etiqueta + ' (' + v.id + ')',
+      JSON.stringify(v.opciones),
+      v.evaluacion,
+      v.objetivosCumplidos + '/' + v.objetivosTotal,
     ))
   }
   lineas.push('')
-  lineas.push('Referencia baseline sin ruido actual (2,5/5/8/15 s): ' +
+  lineas.push('### Matriz sintética completa — 256 combinaciones por escenario')
+  lineas.push('')
+  lineas.push('Intervalos 2,5/5/8/15 s · jitter 0/1/3/5 s · pérdida 0/10/30/60 % · 1/20 cadetes (90 s simulados, semilla 20261220). Limpia sin eventos; estrés con semáforos, detención prolongada, recuperación de señal, corrección brusca, desvío, fuera de orden y cambio de cadete. Integridad = 7 controles 6F/6F.5. En modo --rapido la matriz no se ejecuta.')
+  lineas.push('')
+  lineas.push('| Configuración | Baseline sin ruido | Integridad 6F/6F.5 | Limpia: espera / latencia (s) | Resyncs | Salto sin resync (m) | Salto visual (m) | Congelado (ms) | Mov. ficticio (ms) | Trayectoria / velocidad | CPU (ms/paso) |')
+  lineas.push('|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|')
+  const filaMatrizLimpia = (nombre, baseline, integridad, matriz) => {
+    const b = baseline.cumpleReferencia ? 'sí' : 'no'
+    const integ = integridad.every(i => i.ok) ? 'sí' : 'no'
+    if (!matriz) {
+      return '| ' + [nombre, b, integ, 'no ejecutada (--rapido)', 'N/D', 'N/D', 'N/D', 'N/D', 'N/D', 'N/D', 'N/D'].join(' | ') + ' |'
+    }
+    const m = matriz.limpio
+    return '| ' + [
+      nombre, b, integ,
+      fmtSeg(m.esperaDatosMediaMs, 2) + ' / ' + fmtSeg(m.latenciaVisualMediaMs, 2),
+      fmtNum(m.resincronizacionesMedias, 2),
+      fmtNum(m.saltoNoResyncMaxMedioM, 2),
+      fmtNum(m.saltoVisualMaxMedioM, 2),
+      fmtMs(m.congelamientoColaMediaMs, 1),
+      fmtNum(m.movimientoFicticioTotalMs, 4),
+      fmtNum(m.desviacionTrayectoriaMediaM, 2) + ' m · ' + fmtNum(m.desviacionVelocidadMediaKmh, 2) + ' km/h',
+      fmtNum(m.procesamientoPromedioMsPaso, 4),
+    ].join(' | ') + ' |'
+  }
+  lineas.push(filaMatrizLimpia('Actual sin cambios', baselineSintetico, integridadBase, matrizBase))
+  for (const v of variantes) {
+    lineas.push(filaMatrizLimpia(v.etiqueta, v.baselineSintetico, v.integridad, v.matriz))
+  }
+  lineas.push('')
+  lineas.push('| Configuración | Estrés: espera / latencia (s) | Resyncs | Vibración (ms) | Congelado (ms) | Salto sin resync (m) | Salto visual (m) | Mov. ficticio (ms) | Trayectoria / velocidad | CPU (ms/paso) | Regresiones y tradeoffs |')
+  lineas.push('|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|')
+  const filaMatrizEstres = (nombre, matriz, regresiones) => {
+    const reg = regresiones.length ? regresiones.join('; ') : 'ninguna'
+    if (!matriz) {
+      return '| ' + [nombre, 'no ejecutada (--rapido)', 'N/D', 'N/D', 'N/D', 'N/D', 'N/D', 'N/D', 'N/D', 'N/D', reg].join(' | ') + ' |'
+    }
+    const m = matriz.estres
+    return '| ' + [
+      nombre,
+      fmtSeg(m.esperaDatosMediaMs, 2) + ' / ' + fmtSeg(m.latenciaVisualMediaMs, 2),
+      fmtNum(m.resincronizacionesMedias, 2),
+      fmtMs(m.vibracionDetencionMediaMs, 1),
+      fmtMs(m.congelamientoColaMediaMs, 1),
+      fmtNum(m.saltoNoResyncMaxMedioM, 2),
+      fmtNum(m.saltoVisualMaxMedioM, 2),
+      fmtNum(m.movimientoFicticioTotalMs, 4),
+      fmtNum(m.desviacionTrayectoriaMediaM, 2) + ' m · ' + fmtNum(m.desviacionVelocidadMediaKmh, 2) + ' km/h',
+      fmtNum(m.procesamientoPromedioMsPaso, 4),
+      reg,
+    ].join(' | ') + ' |'
+  }
+  lineas.push(filaMatrizEstres('Actual sin cambios', matrizBase, []))
+  for (const v of variantes) {
+    lineas.push(filaMatrizEstres(v.etiqueta, v.matriz, v.regresiones))
+  }
+  lineas.push('')
+  lineas.push('Baseline sin ruido actual (2,5/5/8/15 s): ' +
     baselineSintetico.intervalos.map(i => fmtSeg(i.latenciaMs, 2) + ' s / ' + fmtNum(i.mayorSaltoM, 2) + ' m / ' + i.resincronizaciones + ' resync').join(' · ') + '.')
+  lineas.push('')
+  lineas.push('### Robustez ante señal adversa')
+  lineas.push('')
+  lineas.push('Laboratorio: 90 s, 40 km/h, 1 cadete, sin semáforos, semillas 10–15, jitter 3 s, pérdida 30 %. Métrica: espera media de datos por intervalo GPS (ms).' + (RAPIDO ? ' En modo --rapido se usa una muestra reducida.' : ''))
+  lineas.push('')
+  lineas.push('| Configuración | Espera 2,5 s | Espera 5 s | Espera 8 s | Media global | Δ espera vs actual | Latencia media global | Resync medio | Mov. ficticio medio |')
+  lineas.push('|---|---:|---:|---:|---:|---:|---:|---:|---:|')
+  const filaAdversa = (nombre, adv) => {
+    const porIntervalo = intervalo => {
+      const item = adv.intervalos.find(i => i.intervaloGpsMs === intervalo)
+      return item ? fmtMs(item.esperaDatosMediaMs, 0) + ' ms' : 'N/D'
+    }
+    const delta = senalAdversaBase.esperaDatosMediaGlobalMs > 0
+      ? ((adv.esperaDatosMediaGlobalMs / senalAdversaBase.esperaDatosMediaGlobalMs - 1) * 100)
+      : NaN
+    const deltaTexto = Number.isFinite(delta) ? (delta >= 0 ? '+' : '') + delta.toFixed(1) + '%' : 'N/D'
+    return '| ' + [
+      nombre,
+      porIntervalo(2500),
+      porIntervalo(5000),
+      porIntervalo(8000),
+      fmtMs(adv.esperaDatosMediaGlobalMs, 0) + ' ms',
+      deltaTexto,
+      fmtMs(adv.latenciaMediaGlobalMs, 0) + ' ms',
+      fmtNum(adv.resincronizacionesMediaGlobal, 2),
+      fmtNum(adv.movimientoFicticioMedioGlobalMs, 4) + ' ms',
+    ].join(' | ') + ' |'
+  }
+  lineas.push(filaAdversa('Actual sin cambios', senalAdversaBase))
+  for (const v of variantes) {
+    lineas.push(filaAdversa(v.etiqueta, v.senalAdversa))
+  }
+  lineas.push('')
+  lineas.push('### Selección reproducible')
+  lineas.push('')
+  lineas.push('Criterios sin depender del ID: (1) 6/6 objetivos históricos; (2) baseline sin ruido sin alterar; (3) integridad 6F/6F.5; (4) matriz 256 sin regresiones críticas —muestras/calendario, movimiento ficticio, vibración, saltos, congelamiento, trayectoria o CPU—; (5) incremento de latencia histórica <= ' +
+    seleccion.criterios.incrementoLatenciaHistoricaMaxMs + ' ms; (6) regresión media de espera en señal adversa <= +' +
+    seleccion.criterios.regresionEsperaAdversaMaxPct + '% sobre actual. Desempate: menor espera adversa media, luego menor latencia histórica y luego menor espera histórica.')
+  if (RAPIDO) lineas.push('')
+  if (RAPIDO) lineas.push('Nota: en --rapido la matriz y la señal adversa son reducidas; esta selección es preliminar y no reemplaza la ejecución completa.')
+  lineas.push('')
+  lineas.push('| Configuración | Elegible | Motivos |')
+  lineas.push('|---|---|---|')
+  for (const motivo of seleccion.motivos) {
+    lineas.push('| ' + [
+      motivo.id,
+      motivo.elegible ? 'sí' : 'no',
+      motivo.razones.length ? motivo.razones.join('; ') : 'cumple todos los criterios',
+    ].join(' | ') + ' |')
+  }
+  lineas.push('')
+  if (varianteSeleccionada) {
+    const rm = varianteSeleccionada.evaluacion.porPedido
+    lineas.push((RAPIDO ? 'Selección preliminar' : 'Selección reproducible') + ' (NO activada en producción): **' +
+      varianteSeleccionada.etiqueta + '** (' + varianteSeleccionada.id + ') con ' +
+      JSON.stringify(varianteSeleccionada.opciones) + '. Espera histórica ' +
+      fmtSeg(rm.esperaMovimientoMs, 1) + ' s (' +
+      pctMejora(rm.esperaMovimientoMs, baseActual.porPedido.esperaMovimientoMs) + ' menos), latencia ' +
+      fmtSeg(rm.latenciaPonderadaMs, 2) + ' s (base ' + fmtSeg(baseActual.porPedido.latenciaPonderadaMs, 2) +
+      ' s), resyncs ' + rm.resincronizaciones + ', congelado ' + fmtMs(rm.congelamientoColaMs, 0) +
+      ' ms, pendiente final ' + fmtNum(rm.distanciaPendienteFinalM, 2) + ' m, objetivos ' +
+      varianteSeleccionada.objetivosCumplidos + '/' + varianteSeleccionada.objetivosTotal + '.')
+    lineas.push('Perfil centralizado calibrado: ' + JSON.stringify(PERFILES_MOTOR_GPS.calibrado) +
+      ' · coincide con la selección: ' + (seleccionCoincidePerfilCentral ? 'sí' : 'no') + '.')
+  } else {
+    lineas.push('Sin selección: ninguna variante cumplió todos los criterios con los datos de esta ejecución.')
+  }
   lineas.push('')
   lineas.push('### Variaciones de cadencia en laboratorio sintético')
   lineas.push('')
@@ -509,23 +615,22 @@ async function main() {
   lineas.push('|---|---:|---:|---:|')
   const fmtCad = c => fmtSeg(c.esperaDatosMs, 2) + ' s / ' + fmtSeg(c.latenciaMs, 2) + ' s / ' + fmtNum(c.saltoNoResyncM, 2) + ' m'
   lineas.push('| Actual sin cambios | ' + cadenciasBase.intervalos.map(fmtCad).join(' | ') + ' |')
-  for (const f of finalistas) {
-    lineas.push('| ' + f.id + (f.id === ID_RECOMENDADO ? ' (recomendada)' : '') + ' | ' +
-      f.cadencias.intervalos.map(fmtCad).join(' | ') + ' |')
+  for (const v of variantes) {
+    lineas.push('| ' + v.etiqueta + ' | ' + v.cadencias.intervalos.map(fmtCad).join(' | ') + ' |')
   }
   lineas.push('')
   lineas.push('### Pliegues agrupados y robustez por grupos compartidos')
   lineas.push('')
   lineas.push('| Configuración | Calibración pedido espera/latencia/resync | Validación pedido espera/latencia/resync | Calibración único espera/latencia/resync | Validación único espera/latencia/resync | Robustez (excluir grupo compartido) espera mín–máx (s) |')
   lineas.push('|---|---:|---:|---:|---:|---:|')
-  for (const f of finalistas) {
-    const cal = f.evaluacion.folds.calibracion
-    const val = f.evaluacion.folds.validacion
-    const rob = f.evaluacion.robustezGruposCompartidos.map(r => r.porPedido.esperaMovimientoMs)
+  for (const v of variantes) {
+    const cal = v.evaluacion.folds.calibracion
+    const val = v.evaluacion.folds.validacion
+    const rob = v.evaluacion.robustezGruposCompartidos.map(r => r.porPedido.esperaMovimientoMs)
     const robMin = rob.length ? Math.min(...rob) : NaN
     const robMax = rob.length ? Math.max(...rob) : NaN
     lineas.push('| ' + [
-      f.id,
+      v.id,
       fmtSeg(cal.porPedido.esperaMovimientoMs, 1) + ' / ' + fmtSeg(cal.porPedido.latenciaPonderadaMs, 2) + ' / ' + cal.porPedido.resincronizaciones,
       fmtSeg(val.porPedido.esperaMovimientoMs, 1) + ' / ' + fmtSeg(val.porPedido.latenciaPonderadaMs, 2) + ' / ' + val.porPedido.resincronizaciones,
       fmtSeg(cal.segmentosUnicos.esperaMovimientoMs, 1) + ' / ' + fmtSeg(cal.segmentosUnicos.latenciaPonderadaMs, 2) + ' / ' + cal.segmentosUnicos.resincronizaciones,
@@ -533,13 +638,13 @@ async function main() {
       fmtSeg(robMin, 1) + ' – ' + fmtSeg(robMax, 1),
     ].join(' | ') + ' |')
   }
-  lineas.push('')
   lineas.push('## Límites del banco')
   lineas.push('')
   lineas.push('- Muestra piloto de 10 pedidos y 442 posiciones únicas: insuficiente para generalización; los resultados son orientativos para 7D.')
   lineas.push('- Las métricas de motor son reconstrucción simulada sobre el historial persistido, no Realtime productivo.')
   lineas.push('- Cada recorrido se simula completo para preservar continuidad temporal; la perspectiva única elige representantes por grupo compartido y no corta segmentos.')
-  lineas.push('- No se modificó el motor productivo ni sus defaults; no se activa ninguna configuración automáticamente.')
+  lineas.push('- El motor productivo conserva los defaults anteriores; el perfil calibrado queda definido de forma centralizada y reversible, sin activarse hasta la auditoría final de activación.')
+  lineas.push('- La selección no depende del ID: se calcula con los criterios de objetivos, baseline, integridad, matriz, latencia histórica y señal adversa.')
   lineas.push('- No se ejecutó ninguna consulta adicional a Supabase ni a servicios externos.')
   lineas.push('')
 

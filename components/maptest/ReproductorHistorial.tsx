@@ -29,6 +29,12 @@ import {
   resincronizarMarcador,
 } from '@/lib/movimiento-mapa'
 import {
+  PERFILES_MOTOR_GPS_PRUEBA,
+  normalizarPerfilMotorGps,
+  opcionesPerfilMotorGps,
+  type PerfilMotorGps,
+} from '@/lib/perfil-motor-gps'
+import {
   ADVERTENCIAS_IMPORTACION_PRIVADA,
   TAMANO_MAXIMO_IMPORTACION_BYTES,
   parsearDatasetHistorial,
@@ -107,8 +113,9 @@ function Dato({ etiqueta, valor, clase = 'text-white' }: { etiqueta: string; val
   )
 }
 
-export default function ReproductorHistorial() {
+export default function ReproductorHistorial({ perfilInicial = 'actual' }: { perfilInicial?: PerfilMotorGps } = {}) {
   const [dataset, setDataset] = useState<DatasetHistorial | null>(null)
+  const [perfil, setPerfil] = useState<PerfilMotorGps>(() => normalizarPerfilMotorGps(perfilInicial, 'actual'))
   const [nombreArchivo, setNombreArchivo] = useState('')
   const [error, setError] = useState('')
   const [recorridoId, setRecorridoId] = useState('')
@@ -381,7 +388,9 @@ export default function ReproductorHistorial() {
     const timer = setTimeout(() => {
       if (cancelado) return
       try {
-        const resultado = analizarRecorridoHistorial(ruta)
+        const resultado = analizarRecorridoHistorial(ruta, {
+          motor: opcionesPerfilMotorGps(perfil),
+        })
         if (cancelado) return
         analisisRef.current = resultado
         setAnalisis(resultado)
@@ -396,7 +405,7 @@ export default function ReproductorHistorial() {
       cancelado = true
       clearTimeout(timer)
     }
-  }, [recorridoActual])
+  }, [recorridoActual, perfil])
 
   // Ajusta la línea de tiempo a la duración total visual del modo elegido.
   useEffect(() => {
@@ -663,6 +672,12 @@ export default function ReproductorHistorial() {
             { valor: 'legado', texto: 'Motor legado · simulado' },
           ]}
           onChange={v => cambiarModo(v as ModoReproductorHistorial)}
+        />
+        <Selector
+          etiqueta="Perfil motor (simulado)"
+          valor={perfil}
+          opciones={PERFILES_MOTOR_GPS_PRUEBA.map(p => ({ valor: p.id, texto: p.etiqueta }))}
+          onChange={v => setPerfil(normalizarPerfilMotorGps(v))}
         />
         {modo !== 'observado' && (
           <div className="rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-1.5 text-[10px] text-amber-200">
