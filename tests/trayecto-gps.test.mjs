@@ -1028,3 +1028,111 @@ test('6F.5: integración motor real + transición con cuadros de 16 y 33 ms no s
     assert.ok(movimientos > 1, 'continúa el movimiento normal tras reaparecer')
   }
 })
+
+
+test('7D: sin opciones nuevas o con sus defaults explícitos el motor es idéntico', () => {
+  const defaults = {
+    factorConsumoDivisorMs: 1400,
+    factorVelocidadMin: 0.65,
+    factorVelocidadMax: 1.45,
+    multiplicadorJitterBuffer: 2,
+    multiplicadorPerdidaBuffer: 1,
+    margenVencimientoMinMs: 250,
+    margenVencimientoJitter: 1.25,
+    margenVencimientoPerdida: 1.1,
+    frenadoMps2: 6,
+    velocidadFrenadoMinimaMs: 0.18,
+    tauAceleracionMs: 220,
+    tauFrenadoMs: 140,
+    transicionMinMs: 300,
+    transicionMaxMs: 2500,
+    velocidadTransicionMaximaMs: 22.5,
+    toleranciaReanudacionMs: 0,
+    margenReanudacionAdaptativoMs: 0,
+  }
+  const traza = (opciones) => {
+    const gps = crearReproductorGps(metro(0, 0), 1000, 0, { intervaloEsperadoMs: 5000, ...opciones })
+    gps.agregar(metro(50, 0), 5000, 5000, [], 0, { intervalo: 5000 })
+    for (let t = 5016; t <= 10_000; t += 16) gps.avanzar(t)
+    gps.agregar(metro(300, 0), 30_000, 30_000, [], 0, { intervalo: 5000 })
+    gps.agregar(metro(350, 0), 35_000, 30_001, [], 0, { intervalo: 5000 })
+    const puntos = []
+    for (let t = 30_016; t <= 60_000; t += 16) {
+      const paso = gps.avanzar(t)
+      if (!paso) break
+      puntos.push(paso.punto)
+      if (paso.final) break
+    }
+    const m = gps.metricas()
+    return {
+      puntos,
+      resincronizaciones: m.resincronizaciones,
+      cola: m.cola,
+      colchonObjetivoMs: m.colchonObjetivoMs,
+      pendienteNominalMs: m.pendienteNominalMs,
+      intervaloEsperadoMs: m.intervaloEsperadoMs,
+      velocidad: m.velocidad,
+      rumbo: m.rumbo,
+      calidad: m.calidad,
+    }
+  }
+  assert.deepEqual(traza({}), traza(defaults))
+})
+
+test('7D: toleranciaReanudacionMs evita resincronizaciones justo sobre el umbral', () => {
+  const escenario = (opciones) => {
+    const gps = crearReproductorGps(metro(0, 0), 1000, 0, { intervaloEsperadoMs: 5000, ...opciones })
+    gps.agregar(metro(50, 0), 5000, 5000, [], 0, { intervalo: 5000 })
+    for (let t = 5016; t <= 10_000; t += 16) gps.avanzar(t)
+    gps.agregar(metro(150, 0), 20_100, 20_100, [], 0, { intervalo: 5000 })
+    for (let t = 20_116; t <= 30_000; t += 16) {
+      const paso = gps.avanzar(t)
+      if (paso?.resincronizado) break
+    }
+    return gps.metricas().resincronizaciones
+  }
+  assert.equal(escenario({}), 1)
+  assert.equal(escenario({ toleranciaReanudacionMs: 250 }), 0)
+  assert.equal(escenario({ toleranciaReanudacionMs: 500 }), 0)
+  assert.equal(escenario({ toleranciaReanudacionMs: 1000 }), 0)
+  assert.equal(escenario({ toleranciaReanudacionMs: 2000 }), 0)
+})
+
+test('7D: velocidadTransicionMaximaMs y transicionMaxMs alargan la transición acotada', () => {
+  const recorrido = (opciones) => {
+    const gps = crearReproductorGps(metro(0, 0), 1000, 0, { intervaloEsperadoMs: 5000, ...opciones })
+    gps.agregar(metro(50, 0), 5000, 5000, [], 0, { intervalo: 5000 })
+    for (let t = 5016; t <= 10_000; t += 16) gps.avanzar(t)
+    gps.agregar(metro(100, 0), 20_100, 20_100, [], 0, { intervalo: 5000 })
+    let final = null
+    for (let t = 20_116; t <= 70_000; t += 16) {
+      const paso = gps.avanzar(t)
+      if (!paso) break
+      if (paso.final) { final = t; break }
+    }
+    return { final, resyncs: gps.metricas().resincronizaciones }
+  }
+  const base = recorrido({})
+  const acotada = recorrido({ velocidadTransicionMaximaMs: 2, transicionMaxMs: 30_000 })
+  assert.equal(base.resyncs, 0)
+  assert.equal(acotada.resyncs, 0)
+  assert.ok(base.final !== null && base.final < 25_000)
+  assert.ok(acotada.final !== null && acotada.final > 40_000)
+  assert.ok(acotada.final - base.final > 15_000)
+})
+
+test('7D: factorVelocidadMin eleva el piso de consumo de cola sin alterar el resto', () => {
+  const posicion = (opciones) => {
+    const gps = crearReproductorGps(metro(0, 0), 1000, 0, {
+      intervaloEsperadoMs: 5000, bufferMinimoMs: 1000, ...opciones,
+    })
+    gps.agregar(metro(100, 0), 5000, 5000, [], 0, { intervalo: 5000 })
+    let paso = null
+    for (let t = 5016; t <= 6000; t += 16) paso = gps.avanzar(t)
+    return paso.punto
+  }
+  const lenta = posicion({})
+  const acotada = posicion({ factorVelocidadMin: 0.95 })
+  assert.ok(distanciaLocal(lenta, acotada) > 2, 'el piso mayor avanza más en el mismo tiempo')
+  assert.ok(acotada[0] < metro(100, 0)[0] + 1e-9, 'no sobrepasa el destino')
+})

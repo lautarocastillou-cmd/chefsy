@@ -76,6 +76,25 @@ export type OpcionesReproductorGps = {
   bufferMaximoMs?: number
   velocidadMaximaMs?: number
   reanudacionMs?: number
+  // Opciones experimentales de calibración. Sus valores por defecto conservan
+  // exactamente el comportamiento productivo.
+  factorConsumoDivisorMs?: number
+  factorVelocidadMin?: number
+  factorVelocidadMax?: number
+  multiplicadorJitterBuffer?: number
+  multiplicadorPerdidaBuffer?: number
+  margenVencimientoMinMs?: number
+  margenVencimientoJitter?: number
+  margenVencimientoPerdida?: number
+  frenadoMps2?: number
+  velocidadFrenadoMinimaMs?: number
+  tauAceleracionMs?: number
+  tauFrenadoMs?: number
+  transicionMinMs?: number
+  transicionMaxMs?: number
+  velocidadTransicionMaximaMs?: number
+  toleranciaReanudacionMs?: number
+  margenReanudacionAdaptativoMs?: number
 }
 
 export type ExtraMuestraGps = {
@@ -148,6 +167,32 @@ export function crearReproductorGps(
   )
   const velocidadMaximaMs = limitar(opciones.velocidadMaximaMs ?? 25, 5, 50)
   const reanudacionBaseMs = limitar(opciones.reanudacionMs ?? 15_000, 3000, 120_000)
+  const factorConsumoDivisorMs = Math.max(1, numeroFinito(opciones.factorConsumoDivisorMs) ?? 1400)
+  const factorVelocidadMin = limitar(numeroFinito(opciones.factorVelocidadMin) ?? 0.65, 0, 5)
+  const factorVelocidadMax = limitar(
+    Math.max(factorVelocidadMin, numeroFinito(opciones.factorVelocidadMax) ?? 1.45),
+    factorVelocidadMin, 5,
+  )
+  const multiplicadorJitterBuffer = Math.max(0, numeroFinito(opciones.multiplicadorJitterBuffer) ?? 2)
+  const multiplicadorPerdidaBuffer = Math.max(0, numeroFinito(opciones.multiplicadorPerdidaBuffer) ?? 1)
+  const margenVencimientoMinMs = Math.max(0, numeroFinito(opciones.margenVencimientoMinMs) ?? 250)
+  const margenVencimientoJitter = Math.max(0, numeroFinito(opciones.margenVencimientoJitter) ?? 1.25)
+  const margenVencimientoPerdida = Math.max(0, numeroFinito(opciones.margenVencimientoPerdida) ?? 1.1)
+  const frenadoMps2 = Math.max(0.5, numeroFinito(opciones.frenadoMps2) ?? 6)
+  const velocidadFrenadoMinimaMs = Math.max(0, numeroFinito(opciones.velocidadFrenadoMinimaMs) ?? 0.18)
+  const tauAceleracionMs = Math.max(1, numeroFinito(opciones.tauAceleracionMs) ?? 220)
+  const tauFrenadoMs = Math.max(1, numeroFinito(opciones.tauFrenadoMs) ?? 140)
+  const transicionMinMs = Math.max(0, numeroFinito(opciones.transicionMinMs) ?? 300)
+  const transicionMaxMs = Math.max(
+    transicionMinMs, numeroFinito(opciones.transicionMaxMs) ?? 2500,
+  )
+  const velocidadTransicionMaximaMs = Math.max(
+    0.5, numeroFinito(opciones.velocidadTransicionMaximaMs) ?? velocidadMaximaMs * 0.9,
+  )
+  const toleranciaReanudacionMs = Math.max(0, numeroFinito(opciones.toleranciaReanudacionMs) ?? 0)
+  const margenReanudacionAdaptativoMs = Math.max(
+    0, numeroFinito(opciones.margenReanudacionAdaptativoMs) ?? 0,
+  )
   let colchonObjetivoMs = bufferMinimoMs
   let perdidaRecienteMs = 0
   let ultimaTransicion = false
@@ -158,8 +203,8 @@ export function crearReproductorGps(
     // La pérdida real se juzga contra la cadencia más el jitter y los huecos
     // ya observados; si no, el propio jitter dispararía frenadas falsas.
     const margenRed = Math.max(
-      250,
-      Math.min(15_000, jitterMs * 1.25 + perdidaRecienteMs * 1.1),
+      margenVencimientoMinMs,
+      Math.min(15_000, jitterMs * margenVencimientoJitter + perdidaRecienteMs * margenVencimientoPerdida),
     )
     return edadMuestra > intervaloEsperadoMs + margenRed
   }
@@ -218,7 +263,7 @@ export function crearReproductorGps(
       ? Math.min(1000, (precision - 15) * 20)
       : 0
     colchonObjetivoMs = limitar(
-      bufferMinimoMs + jitterMs * 2 + perdidaRecienteMs + extraPrecision,
+      bufferMinimoMs + jitterMs * multiplicadorJitterBuffer + perdidaRecienteMs * multiplicadorPerdidaBuffer + extraPrecision,
       bufferMinimoMs,
       bufferMaximoMs,
     )
@@ -274,7 +319,11 @@ export function crearReproductorGps(
       return false
     }
 
-    const umbralReanudacion = Math.max(reanudacionBaseMs, intervaloEsperadoMs * 1.5)
+    const margenAdaptativo = margenReanudacionAdaptativoMs > 0
+      ? Math.min(margenReanudacionAdaptativoMs, jitterMs * 1.5 + Math.min(perdidaRecienteMs, 5000) * 0.2)
+      : 0
+    const umbralReanudacion = Math.max(reanudacionBaseMs, intervaloEsperadoMs * 1.5) +
+      toleranciaReanudacionMs + margenAdaptativo
     const actividadMs = ahora - ultimaActividadMs
     const reanudacion = muestrasAceptadas > 0 && actividadMs > umbralReanudacion
 
@@ -397,7 +446,8 @@ export function crearReproductorGps(
       cola.length = 0
       const caminoTrans = prepararTrayecto(visible, fin, [], 0)
       const msTransicion = limitar(
-        caminoTrans.metros * 1000 / Math.max(1, velocidadMaximaMs * 0.9), 300, 2500,
+        caminoTrans.metros * 1000 / Math.max(1, velocidadTransicionMaximaMs),
+        transicionMinMs, transicionMaxMs,
       )
       cola.push({ camino: caminoTrans, ms: msTransicion, recorrido: 0, tipo: 'transicion' })
       ultimaTransicion = true
@@ -487,7 +537,10 @@ export function crearReproductorGps(
     let factor = 1
     if (!sinSenal) {
       const objetivoPendiente = tiempoHastaProxima + colchonObjetivoMs
-      factor = limitar(1 + (pendienteMs - objetivoPendiente) / 1400, 0.65, 1.45)
+      factor = limitar(
+        1 + (pendienteMs - objetivoPendiente) / factorConsumoDivisorMs,
+        factorVelocidadMin, factorVelocidadMax,
+      )
     }
     const velocidadNominal = tramo.camino.metros * 1000 / tramo.ms
     let objetivo = tramo.tipo === 'transicion'
@@ -501,11 +554,11 @@ export function crearReproductorGps(
       for (const t of cola) {
         restante += Math.max(0, t.camino.metros - t.recorrido)
       }
-      const frenado = Math.sqrt(2 * 6 * Math.max(0, restante))
-      objetivo = Math.min(objetivo, Math.max(0.18, frenado))
+      const frenado = Math.sqrt(2 * frenadoMps2 * Math.max(0, restante))
+      objetivo = Math.min(objetivo, Math.max(velocidadFrenadoMinimaMs, frenado))
     }
 
-    const tau = objetivo > velocidad ? 220 : 140
+    const tau = objetivo > velocidad ? tauAceleracionMs : tauFrenadoMs
     velocidad += (objetivo - velocidad) * (1 - Math.exp(-dt / Math.max(1, tau)))
     tramo.recorrido += velocidad * dt / 1000
 

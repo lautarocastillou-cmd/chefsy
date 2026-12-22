@@ -8,7 +8,7 @@ import {
   type RecorridoHistorial,
   type ResumenObservadoRecorrido,
 } from './historial-recorridos'
-import { crearReproductorGps } from './trayecto-gps'
+import { crearReproductorGps, type OpcionesReproductorGps } from './trayecto-gps'
 import { crearReproductorGpsLegado } from './trayecto-gps-base'
 
 export type MotorHistorial = 'actual' | 'legado'
@@ -39,6 +39,7 @@ export type OpcionesSimulacionHistorial = {
   pasoMs?: number
   maxCuadros?: number
   maxVaciadoMs?: number
+  motor?: OpcionesReproductorGps
 }
 
 export type MarcaResyncHistorial = {
@@ -168,6 +169,7 @@ const crearMotorHistorial = (
   tipo: MotorHistorial,
   origen: MuestraHistorial,
   rumbo: number,
+  opcionesMotor?: OpcionesReproductorGps,
 ): ReproductorMinimo => {
   if (tipo === 'legado') {
     const legado = crearReproductorGpsLegado([origen.lat, origen.lng], origen.t, rumbo)
@@ -181,7 +183,7 @@ const crearMotorHistorial = (
       pendiente: () => legado.pendiente(),
     }
   }
-  const actual = crearReproductorGps([origen.lat, origen.lng], origen.t, rumbo)
+  const actual = crearReproductorGps([origen.lat, origen.lng], origen.t, rumbo, opcionesMotor)
   return {
     agregar: (fin, t, ahora, ruta = [], indice = 0, extra) =>
       actual.agregar(fin, t, ahora, ruta, indice, extra),
@@ -262,7 +264,7 @@ export function simularMotorHistorial(
 
   const baseLocal = performance.now()
   const rumboInicial = rumboEntre(muestras[0], muestras[1])
-  const motor = crearMotorHistorial(tipo, muestras[0], rumboInicial)
+  const motor = crearMotorHistorial(tipo, muestras[0], rumboInicial, opciones.motor)
   const inicial: Punto = [muestras[0].lat, muestras[0].lng]
   let visible: Punto = inicial
   let rumbo = rumboInicial
@@ -602,15 +604,31 @@ export function simularMotorHistorial(
   }
 }
 
-export function analizarRecorridoHistorial(recorrido: RecorridoHistorial): AnalisisRecorridoHistorial {
+export type OpcionesAnalisisRecorridoHistorial = {
+  motor?: OpcionesReproductorGps
+  pasoMs?: number
+  maxVaciadoMs?: number
+}
+
+export function analizarRecorridoHistorial(
+  recorrido: RecorridoHistorial,
+  opciones: OpcionesAnalisisRecorridoHistorial = {},
+): AnalisisRecorridoHistorial {
   const muestras = recorrido.muestras
   if (muestras.length < 2) throw new Error('El recorrido no tiene muestras suficientes')
   const inicioMs = muestras[0].t
   const duracionMs = muestras[muestras.length - 1].t - inicioMs
   const observadas = resumirRecorrido(muestras)
   const marcasInterrupciones = marcasInterrupcionesDe(muestras, inicioMs)
-  const actual = simularMotorHistorial(muestras, 'actual')
-  const legado = simularMotorHistorial(muestras, 'legado')
+  const actual = simularMotorHistorial(muestras, 'actual', {
+    motor: opciones.motor,
+    pasoMs: opciones.pasoMs,
+    maxVaciadoMs: opciones.maxVaciadoMs,
+  })
+  const legado = simularMotorHistorial(muestras, 'legado', {
+    pasoMs: opciones.pasoMs,
+    maxVaciadoMs: opciones.maxVaciadoMs,
+  })
   const calendarioIgual = actual.calendarioFirma === legado.calendarioFirma &&
     actual.eventosCalendario === legado.eventosCalendario
   const duracionTotalVisualMs = Math.max(

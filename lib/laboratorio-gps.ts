@@ -1,5 +1,5 @@
 import { umbralesSaludGps } from './consumo'
-import { crearReproductorGps, type CalidadSenal } from './trayecto-gps'
+import { crearReproductorGps, type CalidadSenal, type OpcionesReproductorGps } from './trayecto-gps'
 import { crearReproductorGpsLegado } from './trayecto-gps-base'
 
 // Laboratorio GPS puramente local. Genera rutas y trayectorias sintéticas en
@@ -438,9 +438,14 @@ function peorCalidad(a: CalidadSenal, b: CalidadSenal): CalidadSenal {
   return ORDEN_CALIDAD.indexOf(a) >= ORDEN_CALIDAD.indexOf(b) ? a : b
 }
 
+export type OpcionesSimuladorLaboratorio = {
+  duracionMaximaMs?: number
+  opcionesMotor?: OpcionesReproductorGps
+}
+
 export function crearSimuladorLaboratorio(
   configEntrada: Partial<ConfiguracionLaboratorio> = {},
-  opciones: { duracionMaximaMs?: number } = {},
+  opciones: OpcionesSimuladorLaboratorio = {},
 ): SimuladorLaboratorio {
   let config = normalizarConfiguracionLaboratorio(configEntrada)
   const duracionMaxSimuladaMs = Math.max(5000, Math.min(
@@ -529,6 +534,7 @@ export function crearSimuladorLaboratorio(
     }
     const nuevo = crearReproductorGps(origen, marca, rumbo, {
       intervaloEsperadoMs: intervaloEfectivoLaboratorio(config),
+      ...opciones.opcionesMotor,
     })
     return {
       agregar: (fin, t, ahora, ruta = [], indice = 0, extra) =>
@@ -984,9 +990,13 @@ export function crearSimuladorLaboratorio(
 export function ejecutarSimulacionLaboratorio(
   config: Partial<ConfiguracionLaboratorio>,
   duracionMs: number,
+  opciones: OpcionesSimuladorLaboratorio = {},
 ) {
   const duracion = Math.max(16, Math.ceil(duracionMs / 16) * 16)
-  const simulador = crearSimuladorLaboratorio(config, { duracionMaximaMs: duracion })
+  const simulador = crearSimuladorLaboratorio(config, {
+    duracionMaximaMs: duracion,
+    opcionesMotor: opciones.opcionesMotor,
+  })
   let transcurrido = 0
   while (transcurrido < duracion) {
     simulador.avanzarSimulacion(16)
@@ -1065,8 +1075,12 @@ function construirComparacion(
 function simularHasta(
   config: ConfiguracionLaboratorio,
   duracion: number,
+  opciones: OpcionesSimuladorLaboratorio = {},
 ) {
-  const simulador = crearSimuladorLaboratorio(config, { duracionMaximaMs: duracion })
+  const simulador = crearSimuladorLaboratorio(config, {
+    duracionMaximaMs: duracion,
+    opcionesMotor: opciones.opcionesMotor,
+  })
   let transcurrido = 0
   while (transcurrido < duracion) {
     simulador.avanzarSimulacion(PASO_SIMULACION_MS)
@@ -1078,10 +1092,11 @@ function simularHasta(
 export function compararMotoresLaboratorio(
   configEntrada: Partial<ConfiguracionLaboratorio>,
   duracionMs: number,
+  opciones: OpcionesSimuladorLaboratorio = {},
 ): ComparacionMotoresLaboratorio {
   const base = normalizarConfiguracionLaboratorio({ ...configEntrada, motor: 'nuevo' })
   const duracion = Math.max(16, Math.ceil(duracionMs / PASO_SIMULACION_MS) * PASO_SIMULACION_MS)
-  const nuevo = simularHasta({ ...base, motor: 'nuevo' }, duracion)
+  const nuevo = simularHasta({ ...base, motor: 'nuevo' }, duracion, opciones)
   const legado = simularHasta({ ...base, motor: 'legado' }, duracion)
   return construirComparacion(base, duracionMs, nuevo, legado)
 }

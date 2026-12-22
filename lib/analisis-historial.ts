@@ -295,7 +295,7 @@ function velocidadesVisualesDe(cuadros: CuadroMotorHistorial[]): number[] {
   return velocidades
 }
 
-function resumirMotorRuta(
+export function resumirMotorRuta(
   metricas: MetricasMotorHistorial,
 ): ResumenMotorRutaHistorial {
   const correcciones = distanciasCorreccionesDe(metricas.cuadros)

@@ -454,3 +454,35 @@ test('7B.1C: un último punto rechazado deja latencia N/D si no hubo llegada vis
   assert.equal(m.latenciaEstimadaMs, null, 'sin muestra aceptada alcanzada no se inventa latencia cero')
   assert.equal(m.tiempoEsperaInicialMs, 5000)
 })
+
+
+test('7D: las opciones experimentales del motor se propagan al simulador y análisis actuales', () => {
+  const muestras = [
+    muestra(0, 0), muestra(2500, 25), muestra(5000, 50),
+    muestra(30_000, 300), muestra(35_000, 350),
+  ]
+  const opciones = { factorVelocidadMin: 0.95 }
+  const base = simularMotorHistorial(muestras, 'actual')
+  const conOpciones = simularMotorHistorial(muestras, 'actual', { motor: opciones })
+  assert.ok(conOpciones.latenciaEstimadaMs !== null && base.latenciaEstimadaMs !== null)
+  assert.notEqual(conOpciones.latenciaEstimadaMs, base.latenciaEstimadaMs)
+  assert.ok(conOpciones.latenciaEstimadaMs < base.latenciaEstimadaMs)
+  assert.notEqual(conOpciones.duracionVaciadoColaMs, base.duracionVaciadoColaMs)
+
+  const legadoBase = simularMotorHistorial(muestras, 'legado')
+  const legadoOpciones = simularMotorHistorial(muestras, 'legado', { motor: opciones })
+  for (const clave of [
+    'resincronizaciones', 'latenciaEstimadaMs', 'duracionVaciadoColaMs',
+    'mayorSaltoVisualM', 'tiempoEsperandoDatosMs',
+  ]) {
+    assert.equal(legadoOpciones[clave], legadoBase[clave], 'legado ignora opciones: ' + clave)
+  }
+
+  const r = recorrido('local-0001', muestras, ['corto', 'con-interrupciones'])
+  const analisisBase = analizarRecorridoHistorial(r)
+  const analisisOpciones = analizarRecorridoHistorial(r, { motor: opciones })
+  assert.equal(analisisOpciones.actual.latenciaEstimadaMs, conOpciones.latenciaEstimadaMs)
+  assert.notEqual(analisisOpciones.actual.latenciaEstimadaMs, analisisBase.actual.latenciaEstimadaMs)
+  assert.equal(analisisOpciones.legado.latenciaEstimadaMs, analisisBase.legado.latenciaEstimadaMs)
+  assert.equal(analisisOpciones.comparacion.calendarioIgual, true)
+})
