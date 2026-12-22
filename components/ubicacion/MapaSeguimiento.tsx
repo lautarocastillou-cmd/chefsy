@@ -2,7 +2,7 @@
 
 import { crearReproductorGps, proyectarGps } from '@/lib/trayecto-gps'
 import { extraGpsDesdePedido, opcionesGpsIniciales } from '@/lib/entrada-gps'
-import { moverMarcador, senalarResincronizacion, tocaActualizarRuta } from '@/lib/movimiento-mapa'
+import { cancelarResincronizacion, moverMarcador, resincronizarMarcador, tocaActualizarRuta } from '@/lib/movimiento-mapa'
 import { memo, useEffect, useRef, useState } from 'react'
 import { esTramoPropio } from '@/lib/tramo-visible'
 import { Pedido } from '@/tipos'
@@ -254,6 +254,7 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
       contenedor.removeEventListener('touchstart', gesto)
       reproductorRef.current?.detener()
       reproductorRef.current = null
+      cancelarResincronizacion(markersRef.current.cadete)
       if (resizeObserver) resizeObserver.disconnect()
       if (leafletMapRef.current) {
         leafletMapRef.current.remove()
@@ -313,6 +314,7 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
     if (sinPosicion || cadeteRef.current !== pedido.cadete_id) {
       cadeteRef.current = pedido.cadete_id
       if (markersRef.current.cadete) {
+        cancelarResincronizacion(markersRef.current.cadete)
         markersRef.current.cadete.remove()
         markersRef.current.cadete = null
         elementosCadeteRef.current = null
@@ -484,22 +486,30 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
     elementosCadeteRef.current?.root?.classList.add('cadete-en-movimiento')
     reproductorRef.current?.reproducir((latActual, lngActual, rumbo, final, timestamp, resincronizado) => {
       const marcador = markersRef.current.cadete
-      if (!marcador || !leafletMapRef.current) return
-      posicionAnimadaRef.current = { latitud: latActual, longitud: lngActual, rumbo }
-      moverMarcador(leafletMapRef.current, marcador, latActual, lngActual,
-        modoCamaraRef.current === 'cadete', final, true)
-      if (resincronizado) senalarResincronizacion(marcador)
-      aplicarRotacionAlElemento(rumbo)
-      if (final) elementosCadeteRef.current?.root?.classList.remove('cadete-en-movimiento')
+      const mapa = leafletMapRef.current
+      if (!marcador || !mapa) return
+      const moverVisual = () => {
+        posicionAnimadaRef.current = { latitud: latActual, longitud: lngActual, rumbo }
+        moverMarcador(mapa, marcador, latActual, lngActual,
+          modoCamaraRef.current === 'cadete', final, true)
+        aplicarRotacionAlElemento(rumbo)
+        if (final) elementosCadeteRef.current?.root?.classList.remove('cadete-en-movimiento')
 
-      const ruta = rutaGeometriaRef.current
-      if (mostrarRuta && ruta.length >= 2 &&
-          tocaActualizarRuta(timestamp, ultimoRenderPolilineaRef.current, ligero, final)) {
-        ultimoRenderPolilineaRef.current = timestamp
-        const punto: [number, number] = [latActual, lngActual]
-        const indice = Math.floor(proyectarGps(punto, ruta, indiceRutaRef.current).avance)
-        indiceRutaRef.current = indice
-        polylineRef.current.core?.setLatLngs([punto, ...ruta.slice(indice + 1)])
+        const ruta = rutaGeometriaRef.current
+        if (mostrarRuta && ruta.length >= 2 &&
+            tocaActualizarRuta(timestamp, ultimoRenderPolilineaRef.current, ligero, final)) {
+          ultimoRenderPolilineaRef.current = timestamp
+          const punto: [number, number] = [latActual, lngActual]
+          const indice = Math.floor(proyectarGps(punto, ruta, indiceRutaRef.current).avance)
+          indiceRutaRef.current = indice
+          polylineRef.current.core?.setLatLngs([punto, ...ruta.slice(indice + 1)])
+        }
+      }
+      if (resincronizado) {
+        resincronizarMarcador(marcador, moverVisual)
+      } else {
+        cancelarResincronizacion(marcador)
+        moverVisual()
       }
     }, ligero)
   }, [mapaListo, pedido.gps_t, pedido.cadete_coordenadas?.latitud, pedido.cadete_coordenadas?.longitud, pedido.estado, esProximaEntrega, mostrarRuta, pedido.cadete_id])

@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useEffect, useRef, useState, useCallback } from 'react'
-import { moverMarcador, senalarResincronizacion } from '@/lib/movimiento-mapa'
+import { cancelarResincronizacion, moverMarcador, resincronizarMarcador } from '@/lib/movimiento-mapa'
 import { crearReproductorGps } from '@/lib/trayecto-gps'
 import { detectarDispositivoModesto } from '@/hooks/useAnimacionesSuaves'
 import { UBICACION_LOCAL, CARTO_VOYAGER_URL, CARTO_ATTRIBUTION } from '@/lib/ubicacion'
@@ -179,6 +179,7 @@ export default function MapaSeguimientoCadetePublico({
       clearTimeout(t1)
       clearTimeout(t2)
       if (ro) ro.disconnect()
+      cancelarResincronizacion(motoMarkerRef.current)
       reproductorRef.current?.detener()
       reproductorRef.current = null
       if (mapInstanceRef.current) {
@@ -202,16 +203,25 @@ export default function MapaSeguimientoCadetePublico({
 
   const actualizarMarcadorEnMapa = useCallback((lat: number, lng: number, rumbo: number, final: boolean, resincronizado = false) => {
     const icono = iconoRef.current
-    if (!icono || !mapInstanceRef.current || !motoMarkerRef.current) return
-    moverMarcador(mapInstanceRef.current, motoMarkerRef.current, lat, lng, seguirMotoRef.current, final, true)
-    if (resincronizado) senalarResincronizacion(motoMarkerRef.current)
-    if (final) icono.raiz.classList.remove('en-movimiento')
-    const grados = Math.round(rumbo)
-    if (grados === icono.rumbo) return
-    icono.rumbo = grados
-    if (icono.flecha) icono.flecha.style.transform = `rotate(${grados}deg) translateY(-25px)`
-    if (icono.cono) icono.cono.style.transform = `rotate(${grados}deg)`
-    if (icono.moto) icono.moto.style.transform = grados > 180 && grados < 360 ? 'scaleX(-1)' : 'scaleX(1)'
+    const marcador = motoMarkerRef.current
+    if (!icono || !mapInstanceRef.current || !marcador) return
+    const moverVisual = () => {
+      if (!iconoRef.current || !mapInstanceRef.current || !motoMarkerRef.current) return
+      moverMarcador(mapInstanceRef.current, motoMarkerRef.current, lat, lng, seguirMotoRef.current, final, true)
+      icono.raiz.classList.remove('en-movimiento')
+      const grados = Math.round(rumbo)
+      if (grados === icono.rumbo) return
+      icono.rumbo = grados
+      if (icono.flecha) icono.flecha.style.transform = 'rotate(' + grados + 'deg) translateY(-25px)'
+      if (icono.cono) icono.cono.style.transform = 'rotate(' + grados + 'deg)'
+      if (icono.moto) icono.moto.style.transform = grados > 180 && grados < 360 ? 'scaleX(-1)' : 'scaleX(1)'
+    }
+    if (resincronizado) {
+      resincronizarMarcador(marcador, moverVisual)
+    } else {
+      cancelarResincronizacion(marcador)
+      moverVisual()
+    }
   }, [])
 
   useEffect(() => {

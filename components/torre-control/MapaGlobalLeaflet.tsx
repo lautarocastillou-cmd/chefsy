@@ -1,5 +1,5 @@
 'use client'
-import { moverMarcador, senalarResincronizacion, tocaActualizarRuta } from '@/lib/movimiento-mapa'
+import { cancelarResincronizacion, moverMarcador, resincronizarMarcador, tocaActualizarRuta } from '@/lib/movimiento-mapa'
 import { crearReproductorGps, proyectarGps } from '@/lib/trayecto-gps'
 import { extraGpsDesdePunto, opcionesGpsIniciales } from '@/lib/entrada-gps'
 import { leerPuntoEnVivo, type PuntoEnVivo } from '@/lib/rastreo-en-vivo'
@@ -252,6 +252,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
       if (resizeObserver) resizeObserver.disconnect()
       Object.values(abortControllersRef.current).forEach((ctrl) => ctrl.abort())
       abortControllersRef.current = {}
+      for (const marker of Object.values(markersRef.current.cadetes)) cancelarResincronizacion(marker)
       if (mapInstanceRef.current) {
         mapInstanceRef.current.remove()
         mapInstanceRef.current = null
@@ -289,21 +290,28 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
       if (!marker || !map) continue
       const estado = reproductor.avanzar(performance.now())
       if (!estado) continue
-      visiblesRef.current[id] = { lat: estado.punto[0], lng: estado.punto[1], rumbo: estado.rumbo }
-      moverMarcador(map, marker, estado.punto[0], estado.punto[1], seguir(id), estado.final)
-      if (estado.resincronizado) senalarResincronizacion(marker)
-      aplicarRotacionCadete(id, estado.rumbo)
-      marker.getElement()?.classList.toggle('en-movimiento', !estado.final)
+      const moverVisual = () => {
+        visiblesRef.current[id] = { lat: estado.punto[0], lng: estado.punto[1], rumbo: estado.rumbo }
+        moverMarcador(map, marker, estado.punto[0], estado.punto[1], seguir(id), estado.final)
+        aplicarRotacionCadete(id, estado.rumbo)
+        marker.getElement()?.classList.toggle('en-movimiento', !estado.final)
 
-      // Acortar la polilínea de entrega desde la posición dibujada (con límite por cadete).
-      const geom = rutasGeometriaRef.current[id]
-      const linea = markersRef.current.rutasBase['ruta_' + id]
-      const ahora = performance.now()
-      if (linea && geom?.length > 1 && tocaActualizarRuta(ahora, ultimoRenderCadetesRef.current[id] || 0, false, estado.final)) {
-        ultimoRenderCadetesRef.current[id] = ahora
-        const indice = Math.floor(proyectarGps(estado.punto, geom, indicesRutaRef.current[id] || 0).avance)
-        indicesRutaRef.current[id] = indice
-        linea.setLatLngs([estado.punto, ...geom.slice(indice + 1)])
+        // Acortar la polilínea de entrega desde la posición dibujada (con límite por cadete).
+        const geom = rutasGeometriaRef.current[id]
+        const linea = markersRef.current.rutasBase['ruta_' + id]
+        const ahora = performance.now()
+        if (linea && geom?.length > 1 && tocaActualizarRuta(ahora, ultimoRenderCadetesRef.current[id] || 0, false, estado.final)) {
+          ultimoRenderCadetesRef.current[id] = ahora
+          const indice = Math.floor(proyectarGps(estado.punto, geom, indicesRutaRef.current[id] || 0).avance)
+          indicesRutaRef.current[id] = indice
+          linea.setLatLngs([estado.punto, ...geom.slice(indice + 1)])
+        }
+      }
+      if (estado.resincronizado) {
+        resincronizarMarcador(marker, moverVisual)
+      } else {
+        cancelarResincronizacion(marker)
+        moverVisual()
       }
       if (!estado.final) pendiente = true
     }
@@ -335,6 +343,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
           sincronizacionPendiente.current = true
         }
         abortControllersRef.current = {}
+        for (const marker of Object.values(markersRef.current.cadetes)) cancelarResincronizacion(marker)
         // Al volver, cada moto aparece donde está ahora y sigue desde ahí.
         for (const reproductor of Object.values(reproductoresRef.current)) reproductor.avanzar(performance.now(), true)
       } else {
@@ -394,6 +403,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
     // Limpiar marcadores de cadetes que ya no estÃ¡n activos
     Object.keys(markersRef.current.cadetes).forEach((id) => {
       if (!currentCadeteIds.has(id)) {
+        cancelarResincronizacion(markersRef.current.cadetes[id])
         markersRef.current.cadetes[id].remove()
         delete markersRef.current.cadetes[id]
         reproductoresRef.current[id]?.detener()

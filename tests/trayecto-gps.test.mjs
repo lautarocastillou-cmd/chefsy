@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { crearReproductorGps, prepararTrayecto, proyectarGps } from '../lib/trayecto-gps.ts'
-import { moverMarcador, senalarResincronizacion } from '../lib/movimiento-mapa.ts'
+import { cancelarResincronizacion, moverMarcador, resincronizarMarcador, senalarResincronizacion } from '../lib/movimiento-mapa.ts'
 
 test('con ritmo estable sigue en movimiento al llegar la próxima muestra y no acumula atraso', () => {
   for (const ms of [2000, 3000, 5000, 10000, 30000]) {
@@ -231,11 +231,13 @@ test('6B: pérdida breve consume la reserva y la recuperación no extrapola ni s
   assert.equal(gps.metricas().velocidad, 0)
   assert.equal(gps.pendiente(), false)
 
-  // Llega una nueva muestra tras la pérdida: se reanuda con transición, sin historial.
+  // Llega una muestra muy lejana tras la pérdida: primero debe confirmarse.
   const lejano = metro(2500, 0)
-  assert.equal(gps.agregar(lejano, 60_000, 60_000, [], 0), true)
-  const salto = gps.avanzar(60_016, true)
-  assert.deepEqual(salto.punto, lejano)
+  assert.equal(gps.agregar(lejano, 60_000, 60_000, [], 0), false, 'salto imposible aislado retenido')
+  assert.equal(gps.agregar(metro(2520, 0), 65_000, 65_000, [], 0), true, 'la segunda muestra cercana confirma')
+  const salto = gps.avanzar(65_016)
+  assert.equal(salto.resincronizado, true)
+  assert.deepEqual(salto.punto, metro(2520, 0))
   assert.equal(salto.final, true)
 })
 
@@ -415,16 +417,105 @@ test('6D.3: precisión GPS e intervalo esperado se propagan al reproductor', () 
 test('6D.3: la señal visual de resincronización se aplica al marcador', () => {
   const clases = new Set()
   const element = {
+    style: { transition: '', opacity: '' },
     classList: {
       remove: (c) => clases.delete(c),
       add: (c) => clases.add(c),
     },
-    offsetWidth: 0,
+    getBoundingClientRect: () => ({}),
   }
   const marcador = { getElement: () => element }
   senalarResincronizacion(marcador)
   assert.ok(clases.has('chefsy-gps-resync'))
   clases.delete('chefsy-gps-resync')
   senalarResincronizacion(marcador)
+  assert.ok(clases.has('chefsy-gps-resync'))
+})
+
+test('6E.2: sin geometría, un salto de 1 km en 25 s se retiene hasta confirmación', () => {
+  const gps = crearReproductorGps(metro(0, 0), 1000)
+  assert.equal(gps.agregar(metro(50, 0), 5000, 5000), true)
+  assert.equal(gps.agregar(metro(100, 0), 10_000, 10_000), true)
+  // 1.000 m en 25 s = 144 km/h: físicamente imposible para la moto.
+  assert.equal(gps.agregar(metro(1100, 0), 35_000, 35_000), false, 'no acepta el salto aislado sin ruta')
+  assert.equal(gps.pendiente(), true, 'la cola anterior sigue activa')
+  // Segunda muestra consistente cerca del nuevo punto confirma la recuperación.
+  assert.equal(gps.agregar(metro(1120, 0), 40_000, 40_000), true)
+  const estado = gps.avanzar(40_016)
+  assert.equal(estado.resincronizado, true)
+  assert.deepEqual(estado.punto, metro(1120, 0))
+})
+
+test('6E.2: fronteras coherentes de resincronización', () => {
+  // Reanudación tras silencio: 60 m todavía es transición; 61 m resincroniza.
+  const crear = (metros) => {
+    const gps = crearReproductorGps(metro(0, 0), 1000, 0, { intervaloEsperadoMs: 5000 })
+    assert.equal(gps.agregar(metro(10, 0), 6000, 0, [], 0, { intervalo: 5000 }), true)
+    for (let f = 16; f < 400; f += 16) gps.avanzar(f)
+    assert.equal(gps.agregar(metro(10 + metros, 0), 26_000, 20_000, [], 0, { intervalo: 5000 }), true)
+    return gps.avanzar(20_016)
+  }
+  assert.equal(crear(60).resincronizado, false)
+  assert.equal(crear(61).resincronizado, true)
+
+  // Salto absoluto >600 m resincroniza aunque no haya silencio local:
+  // 60 s de reloj GPS para 605 m es físicamente plausible y no hay
+  // reanudación local (sólo 10 s desde la última muestra recibida).
+  const gps = crearReproductorGps(metro(0, 0), 1000, 0, { intervaloEsperadoMs: 5000 })
+  assert.equal(gps.agregar(metro(10, 0), 6000, 0, [], 0, { intervalo: 5000 }), true)
+  for (let f = 16; f < 400; f += 16) gps.avanzar(f)
+  assert.equal(gps.agregar(metro(10 + 605, 0), 66_000, 10_000, [], 0, { intervalo: 5000 }), true)
+  assert.equal(gps.avanzar(10_016).resincronizado, true)
+})
+
+test('6E.2: resincronización visual desvanece, mueve oculto y reaparece', () => {
+  const timers = new Map()
+  let id = 0
+  const programar = (fn, ms) => { const n = ++id; timers.set(n, { fn, ms }); return n }
+  const cancelar = (n) => timers.delete(n)
+  const ejecutar = (ms) => {
+    for (const [n, t] of [...timers]) if (t.ms === ms) { timers.delete(n); t.fn() }
+  }
+  const clases = new Set()
+  const el = {
+    style: { transition: '', opacity: '' },
+    classList: { remove: c => clases.delete(c), add: c => clases.add(c) },
+    getBoundingClientRect: () => ({}),
+  }
+  const marcador = { getElement: () => el }
+  let movimientos = 0
+  resincronizarMarcador(marcador, () => { movimientos++ }, { programar, cancelar, salidaMs: 150, entradaMs: 250 })
+  assert.equal(el.style.opacity, '0')
+  assert.equal(movimientos, 0, 'no actualiza la posición antes de desvanecer')
+  ejecutar(150)
+  assert.equal(movimientos, 1)
+  assert.ok(clases.has('chefsy-gps-resync'))
+  assert.equal(el.style.opacity, '1')
+  ejecutar(274)
+  assert.equal(el.style.opacity, '')
+  assert.equal(el.style.transition, '')
+})
+
+test('6E.2: la transición se cancela y reduced-motion mueve sin espera', () => {
+  const timers = new Map()
+  let id = 0
+  const programar = (fn, ms) => { const n = ++id; timers.set(n, { fn, ms }); return n }
+  const cancelar = (n) => timers.delete(n)
+  const clases = new Set()
+  const el = {
+    style: { transition: '', opacity: '' },
+    classList: { remove: c => clases.delete(c), add: c => clases.add(c) },
+    getBoundingClientRect: () => ({}),
+  }
+  const marcador = { getElement: () => el }
+  let movimientos = 0
+  resincronizarMarcador(marcador, () => { movimientos++ }, { programar, cancelar, salidaMs: 150 })
+  cancelarResincronizacion(marcador)
+  for (const [, timer] of timers) timer.fn()
+  assert.equal(movimientos, 0, 'no aplica el movimiento viejo tras cancelar')
+  assert.equal(el.style.opacity, '')
+
+  resincronizarMarcador(marcador, () => { movimientos++ }, { reducido: true, programar, cancelar })
+  assert.equal(movimientos, 1, 'reduced-motion actualiza de inmediato')
   assert.ok(clases.has('chefsy-gps-resync'))
 })

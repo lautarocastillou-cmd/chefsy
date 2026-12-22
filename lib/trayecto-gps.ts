@@ -265,13 +265,17 @@ export function crearReproductorGps(
     let camino = prepararTrayecto(destino, fin, ruta, indice)
     if (camino.metros < 1) return false
 
-    // Esperar una segunda lectura cercana antes de aceptar un salto inverosímil.
-    // Aun tras un silencio largo, un punto muy lejano de la ruta conocida no
-    // se toma como recuperación: primero debe ser confirmado por otra lectura.
-    const umbralSalto = 60 + Math.max(1000, lapso) * 0.035
+    // Validación independiente de la geometría: distancia contra tiempo
+    // transcurrido (con margen por precisión) y velocidad física plausible.
+    // Un punto extraordinario debe ser confirmado por otra muestra cercana,
+    // incluso si el salto llega después de un silencio o no hay ruta OSRM.
+    const precisionMetros = numeroFinito(extra?.precision) ?? 0
+    const margenPrecisionM = Math.min(30, Math.max(0, precisionMetros * 0.5))
+    const umbralSalto = 60 + Math.max(1000, lapso) * 0.035 + margenPrecisionM
     const fueraDeRutaM = ruta.length >= 2 ? proyectarGps(fin, ruta, indice).error : 0
     const sospechaPorRuta = reanudacion && fueraDeRutaM > 120 && camino.metros > 100
-    if ((!reanudacion && camino.metros > umbralSalto) || sospechaPorRuta) {
+    const sospechaPorVelocidad = camino.metros > umbralSalto
+    if (sospechaPorVelocidad || sospechaPorRuta) {
       if (!sospechoso || prepararTrayecto(sospechoso, fin, [], 0).metros > 100) {
         sospechoso = fin
         return false
@@ -284,12 +288,18 @@ export function crearReproductorGps(
     const lapsoNormal = Math.min(lapsoSeguro, Math.max(1000, intervaloReferencia * 2))
     const msNormal = Math.max(1000, Math.min(30_000, lapsoNormal, camino.metros * 1000))
     const velocidadNormal = camino.metros * 1000 / msNormal
-    const recuperacionGrande = camino.metros > 250 && velocidadNormal > velocidadMaximaMs * 1.25
-    // Las recuperaciones de cientos de metros no se animan a velocidad
-    // absurda: se resincroniza la posición con una señal visual diferenciada.
-    const requiereResync = (reanudacion && camino.metros > 60) ||
-      (recuperacionGrande && camino.metros > 120) || camino.metros > 600
-    const requiereTransicion = !requiereResync && (reanudacion || recuperacionGrande)
+    // Umbrales coherentes y no redundantes: la recuperación grande se define
+    // desde 60 m con velocidad imposible; el salto absoluto desde 600 m.
+    const UMBRAL_RESYNC_REANUDACION_M = 60
+    const UMBRAL_RESYNC_ABSOLUTO_M = 600
+    const EPSILON_M = 0.01
+    const superaUmbralReanudacion = camino.metros > UMBRAL_RESYNC_REANUDACION_M + EPSILON_M
+    const recuperacionGrande = superaUmbralReanudacion &&
+      velocidadNormal > velocidadMaximaMs * 1.25
+    const requiereResync = recuperacionGrande ||
+      (reanudacion && superaUmbralReanudacion) ||
+      camino.metros > UMBRAL_RESYNC_ABSOLUTO_M + EPSILON_M
+    const requiereTransicion = !requiereResync && reanudacion
 
     if (requiereResync) {
       cola.length = 0

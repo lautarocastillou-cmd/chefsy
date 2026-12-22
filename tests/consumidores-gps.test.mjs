@@ -35,7 +35,8 @@ test('6E.1: MapaSeguimiento público conecta extra GPS, intervalo inicial y resi
   assert.match(fuente, /reproductorRef.current = crearReproductorGps\([\s\S]*opcionesGpsIniciales\(pedido\.gps_intervalo\)/)
   assert.match(fuente, /reproductor\.agregar\(\[[^\]]+\], pedido\.gps_t \?\? 0, ahora,[\s\S]*extraGpsDesdePedido\(pedido\)\)\) return/)
   assert.match(fuente, /\.reproducir\(\(latActual, lngActual, rumbo, final, timestamp, resincronizado\) =>/)
-  assert.match(fuente, /if \(resincronizado\) senalarResincronizacion\(marcador\)/)
+  assert.match(fuente, /if \(resincronizado\) \{\s*resincronizarMarcador\(marcador, moverVisual\)/)
+  assert.match(fuente, /cancelarResincronizacion\(marcador\)/)
 })
 
 test('6E.1: MapaGlobalLeaflet conecta Realtime y respaldo con extra y resincronización', async () => {
@@ -45,13 +46,14 @@ test('6E.1: MapaGlobalLeaflet conecta Realtime y respaldo con extra y resincroni
   assert.match(fuente, /opcionesGpsIniciales\(intervalosRef\.current\[idCadete\]\)/)
   assert.match(fuente, /extraGpsDesdePunto\(punto\)\)\) \{/)
   assert.match(fuente, /extraGpsDesdePunto\(\{\s*accuracy: cadete\.accuracy \?\? null,\s*intervalo: intervalosRef\.current\[idCadete\] \?\? null,/)
-  assert.match(fuente, /if \(estado\.resincronizado\) senalarResincronizacion\(marker\)/)
+  assert.match(fuente, /if \(estado\.resincronizado\) \{\s*resincronizarMarcador\(marker, moverVisual\)/)
+  assert.match(fuente, /cancelarResincronizacion\(marker\)/)
   assert.match(fuente, /delete intervalosRef\.current\[id\]/)
 })
 
 test('6E.1: el mapa público de seguimiento de cadete conecta la resincronización', async () => {
   const fuente = await leer('../components/cadeteria/MapaSeguimientoCadetePublico.tsx')
-  assert.match(fuente, /if \(resincronizado\) senalarResincronizacion\(motoMarkerRef\.current\)/)
+  assert.match(fuente, /if \(resincronizado\) \{\s*resincronizarMarcador\(marcador, moverVisual\)/)
   assert.match(fuente, /reproducir\(\(lat, lng, rumbo, final, _ahora, resincronizado\) =>/)
 })
 
