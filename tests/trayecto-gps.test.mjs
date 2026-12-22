@@ -840,3 +840,88 @@ test('6F.3: reduced-motion no activa la animación CSS de senalarResincronizacio
     else globalThis.window = original
   }
 })
+
+test('6F.4: escenario de ráfaga conserva todas las muestras y termina en la última', () => {
+  const gps = crearReproductorGps(metro(0, 0), 1000, 0, { intervaloEsperadoMs: 5000 })
+  for (let i = 1; i <= 6; i++) {
+    assert.equal(gps.agregar(metro(i * 50, 0), 1000 + i * 5000, 5000 + i, [], 0, { intervalo: 5000 }), true,
+      'muestra ' + i + ' aceptada')
+  }
+  let anterior = metro(0, 0)
+  let final = null
+  for (let t = 5016; t <= 45_000; t += 16) {
+    const paso = gps.avanzar(t)
+    if (!paso) break
+    assert.ok(paso.punto[0] >= anterior[0] - 1e-9, 'la ráfaga no retrocede')
+    anterior = paso.punto
+    final = paso
+    if (paso.final) break
+  }
+  assert.ok(final)
+  assert.equal(final.final, true)
+  assert.ok(distanciaLocal(final.punto, metro(300, 0)) < 0.01)
+  assert.equal(gps.pendiente(), false)
+})
+
+test('6F.4: duplicados exactos y latidos no confirman saltos ni duplican la cola', () => {
+  const gps = crearReproductorGps(metro(0, 0), 1000, 0, { intervaloEsperadoMs: 5000 })
+  assert.equal(gps.agregar(metro(50, 0), 6000, 6000, [], 0, { intervalo: 5000 }), true)
+  assert.equal(gps.agregar(metro(50, 0), 6000, 6001, [], 0, { intervalo: 5000 }), false,
+    'duplicado con el mismo timestamp')
+  assert.equal(gps.agregar(metro(50, 0), 11_000, 11_000, [], 0, { intervalo: 5000 }), false,
+    'latido: misma posición, timestamp posterior')
+  assert.equal(gps.agregar(metro(100, 0), 16_000, 16_000, [], 0, { intervalo: 5000 }), true)
+  assert.equal(gps.agregar(metro(100, 0), 16_000, 16_001, [], 0, { intervalo: 5000 }), false)
+  let final = null
+  for (let t = 6016; t <= 30_000; t += 16) {
+    const paso = gps.avanzar(t)
+    if (!paso) break
+    final = paso
+    if (paso.final) break
+  }
+  assert.ok(final && final.final)
+  assert.ok(distanciaLocal(final.punto, metro(100, 0)) < 0.01)
+})
+
+test('6F.4: timestamps atrasados no pisan la última muestra ni entran en la cola', () => {
+  const gps = crearReproductorGps(metro(0, 0), 1000, 0, { intervaloEsperadoMs: 5000 })
+  assert.equal(gps.agregar(metro(50, 0), 6000, 6000, [], 0, { intervalo: 5000 }), true)
+  assert.equal(gps.agregar(metro(40, 0), 5000, 7000, [], 0, { intervalo: 5000 }), false,
+    'timestamp anterior al último aceptado')
+  assert.equal(gps.agregar(metro(80, 0), 8000, 8000, [], 0, { intervalo: 5000 }), true)
+  let final = null
+  for (let t = 6016; t <= 25_000; t += 16) {
+    const paso = gps.avanzar(t)
+    if (!paso) break
+    final = paso
+    if (paso.final) break
+  }
+  assert.ok(final && final.final)
+  assert.ok(distanciaLocal(final.punto, metro(80, 0)) < 0.01)
+})
+
+test('6F.4: recuperación con cola simultánea, duplicados y atrasos mezclados preserva la última', () => {
+  const gps = crearReproductorGps(metro(0, 0), 1000, 0, { intervaloEsperadoMs: 5000 })
+  assert.equal(gps.agregar(metro(50, 0), 5000, 5000, [], 0, { intervalo: 5000 }), true)
+  for (let t = 5016; t <= 10_000; t += 16) gps.avanzar(t)
+  assert.equal(gps.agregar(metro(300, 0), 30_000, 30_000, [], 0, { intervalo: 5000 }), true)
+  assert.equal(gps.agregar(metro(350, 0), 35_000, 30_001, [], 0, { intervalo: 5000 }), true)
+  assert.equal(gps.agregar(metro(350, 0), 35_000, 30_002, [], 0, { intervalo: 5000 }), false, 'duplicado')
+  assert.equal(gps.agregar(metro(400, 0), 40_000, 30_003, [], 0, { intervalo: 5000 }), true)
+  assert.equal(gps.agregar(metro(380, 0), 39_000, 30_004, [], 0, { intervalo: 5000 }), false, 'atrasado')
+  const resync = gps.avanzar(30_016)
+  assert.equal(resync.resincronizado, true)
+  assert.equal(resync.final, false)
+  let ultimo = resync.punto
+  let final = resync
+  for (let t = 30_032; t <= 60_000; t += 16) {
+    const paso = gps.avanzar(t)
+    if (!paso) break
+    assert.ok(paso.punto[0] >= ultimo[0] - 1e-9, 'nunca retrocede')
+    ultimo = paso.punto
+    final = paso
+    if (paso.final) break
+  }
+  assert.ok(final.final)
+  assert.ok(distanciaLocal(final.punto, metro(400, 0)) < 0.01, 'prevalece 400 m, no 380 ni 350')
+})

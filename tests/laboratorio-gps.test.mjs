@@ -465,3 +465,30 @@ test('6E.4: el script reproducible soporta baseline y escenarios limpio/estrés'
   assert.match(script, /escenarioPedido/)
   assert.match(script, /Recuperación de señal 45–65 s/)
 })
+
+test('6F.4: A/B conserva calendario causal en ráfagas, atrasos y recuperación con cola', () => {
+  const cfg = {
+    cadetes: 5, velocidadKmh: 40, intervaloGpsMs: 2500, jitterRedMs: 2000,
+    perdidaPaquetesPct: 20, fueraDeOrden: true, recuperacionSenal: true,
+    correccionBrusca: true, desvio: true, semaforos: true, detencionProlongada: true,
+    cambioCadete: true, semilla: 909,
+  }
+  const comp = compararMotoresLaboratorio(cfg, 90_000)
+  assert.equal(comp.calendarioIgual, true)
+  assert.equal(comp.mismasMuestras, true)
+  for (const motor of [comp.nuevo, comp.legado]) {
+    assert.equal(motor.movimientoFicticioMs, 0)
+    assert.ok(Number.isFinite(motor.mayorSaltoNoResyncM) && motor.mayorSaltoNoResyncM < 20,
+      'sin teletransportes no señalados: ' + motor.mayorSaltoNoResyncM)
+  }
+  assert.ok(comp.nuevo.resincronizaciones >= 1, 'la recuperación se resincroniza')
+  assert.equal(comp.legado.resincronizaciones, 0)
+  const sim = crearSimuladorLaboratorio(cfg, { duracionMaximaMs: 90_000 })
+  for (let t = 0; t < 90_000; t += 16) sim.avanzarSimulacion(16)
+  const cal = sim.calendario()
+  assert.ok(cal.some(ev => ev.banderas.fueraDeOrden), 'hay timestamps atrasados')
+  assert.ok(cal.some(ev => ev.banderas.recuperacion), 'hay recuperación')
+  for (const ev of cal) {
+    assert.ok(ev.llegadaMs >= ev.tiempoVerdaderoMs, 'nunca llega antes de generarse')
+  }
+})
