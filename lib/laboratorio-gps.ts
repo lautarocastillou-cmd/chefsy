@@ -852,7 +852,8 @@ export function crearSimuladorLaboratorio(
 
       const met = cadete.reproductor.metricas()
       if (cadete.primeraMuestraRecibida && verdad.velocidadMs > 1 &&
-          cadete.velocidadVisualMs < 0.05 && !resincronizadoEstePaso) {
+          cadete.velocidadVisualMs < 0.05 && !resincronizadoEstePaso &&
+          tiempoSimuladoMs - cadete.ultimaRecepcionMs > 250) {
         if (cadete.reproductor.pendiente()) {
           acumuladores.detenidoIncorrectoMs += dt
         } else {

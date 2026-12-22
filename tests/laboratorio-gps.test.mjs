@@ -398,3 +398,63 @@ test('6E.3: la UI del laboratorio usa A/B asíncrono, duración 90/120 s y seña
   assert.match(ui, /Resincronización/)
   assert.match(ui, /textoFlota/)
 })
+
+test('6E.4: baseline Astra reproduce latencia y salto con cero resincronizaciones', () => {
+  const esperados = [
+    { intervaloGpsMs: 2500, salto: 0.22, latenciaS: 2.74 },
+    { intervaloGpsMs: 5000, salto: 0.26, latenciaS: 5.13 },
+    { intervaloGpsMs: 8000, salto: 0.26, latenciaS: 7.91 },
+    { intervaloGpsMs: 15000, salto: 0.26, latenciaS: 14.13 },
+  ]
+  for (const caso of esperados) {
+    const comp = compararMotoresLaboratorio({
+      cadetes: 1, velocidadKmh: 40, intervaloGpsMs: caso.intervaloGpsMs,
+      semaforos: false, jitterRedMs: 0, perdidaPaquetesPct: 0,
+      semilla: 20261220, detencionProlongada: false, recuperacionSenal: false,
+      correccionBrusca: false, desvio: false, fueraDeOrden: false, cambioCadete: false,
+    }, 90_000)
+    const m = comp.nuevo
+    assert.ok(Math.abs(m.mayorSaltoVisualM - caso.salto) < 0.02,
+      'salto ' + caso.intervaloGpsMs + ': ' + m.mayorSaltoVisualM)
+    assert.ok(Math.abs(m.latenciaVisualMs / 1000 - caso.latenciaS) < 0.02,
+      'latencia ' + caso.intervaloGpsMs + ': ' + m.latenciaVisualMs / 1000)
+    assert.equal(m.resincronizaciones, 0)
+    assert.ok(m.mayorSaltoNoResyncM < 1)
+    assert.equal(m.tiempoDetenidoEsperandoDatosMs, 0)
+    assert.equal(m.tiempoDetenidoIncorrectoMs, 0)
+    assert.equal(m.movimientoFicticioMs, 0)
+    assert.equal(comp.calendarioIgual, true)
+    assert.equal(comp.mismasMuestras, true)
+  }
+})
+
+test('6E.4: recuperación de 45 a 65 s presenta resincronización controlada', () => {
+  for (const intervaloGpsMs of [2500, 5000, 15000]) {
+    const comp = compararMotoresLaboratorio({
+      cadetes: 1, velocidadKmh: 40, intervaloGpsMs,
+      semaforos: false, jitterRedMs: 0, perdidaPaquetesPct: 0, semilla: 20261220,
+      detencionProlongada: false, recuperacionSenal: true, correccionBrusca: false,
+      desvio: false, fueraDeOrden: false, cambioCadete: false,
+    }, 90_000)
+    const m = comp.nuevo
+    assert.equal(comp.calendarioIgual, true)
+    assert.equal(comp.mismasMuestras, true)
+    assert.ok(m.resincronizaciones >= 1, 'marca la recuperación como resincronización')
+    assert.ok(m.correccionesImportantes >= 1)
+    assert.ok(m.correccionesAplicadas >= 1)
+    assert.ok(m.mayorSaltoVisualM > 100, 'el salto de recuperación es visible: ' + m.mayorSaltoVisualM)
+    assert.ok(m.mayorSaltoNoResyncM < 5, 'sin teletransportes no señalados: ' + m.mayorSaltoNoResyncM)
+    assert.ok(m.variacionVelocidadKmh < 30, 'velocidad acotada: ' + m.variacionVelocidadKmh)
+    assert.ok(m.tiempoDetenidoEsperandoDatosMs > 10_000)
+    assert.equal(comp.legado.resincronizaciones, 0)
+  }
+})
+
+test('6E.4: el script reproducible soporta baseline y escenarios limpio/estrés', async () => {
+  const script = await fs.readFile(new URL('../scripts/comparar-motores-gps.mjs', import.meta.url), 'utf8')
+  assert.match(script, /args\.has\('baseline'\)/)
+  assert.match(script, /FLAGS_LIMPIO/)
+  assert.match(script, /FLAGS_ESTRES/)
+  assert.match(script, /escenarioPedido/)
+  assert.match(script, /Recuperación de señal 45–65 s/)
+})
