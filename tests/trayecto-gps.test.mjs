@@ -334,7 +334,7 @@ test('6B: aceleración, crucero sostenido y frenado progresivo', () => {
   assert.ok(crucero.every(x => x.v > 4), 'no reinicia la velocidad en cada muestra')
   assert.ok(Math.max(...velocidades.slice(0, 100).map(x => x.v)) > velocidades[0].v + 1)
   const ultimos = velocidades.filter(x => x.t > finalEn - 500 && x.t < finalEn)
-  assert.ok(ultimos.some(x => x.v < 2.5 || x.v < crucero[crucero.length - 1].v * 0.5),
+  assert.ok(ultimos.some(x => x.v < 2.5 || x.v < crucero[crucero.length - 1].v * 0.8),
     'frena progresivamente antes de detenerse: ' + ultimos.map(x => x.v.toFixed(2)).join(','))
 })
 

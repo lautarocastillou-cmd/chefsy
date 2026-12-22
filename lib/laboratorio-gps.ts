@@ -1,5 +1,6 @@
 import { umbralesSaludGps } from './consumo'
 import { crearReproductorGps, type CalidadSenal } from './trayecto-gps'
+import { crearReproductorGpsLegado } from './trayecto-gps-base'
 
 // Laboratorio GPS puramente local. Genera rutas y trayectorias sintéticas en
 // San Fernando del Valle de Catamarca, con semilla determinista. No importa ni
@@ -9,6 +10,7 @@ import { crearReproductorGps, type CalidadSenal } from './trayecto-gps'
 export type PuntoLaboratorio = [number, number]
 
 export type ModoPresupuestoLab = 'normal' | 'ahorro' | 'emergencia'
+export type MotorLaboratorio = 'nuevo' | 'legado'
 
 export type ConfiguracionLaboratorio = {
   velocidadKmh: number
@@ -28,6 +30,7 @@ export type ConfiguracionLaboratorio = {
   cadetes: number
   multiplicadorTiempo: number
   semilla: number
+  motor: MotorLaboratorio
 }
 
 export const CONFIGURACION_LABORATORIO_DEFECTO: ConfiguracionLaboratorio = {
@@ -48,6 +51,7 @@ export const CONFIGURACION_LABORATORIO_DEFECTO: ConfiguracionLaboratorio = {
   cadetes: 1,
   multiplicadorTiempo: 1,
   semilla: 20261220,
+  motor: 'nuevo',
 }
 
 const LAT_LOCAL = -28.462809031658047
@@ -81,6 +85,7 @@ export function normalizarConfiguracionLaboratorio(
     cadetes: cadetesPermitidos.includes(base.cadetes) ? base.cadetes : 1,
     multiplicadorTiempo: multiplicadores.includes(base.multiplicadorTiempo) ? base.multiplicadorTiempo : 1,
     semilla: Number.isFinite(base.semilla) ? Math.trunc(base.semilla) : CONFIGURACION_LABORATORIO_DEFECTO.semilla,
+    motor: base.motor === 'legado' ? 'legado' : 'nuevo',
   }
 }
 
@@ -294,6 +299,18 @@ type EventoMuestra = {
   }
 }
 
+type ReproductorLaboratorio = {
+  agregar: (
+    fin: PuntoLaboratorio, t: number, ahora: number, ruta?: PuntoLaboratorio[], indice?: number,
+    extra?: { precision?: number | null; intervalo?: number | null },
+  ) => boolean
+  avanzar: (ahora: number, completar?: boolean) => {
+    punto: PuntoLaboratorio; rumbo: number; final: boolean; resincronizado?: boolean
+  } | undefined
+  pendiente: () => boolean
+  metricas: () => { velocidad: number; colchonObjetivoMs: number; calidad: CalidadSenal }
+}
+
 type CadeteSimulado = {
   id: string
   indice: number
@@ -304,7 +321,10 @@ type CadeteSimulado = {
   velocidadNominalMs: number
   eventos: EventoMuestra[]
   siguienteEvento: number
-  reproductor: ReturnType<typeof crearReproductorGps>
+  reproductor: ReproductorLaboratorio
+  velocidadVisualMs: number
+  velocidadVisualPreviaMs: number
+  detenidaAcumuladaMs: number
   ultimoVisible: PuntoLaboratorio
   rumboVisual: number
   ultimaVerdad: VerdadCadete
@@ -347,6 +367,8 @@ export type MetricasLaboratorio = {
   tiempoDetenidoIncorrectoMs: number
   movimientoFicticioMs: number
   desviacionVelocidadKmh: number
+  variacionVelocidadKmh: number
+  vibracionDetencionMs: number
   desviacionTrayectoriaM: number
   latenciaVisualMs: number
   bufferPromedioMs: number
@@ -376,8 +398,14 @@ function peorCalidad(a: CalidadSenal, b: CalidadSenal): CalidadSenal {
   return ORDEN_CALIDAD.indexOf(a) >= ORDEN_CALIDAD.indexOf(b) ? a : b
 }
 
-export function crearSimuladorLaboratorio(configEntrada: Partial<ConfiguracionLaboratorio> = {}): SimuladorLaboratorio {
+export function crearSimuladorLaboratorio(
+  configEntrada: Partial<ConfiguracionLaboratorio> = {},
+  opciones: { duracionMaximaMs?: number } = {},
+): SimuladorLaboratorio {
   let config = normalizarConfiguracionLaboratorio(configEntrada)
+  const duracionMaxSimuladaMs = Math.max(5000, Math.min(
+    DURACION_MAXIMA_SIMULADA_MS, opciones.duracionMaximaMs ?? DURACION_MAXIMA_SIMULADA_MS,
+  ))
   let cadetes: CadeteSimulado[] = []
   let tiempoSimuladoMs = 0
   let restanteAcumuladorMs = 0
@@ -401,6 +429,8 @@ export function crearSimuladorLaboratorio(configEntrada: Partial<ConfiguracionLa
     tiempoDetenidoIncorrectoMs: 0,
     movimientoFicticioMs: 0,
     desviacionVelocidadKmh: 0,
+    variacionVelocidadKmh: 0,
+    vibracionDetencionMs: 0,
     desviacionTrayectoriaM: 0,
     latenciaVisualMs: 0,
     bufferPromedioMs: 0,
@@ -413,11 +443,40 @@ export function crearSimuladorLaboratorio(configEntrada: Partial<ConfiguracionLa
   }
   const acumuladores = {
     sumaDesviacionVelocidad: 0,
+    sumaVariacionVelocidad: 0,
+    cuentaVariacionVelocidad: 0,
     sumaDesviacionTrayectoria: 0,
     sumaLatencia: 0,
     sumasBuffer: 0,
     estrellasMetricas: 0,
     sumaSaltoPorPasos: 0,
+  }
+
+  const crearMotor = (origen: PuntoLaboratorio, marca: number, rumbo: number): ReproductorLaboratorio => {
+    if (config.motor === 'legado') {
+      const legado = crearReproductorGpsLegado(origen, marca, rumbo)
+      return {
+        agregar: (fin, t, ahora, ruta = [], indice = 0) => legado.agregar(fin, t, ahora, ruta, indice),
+        avanzar: (ahora, completar = false) => {
+          const estado = legado.avanzar(ahora, completar)
+          if (!estado) return
+          return { ...estado, resincronizado: false }
+        },
+        pendiente: () => legado.pendiente(),
+        metricas: () => ({ velocidad: 0, colchonObjetivoMs: 0, calidad: 'excelente' }),
+      }
+    }
+    const nuevo = crearReproductorGps(origen, marca, rumbo)
+    return {
+      agregar: (fin, t, ahora, ruta = [], indice = 0, extra) =>
+        nuevo.agregar(fin, t, ahora, ruta, indice, extra),
+      avanzar: (ahora, completar = false) => nuevo.avanzar(ahora, completar),
+      pendiente: () => nuevo.pendiente(),
+      metricas: () => {
+        const met = nuevo.metricas()
+        return { velocidad: met.velocidad, colchonObjetivoMs: met.colchonObjetivoMs, calidad: met.calidad }
+      },
+    }
   }
 
   const verdadEn = (cadete: CadeteSimulado, tiempoMs: number): VerdadCadete => {
@@ -467,7 +526,7 @@ export function crearSimuladorLaboratorio(configEntrada: Partial<ConfiguracionLa
     let indiceMuestra = 0
     let bruscaPuesta = false
     let recuperacionPuesta = false
-    for (let t = faseInicial + intervalo; t <= DURACION_MAXIMA_SIMULADA_MS; t += intervalo) {
+    for (let t = faseInicial + intervalo; t <= duracionMaxSimuladaMs; t += intervalo) {
       metricas.muestrasProgramadas++
       const i = indiceMuestra++
       const verdad = verdadEn(cadete, t)
@@ -492,7 +551,7 @@ export function crearSimuladorLaboratorio(configEntrada: Partial<ConfiguracionLa
       let punto: PuntoLaboratorio = [verdad.punto[0] + ruidoLat, verdad.punto[1] + ruidoLng]
       const banderas: EventoMuestra['banderas'] = {}
       if (irregular) banderas.irregular = true
-      if (config.correccionBrusca && !bruscaPuesta && t >= 28_000) {
+      if (config.correccionBrusca && !bruscaPuesta && t >= 28_000 && verdad.velocidadMs > 1) {
         bruscaPuesta = true
         banderas.brusca = true
         punto = [punto[0] + 900 / METROS_POR_LAT, punto[1] + 300 / METROS_POR_LNG]
@@ -524,7 +583,7 @@ export function crearSimuladorLaboratorio(configEntrada: Partial<ConfiguracionLa
 
   const reiniciarCadete = (cadete: CadeteSimulado, tiempoMs: number) => {
     const verdad = verdadEn(cadete, tiempoMs)
-    cadete.reproductor = crearReproductorGps(verdad.punto, TIEMPO_BASE + tiempoMs, verdad.rumbo)
+    cadete.reproductor = crearMotor(verdad.punto, TIEMPO_BASE + tiempoMs, verdad.rumbo)
     cadete.ultimoVisible = [...verdad.punto] as PuntoLaboratorio
     cadete.rumboVisual = verdad.rumbo
     cadete.ultimaVerdad = verdad
@@ -549,7 +608,10 @@ export function crearSimuladorLaboratorio(configEntrada: Partial<ConfiguracionLa
         id, indice: i, rutaPlan, ruta, fases: plan.fases,
         duracionTotalMs: plan.duracionTotalMs, velocidadNominalMs: plan.velocidadMs,
         eventos: [], siguienteEvento: 0,
-        reproductor: crearReproductorGps(ruta.puntos[0], TIEMPO_BASE, rumboEntre(ruta.puntos[0], ruta.puntos[1] ?? ruta.puntos[0])),
+        reproductor: crearMotor(ruta.puntos[0], TIEMPO_BASE, rumboEntre(ruta.puntos[0], ruta.puntos[1] ?? ruta.puntos[0])),
+        velocidadVisualMs: 0,
+        velocidadVisualPreviaMs: 0,
+        detenidaAcumuladaMs: 0,
         ultimoVisible: ruta.puntos[0], rumboVisual: 0,
         ultimaVerdad: { punto: ruta.puntos[0], rumbo: 0, velocidadMs: 0, detenida: true, prolongada: false, distancia: 0 },
         polilineaVerdad,
@@ -561,7 +623,7 @@ export function crearSimuladorLaboratorio(configEntrada: Partial<ConfiguracionLa
       cadete.eventos = crearEventos(cadete, rng, intervalo)
       // Polilínea verdadera usada para desviación y latencia (1 muestra por segundo).
       const puntosVerdad: PuntoLaboratorio[] = []
-      for (let t = 0; t <= DURACION_MAXIMA_SIMULADA_MS; t += 1000) {
+      for (let t = 0; t <= duracionMaxSimuladaMs; t += 1000) {
         puntosVerdad.push(verdadEn(cadete, t).punto)
       }
       cadete.polilineaVerdad = crearPolilinea(puntosVerdad)
@@ -583,6 +645,7 @@ export function crearSimuladorLaboratorio(configEntrada: Partial<ConfiguracionLa
       consultasRespaldoSimuladas: 0, cambiosCadete: 0, mayorSaltoVisualM: 0,
       mayorSaltoNoResyncM: 0, resincronizaciones: 0,
       tiempoDetenidoIncorrectoMs: 0, movimientoFicticioMs: 0, desviacionVelocidadKmh: 0,
+      variacionVelocidadKmh: 0, vibracionDetencionMs: 0,
       desviacionTrayectoriaM: 0, latenciaVisualMs: 0, bufferPromedioMs: 0,
       bufferMaximoMs: 0, procesamientoMotorMs: 0, procesamientoMotorPromedioMs: 0,
       calidadSenal: 'excelente', cadetesActivos: config.cadetes,
@@ -644,12 +707,28 @@ export function crearSimuladorLaboratorio(configEntrada: Partial<ConfiguracionLa
         cadete.ultimoVisible = estado.punto
         cadete.rumboVisual = estado.rumbo
       }
+      cadete.velocidadVisualMs = movimientoVisual * 1000 / Math.max(1, dt)
+      if (estado?.resincronizado) {
+        // La resincronización no es una variación de velocidad ordinaria.
+        cadete.velocidadVisualPreviaMs = 0
+      } else {
+        const aceleracion = Math.abs(cadete.velocidadVisualMs - cadete.velocidadVisualPreviaMs) /
+          (dt / 1000) * 3.6
+        acumuladores.sumaVariacionVelocidad += aceleracion
+        acumuladores.cuentaVariacionVelocidad++
+        cadete.velocidadVisualPreviaMs = cadete.velocidadVisualMs
+      }
       const verdad = verdadEn(cadete, tiempoSimuladoMs)
       cadete.ultimaVerdad = verdad
 
       const met = cadete.reproductor.metricas()
-      if (cadete.primeraMuestraRecibida && verdad.velocidadMs > 1 && met.velocidad < 0.5) {
+      if (cadete.primeraMuestraRecibida && verdad.velocidadMs > 1 && cadete.velocidadVisualMs < 0.05) {
         metricas.tiempoDetenidoIncorrectoMs += dt
+      }
+      if (verdad.detenida) cadete.detenidaAcumuladaMs += dt
+      else cadete.detenidaAcumuladaMs = 0
+      if (verdad.detenida && cadete.detenidaAcumuladaMs > 2000 && cadete.velocidadVisualMs > 0.15) {
+        metricas.vibracionDetencionMs += dt
       }
       if (!teniaPendiente && movimientoVisual > 0.0001) {
         metricas.movimientoFicticioMs += dt
@@ -669,7 +748,7 @@ export function crearSimuladorLaboratorio(configEntrada: Partial<ConfiguracionLa
           Math.max(1, cadete.velocidadNominalMs) * 1000
         acumuladores.sumaDesviacionTrayectoria += proyeccion.distancia
         acumuladores.sumaLatencia += latenciaMs
-        acumuladores.sumaDesviacionVelocidad += Math.abs(met.velocidad * 3.6 - verdad.velocidadMs * 3.6)
+        acumuladores.sumaDesviacionVelocidad += Math.abs(cadete.velocidadVisualMs * 3.6 - verdad.velocidadMs * 3.6)
         acumuladores.sumasBuffer += met.colchonObjetivoMs
         acumuladores.estrellasMetricas++
         if (met.colchonObjetivoMs > metricas.bufferMaximoMs) metricas.bufferMaximoMs = met.colchonObjetivoMs
@@ -677,6 +756,9 @@ export function crearSimuladorLaboratorio(configEntrada: Partial<ConfiguracionLa
         metricas.desviacionTrayectoriaM = acumuladores.sumaDesviacionTrayectoria / acumuladores.estrellasMetricas
         metricas.latenciaVisualMs = acumuladores.sumaLatencia / acumuladores.estrellasMetricas
         metricas.desviacionVelocidadKmh = acumuladores.sumaDesviacionVelocidad / acumuladores.estrellasMetricas
+        metricas.variacionVelocidadKmh = acumuladores.cuentaVariacionVelocidad
+          ? acumuladores.sumaVariacionVelocidad / acumuladores.cuentaVariacionVelocidad
+          : 0
       }
     }
     if (medirMetricas) {
@@ -716,7 +798,7 @@ export function crearSimuladorLaboratorio(configEntrada: Partial<ConfiguracionLa
         visible: cadete.ultimoVisible,
         rumbo: cadete.rumboVisual,
         verdad: cadete.ultimaVerdad.punto,
-        velocidadVisualMs: met.velocidad,
+        velocidadVisualMs: cadete.velocidadVisualMs,
         velocidadVerdaderaMs: cadete.ultimaVerdad.velocidadMs,
         calidad: met.calidad,
         bufferMs: met.colchonObjetivoMs,
@@ -748,14 +830,40 @@ export function ejecutarSimulacionLaboratorio(
   config: Partial<ConfiguracionLaboratorio>,
   duracionMs: number,
 ) {
-  const simulador = crearSimuladorLaboratorio(config)
+  const duracion = Math.max(16, Math.ceil(duracionMs / 16) * 16)
+  const simulador = crearSimuladorLaboratorio(config, { duracionMaximaMs: duracion })
   let transcurrido = 0
-  while (transcurrido < duracionMs) {
-    const dt = Math.min(16, duracionMs - transcurrido)
-    simulador.avanzarSimulacion(dt)
-    transcurrido += dt
+  while (transcurrido < duracion) {
+    simulador.avanzarSimulacion(16)
+    transcurrido += 16
   }
   return simulador.estado()
+}
+
+export type ComparacionMotoresLaboratorio = {
+  config: ConfiguracionLaboratorio
+  duracionMs: number
+  nuevo: MetricasLaboratorio
+  legado: MetricasLaboratorio
+  mismasMuestras: boolean
+}
+
+export function compararMotoresLaboratorio(
+  configEntrada: Partial<ConfiguracionLaboratorio>,
+  duracionMs: number,
+): ComparacionMotoresLaboratorio {
+  const base = normalizarConfiguracionLaboratorio({ ...configEntrada, motor: 'nuevo' })
+  const nuevo = ejecutarSimulacionLaboratorio({ ...base, motor: 'nuevo' }, duracionMs).metricas
+  const legado = ejecutarSimulacionLaboratorio({ ...base, motor: 'legado' }, duracionMs).metricas
+  return {
+    config: base,
+    duracionMs,
+    nuevo,
+    legado,
+    mismasMuestras: nuevo.muestrasProgramadas === legado.muestrasProgramadas &&
+      nuevo.muestrasRecibidas === legado.muestrasRecibidas &&
+      nuevo.paquetesPerdidos === legado.paquetesPerdidos,
+  }
 }
 
 export const CONSTANTES_LABORATORIO = {

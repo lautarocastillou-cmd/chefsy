@@ -21,6 +21,7 @@ if (!globalThis.__chefsyResolverPruebas) {
 const { crearMedidorCuadros } = await import('../lib/metricas-cuadros.ts')
 
 const {
+  compararMotoresLaboratorio,
   crearSimuladorLaboratorio,
   ejecutarSimulacionLaboratorio,
   generarRutaSintetica,
@@ -212,4 +213,46 @@ test('6D.1: FPS promedio en ventana móvil estable y reinicio tras recuperar vis
   assert.equal(limpio.p95Ms, 0)
   assert.equal(limpio.cuadrosSobre50Ms, 0)
   assert.equal(limpio.cuadrosSobre100Ms, 0)
+})
+
+test('6D.3: las métricas contabilizan silencios, cola agotada y resincronizaciones', () => {
+  const r = ejecutarSimulacionLaboratorio({
+    cadetes: 1, intervaloGpsMs: 2500, velocidadKmh: 40, semaforos: false,
+    recuperacionSenal: true, semilla: 42,
+  }, 70_000)
+  const m = r.metricas
+  assert.ok(m.tiempoDetenidoIncorrectoMs > 1000, 'contabiliza ausencia de señal: ' + m.tiempoDetenidoIncorrectoMs)
+  assert.ok(m.latenciaVisualMs > 0)
+  assert.ok(m.resincronizaciones >= 1, 'la vuelta tras el silencio queda resincronizada')
+  assert.equal(m.movimientoFicticioMs, 0)
+})
+
+test('6D.4: comparación A/B entrega ambos motores las mismas muestras y métricas finitas', () => {
+  const base = {
+    cadetes: 1, velocidadKmh: 40, semaforos: false, semilla: 555,
+    jitterRedMs: 3000, perdidaPaquetesPct: 30, recuperacionSenal: true,
+    correccionBrusca: true, desvio: true, fueraDeOrden: true, cambioCadete: true,
+  }
+  for (const intervaloGpsMs of [2500, 5000, 8000, 15000]) {
+    const comp = compararMotoresLaboratorio({ ...base, intervaloGpsMs }, 30_000)
+    assert.equal(comp.mismasMuestras, true, 'mismas muestras para ' + intervaloGpsMs)
+    assert.equal(comp.nuevo.muestrasRecibidas, comp.legado.muestrasRecibidas)
+    assert.equal(comp.nuevo.paquetesPerdidos, comp.legado.paquetesPerdidos)
+    assert.ok(comp.nuevo.bufferPromedioMs > 0)
+    assert.equal(comp.legado.bufferPromedioMs, 0)
+    for (const motor of [comp.nuevo, comp.legado]) {
+      for (const clave of [
+        'mayorSaltoVisualM', 'mayorSaltoNoResyncM', 'resincronizaciones',
+        'tiempoDetenidoIncorrectoMs', 'movimientoFicticioMs', 'latenciaVisualMs',
+        'desviacionTrayectoriaM', 'desviacionVelocidadKmh', 'variacionVelocidadKmh',
+        'vibracionDetencionMs', 'desviacionTrayectoriaM', 'procesamientoMotorPromedioMs',
+      ]) {
+        assert.ok(Number.isFinite(motor[clave]), clave + ' finito')
+      }
+      assert.equal(motor.movimientoFicticioMs, 0)
+    }
+  }
+  const comp20 = compararMotoresLaboratorio({ ...base, cadetes: 20, intervaloGpsMs: 5000 }, 15_000)
+  assert.equal(comp20.mismasMuestras, true)
+  assert.equal(comp20.nuevo.muestrasRecibidas, comp20.legado.muestrasRecibidas)
 })

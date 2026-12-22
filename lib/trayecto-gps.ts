@@ -146,8 +146,15 @@ export function crearReproductorGps(
   let ultimoPasoMs = 0
   let resincronizaciones = 0
 
-  const esSenalVencida = (edadMuestra: number) =>
-    edadMuestra > intervaloEsperadoMs + Math.max(80, Math.min(600, intervaloEsperadoMs * 0.05))
+  const esSenalVencida = (edadMuestra: number) => {
+    // La pérdida real se juzga contra la cadencia más el jitter y los huecos
+    // ya observados; si no, el propio jitter dispararía frenadas falsas.
+    const margenRed = Math.max(
+      250,
+      Math.min(15_000, jitterMs * 1.25 + perdidaRecienteMs * 1.1),
+    )
+    return edadMuestra > intervaloEsperadoMs + margenRed
+  }
 
   const pendienteNominalMs = () => {
     let total = 0
@@ -183,7 +190,8 @@ export function crearReproductorGps(
       ? Math.min(15_000, lapsoServidor - intervaloPrevio)
       : 0
     if (hueco > 0) {
-      perdidaRecienteMs = Math.max(perdidaRecienteMs * 0.85, Math.min(bufferMaximoMs, hueco))
+      const reservaPerdida = Math.min(bufferMaximoMs, Math.min(hueco, intervaloPrevio * 1.1))
+      perdidaRecienteMs = Math.max(perdidaRecienteMs * 0.85, reservaPerdida)
     } else {
       perdidaRecienteMs *= 0.88
       if (perdidaRecienteMs < 80) perdidaRecienteMs = 0
@@ -222,7 +230,16 @@ export function crearReproductorGps(
     const lapso = t && marcaServidor ? t - marcaServidor : Math.max(0, ahora - llegada)
     const lapsoSeguro = Number.isFinite(lapso) && lapso > 0 ? lapso : 1000
     const directa = prepararTrayecto(destino, fin, [], 0).metros
-    if (directa < 1) return false
+    if (directa < 1) {
+      // Latido quieto o duplicado: el emisor sigue vivo aunque no cambie la
+      // posición; actualizar tiempos evita que el próximo movimiento parezca
+      // una recuperación gigantesca tras una detención prolongada.
+      marcaServidor = t || marcaServidor
+      llegada = ahora
+      ultimaActividadMs = ahora
+      actualizarCalidad(lapso, ahora, extra)
+      return false
+    }
 
     const umbralReanudacion = Math.max(reanudacionBaseMs, intervaloEsperadoMs * 1.5)
     const actividadMs = ahora - ultimaActividadMs
@@ -236,8 +253,11 @@ export function crearReproductorGps(
         ? Math.min(30, Math.max(8, precision * 1.2))
         : 8
       const velocidadTolerada = precision !== null && precision >= 30 ? 8 : 3
-      if (directa <= umbralRuido && velocidadImplicada < velocidadTolerada) {
+      if (cola.length === 0 && directa <= umbralRuido && velocidadImplicada < velocidadTolerada) {
+        marcaServidor = t || marcaServidor
+        llegada = ahora
         ultimaActividadMs = ahora
+        actualizarCalidad(lapso, ahora, extra)
         return false
       }
     }
@@ -246,15 +266,23 @@ export function crearReproductorGps(
     if (camino.metros < 1) return false
 
     // Esperar una segunda lectura cercana antes de aceptar un salto inverosímil.
+    // Aun tras un silencio largo, un punto muy lejano de la ruta conocida no
+    // se toma como recuperación: primero debe ser confirmado por otra lectura.
     const umbralSalto = 60 + Math.max(1000, lapso) * 0.035
-    if (!reanudacion && camino.metros > umbralSalto &&
-        (!sospechoso || prepararTrayecto(sospechoso, fin, [], 0).metros > 100)) {
-      sospechoso = fin
-      return false
+    const fueraDeRutaM = ruta.length >= 2 ? proyectarGps(fin, ruta, indice).error : 0
+    const sospechaPorRuta = reanudacion && fueraDeRutaM > 120 && camino.metros > 100
+    if ((!reanudacion && camino.metros > umbralSalto) || sospechaPorRuta) {
+      if (!sospechoso || prepararTrayecto(sospechoso, fin, [], 0).metros > 100) {
+        sospechoso = fin
+        return false
+      }
     }
     sospechoso = undefined
 
-    const msNormal = Math.max(1000, Math.min(30_000, lapsoSeguro, camino.metros * 1000))
+    const intervaloReferencia = numeroFinito(extra?.intervalo) ??
+      (muestrasAceptadas === 0 ? lapsoSeguro : intervaloEsperadoMs)
+    const lapsoNormal = Math.min(lapsoSeguro, Math.max(1000, intervaloReferencia * 2))
+    const msNormal = Math.max(1000, Math.min(30_000, lapsoNormal, camino.metros * 1000))
     const velocidadNormal = camino.metros * 1000 / msNormal
     const recuperacionGrande = camino.metros > 250 && velocidadNormal > velocidadMaximaMs * 1.25
     // Las recuperaciones de cientos de metros no se animan a velocidad
@@ -357,7 +385,7 @@ export function crearReproductorGps(
       for (const t of cola) {
         restante += Math.max(0, t.camino.metros - t.recorrido)
       }
-      const frenado = Math.sqrt(2 * 4.5 * Math.max(0, restante))
+      const frenado = Math.sqrt(2 * 6 * Math.max(0, restante))
       objetivo = Math.min(objetivo, Math.max(0.18, frenado))
     }
 

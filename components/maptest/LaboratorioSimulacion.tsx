@@ -12,9 +12,11 @@ import { MAPA_ATTRIBUTION, MAPA_SUBDOMAINS, MAPA_TILES_URL } from '@/lib/ubicaci
 import {
   CONFIGURACION_LABORATORIO_DEFECTO,
   CONSTANTES_LABORATORIO,
+  compararMotoresLaboratorio,
   crearSimuladorLaboratorio,
   intervaloEfectivoLaboratorio,
   normalizarConfiguracionLaboratorio,
+  type ComparacionMotoresLaboratorio,
   type ConfiguracionLaboratorio,
   type MetricasLaboratorio,
   type ModoPresupuestoLab,
@@ -126,6 +128,7 @@ function completoLaboratorio(resultado: ResultadoLaboratorio | null): MetricasLa
     consultasRespaldoSimuladas: 0, cambiosCadete: 0, mayorSaltoVisualM: 0,
     mayorSaltoNoResyncM: 0, resincronizaciones: 0,
     tiempoDetenidoIncorrectoMs: 0, movimientoFicticioMs: 0, desviacionVelocidadKmh: 0,
+    variacionVelocidadKmh: 0, vibracionDetencionMs: 0,
     desviacionTrayectoriaM: 0, latenciaVisualMs: 0, bufferPromedioMs: 0, bufferMaximoMs: 0,
     procesamientoMotorMs: 0, procesamientoMotorPromedioMs: 0, calidadSenal: 'excelente',
     cadetesActivos: 0, intervaloEfectivoMs: 5000,
@@ -144,6 +147,9 @@ export default function LaboratorioSimulacion() {
   const [panelesVisibles, setPanelesVisibles] = useState(true)
   const [hojaAbierta, setHojaAbierta] = useState(false)
   const [seccionHoja, setSeccionHoja] = useState<'simulacion' | 'metricas' | 'escenario'>('simulacion')
+  const [modoAB, setModoAB] = useState(false)
+  const [comparacion, setComparacion] = useState<ComparacionMotoresLaboratorio | null>(null)
+  const [comparando, setComparando] = useState(false)
   const [estadoUI, setEstadoUI] = useState<EstadoUI>(() => ({
     metricas: completoLaboratorio(null), cuadros: resumenCuadrosVacio(),
   }))
@@ -290,6 +296,27 @@ export default function LaboratorioSimulacion() {
     const timer = setTimeout(ajustarEncuadre, 220)
     return () => clearTimeout(timer)
   }, [panelesVisibles, hojaAbierta, mapoListo, ajustarEncuadre])
+
+  useEffect(() => {
+    if (!modoAB) {
+      setComparacion(null)
+      setComparando(false)
+      return
+    }
+    let cancelado = false
+    setComparando(true)
+    const timer = setTimeout(() => {
+      if (cancelado) return
+      const resultado = compararMotoresLaboratorio(configRef.current, 60_000)
+      if (cancelado) return
+      setComparacion(resultado)
+      setComparando(false)
+    }, 40)
+    return () => {
+      cancelado = true
+      clearTimeout(timer)
+    }
+  }, [modoAB, config])
 
   const actualizarConfig = useCallback(<K extends keyof ConfiguracionLaboratorio>(clave: K, valor: ConfiguracionLaboratorio[K]) => {
     setConfig(prev => normalizarConfiguracionLaboratorio({ ...prev, [clave]: valor }))
@@ -491,6 +518,16 @@ export default function LaboratorioSimulacion() {
   const renderResumenSimulacion = () => (
     <div className="space-y-2.5">
       {renderTransporte()}
+      <button
+        type="button"
+        onClick={() => setModoAB(v => !v)}
+        className={'flex w-full items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition-colors ' +
+          (modoAB ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200' : 'border-white/10 bg-white/5 text-slate-300 hover:text-white')}
+      >
+        <Activity size={14} />
+        <span>{modoAB ? 'Ocultar comparación A/B' : 'Comparar A/B'}</span>
+      </button>
+      {modoAB && renderComparacion()}
       <p className="text-[11px] leading-relaxed text-slate-400">
         El escenario usa rutas sintéticas en SFVC y semilla determinista. Reproducir o pausar no cambia los datos productivos.
       </p>
@@ -554,17 +591,87 @@ export default function LaboratorioSimulacion() {
         <Dato etiqueta="Mayor salto sin resincronización" valor={m.mayorSaltoNoResyncM.toFixed(2) + ' m'} clase={m.mayorSaltoNoResyncM > 5 ? 'text-amber-300' : 'text-white'} />
         <Dato etiqueta="Resincronizaciones" valor={String(m.resincronizaciones)} />
         <Dato etiqueta="Desviación de velocidad" valor={m.desviacionVelocidadKmh.toFixed(1) + ' km/h'} />
+        <Dato etiqueta="Variación de velocidad" valor={m.variacionVelocidadKmh.toFixed(1) + ' km/h·s'} />
+        <Dato etiqueta="Vibración en detención" valor={formatearDuracion(m.vibracionDetencionMs)} clase={m.vibracionDetencionMs > 500 ? 'text-amber-300' : 'text-emerald-300'} />
         <Dato etiqueta="Desviación de trayectoria" valor={m.desviacionTrayectoriaM.toFixed(1) + ' m'} />
         <Dato etiqueta="Latencia visual" valor={formatearDuracion(m.latenciaVisualMs)} />
         <Dato etiqueta="Detenido incorrectamente" valor={formatearDuracion(m.tiempoDetenidoIncorrectoMs)} clase={m.tiempoDetenidoIncorrectoMs > 1000 ? 'text-amber-300' : 'text-white'} />
         <Dato etiqueta="Movimiento ficticio" valor={formatearDuracion(m.movimientoFicticioMs)} clase={m.movimientoFicticioMs === 0 ? 'text-emerald-300' : 'text-rose-300'} />
       </section>
 
+      {modoAB && (
+        <section className="rounded-xl border border-emerald-500/20 bg-emerald-500/[0.04] p-2.5">
+          <div className="mb-2 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+            <Activity size={12} /> Comparación A/B
+          </div>
+          {renderComparacion()}
+        </section>
+      )}
+
       <p className="text-[10px] leading-relaxed text-slate-500">
         Todo el escenario corre en memoria. No consulta Supabase, no escribe pedidos, no publica en canales y no pide rutas a OSRM. Cambiar un control reinicia la simulación en pausa.
       </p>
     </>
   )
+
+  const renderComparacion = () => {
+    if (comparando) {
+      return <p className="py-2 text-[11px] text-slate-400">Calculando comparación A/B (60 s simulados, mismas muestras)...</p>
+    }
+    if (!comparacion) {
+      return <p className="py-2 text-[11px] text-slate-500">Activá Comparar A/B para ejecutar ambos motores con la misma configuración.</p>
+    }
+    const n = comparacion.nuevo
+    const b = comparacion.legado
+    const filas: { etiqueta: string; nuevo: string; legado: string }[] = [
+      { etiqueta: 'Mayor salto visual', nuevo: n.mayorSaltoVisualM.toFixed(2) + ' m', legado: b.mayorSaltoVisualM.toFixed(2) + ' m' },
+      { etiqueta: 'Salto sin resync', nuevo: n.mayorSaltoNoResyncM.toFixed(2) + ' m', legado: b.mayorSaltoNoResyncM.toFixed(2) + ' m' },
+      { etiqueta: 'Resincronizaciones', nuevo: String(n.resincronizaciones), legado: String(b.resincronizaciones) },
+      { etiqueta: 'Detenido incorrecto', nuevo: formatearDuracion(n.tiempoDetenidoIncorrectoMs), legado: formatearDuracion(b.tiempoDetenidoIncorrectoMs) },
+      { etiqueta: 'Movimiento ficticio', nuevo: formatearDuracion(n.movimientoFicticioMs), legado: formatearDuracion(b.movimientoFicticioMs) },
+      { etiqueta: 'Latencia visual', nuevo: formatearDuracion(n.latenciaVisualMs), legado: formatearDuracion(b.latenciaVisualMs) },
+      { etiqueta: 'Desv. trayectoria', nuevo: n.desviacionTrayectoriaM.toFixed(2) + ' m', legado: b.desviacionTrayectoriaM.toFixed(2) + ' m' },
+      { etiqueta: 'Desv. velocidad', nuevo: n.desviacionVelocidadKmh.toFixed(1) + ' km/h', legado: b.desviacionVelocidadKmh.toFixed(1) + ' km/h' },
+      { etiqueta: 'Variación velocidad', nuevo: n.variacionVelocidadKmh.toFixed(1) + ' km/h·s', legado: b.variacionVelocidadKmh.toFixed(1) + ' km/h·s' },
+      { etiqueta: 'Vibración detenido', nuevo: formatearDuracion(n.vibracionDetencionMs), legado: formatearDuracion(b.vibracionDetencionMs) },
+      { etiqueta: 'Buffer promedio', nuevo: formatearDuracion(n.bufferPromedioMs), legado: formatearDuracion(b.bufferPromedioMs) },
+      { etiqueta: 'Procesamiento', nuevo: n.procesamientoMotorPromedioMs.toFixed(4) + ' ms', legado: b.procesamientoMotorPromedioMs.toFixed(4) + ' ms' },
+      { etiqueta: 'Muestras descartadas', nuevo: String(n.muestrasDescartadas), legado: String(b.muestrasDescartadas) },
+    ]
+    return (
+      <div className="space-y-2">
+        <div className="flex items-center justify-between text-[10px] text-slate-400">
+          <span>60 s simulados · semilla {comparacion.config.semilla}</span>
+          <span className={comparacion.mismasMuestras ? 'text-emerald-300' : 'text-rose-300'}>
+            {comparacion.mismasMuestras ? 'Mismas muestras' : 'Muestras distintas'}
+          </span>
+        </div>
+        <div className="overflow-x-auto rounded-lg border border-white/10">
+          <table className="w-full text-[10px]">
+            <thead className="bg-white/[0.04] text-slate-400">
+              <tr>
+                <th className="px-2 py-1.5 text-left font-bold">Métrica</th>
+                <th className="px-2 py-1.5 text-right font-bold text-emerald-300">Nuevo</th>
+                <th className="px-2 py-1.5 text-right font-bold text-slate-300">Anterior</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filas.map(fila => (
+                <tr key={fila.etiqueta} className="border-t border-white/5">
+                  <td className="px-2 py-1 text-slate-400">{fila.etiqueta}</td>
+                  <td className="px-2 py-1 text-right font-mono font-bold text-white">{fila.nuevo}</td>
+                  <td className="px-2 py-1 text-right font-mono text-slate-300">{fila.legado}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-[10px] leading-relaxed text-slate-500">
+          Ambos motores reciben las mismas muestras, tiempos, jitter, pérdidas y semilla. El motor anterior se ejecuta aislado sólo dentro del laboratorio.
+        </p>
+      </div>
+    )
+  }
 
   const contenidoHojaMovil = () => {
     if (seccionHoja === 'metricas') return renderMetricas()
@@ -602,6 +709,16 @@ export default function LaboratorioSimulacion() {
           </div>
         </div>
         <div className="pointer-events-auto flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setModoAB(v => !v)}
+            className={'hidden items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold shadow-xl transition-colors md:flex ' +
+              (modoAB ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200' : 'border-white/10 bg-slate-950/[0.92] text-slate-300 hover:text-white')}
+            title="Comparar el motor nuevo contra el anterior a 2c85e6b con las mismas muestras"
+          >
+            <Activity size={14} />
+            <span>{modoAB ? 'A/B activo' : 'Comparar A/B'}</span>
+          </button>
           <button
             type="button"
             onClick={() => setPanelesVisibles(v => !v)}
