@@ -15,12 +15,18 @@ import {
   UMBRAL_INTERRUPCION_HISTORIAL_MS,
   VELOCIDADES_HISTORIAL,
   analizarRecorridoHistorial,
+  hayResyncEnRango,
   posicionMotorEnTiempo,
   posicionObservadaEnTiempo,
   siguienteTiempoReproductor,
   type AnalisisRecorridoHistorial,
   type ModoReproductorHistorial,
 } from '@/lib/reproductor-historial'
+import {
+  actualizarDestinoResincronizacion,
+  cancelarResincronizacion,
+  resincronizarMarcador,
+} from '@/lib/movimiento-mapa'
 import {
   ADVERTENCIAS_IMPORTACION_PRIVADA,
   TAMANO_MAXIMO_IMPORTACION_BYTES,
@@ -137,6 +143,7 @@ export default function ReproductorHistorial() {
   const capasRef = useRef<CapasHistorial>(CAPAS_DEFECTO)
   const recorridoRef = useRef<RecorridoHistorial | null>(null)
   const analisisRef = useRef<AnalisisRecorridoHistorial | null>(null)
+  const tiempoAnteriorVistaRef = useRef(0)
 
   const recorridoActual = useMemo(
     () => dataset?.recorridos.find(r => r.id === recorridoId) ?? null,
@@ -181,24 +188,51 @@ export default function ReproductorHistorial() {
   useEffect(() => { modoRef.current = modo }, [modo])
   useEffect(() => { capasRef.current = capas }, [capas])
 
-  const actualizarVistaTiempo = useCallback((tRelMs: number) => {
+  const cancelarTransicionesHistorial = useCallback(() => {
+    for (const marcador of [marcaObservadaRef.current, marcaActualRef.current, marcaLegadoRef.current]) {
+      if (marcador) cancelarResincronizacion(marcador)
+    }
+  }, [])
+
+  const actualizarVistaTiempo = useCallback((tRelMs: number, permitirTransicion = false) => {
     const ruta = recorridoRef.current
     if (!ruta) return
     const dur = duracionRef.current
     const t = Math.max(0, Math.min(dur, tRelMs))
+    const desde = tiempoAnteriorVistaRef.current
+    const esAvanceNormal = permitirTransicion && t >= desde &&
+      (desde === 0 || t - desde <= 1500)
     try {
       const observada = posicionObservadaEnTiempo(ruta.muestras, t)
       marcaObservadaRef.current?.setLatLng([observada.lat, observada.lng])
       let posicionSeguir: { lat: number; lng: number } = observada
       const a = analisisRef.current
       if (a) {
+        if (!permitirTransicion || t < desde) cancelarTransicionesHistorial()
         const pActual = posicionMotorEnTiempo(a.actual.cuadros, t)
         const pLegado = posicionMotorEnTiempo(a.legado.cuadros, t)
-        marcaActualRef.current?.setLatLng([pActual.lat, pActual.lng])
-        marcaLegadoRef.current?.setLatLng([pLegado.lat, pLegado.lng])
+        const aplicarMotor = (
+          marcador: any,
+          p: { lat: number; lng: number },
+          cuadros: AnalisisRecorridoHistorial['actual']['cuadros'],
+        ) => {
+          if (!marcador) return
+          const mover = () => marcador.setLatLng([p.lat, p.lng])
+          const cruzoResync = esAvanceNormal && hayResyncEnRango(cuadros, desde, t)
+          if (cruzoResync) {
+            resincronizarMarcador(marcador, mover)
+          } else if (!actualizarDestinoResincronizacion(marcador, mover)) {
+            mover()
+          }
+        }
+        aplicarMotor(marcaActualRef.current, pActual, a.actual.cuadros)
+        aplicarMotor(marcaLegadoRef.current, pLegado, a.legado.cuadros)
         if (modoRef.current === 'actual') posicionSeguir = pActual
         else if (modoRef.current === 'legado') posicionSeguir = pLegado
+      } else if (!permitirTransicion) {
+        cancelarTransicionesHistorial()
       }
+      tiempoAnteriorVistaRef.current = t
       const slider = sliderRef.current
       if (slider) slider.value = String(Math.round(t))
       if (tiempoTextoRef.current) tiempoTextoRef.current.textContent = formatearTiempoRel(t)
@@ -213,7 +247,7 @@ export default function ReproductorHistorial() {
     } catch {
       // Si el análisis o el mapa todavía no están listos, el próximo efecto redibuja.
     }
-  }, [])
+  }, [cancelarTransicionesHistorial])
 
   const ajustarVista = useCallback(() => {
     const mapa = mapaRef.current
@@ -283,6 +317,9 @@ export default function ReproductorHistorial() {
     window.addEventListener('resize', alRedimensionar)
     return () => {
       window.removeEventListener('resize', alRedimensionar)
+      for (const marcador of [marcaObservadaRef.current, marcaActualRef.current, marcaLegadoRef.current]) {
+        if (marcador) cancelarResincronizacion(marcador)
+      }
       mapa.remove()
       mapaRef.current = null
       capaTilesRef.current = null
@@ -368,6 +405,8 @@ export default function ReproductorHistorial() {
     const L: typeof import('leaflet') = require('leaflet')
     duracionRef.current = resumenInmediato.duracionMs
     tiempoRef.current = 0
+    tiempoAnteriorVistaRef.current = 0
+    cancelarTransicionesHistorial()
     recorridoRef.current = ruta
     if (sliderRef.current) {
       sliderRef.current.max = String(resumenInmediato.duracionMs)
@@ -411,7 +450,7 @@ export default function ReproductorHistorial() {
     ajustarVista()
     sincronizarCapas()
     actualizarVistaTiempo(0)
-  }, [mapoListo, recorridoActual, resumenInmediato, ajustarVista, sincronizarCapas, actualizarVistaTiempo])
+  }, [mapoListo, recorridoActual, resumenInmediato, ajustarVista, sincronizarCapas, actualizarVistaTiempo, cancelarTransicionesHistorial])
 
   // Marcas de resincronización simuladas del modo activo.
   useEffect(() => {
@@ -469,7 +508,7 @@ export default function ReproductorHistorial() {
       const dur = duracionRef.current
       const nuevo = siguienteTiempoReproductor(tiempoRef.current, Math.min(100, delta), velocidadRef.current, dur)
       tiempoRef.current = nuevo
-      actualizarVistaTiempo(nuevo)
+      actualizarVistaTiempo(nuevo, true)
       if (nuevo >= dur) {
         setCorriendo(false)
         return
@@ -494,6 +533,7 @@ export default function ReproductorHistorial() {
       const texto = await archivo.text()
       const nuevoDataset = parsearDatasetHistorial(texto)
       if (!nuevoDataset.recorridos.length) throw new Error('El archivo no contiene recorridos para reproducir')
+      cancelarTransicionesHistorial()
       setDataset(nuevoDataset)
       setNombreArchivo(archivo.name)
       setError('')
@@ -513,7 +553,9 @@ export default function ReproductorHistorial() {
   const fijarTiempo = (valor: number) => {
     const dur = duracionRef.current
     const t = Math.max(0, Math.min(dur, Number.isFinite(valor) ? valor : 0))
+    cancelarTransicionesHistorial()
     tiempoRef.current = t
+    tiempoAnteriorVistaRef.current = t
     actualizarVistaTiempo(t)
   }
 
@@ -521,14 +563,18 @@ export default function ReproductorHistorial() {
 
   const reiniciar = () => {
     setCorriendo(false)
+    cancelarTransicionesHistorial()
     tiempoRef.current = 0
+    tiempoAnteriorVistaRef.current = 0
     actualizarVistaTiempo(0)
   }
 
   const alternarReproduccion = () => {
     if (!recorridoActual) return
     if (!corriendo && tiempoRef.current >= duracionRef.current) {
+      cancelarTransicionesHistorial()
       tiempoRef.current = 0
+      tiempoAnteriorVistaRef.current = 0
       actualizarVistaTiempo(0)
     }
     setCorriendo(c => !c)
@@ -536,8 +582,10 @@ export default function ReproductorHistorial() {
 
   const cambiarRecorrido = (id: string) => {
     setCorriendo(false)
+    cancelarTransicionesHistorial()
     setRecorridoId(id)
     tiempoRef.current = 0
+    tiempoAnteriorVistaRef.current = 0
   }
 
   const cambiarModo = (nuevo: ModoReproductorHistorial) => {

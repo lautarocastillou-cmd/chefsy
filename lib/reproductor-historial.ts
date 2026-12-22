@@ -22,6 +22,18 @@ export type CuadroMotorHistorial = {
   lat: number
   lng: number
   rumbo: number
+  /** true cuando este cuadro es una discontinuidad de resincronización. */
+  resincronizado: boolean
+  /**
+   * Tiempo relativo efectivo de la muestra que produjo la discontinuidad.
+   * Permite conservar el evento aunque el remuestreo visual descarte cuadros.
+   */
+  tEventoRelMs?: number | null
+}
+
+export type OpcionesSimulacionHistorial = {
+  pasoMs?: number
+  maxCuadros?: number
 }
 
 export type MarcaResyncHistorial = {
@@ -79,6 +91,13 @@ type ReproductorMinimo = {
     punto: Punto; rumbo: number; final: boolean; resincronizado?: boolean
   } | undefined
   pendiente: () => boolean
+}
+
+export type PosicionMotorHistorial = {
+  lat: number
+  lng: number
+  rumbo: number
+  resincronizado: boolean
 }
 
 const rumboEntre = (a: MuestraHistorial, b: MuestraHistorial) => {
@@ -151,6 +170,7 @@ function marcasInterrupcionesDe(muestras: MuestraHistorial[], inicioMs: number):
 export function simularMotorHistorial(
   muestras: MuestraHistorial[],
   tipo: MotorHistorial,
+  opciones: OpcionesSimulacionHistorial = {},
 ): MetricasMotorHistorial {
   if (muestras.length < 2) throw new Error('El recorrido necesita al menos dos muestras')
   const inicioMs = muestras[0].t
@@ -184,15 +204,47 @@ export function simularMotorHistorial(
   }
   let velocidadReferenciaMps = 0
 
-  const pasosTotales = Math.max(1, Math.ceil(duracionMs / PASO_SIMULACION_HISTORIAL_MS))
-  const cadaCuadro = Math.max(1, Math.ceil(pasosTotales / MAX_CUADROS_POR_MOTOR))
+  const pasoMs = Math.max(1, Math.min(1000, Math.floor(opciones.pasoMs ?? PASO_SIMULACION_HISTORIAL_MS)))
+  const maxCuadros = Math.max(2, Math.floor(opciones.maxCuadros ?? MAX_CUADROS_POR_MOTOR))
+  const pasosTotales = Math.max(1, Math.ceil(duracionMs / pasoMs))
+  const cadaCuadro = Math.max(1, Math.ceil(pasosTotales / maxCuadros))
   let iteracion = 0
   let tObj = 0
   let ultimoCuadroRegistrado = 0
+  const eventosEntregadosEstePaso: { relMs: number; punto: Punto }[] = []
+
+  const registrarCuadro = (
+    t: number,
+    pos: Punto,
+    rumboCuadro: number,
+    resincronizado = false,
+    tEventoRelMs: number | null = null,
+  ) => {
+    const ultimo = cuadros[cuadros.length - 1]
+    if (ultimo && t <= ultimo.t) {
+      if (resincronizado && ultimo.t === t) {
+        ultimo.lat = pos[0]
+        ultimo.lng = pos[1]
+        ultimo.rumbo = rumboCuadro
+        ultimo.resincronizado = true
+        ultimo.tEventoRelMs = tEventoRelMs ?? ultimo.tEventoRelMs ?? t
+      }
+      return
+    }
+    cuadros.push({
+      t,
+      lat: pos[0],
+      lng: pos[1],
+      rumbo: rumboCuadro,
+      resincronizado,
+      tEventoRelMs,
+    })
+  }
 
   while (true) {
     const dt = tObj - tiempoMetricasPrevio
     const pendienteAntes = motor.pendiente()
+    eventosEntregadosEstePaso.length = 0
     // Las muestras observadas se entregan en su timestamp relativo real,
     // conservando los huecos; no se generan puntos intermedios.
     while (indiceEvento < muestras.length &&
@@ -203,6 +255,7 @@ export function simularMotorHistorial(
       const extra = m.precision !== undefined ? { precision: m.precision } : undefined
       const anterior = ultimaObs
       motor.agregar([m.lat, m.lng], m.t, ahoraEvento, [], 0, extra)
+      eventosEntregadosEstePaso.push({ relMs, punto: [m.lat, m.lng] })
       const dtObs = (m.t - anterior.tServidor) / 1000
       if (dtObs > 0) {
         const distObs = distanciaMetros(
@@ -216,6 +269,7 @@ export function simularMotorHistorial(
     }
 
     let movimiento = 0
+    let resyncRegistradoEnIteracion = false
     if (tObj > 0) {
       const estado = motor.avanzar(baseLocal + tObj)
       if (estado) {
@@ -226,9 +280,26 @@ export function simularMotorHistorial(
         if (movimiento > mayorSaltoVisualM) mayorSaltoVisualM = movimiento
         if (estado.resincronizado) {
           resincronizaciones++
+          const eventoCoincidente = [...eventosEntregadosEstePaso].reverse().find(ev =>
+            distanciaMetros(
+              { lat: ev.punto[0], lng: ev.punto[1] },
+              { lat: estado.punto[0], lng: estado.punto[1] },
+            ) < 1,
+          )
+          const eventoRel = eventoCoincidente?.relMs ??
+            eventosEntregadosEstePaso[eventosEntregadosEstePaso.length - 1]?.relMs ??
+            tObj
+          let tResync = Math.min(tObj, Math.max(0, eventoRel))
+          const ultimoCuadro = cuadros[cuadros.length - 1]
+          if (ultimoCuadro && tResync <= ultimoCuadro.t) {
+            tResync = tObj > ultimoCuadro.t ? ultimoCuadro.t + 1 : ultimoCuadro.t + 1
+            tResync = Math.min(Math.max(tResync, ultimoCuadro.t + 1), tObj + 1)
+          }
+          registrarCuadro(tResync, estado.punto, estado.rumbo, true, tResync)
+          resyncRegistradoEnIteracion = true
           if (marcasResync.length < 5000) {
             marcasResync.push({
-              tRelMs: tObj,
+              tRelMs: tResync,
               lat: estado.punto[0],
               lng: estado.punto[1],
             })
@@ -260,14 +331,17 @@ export function simularMotorHistorial(
 
     tiempoMetricasPrevio = tObj
     const debeRegistrar = tObj === 0 || tObj === duracionMs ||
-      (iteracion % cadaCuadro === 0 && tObj - ultimoCuadroRegistrado >= PASO_SIMULACION_HISTORIAL_MS)
-    if (debeRegistrar) {
-      cuadros.push({ t: tObj, lat: visible[0], lng: visible[1], rumbo })
+      (iteracion % cadaCuadro === 0 && tObj - ultimoCuadroRegistrado >= pasoMs)
+    if (debeRegistrar && !resyncRegistradoEnIteracion) {
+      registrarCuadro(tObj, visible, rumbo)
       ultimoCuadroRegistrado = tObj
+    } else if (resyncRegistradoEnIteracion) {
+      const ultimoCuadro = cuadros[cuadros.length - 1]
+      if (ultimoCuadro) ultimoCuadroRegistrado = ultimoCuadro.t
     }
     if (tObj >= duracionMs) break
     iteracion++
-    tObj = Math.min(duracionMs, iteracion * PASO_SIMULACION_HISTORIAL_MS)
+    tObj = Math.min(duracionMs, iteracion * pasoMs)
   }
 
   const resumen = resumirRecorrido(muestras)
@@ -383,8 +457,6 @@ export function indiceCuadroEnTiempo(cuadros: CuadroMotorHistorial[], tRelMs: nu
   return mejor
 }
 
-export type PosicionMotorHistorial = { lat: number; lng: number; rumbo: number }
-
 export function posicionMotorEnTiempo(
   cuadros: CuadroMotorHistorial[],
   tRelMs: number,
@@ -393,7 +465,14 @@ export function posicionMotorEnTiempo(
   const indice = indiceCuadroEnTiempo(cuadros, tRelMs)
   const actual = cuadros[indice]
   const siguiente = cuadros[indice + 1]
-  if (!siguiente) return { lat: actual.lat, lng: actual.lng, rumbo: actual.rumbo }
+  if (!siguiente) {
+    return { lat: actual.lat, lng: actual.lng, rumbo: actual.rumbo, resincronizado: Boolean(actual.resincronizado) }
+  }
+  // Una discontinuidad de resincronización no se interpola: antes del
+  // instante efectivo se conserva la última posición realmente disponible.
+  if (siguiente.resincronizado) {
+    return { lat: actual.lat, lng: actual.lng, rumbo: actual.rumbo, resincronizado: Boolean(actual.resincronizado) }
+  }
   const dt = siguiente.t - actual.t
   const fraccion = dt > 0 ? Math.max(0, Math.min(1, (tRelMs - actual.t) / dt)) : 0
   const delta = ((siguiente.rumbo - actual.rumbo + 540) % 360) - 180
@@ -401,7 +480,28 @@ export function posicionMotorEnTiempo(
     lat: actual.lat + (siguiente.lat - actual.lat) * fraccion,
     lng: actual.lng + (siguiente.lng - actual.lng) * fraccion,
     rumbo: (actual.rumbo + delta * fraccion + 360) % 360,
+    resincronizado: Boolean(actual.resincronizado),
   }
+}
+
+/** true si hay un cuadro de resincronización en (desde, hasta]. */
+export function hayResyncEnRango(
+  cuadros: CuadroMotorHistorial[],
+  desdeExclusivo: number,
+  hastaInclusivo: number,
+): boolean {
+  if (!cuadros.length || hastaInclusivo <= desdeExclusivo) return false
+  let lo = 0
+  let hi = cuadros.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (cuadros[mid].t <= desdeExclusivo) lo = mid + 1
+    else hi = mid
+  }
+  for (let i = lo; i < cuadros.length && cuadros[i].t <= hastaInclusivo; i++) {
+    if (cuadros[i].resincronizado) return true
+  }
+  return false
 }
 
 export function siguienteTiempoReproductor(

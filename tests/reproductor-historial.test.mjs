@@ -26,6 +26,7 @@ const {
   posicionMotorEnTiempo,
   indiceMuestraEnTiempo,
   indiceCuadroEnTiempo,
+  hayResyncEnRango,
   siguienteTiempoReproductor,
   firmaCalendarioHistorial,
   MAX_DURACION_SIMULACION_HISTORIAL_MS,
@@ -196,6 +197,11 @@ test('7B: la vista histórica está protegida por admin, importa localmente y no
   assert.doesNotMatch(ui, /supabase\.from|createClient|@supabase\//)
   assert.match(ui, /setTimeout\([\s\S]{0,800}?analizarRecorridoHistorial/)
   assert.match(ui, /requestAnimationFrame/)
+  assert.match(ui, /actualizarVistaTiempo\(nuevo, true\)/)
+  assert.match(ui, /resincronizarMarcador\(marcador, mover\)/)
+  assert.match(ui, /actualizarDestinoResincronizacion\(marcador, mover\)/)
+  assert.match(ui, /cancelarTransicionesHistorial/)
+  assert.match(ui, /hayResyncEnRango/)
   assert.match(ui, /siguienteTiempoReproductor/)
   assert.match(ui, /VELOCIDADES_HISTORIAL/)
   assert.match(ui, /moverTiempo\(-5000\)/)
@@ -232,4 +238,59 @@ test('7B: las etiquetas del historial cubren las categorías de selección 7A', 
   assert.equal('precision' in ds.recorridos[0].muestras[0], false)
   const analisis = analizarRecorridoHistorial(ds.recorridos[0])
   assert.equal(analisis.observadas.tienePrecision, false)
+})
+
+test('7B.1A: Astra — nunca anticipa la posición futura antes de un resync', () => {
+  const muestras = [
+    muestra(0, 0), muestra(5000, 50), muestra(30_000, 300), muestra(35_000, 350),
+  ]
+  const a = analizarRecorridoHistorial(recorrido('local-0004', muestras))
+  const cuadros = a.actual.cuadros
+  const resync = cuadros.find(c => c.resincronizado)
+  assert.ok(resync, 'hay un cuadro marcado como resincronización')
+  assert.ok(Math.abs(resync.t - 30_000) < 1e-6, 'tiempo efectivo del evento: ' + resync.t)
+  assert.equal(resync.tEventoRelMs, 30_000)
+  assert.ok(Math.abs(resync.lat - muestra(30_000, 300).lat) < 1e-9)
+  assert.equal(hayResyncEnRango(cuadros, 0, 29_999), false)
+  assert.equal(hayResyncEnRango(cuadros, 0, 30_000), true)
+  assert.equal(hayResyncEnRango(cuadros, 30_000, 35_000), false)
+
+  // Antes del instante de la recuperación: exactamente 50 m, sin interpolar 234 m.
+  for (const tRel of [29_960, 29_999]) {
+    const p = posicionMotorEnTiempo(cuadros, tRel)
+    assert.ok(Math.abs(p.lat - muestra(5000, 50).lat) < 1e-9, 'antes del resync: ' + p.lat)
+    assert.equal(p.resincronizado, false)
+  }
+  // En el instante efectivo se aplica la discontinuidad.
+  const enResync = posicionMotorEnTiempo(cuadros, 30_000)
+  assert.ok(Math.abs(enResync.lat - muestra(30_000, 300).lat) < 1e-9)
+  assert.equal(enResync.resincronizado, true)
+  // Después del resync sigue el movimiento normal determinista.
+  const despues = posicionMotorEnTiempo(cuadros, 35_000)
+  assert.ok(despues.lat >= enResync.lat - 1e-9)
+  assert.equal(despues.resincronizado, false)
+
+  // Consultas repetidas y en orden inverso (seek/retroceso) son deterministas.
+  const consultas = [35_000, 30_000, 29_999, 5000, 30_000, 29_999]
+  const r1 = consultas.map(tRel => posicionMotorEnTiempo(cuadros, tRel))
+  const r2 = [...consultas].reverse().map(tRel => posicionMotorEnTiempo(cuadros, tRel)).reverse()
+  assert.deepEqual(r1, r2)
+  assert.deepEqual(r1[1], r1[4])
+})
+
+test('7B.1A: el remuestreo visual conserva el cuadro de resincronización', () => {
+  const muestras = [
+    muestra(0, 0), muestra(5000, 50), muestra(30_000, 300), muestra(35_000, 350),
+  ]
+  // Fuerza un remuestreo agresivo de cuadros sobre 35 s.
+  const m = simularMotorHistorial(muestras, 'actual', { maxCuadros: 4 })
+  const resyncs = m.cuadros.filter(c => c.resincronizado)
+  assert.equal(resyncs.length, 1)
+  assert.ok(Math.abs(resyncs[0].t - 30_000) < 1e-6)
+  assert.ok(m.cuadros.length <= 8, 'cuadros acotados por el remuestreo: ' + m.cuadros.length)
+  assert.ok(Math.abs(posicionMotorEnTiempo(m.cuadros, 29_999).lat - muestra(5000, 50).lat) < 1e-9)
+  assert.ok(Math.abs(posicionMotorEnTiempo(m.cuadros, 30_000).lat - muestra(30_000, 300).lat) < 1e-9)
+  for (let i = 1; i < m.cuadros.length; i++) {
+    assert.ok(m.cuadros[i].t > m.cuadros[i - 1].t, 'cuadros estrictamente ordenados')
+  }
 })
