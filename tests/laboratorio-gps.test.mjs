@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
 import { registerHooks } from 'node:module'
 
 if (!globalThis.__chefsyResolverPruebas) {
@@ -21,7 +22,9 @@ if (!globalThis.__chefsyResolverPruebas) {
 const { crearMedidorCuadros } = await import('../lib/metricas-cuadros.ts')
 
 const {
+  calendariosLaboratorioIguales,
   compararMotoresLaboratorio,
+  compararMotoresLaboratorioAsync,
   crearSimuladorLaboratorio,
   ejecutarSimulacionLaboratorio,
   generarRutaSintetica,
@@ -221,7 +224,9 @@ test('6D.3: las métricas contabilizan silencios, cola agotada y resincronizacio
     recuperacionSenal: true, semilla: 42,
   }, 70_000)
   const m = r.metricas
-  assert.ok(m.tiempoDetenidoIncorrectoMs > 1000, 'contabiliza ausencia de señal: ' + m.tiempoDetenidoIncorrectoMs)
+  assert.ok(m.tiempoDetenidoEsperandoDatosMs > 1000, 'contabiliza espera de datos: ' + m.tiempoDetenidoEsperandoDatosMs)
+  assert.ok(m.tiempoDetenidoIncorrectoMs >= 0)
+  assert.ok(m.tiempoDetenidoIncorrectoMs < m.tiempoDetenidoEsperandoDatosMs)
   assert.ok(m.latenciaVisualMs > 0)
   assert.ok(m.resincronizaciones >= 1, 'la vuelta tras el silencio queda resincronizada')
   assert.equal(m.movimientoFicticioMs, 0)
@@ -255,4 +260,141 @@ test('6D.4: comparación A/B entrega ambos motores las mismas muestras y métric
   const comp20 = compararMotoresLaboratorio({ ...base, cadetes: 20, intervaloGpsMs: 5000 }, 15_000)
   assert.equal(comp20.mismasMuestras, true)
   assert.equal(comp20.nuevo.muestrasRecibidas, comp20.legado.muestrasRecibidas)
+})
+
+test('6E.3: el calendario sintético es causal y conserva orden, coordenadas y precisión', () => {
+  const sim = crearSimuladorLaboratorio({
+    cadetes: 4, intervaloGpsMs: 2500, jitterRedMs: 1200, perdidaPaquetesPct: 15,
+    fueraDeOrden: true, senalIrregular: true, precisionGpsM: 45, semilla: 20261221,
+    semaforos: false,
+  }, { duracionMaximaMs: 40_000 })
+  for (let t = 0; t < 30_000; t += 16) sim.avanzarSimulacion(16)
+  const cal = sim.calendario()
+  assert.ok(cal.length > 0)
+  let huboRetraso = false
+  const ultimaLlegada = new Map()
+  for (const ev of cal) {
+    assert.ok(ev.llegadaMs >= ev.tiempoVerdaderoMs,
+      'la muestra nunca llega antes de generarse: ' + ev.llegadaMs + ' < ' + ev.tiempoVerdaderoMs)
+    if (ev.llegadaMs > ev.tiempoVerdaderoMs) huboRetraso = true
+    assert.ok(Number.isFinite(ev.tServidor))
+    assert.equal(ev.precision, 45)
+    assert.ok(Number.isFinite(ev.punto[0]) && Number.isFinite(ev.punto[1]))
+    const previa = ultimaLlegada.get(ev.cadeteId)
+    if (previa !== undefined) assert.ok(ev.llegadaMs >= previa, 'orden por llegada')
+    ultimaLlegada.set(ev.cadeteId, ev.llegadaMs)
+  }
+  assert.ok(huboRetraso, 'el jitter añade latencia causal')
+  assert.ok(cal.some(ev => ev.banderas.fueraDeOrden), 'se conserva el caso fuera de orden')
+
+  // Sin condiciones extra, todo retraso de jitter queda en [0, jitterRedMs].
+  const limpio = crearSimuladorLaboratorio({
+    cadetes: 1, intervaloGpsMs: 2500, jitterRedMs: 700, semilla: 5, semaforos: false,
+  }, { duracionMaximaMs: 20_000 })
+  for (const ev of limpio.calendario()) {
+    const retraso = ev.llegadaMs - ev.tiempoVerdaderoMs
+    assert.ok(retraso >= 0 && retraso <= 700, 'retraso causal acotado: ' + retraso)
+  }
+})
+
+test('6E.3: A/B compara el calendario completo y no sólo los conteos', () => {
+  const base = {
+    cadetes: 5, velocidadKmh: 40, semaforos: false, semilla: 808,
+    jitterRedMs: 900, perdidaPaquetesPct: 20, recuperacionSenal: true,
+    correccionBrusca: true, desvio: true, fueraDeOrden: true, cambioCadete: true,
+  }
+  const comp = compararMotoresLaboratorio({ ...base, intervaloGpsMs: 2500 }, 30_000)
+  assert.equal(comp.calendarioIgual, true)
+  assert.equal(comp.mismasMuestras, true)
+  assert.ok(comp.eventosCalendario > 0)
+  assert.equal(comp.nuevo.muestrasRecibidas, comp.legado.muestrasRecibidas)
+  const simA = crearSimuladorLaboratorio({ ...base, intervaloGpsMs: 2500, motor: 'nuevo' }, { duracionMaximaMs: 30_000 })
+  const simB = crearSimuladorLaboratorio({ ...base, intervaloGpsMs: 2500, motor: 'legado' }, { duracionMaximaMs: 30_000 })
+  const calA = simA.calendario()
+  const calB = simB.calendario()
+  assert.equal(calendariosLaboratorioIguales(calA, calB), true)
+  const alterado = calA.map((ev, i) => i === 0 ? { ...ev, punto: [ev.punto[0] + 0.0001, ev.punto[1]] } : ev)
+  assert.equal(calendariosLaboratorioIguales(calA, alterado), false, 'detecta cambios de coordenadas')
+  const alteradoTs = calA.map((ev, i) => i === 1 ? { ...ev, tServidor: ev.tServidor + 1 } : ev)
+  assert.equal(calendariosLaboratorioIguales(calA, alteradoTs), false, 'detecta cambios de timestamp')
+})
+
+test('6E.3: comparación A/B asíncrona cede el hilo, reporta progreso y se cancela', async () => {
+  const progreso = []
+  let ticks = 0
+  const timer = setInterval(() => { ticks++ }, 0)
+  try {
+    const comp = await compararMotoresLaboratorioAsync({
+      cadetes: 20, intervaloGpsMs: 5000, velocidadKmh: 40, semilla: 314,
+      semaforos: false, jitterRedMs: 300, perdidaPaquetesPct: 10,
+    }, 30_000, { alProgreso: p => progreso.push(p) })
+    assert.ok(comp)
+    assert.equal(comp.mismasMuestras, true)
+    assert.equal(comp.calendarioIgual, true)
+    assert.ok(progreso.length > 1, 'avanza por lotes')
+    assert.ok(progreso.every((p, i) => i === 0 || p >= progreso[i - 1]))
+    assert.equal(progreso.at(-1), 1)
+    assert.ok(ticks > 0, 'devolvió el hilo al navegador entre lotes')
+  } finally {
+    clearInterval(timer)
+  }
+  let consultas = 0
+  const cancelada = await compararMotoresLaboratorioAsync({
+    cadetes: 20, intervaloGpsMs: 5000, semilla: 314, semaforos: false,
+  }, 30_000, { pasosPorLote: 8, cancelado: () => ++consultas > 2 })
+  assert.equal(cancelada, null)
+  assert.ok(consultas >= 2)
+})
+
+test('6E.3: tiempos normalizados por cadete muestran flota, porcentaje y latencia separada', () => {
+  const r = ejecutarSimulacionLaboratorio({
+    cadetes: 20, intervaloGpsMs: 2500, velocidadKmh: 40, semaforos: false,
+    recuperacionSenal: true, correccionBrusca: true, semilla: 42,
+  }, 70_000)
+  const m = r.metricas
+  const n = m.cadetesActivos
+  assert.equal(n, 20)
+  const cerca = (a, b, eps = 1e-6, msg = '') =>
+    assert.ok(Math.abs(a - b) <= eps, (msg || 'valor') + ': ' + a + ' vs ' + b)
+  cerca(m.tiempoDetenidoIncorrectoFlotaMs, m.tiempoDetenidoIncorrectoMs * n, 1e-6, 'detenido con cola')
+  cerca(m.tiempoDetenidoEsperandoDatosFlotaMs, m.tiempoDetenidoEsperandoDatosMs * n, 1e-6, 'esperando datos')
+  cerca(m.movimientoFicticioFlotaMs, m.movimientoFicticioMs * n, 1e-6, 'movimiento ficticio')
+  cerca(m.vibracionDetencionFlotaMs, m.vibracionDetencionMs * n, 1e-6, 'vibración')
+  const flotaTotal = m.tiempoSimuladoMs * n
+  cerca(m.porcentajeTiempoDetenidoIncorrecto, m.tiempoDetenidoIncorrectoFlotaMs / flotaTotal * 100, 1e-4, '% con cola')
+  cerca(m.porcentajeTiempoDetenidoEsperandoDatos, m.tiempoDetenidoEsperandoDatosFlotaMs / flotaTotal * 100, 1e-4, '% esperando')
+  cerca(m.porcentajeVibracionDetencion, m.vibracionDetencionFlotaMs / flotaTotal * 100, 1e-4, '% vibración')
+  cerca(m.latenciaVisualMs, m.latenciaColaMs + m.latenciaEsperaDatosMs, 1e-6, 'latencia separada')
+  assert.ok(m.tiempoDetenidoEsperandoDatosMs > 0)
+  assert.ok(m.porcentajeTiempoDetenidoEsperandoDatos > 0)
+  assert.ok(m.tiempoDetenidoIncorrectoMs >= 0)
+  assert.ok(m.tiempoDetenidoIncorrectoMs < m.tiempoDetenidoEsperandoDatosMs)
+  assert.equal(m.correccionesAplicadas + m.correccionesRetenidas, m.correccionesImportantes)
+  cerca(m.resincronizacionesPorCadete, m.resincronizaciones / n, 1e-9, 'resync/cadete')
+  cerca(m.correccionesImportantesPorCadete, m.correccionesImportantes / n, 1e-9, 'correcciones/cadete')
+})
+
+test('6E.3: las resincronizaciones no contaminan la velocidad del laboratorio', () => {
+  const r = ejecutarSimulacionLaboratorio({
+    cadetes: 1, intervaloGpsMs: 2500, velocidadKmh: 40, semaforos: false,
+    recuperacionSenal: true, correccionBrusca: true, semilla: 42,
+  }, 70_000)
+  const m = r.metricas
+  assert.ok(m.resincronizaciones >= 1)
+  assert.ok(Number.isFinite(m.desviacionVelocidadKmh) && m.desviacionVelocidadKmh < 50,
+    'desviación de velocidad acotada: ' + m.desviacionVelocidadKmh)
+  assert.ok(Number.isFinite(m.variacionVelocidadKmh) && m.variacionVelocidadKmh < 30,
+    'variación de velocidad acotada: ' + m.variacionVelocidadKmh)
+})
+
+test('6E.3: la UI del laboratorio usa A/B asíncrono, duración 90/120 s y señal de resincronización', async () => {
+  const ui = await fs.readFile(new URL('../components/maptest/LaboratorioSimulacion.tsx', import.meta.url), 'utf8')
+  assert.match(ui, /DURACIONES_AB = \[90_000, 120_000\]/)
+  assert.match(ui, /compararMotoresLaboratorioAsync/)
+  assert.doesNotMatch(ui, /compararMotoresLaboratorio\(/)
+  assert.match(ui, /duracionAB/)
+  assert.match(ui, /Calculando comparación A\/B/)
+  assert.match(ui, /capaSenalesRef/)
+  assert.match(ui, /Resincronización/)
+  assert.match(ui, /textoFlota/)
 })

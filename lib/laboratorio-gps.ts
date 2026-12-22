@@ -324,6 +324,9 @@ type CadeteSimulado = {
   reproductor: ReproductorLaboratorio
   velocidadVisualMs: number
   velocidadVisualPreviaMs: number
+  velocidadMetricaMs: number
+  omitirSiguienteVariacion: boolean
+  resincronizaciones: number
   detenidaAcumuladaMs: number
   ultimoVisible: PuntoLaboratorio
   rumboVisual: number
@@ -349,6 +352,7 @@ export type EstadoCadeteLaboratorio = {
   pendiente: boolean
   detenido: boolean
   prolongada: boolean
+  resincronizaciones: number
 }
 
 export type MetricasLaboratorio = {
@@ -359,18 +363,37 @@ export type MetricasLaboratorio = {
   muestrasRecibidas: number
   muestrasDescartadas: number
   correccionesImportantes: number
+  correccionesAplicadas: number
+  correccionesRetenidas: number
+  correccionesImportantesPorCadete: number
   consultasRespaldoSimuladas: number
   cambiosCadete: number
   mayorSaltoVisualM: number
   mayorSaltoNoResyncM: number
   resincronizaciones: number
+  resincronizacionesPorCadete: number
+  /** Tiempo detenido con verdad en movimiento y cola pendiente (defecto del motor). Por cadete. */
   tiempoDetenidoIncorrectoMs: number
+  tiempoDetenidoIncorrectoFlotaMs: number
+  porcentajeTiempoDetenidoIncorrecto: number
+  /** Tiempo detenido con verdad en movimiento pero sin cola: esperando la próxima muestra. Por cadete. */
+  tiempoDetenidoEsperandoDatosMs: number
+  tiempoDetenidoEsperandoDatosFlotaMs: number
+  porcentajeTiempoDetenidoEsperandoDatos: number
+  /** Movimiento visual sin cola pendiente. Por cadete, acumulado de flota y porcentaje. */
   movimientoFicticioMs: number
+  movimientoFicticioFlotaMs: number
+  porcentajeMovimientoFicticio: number
   desviacionVelocidadKmh: number
   variacionVelocidadKmh: number
   vibracionDetencionMs: number
+  vibracionDetencionFlotaMs: number
+  porcentajeVibracionDetencion: number
   desviacionTrayectoriaM: number
+  /** Latencia visual total y su separación entre cola de animación y espera de datos. */
   latenciaVisualMs: number
+  latenciaColaMs: number
+  latenciaEsperaDatosMs: number
   bufferPromedioMs: number
   bufferMaximoMs: number
   procesamientoMotorMs: number
@@ -378,6 +401,22 @@ export type MetricasLaboratorio = {
   calidadSenal: CalidadSenal
   cadetesActivos: number
   intervaloEfectivoMs: number
+}
+
+export type EventoCalendarioLaboratorio = {
+  cadeteId: string
+  indice: number
+  tServidor: number
+  llegadaMs: number
+  tiempoVerdaderoMs: number
+  punto: PuntoLaboratorio
+  precision: number
+  banderas: {
+    brusca?: boolean
+    recuperacion?: boolean
+    fueraDeOrden?: boolean
+    irregular?: boolean
+  }
 }
 
 export type ResultadoLaboratorio = {
@@ -390,6 +429,7 @@ export type SimuladorLaboratorio = {
   rutas: () => { id: string; puntos: PuntoLaboratorio[] }[]
   avanzarSimulacion: (deltaMs: number) => void
   estado: () => ResultadoLaboratorio
+  calendario: () => EventoCalendarioLaboratorio[]
   reiniciar: (config?: Partial<ConfiguracionLaboratorio>) => void
 }
 
@@ -421,18 +461,33 @@ export function crearSimuladorLaboratorio(
     muestrasRecibidas: 0,
     muestrasDescartadas: 0,
     correccionesImportantes: 0,
+    correccionesAplicadas: 0,
+    correccionesRetenidas: 0,
+    correccionesImportantesPorCadete: 0,
     consultasRespaldoSimuladas: 0,
     cambiosCadete: 0,
     mayorSaltoVisualM: 0,
     mayorSaltoNoResyncM: 0,
     resincronizaciones: 0,
+    resincronizacionesPorCadete: 0,
     tiempoDetenidoIncorrectoMs: 0,
+    tiempoDetenidoIncorrectoFlotaMs: 0,
+    porcentajeTiempoDetenidoIncorrecto: 0,
+    tiempoDetenidoEsperandoDatosMs: 0,
+    tiempoDetenidoEsperandoDatosFlotaMs: 0,
+    porcentajeTiempoDetenidoEsperandoDatos: 0,
     movimientoFicticioMs: 0,
+    movimientoFicticioFlotaMs: 0,
+    porcentajeMovimientoFicticio: 0,
     desviacionVelocidadKmh: 0,
     variacionVelocidadKmh: 0,
     vibracionDetencionMs: 0,
+    vibracionDetencionFlotaMs: 0,
+    porcentajeVibracionDetencion: 0,
     desviacionTrayectoriaM: 0,
     latenciaVisualMs: 0,
+    latenciaColaMs: 0,
+    latenciaEsperaDatosMs: 0,
     bufferPromedioMs: 0,
     bufferMaximoMs: 0,
     procesamientoMotorMs: 0,
@@ -447,9 +502,15 @@ export function crearSimuladorLaboratorio(
     cuentaVariacionVelocidad: 0,
     sumaDesviacionTrayectoria: 0,
     sumaLatencia: 0,
+    sumaLatenciaCola: 0,
+    sumaLatenciaDatos: 0,
     sumasBuffer: 0,
     estrellasMetricas: 0,
     sumaSaltoPorPasos: 0,
+    detenidoIncorrectoMs: 0,
+    detenidoEsperandoDatosMs: 0,
+    movimientoFicticioMs: 0,
+    vibracionDetencionMs: 0,
   }
 
   const crearMotor = (origen: PuntoLaboratorio, marca: number, rumbo: number): ReproductorLaboratorio => {
@@ -466,7 +527,9 @@ export function crearSimuladorLaboratorio(
         metricas: () => ({ velocidad: 0, colchonObjetivoMs: 0, calidad: 'excelente' }),
       }
     }
-    const nuevo = crearReproductorGps(origen, marca, rumbo)
+    const nuevo = crearReproductorGps(origen, marca, rumbo, {
+      intervaloEsperadoMs: intervaloEfectivoLaboratorio(config),
+    })
     return {
       agregar: (fin, t, ahora, ruta = [], indice = 0, extra) =>
         nuevo.agregar(fin, t, ahora, ruta, indice, extra),
@@ -560,14 +623,16 @@ export function crearSimuladorLaboratorio(
         recuperacionPuesta = true
         banderas.recuperacion = true
       }
-      const jitterAleatorio = config.jitterRedMs > 0 ? (rng() * 2 - 1) * config.jitterRedMs : 0
-      let llegada = t + jitterAleatorio
+      // Retraso causal: la red sólo puede añadir latencia; una muestra nunca
+      // llega antes del instante en que se generó la posición GPS.
+      const jitterAleatorio = config.jitterRedMs > 0 ? rng() * config.jitterRedMs : 0
+      let llegada = t + Math.max(0, jitterAleatorio)
       if (irregular) llegada += Math.min(3000, intervalo * 0.8)
       if (config.fueraDeOrden && i > 0 && i % 11 === 0) {
         banderas.fueraDeOrden = true
         llegada += intervalo * 2 + config.jitterRedMs * 2 + (config.senalIrregular ? 3000 : 0)
       }
-      if (llegada < 0) llegada = 0
+      if (llegada < t) llegada = t
       eventos.push({
         tServidor: TIEMPO_BASE + t,
         llegadaMs: llegada,
@@ -586,6 +651,10 @@ export function crearSimuladorLaboratorio(
     cadete.reproductor = crearMotor(verdad.punto, TIEMPO_BASE + tiempoMs, verdad.rumbo)
     cadete.ultimoVisible = [...verdad.punto] as PuntoLaboratorio
     cadete.rumboVisual = verdad.rumbo
+    cadete.velocidadVisualMs = 0
+    cadete.velocidadVisualPreviaMs = 0
+    cadete.velocidadMetricaMs = 0
+    cadete.omitirSiguienteVariacion = false
     cadete.ultimaVerdad = verdad
     cadete.ultimaRecepcionMs = tiempoMs
     cadete.siguienteRespaldoMs = tiempoMs + umbralesSaludGps(intervaloEfectivoLaboratorio(config), verdad.detenida).respaldoMs
@@ -611,6 +680,9 @@ export function crearSimuladorLaboratorio(
         reproductor: crearMotor(ruta.puntos[0], TIEMPO_BASE, rumboEntre(ruta.puntos[0], ruta.puntos[1] ?? ruta.puntos[0])),
         velocidadVisualMs: 0,
         velocidadVisualPreviaMs: 0,
+        velocidadMetricaMs: 0,
+        omitirSiguienteVariacion: false,
+        resincronizaciones: 0,
         detenidaAcumuladaMs: 0,
         ultimoVisible: ruta.puntos[0], rumboVisual: 0,
         ultimaVerdad: { punto: ruta.puntos[0], rumbo: 0, velocidadMs: 0, detenida: true, prolongada: false, distancia: 0 },
@@ -642,16 +714,57 @@ export function crearSimuladorLaboratorio(
     Object.assign(metricas, {
       tiempoSimuladoMs: 0, pasosSimulados: 0, muestrasProgramadas: 0, paquetesPerdidos: 0,
       muestrasRecibidas: 0, muestrasDescartadas: 0, correccionesImportantes: 0,
+      correccionesAplicadas: 0, correccionesRetenidas: 0, correccionesImportantesPorCadete: 0,
       consultasRespaldoSimuladas: 0, cambiosCadete: 0, mayorSaltoVisualM: 0,
-      mayorSaltoNoResyncM: 0, resincronizaciones: 0,
-      tiempoDetenidoIncorrectoMs: 0, movimientoFicticioMs: 0, desviacionVelocidadKmh: 0,
-      variacionVelocidadKmh: 0, vibracionDetencionMs: 0,
-      desviacionTrayectoriaM: 0, latenciaVisualMs: 0, bufferPromedioMs: 0,
+      mayorSaltoNoResyncM: 0, resincronizaciones: 0, resincronizacionesPorCadete: 0,
+      tiempoDetenidoIncorrectoMs: 0, tiempoDetenidoIncorrectoFlotaMs: 0,
+      porcentajeTiempoDetenidoIncorrecto: 0,
+      tiempoDetenidoEsperandoDatosMs: 0, tiempoDetenidoEsperandoDatosFlotaMs: 0,
+      porcentajeTiempoDetenidoEsperandoDatos: 0,
+      movimientoFicticioMs: 0, movimientoFicticioFlotaMs: 0, porcentajeMovimientoFicticio: 0,
+      desviacionVelocidadKmh: 0, variacionVelocidadKmh: 0,
+      vibracionDetencionMs: 0, vibracionDetencionFlotaMs: 0, porcentajeVibracionDetencion: 0,
+      desviacionTrayectoriaM: 0, latenciaVisualMs: 0, latenciaColaMs: 0,
+      latenciaEsperaDatosMs: 0, bufferPromedioMs: 0,
       bufferMaximoMs: 0, procesamientoMotorMs: 0, procesamientoMotorPromedioMs: 0,
       calidadSenal: 'excelente', cadetesActivos: config.cadetes,
       intervaloEfectivoMs: intervaloEfectivoLaboratorio(config),
     })
     for (const key of Object.keys(acumuladores) as (keyof typeof acumuladores)[]) acumuladores[key] = 0
+  }
+
+  const actualizarMetricasDerivadas = () => {
+    const nCadetes = Math.max(1, cadetes.length)
+    const tiempo = Math.max(0, tiempoSimuladoMs)
+    const tiempoFlota = tiempo * nCadetes
+    const pct = (valor: number) => tiempoFlota > 0
+      ? Math.min(100, Math.max(0, valor / tiempoFlota * 100))
+      : 0
+    const estrellas = Math.max(0, acumuladores.estrellasMetricas)
+    const promedio = (valor: number) => estrellas > 0 ? valor / estrellas : 0
+
+    metricas.tiempoDetenidoIncorrectoFlotaMs = acumuladores.detenidoIncorrectoMs
+    metricas.tiempoDetenidoIncorrectoMs = acumuladores.detenidoIncorrectoMs / nCadetes
+    metricas.porcentajeTiempoDetenidoIncorrecto = pct(acumuladores.detenidoIncorrectoMs)
+
+    metricas.tiempoDetenidoEsperandoDatosFlotaMs = acumuladores.detenidoEsperandoDatosMs
+    metricas.tiempoDetenidoEsperandoDatosMs = acumuladores.detenidoEsperandoDatosMs / nCadetes
+    metricas.porcentajeTiempoDetenidoEsperandoDatos = pct(acumuladores.detenidoEsperandoDatosMs)
+
+    metricas.movimientoFicticioFlotaMs = acumuladores.movimientoFicticioMs
+    metricas.movimientoFicticioMs = acumuladores.movimientoFicticioMs / nCadetes
+    metricas.porcentajeMovimientoFicticio = pct(acumuladores.movimientoFicticioMs)
+
+    metricas.vibracionDetencionFlotaMs = acumuladores.vibracionDetencionMs
+    metricas.vibracionDetencionMs = acumuladores.vibracionDetencionMs / nCadetes
+    metricas.porcentajeVibracionDetencion = pct(acumuladores.vibracionDetencionMs)
+
+    metricas.resincronizacionesPorCadete = metricas.resincronizaciones / nCadetes
+    metricas.correccionesImportantesPorCadete = metricas.correccionesImportantes / nCadetes
+
+    metricas.latenciaVisualMs = promedio(acumuladores.sumaLatencia)
+    metricas.latenciaColaMs = promedio(acumuladores.sumaLatenciaCola)
+    metricas.latenciaEsperaDatosMs = promedio(acumuladores.sumaLatenciaDatos)
   }
 
   const pasoSimulacion = (dt: number) => {
@@ -680,7 +793,11 @@ export function crearSimuladorLaboratorio(
           { intervalo, precision: ev.precision },
         )
         if (!ok) metricas.muestrasDescartadas++
-        if (ev.banderas.brusca || ev.banderas.recuperacion) metricas.correccionesImportantes++
+        if (ev.banderas.brusca || ev.banderas.recuperacion) {
+          metricas.correccionesImportantes++
+          if (ok) metricas.correccionesAplicadas++
+          else metricas.correccionesRetenidas++
+        }
         const verdadEvento = verdadEn(cadete, ev.tiempoVerdaderoMs)
         cadete.ultimaRecepcionMs = tiempoSimuladoMs
         cadete.siguienteRespaldoMs = tiempoSimuladoMs +
@@ -696,42 +813,59 @@ export function crearSimuladorLaboratorio(
       const teniaPendiente = cadete.reproductor.pendiente()
       const estado = cadete.reproductor.avanzar(tiempoSimuladoMs)
       let movimientoVisual = 0
+      let resincronizadoEstePaso = false
       if (estado) {
         movimientoVisual = distanciaPuntos(estadoAnterior, estado.punto)
         if (movimientoVisual > metricas.mayorSaltoVisualM) metricas.mayorSaltoVisualM = movimientoVisual
         if (estado.resincronizado) {
+          resincronizadoEstePaso = true
           metricas.resincronizaciones++
+          cadete.resincronizaciones++
         } else if (movimientoVisual > metricas.mayorSaltoNoResyncM) {
           metricas.mayorSaltoNoResyncM = movimientoVisual
         }
         cadete.ultimoVisible = estado.punto
         cadete.rumboVisual = estado.rumbo
       }
-      cadete.velocidadVisualMs = movimientoVisual * 1000 / Math.max(1, dt)
-      if (estado?.resincronizado) {
-        // La resincronización no es una variación de velocidad ordinaria.
+      if (resincronizadoEstePaso) {
+        // Una resincronización es un salto de posición corregido, no velocidad
+        // de la moto: no contamina desviación ni variación de velocidad.
+        cadete.velocidadVisualMs = 0
         cadete.velocidadVisualPreviaMs = 0
+        cadete.omitirSiguienteVariacion = true
       } else {
-        const aceleracion = Math.abs(cadete.velocidadVisualMs - cadete.velocidadVisualPreviaMs) /
-          (dt / 1000) * 3.6
-        acumuladores.sumaVariacionVelocidad += aceleracion
-        acumuladores.cuentaVariacionVelocidad++
-        cadete.velocidadVisualPreviaMs = cadete.velocidadVisualMs
+        cadete.velocidadVisualMs = movimientoVisual * 1000 / Math.max(1, dt)
+        if (cadete.omitirSiguienteVariacion) {
+          cadete.omitirSiguienteVariacion = false
+          cadete.velocidadVisualPreviaMs = cadete.velocidadVisualMs
+        } else {
+          const aceleracion = Math.abs(cadete.velocidadVisualMs - cadete.velocidadVisualPreviaMs) /
+            (dt / 1000) * 3.6
+          acumuladores.sumaVariacionVelocidad += aceleracion
+          acumuladores.cuentaVariacionVelocidad++
+          cadete.velocidadVisualPreviaMs = cadete.velocidadVisualMs
+        }
+        cadete.velocidadMetricaMs = cadete.velocidadVisualMs
       }
       const verdad = verdadEn(cadete, tiempoSimuladoMs)
       cadete.ultimaVerdad = verdad
 
       const met = cadete.reproductor.metricas()
-      if (cadete.primeraMuestraRecibida && verdad.velocidadMs > 1 && cadete.velocidadVisualMs < 0.05) {
-        metricas.tiempoDetenidoIncorrectoMs += dt
+      if (cadete.primeraMuestraRecibida && verdad.velocidadMs > 1 &&
+          cadete.velocidadVisualMs < 0.05 && !resincronizadoEstePaso) {
+        if (cadete.reproductor.pendiente()) {
+          acumuladores.detenidoIncorrectoMs += dt
+        } else {
+          acumuladores.detenidoEsperandoDatosMs += dt
+        }
       }
       if (verdad.detenida) cadete.detenidaAcumuladaMs += dt
       else cadete.detenidaAcumuladaMs = 0
       if (verdad.detenida && cadete.detenidaAcumuladaMs > 2000 && cadete.velocidadVisualMs > 0.15) {
-        metricas.vibracionDetencionMs += dt
+        acumuladores.vibracionDetencionMs += dt
       }
-      if (!teniaPendiente && movimientoVisual > 0.0001) {
-        metricas.movimientoFicticioMs += dt
+      if (!teniaPendiente && movimientoVisual > 0.0001 && !resincronizadoEstePaso) {
+        acumuladores.movimientoFicticioMs += dt
       }
 
       if (medirMetricas) {
@@ -748,17 +882,13 @@ export function crearSimuladorLaboratorio(
           Math.max(1, cadete.velocidadNominalMs) * 1000
         acumuladores.sumaDesviacionTrayectoria += proyeccion.distancia
         acumuladores.sumaLatencia += latenciaMs
-        acumuladores.sumaDesviacionVelocidad += Math.abs(cadete.velocidadVisualMs * 3.6 - verdad.velocidadMs * 3.6)
+        if (cadete.reproductor.pendiente()) acumuladores.sumaLatenciaCola += latenciaMs
+        else acumuladores.sumaLatenciaDatos += latenciaMs
+        acumuladores.sumaDesviacionVelocidad +=
+          Math.abs(cadete.velocidadMetricaMs * 3.6 - verdad.velocidadMs * 3.6)
         acumuladores.sumasBuffer += met.colchonObjetivoMs
         acumuladores.estrellasMetricas++
         if (met.colchonObjetivoMs > metricas.bufferMaximoMs) metricas.bufferMaximoMs = met.colchonObjetivoMs
-        metricas.bufferPromedioMs = acumuladores.sumasBuffer / acumuladores.estrellasMetricas
-        metricas.desviacionTrayectoriaM = acumuladores.sumaDesviacionTrayectoria / acumuladores.estrellasMetricas
-        metricas.latenciaVisualMs = acumuladores.sumaLatencia / acumuladores.estrellasMetricas
-        metricas.desviacionVelocidadKmh = acumuladores.sumaDesviacionVelocidad / acumuladores.estrellasMetricas
-        metricas.variacionVelocidadKmh = acumuladores.cuentaVariacionVelocidad
-          ? acumuladores.sumaVariacionVelocidad / acumuladores.cuentaVariacionVelocidad
-          : 0
       }
     }
     if (medirMetricas) {
@@ -768,10 +898,18 @@ export function crearSimuladorLaboratorio(
         (peor, cadete) => peorCalidad(peor, cadete.reproductor.metricas().calidad),
         'excelente',
       )
+      const estrellas = Math.max(1, acumuladores.estrellasMetricas)
+      metricas.bufferPromedioMs = acumuladores.sumasBuffer / estrellas
+      metricas.desviacionTrayectoriaM = acumuladores.sumaDesviacionTrayectoria / estrellas
+      metricas.desviacionVelocidadKmh = acumuladores.sumaDesviacionVelocidad / estrellas
+      metricas.variacionVelocidadKmh = acumuladores.cuentaVariacionVelocidad
+        ? acumuladores.sumaVariacionVelocidad / acumuladores.cuentaVariacionVelocidad
+        : 0
       metricas.tiempoSimuladoMs = tiempoSimuladoMs
       metricas.pasosSimulados = pasosSimulados
       metricas.procesamientoMotorMs = procesamientoMotorMs
       metricas.procesamientoMotorPromedioMs = pasosSimulados ? procesamientoMotorMs / pasosSimulados : 0
+      actualizarMetricasDerivadas()
     }
   }
 
@@ -788,6 +926,7 @@ export function crearSimuladorLaboratorio(
     metricas.procesamientoMotorPromedioMs = pasosSimulados ? procesamientoMotorMs / pasosSimulados : 0
     metricas.tiempoSimuladoMs = tiempoSimuladoMs
     metricas.pasosSimulados = pasosSimulados
+    actualizarMetricasDerivadas()
   }
 
   const estado = (): ResultadoLaboratorio => ({
@@ -805,10 +944,24 @@ export function crearSimuladorLaboratorio(
         pendiente: cadete.reproductor.pendiente(),
         detenido: cadete.ultimaVerdad.detenida,
         prolongada: cadete.ultimaVerdad.prolongada,
+        resincronizaciones: cadete.resincronizaciones,
       }
     }),
     metricas: { ...metricas },
   })
+
+  const calendario = (): EventoCalendarioLaboratorio[] => cadetes.flatMap(cadete =>
+    cadete.eventos.map((ev, indice) => ({
+      cadeteId: cadete.id,
+      indice,
+      tServidor: ev.tServidor,
+      llegadaMs: ev.llegadaMs,
+      tiempoVerdaderoMs: ev.tiempoVerdaderoMs,
+      punto: [ev.punto[0], ev.punto[1]] as PuntoLaboratorio,
+      precision: ev.precision,
+      banderas: { ...ev.banderas },
+    })),
+  )
 
   const aplicarConfig = (parcial?: Partial<ConfiguracionLaboratorio>) => {
     config = normalizarConfiguracionLaboratorio({ ...config, ...(parcial ?? {}) })
@@ -822,6 +975,7 @@ export function crearSimuladorLaboratorio(
     rutas: () => cadetes.map(c => ({ id: c.id, puntos: c.rutaPlan })),
     avanzarSimulacion,
     estado,
+    calendario,
     reiniciar: (parcial) => aplicarConfig(parcial),
   }
 }
@@ -846,6 +1000,78 @@ export type ComparacionMotoresLaboratorio = {
   nuevo: MetricasLaboratorio
   legado: MetricasLaboratorio
   mismasMuestras: boolean
+  calendarioIgual: boolean
+  eventosCalendario: number
+}
+
+export type OpcionesComparacionAsincrona = {
+  alProgreso?: (progreso: number) => void
+  cancelado?: () => boolean
+  pasosPorLote?: number
+}
+
+const mismoEventoCalendario = (a: EventoCalendarioLaboratorio, b: EventoCalendarioLaboratorio) =>
+  a.cadeteId === b.cadeteId &&
+  a.indice === b.indice &&
+  a.tServidor === b.tServidor &&
+  a.llegadaMs === b.llegadaMs &&
+  a.tiempoVerdaderoMs === b.tiempoVerdaderoMs &&
+  a.punto[0] === b.punto[0] &&
+  a.punto[1] === b.punto[1] &&
+  a.precision === b.precision &&
+  Boolean(a.banderas.brusca) === Boolean(b.banderas.brusca) &&
+  Boolean(a.banderas.recuperacion) === Boolean(b.banderas.recuperacion) &&
+  Boolean(a.banderas.fueraDeOrden) === Boolean(b.banderas.fueraDeOrden) &&
+  Boolean(a.banderas.irregular) === Boolean(b.banderas.irregular)
+
+export function calendariosLaboratorioIguales(
+  a: EventoCalendarioLaboratorio[],
+  b: EventoCalendarioLaboratorio[],
+) {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (!mismoEventoCalendario(a[i], b[i])) return false
+  }
+  return true
+}
+
+function construirComparacion(
+  base: ConfiguracionLaboratorio,
+  duracionMs: number,
+  simuladorNuevo: SimuladorLaboratorio,
+  simuladorLegado: SimuladorLaboratorio,
+): ComparacionMotoresLaboratorio {
+  const nuevo = simuladorNuevo.estado().metricas
+  const legado = simuladorLegado.estado().metricas
+  const calendarioNuevo = simuladorNuevo.calendario()
+  const calendarioLegado = simuladorLegado.calendario()
+  const calendarioIgual = calendariosLaboratorioIguales(calendarioNuevo, calendarioLegado)
+  const mismasMuestras = calendarioIgual &&
+    nuevo.muestrasProgramadas === legado.muestrasProgramadas &&
+    nuevo.muestrasRecibidas === legado.muestrasRecibidas &&
+    nuevo.paquetesPerdidos === legado.paquetesPerdidos
+  return {
+    config: base,
+    duracionMs,
+    nuevo,
+    legado,
+    mismasMuestras,
+    calendarioIgual,
+    eventosCalendario: calendarioNuevo.length,
+  }
+}
+
+function simularHasta(
+  config: ConfiguracionLaboratorio,
+  duracion: number,
+) {
+  const simulador = crearSimuladorLaboratorio(config, { duracionMaximaMs: duracion })
+  let transcurrido = 0
+  while (transcurrido < duracion) {
+    simulador.avanzarSimulacion(PASO_SIMULACION_MS)
+    transcurrido += PASO_SIMULACION_MS
+  }
+  return simulador
 }
 
 export function compararMotoresLaboratorio(
@@ -853,17 +1079,58 @@ export function compararMotoresLaboratorio(
   duracionMs: number,
 ): ComparacionMotoresLaboratorio {
   const base = normalizarConfiguracionLaboratorio({ ...configEntrada, motor: 'nuevo' })
-  const nuevo = ejecutarSimulacionLaboratorio({ ...base, motor: 'nuevo' }, duracionMs).metricas
-  const legado = ejecutarSimulacionLaboratorio({ ...base, motor: 'legado' }, duracionMs).metricas
-  return {
-    config: base,
-    duracionMs,
-    nuevo,
-    legado,
-    mismasMuestras: nuevo.muestrasProgramadas === legado.muestrasProgramadas &&
-      nuevo.muestrasRecibidas === legado.muestrasRecibidas &&
-      nuevo.paquetesPerdidos === legado.paquetesPerdidos,
+  const duracion = Math.max(16, Math.ceil(duracionMs / PASO_SIMULACION_MS) * PASO_SIMULACION_MS)
+  const nuevo = simularHasta({ ...base, motor: 'nuevo' }, duracion)
+  const legado = simularHasta({ ...base, motor: 'legado' }, duracion)
+  return construirComparacion(base, duracionMs, nuevo, legado)
+}
+
+const cederTurno = () => new Promise<void>((resolve) => {
+  setTimeout(resolve, 0)
+})
+
+/**
+ * Comparación A/B cooperativa para la interfaz: avanza ambos motores por lotes
+ * y cede el hilo entre lotes para que el navegador siga pintando y midiendo
+ * cuadros incluso con 20 cadetes. No usa red ni estado productivo.
+ */
+export async function compararMotoresLaboratorioAsync(
+  configEntrada: Partial<ConfiguracionLaboratorio>,
+  duracionMs: number,
+  opciones: OpcionesComparacionAsincrona = {},
+): Promise<ComparacionMotoresLaboratorio | null> {
+  const base = normalizarConfiguracionLaboratorio({ ...configEntrada, motor: 'nuevo' })
+  const duracion = Math.max(16, Math.ceil(duracionMs / PASO_SIMULACION_MS) * PASO_SIMULACION_MS)
+  const totalPasos = Math.max(1, Math.floor(duracion / PASO_SIMULACION_MS))
+  const lotePorDefecto = Math.max(16, Math.min(512, Math.floor(2400 / Math.max(1, base.cadetes))))
+  const pasosPorLote = Math.max(1, Math.min(totalPasos, Math.floor(
+    Number.isFinite(opciones.pasosPorLote) ? opciones.pasosPorLote! : lotePorDefecto,
+  ) || lotePorDefecto))
+  const simuladorNuevo = crearSimuladorLaboratorio(
+    { ...base, motor: 'nuevo' }, { duracionMaximaMs: duracion },
+  )
+  const simuladorLegado = crearSimuladorLaboratorio(
+    { ...base, motor: 'legado' }, { duracionMaximaMs: duracion },
+  )
+
+  await cederTurno()
+  if (opciones.cancelado?.()) return null
+  opciones.alProgreso?.(0)
+
+  for (let inicio = 0; inicio < totalPasos; inicio += pasosPorLote) {
+    const fin = Math.min(totalPasos, inicio + pasosPorLote)
+    for (let paso = inicio; paso < fin; paso++) {
+      simuladorNuevo.avanzarSimulacion(PASO_SIMULACION_MS)
+      simuladorLegado.avanzarSimulacion(PASO_SIMULACION_MS)
+    }
+    opciones.alProgreso?.(fin / totalPasos)
+    if (fin < totalPasos) {
+      await cederTurno()
+      if (opciones.cancelado?.()) return null
+    }
   }
+
+  return construirComparacion(base, duracionMs, simuladorNuevo, simuladorLegado)
 }
 
 export const CONSTANTES_LABORATORIO = {

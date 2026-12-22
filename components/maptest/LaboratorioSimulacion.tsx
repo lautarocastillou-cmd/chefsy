@@ -12,7 +12,7 @@ import { MAPA_ATTRIBUTION, MAPA_SUBDOMAINS, MAPA_TILES_URL } from '@/lib/ubicaci
 import {
   CONFIGURACION_LABORATORIO_DEFECTO,
   CONSTANTES_LABORATORIO,
-  compararMotoresLaboratorio,
+  compararMotoresLaboratorioAsync,
   crearSimuladorLaboratorio,
   intervaloEfectivoLaboratorio,
   normalizarConfiguracionLaboratorio,
@@ -40,6 +40,7 @@ const PRECISIONES = [
 ]
 const CADETES = [1, 5, 10, 20]
 const MULTIPLICADORES = [0.5, 1, 2, 4]
+const DURACIONES_AB = [90_000, 120_000] as const
 const TABS_MOVILES: { id: 'simulacion' | 'metricas' | 'escenario'; texto: string }[] = [
   { id: 'simulacion', texto: 'Simulación' },
   { id: 'metricas', texto: 'Métricas' },
@@ -49,6 +50,7 @@ const TABS_MOVILES: { id: 'simulacion' | 'metricas' | 'escenario'; texto: string
 type EstadoUI = {
   metricas: MetricasLaboratorio
   cuadros: ResumenCuadros
+  senalResync: boolean
 }
 
 function formatearDuracion(ms: number) {
@@ -125,14 +127,26 @@ function completoLaboratorio(resultado: ResultadoLaboratorio | null): MetricasLa
   return resultado?.metricas ?? {
     tiempoSimuladoMs: 0, pasosSimulados: 0, muestrasProgramadas: 0, paquetesPerdidos: 0,
     muestrasRecibidas: 0, muestrasDescartadas: 0, correccionesImportantes: 0,
+    correccionesAplicadas: 0, correccionesRetenidas: 0, correccionesImportantesPorCadete: 0,
     consultasRespaldoSimuladas: 0, cambiosCadete: 0, mayorSaltoVisualM: 0,
-    mayorSaltoNoResyncM: 0, resincronizaciones: 0,
-    tiempoDetenidoIncorrectoMs: 0, movimientoFicticioMs: 0, desviacionVelocidadKmh: 0,
-    variacionVelocidadKmh: 0, vibracionDetencionMs: 0,
-    desviacionTrayectoriaM: 0, latenciaVisualMs: 0, bufferPromedioMs: 0, bufferMaximoMs: 0,
+    mayorSaltoNoResyncM: 0, resincronizaciones: 0, resincronizacionesPorCadete: 0,
+    tiempoDetenidoIncorrectoMs: 0, tiempoDetenidoIncorrectoFlotaMs: 0,
+    porcentajeTiempoDetenidoIncorrecto: 0,
+    tiempoDetenidoEsperandoDatosMs: 0, tiempoDetenidoEsperandoDatosFlotaMs: 0,
+    porcentajeTiempoDetenidoEsperandoDatos: 0,
+    movimientoFicticioMs: 0, movimientoFicticioFlotaMs: 0, porcentajeMovimientoFicticio: 0,
+    desviacionVelocidadKmh: 0, variacionVelocidadKmh: 0,
+    vibracionDetencionMs: 0, vibracionDetencionFlotaMs: 0, porcentajeVibracionDetencion: 0,
+    desviacionTrayectoriaM: 0, latenciaVisualMs: 0, latenciaColaMs: 0,
+    latenciaEsperaDatosMs: 0, bufferPromedioMs: 0, bufferMaximoMs: 0,
     procesamientoMotorMs: 0, procesamientoMotorPromedioMs: 0, calidadSenal: 'excelente',
     cadetesActivos: 0, intervaloEfectivoMs: 5000,
   }
+}
+
+function textoFlota(porCadete: number, flota: number, porcentaje: number) {
+  return formatearDuracion(porCadete) + ' /cad · ' + formatearDuracion(flota) + ' flota · ' +
+    porcentaje.toFixed(1) + '%'
 }
 
 function resumenCuadrosVacio(): ResumenCuadros {
@@ -150,15 +164,21 @@ export default function LaboratorioSimulacion() {
   const [modoAB, setModoAB] = useState(false)
   const [comparacion, setComparacion] = useState<ComparacionMotoresLaboratorio | null>(null)
   const [comparando, setComparando] = useState(false)
+  const [duracionAB, setDuracionAB] = useState<number>(DURACIONES_AB[1])
+  const [progresoAB, setProgresoAB] = useState(0)
   const [estadoUI, setEstadoUI] = useState<EstadoUI>(() => ({
-    metricas: completoLaboratorio(null), cuadros: resumenCuadrosVacio(),
+    metricas: completoLaboratorio(null), cuadros: resumenCuadrosVacio(), senalResync: false,
   }))
 
   const contenedorMapaRef = useRef<HTMLDivElement>(null)
   const mapaRef = useRef<any>(null)
   const capaRutasRef = useRef<any>(null)
   const capaMarcadoresRef = useRef<any>(null)
+  const capaSenalesRef = useRef<any>(null)
   const marcadoresRef = useRef<Record<string, any>>({})
+  const senalesResyncRef = useRef<{ marcador: any; inicio: number }[]>([])
+  const resyncVistosRef = useRef<Record<string, number>>({})
+  const ultimaSenalResyncRef = useRef(-Infinity)
   const simuladorRef = useRef<SimuladorLaboratorio | null>(null)
   const medidorCuadrosRef = useRef(crearMedidorCuadros())
   const limitesRutaRef = useRef<any>(null)
@@ -218,6 +238,7 @@ export default function LaboratorioSimulacion() {
     L.control.zoom({ position: 'bottomright' }).addTo(mapa)
     capaRutasRef.current = L.layerGroup().addTo(mapa)
     capaMarcadoresRef.current = L.layerGroup().addTo(mapa)
+    capaSenalesRef.current = L.layerGroup().addTo(mapa)
     mapaRef.current = mapa
     setMapoListo(true)
     const timer = setTimeout(() => {
@@ -236,7 +257,10 @@ export default function LaboratorioSimulacion() {
       mapaRef.current = null
       capaRutasRef.current = null
       capaMarcadoresRef.current = null
+      capaSenalesRef.current = null
       marcadoresRef.current = {}
+      senalesResyncRef.current = []
+      resyncVistosRef.current = {}
       limitesRutaRef.current = null
       setMapoListo(false)
     }
@@ -251,6 +275,9 @@ export default function LaboratorioSimulacion() {
     const L: typeof import('leaflet') = require('leaflet')
     capaRutas.clearLayers()
     capaMarcadores.clearLayers()
+    capaSenalesRef.current?.clearLayers()
+    senalesResyncRef.current = []
+    resyncVistosRef.current = {}
     marcadoresRef.current = {}
     const limites = L.latLngBounds([])
     const rutas = simulador.rutas()
@@ -274,9 +301,14 @@ export default function LaboratorioSimulacion() {
   const inicializarSimulacion = useCallback((nuevaConfig: ConfiguracionLaboratorio) => {
     simuladorRef.current = crearSimuladorLaboratorio(nuevaConfig)
     medidorCuadrosRef.current.reiniciar()
+    capaSenalesRef.current?.clearLayers()
+    senalesResyncRef.current = []
+    resyncVistosRef.current = {}
+    ultimaSenalResyncRef.current = -Infinity
     setEstadoUI({
       metricas: completoLaboratorio(simuladorRef.current.estado()),
       cuadros: medidorCuadrosRef.current.resumen(),
+      senalResync: false,
     })
     dibujarEscenario()
     const resultado = simuladorRef.current.estado()
@@ -301,22 +333,28 @@ export default function LaboratorioSimulacion() {
     if (!modoAB) {
       setComparacion(null)
       setComparando(false)
+      setProgresoAB(0)
       return
     }
     let cancelado = false
     setComparando(true)
-    const timer = setTimeout(() => {
-      if (cancelado) return
-      const resultado = compararMotoresLaboratorio(configRef.current, 60_000)
-      if (cancelado) return
+    setComparacion(null)
+    setProgresoAB(0)
+    void compararMotoresLaboratorioAsync(configRef.current, duracionAB, {
+      cancelado: () => cancelado,
+      alProgreso: (progreso) => { if (!cancelado) setProgresoAB(progreso) },
+    }).then((resultado) => {
+      if (cancelado || !resultado) return
       setComparacion(resultado)
       setComparando(false)
-    }, 40)
-    return () => {
-      cancelado = true
-      clearTimeout(timer)
-    }
-  }, [modoAB, config])
+      setProgresoAB(1)
+    }).catch(() => {
+      if (cancelado) return
+      setComparando(false)
+      setComparacion(null)
+    })
+    return () => { cancelado = true }
+  }, [modoAB, config, duracionAB])
 
   const actualizarConfig = useCallback(<K extends keyof ConfiguracionLaboratorio>(clave: K, valor: ConfiguracionLaboratorio[K]) => {
     setConfig(prev => normalizarConfiguracionLaboratorio({ ...prev, [clave]: valor }))
@@ -358,14 +396,46 @@ export default function LaboratorioSimulacion() {
         medidorCuadrosRef.current.registrar(deltaReal, ahora)
         simulador.avanzarSimulacion(deltaSimulacion * multiplicador)
         const estado = simulador.estado()
-        for (const c of estado.cadetes) {
-          const marcador = marcadoresRef.current[c.id]
-          if (marcador) marcador.setLatLng([c.visible[0], c.visible[1]])
+        const capaSenales = capaSenalesRef.current
+        const mapa = mapaRef.current
+        let huboResync = false
+        for (const cadete of estado.cadetes) {
+          const marcador = marcadoresRef.current[cadete.id]
+          if (marcador) marcador.setLatLng([cadete.visible[0], cadete.visible[1]])
+          const vistos = resyncVistosRef.current[cadete.id] ?? 0
+          if (cadete.resincronizaciones > vistos) {
+            resyncVistosRef.current[cadete.id] = cadete.resincronizaciones
+            huboResync = true
+            if (capaSenales && mapa) {
+              const L: typeof import('leaflet') = require('leaflet')
+              const anillo = L.circleMarker([cadete.visible[0], cadete.visible[1]], {
+                radius: 10, color: '#fbbf24', weight: 3, fill: false, opacity: 0.95, interactive: false,
+              }).addTo(capaSenales)
+              senalesResyncRef.current.push({ marcador: anillo, inicio: ahora })
+            }
+          }
+        }
+        if (huboResync) ultimaSenalResyncRef.current = ahora
+        const senales = senalesResyncRef.current
+        for (let i = senales.length - 1; i >= 0; i--) {
+          const senal = senales[i]
+          const fraccion = (ahora - senal.inicio) / 700
+          if (fraccion >= 1) {
+            senal.marcador.remove()
+            senales.splice(i, 1)
+          } else {
+            senal.marcador.setRadius(10 + fraccion * 26)
+            senal.marcador.setStyle({
+              opacity: 0.95 * (1 - fraccion),
+              weight: Math.max(1, 3 - fraccion * 2),
+            })
+          }
         }
         if (ahora - ultimoReporte >= 250) {
           setEstadoUI({
             metricas: estado.metricas,
             cuadros: medidorCuadrosRef.current.resumen(),
+            senalResync: huboResync || ahora - ultimaSenalResyncRef.current < 900,
           })
           ultimoReporte = ahora
         }
@@ -382,6 +452,10 @@ export default function LaboratorioSimulacion() {
       cancelado = true
       cancelAnimationFrame(raf)
       document.removeEventListener('visibilitychange', alCambiarVisibilidad)
+      for (const senal of senalesResyncRef.current) {
+        if (senal.marcador?._map) senal.marcador.remove()
+      }
+      senalesResyncRef.current = []
     }
   }, [corriendo, mapoListo])
 
@@ -430,6 +504,12 @@ export default function LaboratorioSimulacion() {
           valor={config.precisionGpsM}
           opciones={PRECISIONES.map(p => ({ valor: p.valor, texto: p.texto }))}
           onChange={v => actualizarConfig('precisionGpsM', Number(v))}
+        />
+        <Selector
+          etiqueta="Duración A/B"
+          valor={duracionAB}
+          opciones={DURACIONES_AB.map(v => ({ valor: v, texto: (v / 1000) + ' s' }))}
+          onChange={v => setDuracionAB(Number(v))}
         />
       </section>
 
@@ -577,7 +657,8 @@ export default function LaboratorioSimulacion() {
         <Dato etiqueta="Muestras recibidas" valor={String(m.muestrasRecibidas) + ' / ' + String(m.muestrasProgramadas)} />
         <Dato etiqueta="Paquetes perdidos" valor={String(m.paquetesPerdidos)} clase={m.paquetesPerdidos ? 'text-amber-300' : 'text-white'} />
         <Dato etiqueta="Muestras descartadas" valor={String(m.muestrasDescartadas)} />
-        <Dato etiqueta="Correcciones importantes" valor={String(m.correccionesImportantes)} />
+        <Dato etiqueta="Correcciones importantes (flota · cadete)" valor={String(m.correccionesImportantes) + ' · ' + m.correccionesImportantesPorCadete.toFixed(1) + '/cad'} />
+        <Dato etiqueta="Correcciones aplicadas · retenidas" valor={String(m.correccionesAplicadas) + ' · ' + String(m.correccionesRetenidas)} />
         <Dato etiqueta="Consultas respaldo simuladas" valor={String(m.consultasRespaldoSimuladas)} />
         <Dato etiqueta="Cambios de cadete" valor={String(m.cambiosCadete)} />
       </section>
@@ -589,14 +670,16 @@ export default function LaboratorioSimulacion() {
         <Dato etiqueta="Buffer promedio · máx." valor={formatearDuracion(m.bufferPromedioMs) + ' · ' + formatearDuracion(m.bufferMaximoMs)} />
         <Dato etiqueta="Mayor salto visual" valor={m.mayorSaltoVisualM.toFixed(2) + ' m'} clase={m.mayorSaltoVisualM > 5 ? 'text-amber-300' : 'text-white'} />
         <Dato etiqueta="Mayor salto sin resincronización" valor={m.mayorSaltoNoResyncM.toFixed(2) + ' m'} clase={m.mayorSaltoNoResyncM > 5 ? 'text-amber-300' : 'text-white'} />
-        <Dato etiqueta="Resincronizaciones" valor={String(m.resincronizaciones)} />
+        <Dato etiqueta="Resincronizaciones (flota · cadete)" valor={String(m.resincronizaciones) + ' · ' + m.resincronizacionesPorCadete.toFixed(1) + '/cad'} />
         <Dato etiqueta="Desviación de velocidad" valor={m.desviacionVelocidadKmh.toFixed(1) + ' km/h'} />
         <Dato etiqueta="Variación de velocidad" valor={m.variacionVelocidadKmh.toFixed(1) + ' km/h·s'} />
-        <Dato etiqueta="Vibración en detención" valor={formatearDuracion(m.vibracionDetencionMs)} clase={m.vibracionDetencionMs > 500 ? 'text-amber-300' : 'text-emerald-300'} />
+        <Dato etiqueta="Vibración en detención (cadete · flota · %)" valor={textoFlota(m.vibracionDetencionMs, m.vibracionDetencionFlotaMs, m.porcentajeVibracionDetencion)} clase={m.vibracionDetencionMs > 500 ? 'text-amber-300' : 'text-emerald-300'} />
         <Dato etiqueta="Desviación de trayectoria" valor={m.desviacionTrayectoriaM.toFixed(1) + ' m'} />
-        <Dato etiqueta="Latencia visual" valor={formatearDuracion(m.latenciaVisualMs)} />
-        <Dato etiqueta="Detenido incorrectamente" valor={formatearDuracion(m.tiempoDetenidoIncorrectoMs)} clase={m.tiempoDetenidoIncorrectoMs > 1000 ? 'text-amber-300' : 'text-white'} />
-        <Dato etiqueta="Movimiento ficticio" valor={formatearDuracion(m.movimientoFicticioMs)} clase={m.movimientoFicticioMs === 0 ? 'text-emerald-300' : 'text-rose-300'} />
+        <Dato etiqueta="Latencia visual (total)" valor={formatearDuracion(m.latenciaVisualMs)} />
+        <Dato etiqueta="Latencia por cola · esperando datos" valor={formatearDuracion(m.latenciaColaMs) + ' · ' + formatearDuracion(m.latenciaEsperaDatosMs)} />
+        <Dato etiqueta="Detenido con cola (cadete · flota · %)" valor={textoFlota(m.tiempoDetenidoIncorrectoMs, m.tiempoDetenidoIncorrectoFlotaMs, m.porcentajeTiempoDetenidoIncorrecto)} clase={m.tiempoDetenidoIncorrectoMs > 1000 ? 'text-amber-300' : 'text-white'} />
+        <Dato etiqueta="Detenido esperando datos (cadete · flota · %)" valor={textoFlota(m.tiempoDetenidoEsperandoDatosMs, m.tiempoDetenidoEsperandoDatosFlotaMs, m.porcentajeTiempoDetenidoEsperandoDatos)} />
+        <Dato etiqueta="Movimiento ficticio (cadete · flota · %)" valor={textoFlota(m.movimientoFicticioMs, m.movimientoFicticioFlotaMs, m.porcentajeMovimientoFicticio)} clase={m.movimientoFicticioMs === 0 ? 'text-emerald-300' : 'text-rose-300'} />
       </section>
 
       {modoAB && (
@@ -616,34 +699,55 @@ export default function LaboratorioSimulacion() {
 
   const renderComparacion = () => {
     if (comparando) {
-      return <p className="py-2 text-[11px] text-slate-400">Calculando comparación A/B (60 s simulados, mismas muestras)...</p>
+      return (
+        <p className="py-2 text-[11px] text-slate-400">
+          Calculando comparación A/B ({duracionAB / 1000} s simulados, calendario completo)... {Math.round(progresoAB * 100)}%
+        </p>
+      )
     }
     if (!comparacion) {
       return <p className="py-2 text-[11px] text-slate-500">Activá Comparar A/B para ejecutar ambos motores con la misma configuración.</p>
     }
     const n = comparacion.nuevo
     const b = comparacion.legado
+    const pct = (v: number) => v.toFixed(1) + '%'
+    const tiempoFila = (etiqueta: string, nuevo: string, legado: string) =>
+      ({ etiqueta, nuevo, legado })
     const filas: { etiqueta: string; nuevo: string; legado: string }[] = [
       { etiqueta: 'Mayor salto visual', nuevo: n.mayorSaltoVisualM.toFixed(2) + ' m', legado: b.mayorSaltoVisualM.toFixed(2) + ' m' },
       { etiqueta: 'Salto sin resync', nuevo: n.mayorSaltoNoResyncM.toFixed(2) + ' m', legado: b.mayorSaltoNoResyncM.toFixed(2) + ' m' },
-      { etiqueta: 'Resincronizaciones', nuevo: String(n.resincronizaciones), legado: String(b.resincronizaciones) },
-      { etiqueta: 'Detenido incorrecto', nuevo: formatearDuracion(n.tiempoDetenidoIncorrectoMs), legado: formatearDuracion(b.tiempoDetenidoIncorrectoMs) },
-      { etiqueta: 'Movimiento ficticio', nuevo: formatearDuracion(n.movimientoFicticioMs), legado: formatearDuracion(b.movimientoFicticioMs) },
+      { etiqueta: 'Resincronizaciones (flota · /cad)', nuevo: String(n.resincronizaciones) + ' · ' + n.resincronizacionesPorCadete.toFixed(2), legado: String(b.resincronizaciones) + ' · ' + b.resincronizacionesPorCadete.toFixed(2) },
+      tiempoFila('Detenido con cola (cadete · %)',
+        formatearDuracion(n.tiempoDetenidoIncorrectoMs) + ' · ' + pct(n.porcentajeTiempoDetenidoIncorrecto),
+        formatearDuracion(b.tiempoDetenidoIncorrectoMs) + ' · ' + pct(b.porcentajeTiempoDetenidoIncorrecto)),
+      tiempoFila('Detenido esperando datos (cadete · %)',
+        formatearDuracion(n.tiempoDetenidoEsperandoDatosMs) + ' · ' + pct(n.porcentajeTiempoDetenidoEsperandoDatos),
+        formatearDuracion(b.tiempoDetenidoEsperandoDatosMs) + ' · ' + pct(b.porcentajeTiempoDetenidoEsperandoDatos)),
+      tiempoFila('Movimiento ficticio (cadete · %)',
+        formatearDuracion(n.movimientoFicticioMs) + ' · ' + pct(n.porcentajeMovimientoFicticio),
+        formatearDuracion(b.movimientoFicticioMs) + ' · ' + pct(b.porcentajeMovimientoFicticio)),
       { etiqueta: 'Latencia visual', nuevo: formatearDuracion(n.latenciaVisualMs), legado: formatearDuracion(b.latenciaVisualMs) },
+      { etiqueta: 'Latencia por cola · datos', nuevo: formatearDuracion(n.latenciaColaMs) + ' · ' + formatearDuracion(n.latenciaEsperaDatosMs), legado: formatearDuracion(b.latenciaColaMs) + ' · ' + formatearDuracion(b.latenciaEsperaDatosMs) },
       { etiqueta: 'Desv. trayectoria', nuevo: n.desviacionTrayectoriaM.toFixed(2) + ' m', legado: b.desviacionTrayectoriaM.toFixed(2) + ' m' },
       { etiqueta: 'Desv. velocidad', nuevo: n.desviacionVelocidadKmh.toFixed(1) + ' km/h', legado: b.desviacionVelocidadKmh.toFixed(1) + ' km/h' },
       { etiqueta: 'Variación velocidad', nuevo: n.variacionVelocidadKmh.toFixed(1) + ' km/h·s', legado: b.variacionVelocidadKmh.toFixed(1) + ' km/h·s' },
-      { etiqueta: 'Vibración detenido', nuevo: formatearDuracion(n.vibracionDetencionMs), legado: formatearDuracion(b.vibracionDetencionMs) },
+      tiempoFila('Vibración detenido (cadete · %)',
+        formatearDuracion(n.vibracionDetencionMs) + ' · ' + pct(n.porcentajeVibracionDetencion),
+        formatearDuracion(b.vibracionDetencionMs) + ' · ' + pct(b.porcentajeVibracionDetencion)),
+      { etiqueta: 'Correcciones (apl. · ret.)', nuevo: String(n.correccionesImportantes) + ' (' + n.correccionesAplicadas + ' · ' + n.correccionesRetenidas + ')', legado: String(b.correccionesImportantes) + ' (' + b.correccionesAplicadas + ' · ' + b.correccionesRetenidas + ')' },
       { etiqueta: 'Buffer promedio', nuevo: formatearDuracion(n.bufferPromedioMs), legado: formatearDuracion(b.bufferPromedioMs) },
       { etiqueta: 'Procesamiento', nuevo: n.procesamientoMotorPromedioMs.toFixed(4) + ' ms', legado: b.procesamientoMotorPromedioMs.toFixed(4) + ' ms' },
       { etiqueta: 'Muestras descartadas', nuevo: String(n.muestrasDescartadas), legado: String(b.muestrasDescartadas) },
     ]
+    const duracionComparada = comparacion.duracionMs / 1000
     return (
       <div className="space-y-2">
-        <div className="flex items-center justify-between text-[10px] text-slate-400">
-          <span>60 s simulados · semilla {comparacion.config.semilla}</span>
-          <span className={comparacion.mismasMuestras ? 'text-emerald-300' : 'text-rose-300'}>
-            {comparacion.mismasMuestras ? 'Mismas muestras' : 'Muestras distintas'}
+        <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400">
+          <span>{duracionComparada} s simulados · semilla {comparacion.config.semilla}</span>
+          <span className={comparacion.mismasMuestras && comparacion.calendarioIgual ? 'text-emerald-300' : 'text-rose-300'}>
+            {comparacion.mismasMuestras && comparacion.calendarioIgual
+              ? 'Calendario idéntico (' + comparacion.eventosCalendario + ')'
+              : 'Calendarios distintos'}
           </span>
         </div>
         <div className="overflow-x-auto rounded-lg border border-white/10">
@@ -667,7 +771,7 @@ export default function LaboratorioSimulacion() {
           </table>
         </div>
         <p className="text-[10px] leading-relaxed text-slate-500">
-          Ambos motores reciben las mismas muestras, tiempos, jitter, pérdidas y semilla. El motor anterior se ejecuta aislado sólo dentro del laboratorio.
+          Ambos motores reciben el mismo calendario completo (coordenadas, timestamps, orden y precisión), con llegadas siempre posteriores a la generación GPS. El motor anterior se ejecuta aislado sólo dentro del laboratorio.
         </p>
       </div>
     )
@@ -704,6 +808,11 @@ export default function LaboratorioSimulacion() {
               <span className="rounded border border-emerald-400/25 bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-emerald-300">
                 Simulación local
               </span>
+              {corriendo && estadoUI.senalResync && (
+                <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-200">
+                  Resincronización
+                </span>
+              )}
             </div>
             <p className="text-[11px] text-slate-400">Datos sintéticos · Sin Supabase ni producción</p>
           </div>
