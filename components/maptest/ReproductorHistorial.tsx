@@ -17,6 +17,7 @@ import {
   analizarRecorridoHistorial,
   duracionReproduccionHistorial,
   hayResyncEnRango,
+  metricasMotorPorModo,
   posicionMotorEnTiempo,
   posicionObservadaEnTiempo,
   siguienteTiempoReproductor,
@@ -28,12 +29,12 @@ import {
   cancelarResincronizacion,
   resincronizarMarcador,
 } from '@/lib/movimiento-mapa'
+import type { PerfilMotorGps } from '@/lib/perfil-motor-gps'
 import {
-  PERFILES_MOTOR_GPS_PRUEBA,
-  normalizarPerfilMotorGps,
-  opcionesPerfilMotorGps,
-  type PerfilMotorGps,
-} from '@/lib/perfil-motor-gps'
+  TAMANO_MAXIMO_GEOMETRIAS_BYTES,
+  indexarGeometriasHistorial,
+  parsearGeometriasHistorial,
+} from '@/lib/geometrias-historial'
 import {
   ADVERTENCIAS_IMPORTACION_PRIVADA,
   TAMANO_MAXIMO_IMPORTACION_BYTES,
@@ -51,6 +52,10 @@ type CapasHistorial = {
   gps: boolean
   actual: boolean
   legado: boolean
+  calibrado: boolean
+  calibradoCalles: boolean
+  geometria: boolean
+  ajustes: boolean
   interrupciones: boolean
   resync: boolean
 }
@@ -60,6 +65,10 @@ const CAPAS_DEFECTO: CapasHistorial = {
   gps: true,
   actual: false,
   legado: false,
+  calibrado: false,
+  calibradoCalles: false,
+  geometria: true,
+  ajustes: true,
   interrupciones: true,
   resync: false,
 }
@@ -69,6 +78,10 @@ const COLORES_CAPA: { clave: keyof CapasHistorial; texto: string; color: string;
   { clave: 'gps', texto: 'Posiciones GPS registradas', color: '#10b981' },
   { clave: 'actual', texto: 'Movimiento motor actual', color: '#fbbf24', nota: 'simulado' },
   { clave: 'legado', texto: 'Movimiento motor anterior', color: '#e5e7eb', nota: 'simulado' },
+  { clave: 'calibrado', texto: 'Movimiento motor calibrado', color: '#38bdf8', nota: 'simulado' },
+  { clave: 'calibradoCalles', texto: 'Motor calibrado + geometría validada', color: '#f472b6', nota: 'simulado' },
+  { clave: 'geometria', texto: 'Geometría privada importada', color: '#60a5fa', nota: 'archivo local' },
+  { clave: 'ajustes', texto: 'Puntos ajustados a calle', color: '#fb7185', nota: 'sin ambigüedad' },
   { clave: 'interrupciones', texto: 'Huecos de observación (> 15 s)', color: '#c084fc' },
   { clave: 'resync', texto: 'Resincronizaciones', color: '#f87171', nota: 'simuladas' },
 ]
@@ -115,7 +128,9 @@ function Dato({ etiqueta, valor, clase = 'text-white' }: { etiqueta: string; val
 
 export default function ReproductorHistorial({ perfilInicial = 'actual' }: { perfilInicial?: PerfilMotorGps } = {}) {
   const [dataset, setDataset] = useState<DatasetHistorial | null>(null)
-  const [perfil, setPerfil] = useState<PerfilMotorGps>(() => normalizarPerfilMotorGps(perfilInicial, 'actual'))
+  const [geometrias, setGeometrias] = useState<Record<string, readonly (readonly [number, number])[]> | null>(null)
+  const [nombreGeometrias, setNombreGeometrias] = useState('')
+  const [errorGeometrias, setErrorGeometrias] = useState('')
   const [nombreArchivo, setNombreArchivo] = useState('')
   const [error, setError] = useState('')
   const [recorridoId, setRecorridoId] = useState('')
@@ -133,15 +148,20 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
 
   const contenedorMapaRef = useRef<HTMLDivElement>(null)
   const inputArchivoRef = useRef<HTMLInputElement>(null)
+  const inputGeometriasRef = useRef<HTMLInputElement>(null)
   const mapaRef = useRef<any>(null)
   const capaTilesRef = useRef<any>(null)
   const capaRutaRef = useRef<any>(null)
   const capaGpsRef = useRef<any>(null)
   const capaInterrupcionesRef = useRef<any>(null)
   const capaResyncRef = useRef<any>(null)
+  const capaGeometriaRef = useRef<any>(null)
+  const capaAjustesRef = useRef<any>(null)
   const marcaObservadaRef = useRef<any>(null)
   const marcaActualRef = useRef<any>(null)
   const marcaLegadoRef = useRef<any>(null)
+  const marcaCalibradoRef = useRef<any>(null)
+  const marcaCalibradoCallesRef = useRef<any>(null)
   const sliderRef = useRef<HTMLInputElement>(null)
   const tiempoTextoRef = useRef<HTMLSpanElement>(null)
   const tiempoTotalRef = useRef<HTMLSpanElement>(null)
@@ -158,6 +178,10 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
   const recorridoActual = useMemo(
     () => dataset?.recorridos.find(r => r.id === recorridoId) ?? null,
     [dataset, recorridoId],
+  )
+  const geometriaActual = useMemo(
+    () => recorridoActual && geometrias ? geometrias[recorridoActual.id] ?? null : null,
+    [recorridoActual, geometrias],
   )
   const resumenInmediato = useMemo(
     () => recorridoActual ? resumirRecorrido(recorridoActual.muestras) : null,
@@ -185,7 +209,7 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
       }
     }
     if (analisis && modo !== 'observado' && capas.resync) {
-      const lista = modo === 'actual' ? analisis.actual.marcasResync : analisis.legado.marcasResync
+      const lista = metricasMotorPorModo(analisis, modo)?.marcasResync ?? []
       for (const marca of lista.slice(0, 300)) {
         marcas.push({
           pct: marca.tRelMs / duracionVisible * 100,
@@ -201,9 +225,15 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
   useEffect(() => { seguirRef.current = seguir }, [seguir])
   useEffect(() => { modoRef.current = modo }, [modo])
   useEffect(() => { capasRef.current = capas }, [capas])
+  useEffect(() => {
+    if (perfilInicial === 'calibrado') setModo('calibrado')
+  }, [perfilInicial])
 
   const cancelarTransicionesHistorial = useCallback(() => {
-    for (const marcador of [marcaObservadaRef.current, marcaActualRef.current, marcaLegadoRef.current]) {
+    for (const marcador of [
+      marcaObservadaRef.current, marcaActualRef.current, marcaLegadoRef.current,
+      marcaCalibradoRef.current, marcaCalibradoCallesRef.current,
+    ]) {
       if (marcador) cancelarResincronizacion(marcador)
     }
   }, [])
@@ -225,6 +255,10 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
         if (!permitirTransicion || t < desde) cancelarTransicionesHistorial()
         const pActual = posicionMotorEnTiempo(a.actual.cuadros, t)
         const pLegado = posicionMotorEnTiempo(a.legado.cuadros, t)
+        const pCalibrado = posicionMotorEnTiempo(a.calibrado.cuadros, t)
+        const pCalibradoCalles = a.calibradoCalles
+          ? posicionMotorEnTiempo(a.calibradoCalles.cuadros, t)
+          : pCalibrado
         const aplicarMotor = (
           marcador: any,
           p: { lat: number; lng: number },
@@ -241,8 +275,16 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
         }
         aplicarMotor(marcaActualRef.current, pActual, a.actual.cuadros)
         aplicarMotor(marcaLegadoRef.current, pLegado, a.legado.cuadros)
+        aplicarMotor(marcaCalibradoRef.current, pCalibrado, a.calibrado.cuadros)
+        if (a.calibradoCalles) {
+          aplicarMotor(marcaCalibradoCallesRef.current, pCalibradoCalles, a.calibradoCalles.cuadros)
+        } else {
+          marcaCalibradoCallesRef.current?.setLatLng([pCalibrado.lat, pCalibrado.lng])
+        }
         if (modoRef.current === 'actual') posicionSeguir = pActual
         else if (modoRef.current === 'legado') posicionSeguir = pLegado
+        else if (modoRef.current === 'calibrado') posicionSeguir = pCalibrado
+        else if (modoRef.current === 'calibrado-calles') posicionSeguir = pCalibradoCalles
       } else if (!permitirTransicion) {
         cancelarTransicionesHistorial()
       }
@@ -281,6 +323,8 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
     const grupos: [any, boolean][] = [
       [capaRutaRef.current, c.ruta],
       [capaGpsRef.current, c.gps],
+      [capaGeometriaRef.current, c.geometria],
+      [capaAjustesRef.current, c.ajustes],
       [capaInterrupcionesRef.current, c.interrupciones],
       [capaResyncRef.current, c.resync && modoRef.current !== 'observado'],
     ]
@@ -293,6 +337,8 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
       [marcaObservadaRef.current, c.gps],
       [marcaActualRef.current, c.actual],
       [marcaLegadoRef.current, c.legado],
+      [marcaCalibradoRef.current, c.calibrado],
+      [marcaCalibradoCallesRef.current, c.calibradoCalles],
     ]
     for (const [marca, visible] of marcas) {
       if (!marca) continue
@@ -321,8 +367,12 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
     marcaObservadaRef.current = L.circleMarker([LAT_INICIAL, LNG_INICIAL], estiloMarcador('#10b981', 7))
     marcaActualRef.current = L.circleMarker([LAT_INICIAL, LNG_INICIAL], estiloMarcador('#fbbf24', 7))
     marcaLegadoRef.current = L.circleMarker([LAT_INICIAL, LNG_INICIAL], estiloMarcador('#e5e7eb', 7))
+    marcaCalibradoRef.current = L.circleMarker([LAT_INICIAL, LNG_INICIAL], estiloMarcador('#38bdf8', 7))
+    marcaCalibradoCallesRef.current = L.circleMarker([LAT_INICIAL, LNG_INICIAL], estiloMarcador('#f472b6', 7))
     capaRutaRef.current = L.layerGroup()
     capaGpsRef.current = L.layerGroup()
+    capaGeometriaRef.current = L.layerGroup()
+    capaAjustesRef.current = L.layerGroup()
     capaInterrupcionesRef.current = L.layerGroup()
     capaResyncRef.current = L.layerGroup()
     setMapoListo(true)
@@ -331,7 +381,10 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
     window.addEventListener('resize', alRedimensionar)
     return () => {
       window.removeEventListener('resize', alRedimensionar)
-      for (const marcador of [marcaObservadaRef.current, marcaActualRef.current, marcaLegadoRef.current]) {
+      for (const marcador of [
+        marcaObservadaRef.current, marcaActualRef.current, marcaLegadoRef.current,
+        marcaCalibradoRef.current, marcaCalibradoCallesRef.current,
+      ]) {
         if (marcador) cancelarResincronizacion(marcador)
       }
       mapa.remove()
@@ -339,11 +392,15 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
       capaTilesRef.current = null
       capaRutaRef.current = null
       capaGpsRef.current = null
+      capaGeometriaRef.current = null
+      capaAjustesRef.current = null
       capaInterrupcionesRef.current = null
       capaResyncRef.current = null
       marcaObservadaRef.current = null
       marcaActualRef.current = null
       marcaLegadoRef.current = null
+      marcaCalibradoRef.current = null
+      marcaCalibradoCallesRef.current = null
       setMapoListo(false)
     }
   }, [])
@@ -389,7 +446,7 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
       if (cancelado) return
       try {
         const resultado = analizarRecorridoHistorial(ruta, {
-          motor: opcionesPerfilMotorGps(perfil),
+          geometria: geometrias ? geometrias[ruta.id] ?? null : null,
         })
         if (cancelado) return
         analisisRef.current = resultado
@@ -405,7 +462,7 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
       cancelado = true
       clearTimeout(timer)
     }
-  }, [recorridoActual, perfil])
+  }, [recorridoActual, geometrias])
 
   // Ajusta la línea de tiempo a la duración total visual del modo elegido.
   useEffect(() => {
@@ -487,7 +544,7 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
     grupo.clearLayers()
     const a = analisis
     if (a && modo !== 'observado') {
-      const lista = modo === 'actual' ? a.actual.marcasResync : a.legado.marcasResync
+      const lista = metricasMotorPorModo(a, modo)?.marcasResync ?? []
       for (const marca of lista.slice(0, 1500)) {
         L.circleMarker([marca.lat, marca.lng], {
           radius: 6, color: '#ef4444', weight: 2, fillColor: '#ef4444',
@@ -498,6 +555,32 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
     sincronizarCapas()
     actualizarVistaTiempo(tiempoRef.current)
   }, [analisis, modo, mapoListo, sincronizarCapas, actualizarVistaTiempo])
+
+  // Geometría privada importada y puntos ajustados a calle (solo archivo local).
+  useEffect(() => {
+    const grupoGeometria = capaGeometriaRef.current
+    const grupoAjustes = capaAjustesRef.current
+    if (!grupoGeometria || !grupoAjustes) return
+    const L: typeof import('leaflet') = require('leaflet')
+    grupoGeometria.clearLayers()
+    grupoAjustes.clearLayers()
+    if (geometriaActual && geometriaActual.length >= 2) {
+      L.polyline(geometriaActual.map(p => [p[0], p[1]]), {
+        color: '#60a5fa', weight: 3, opacity: 0.65, dashArray: '6 4', interactive: false,
+      }).addTo(grupoGeometria)
+    }
+    const ajuste = analisis?.ajusteCalles
+    if (ajuste?.disponible) {
+      for (const item of ajuste.puntos) {
+        if (item.motivo !== 'ajustado') continue
+        L.circleMarker([item.ajustado[0], item.ajustado[1]], {
+          radius: 2.5, color: '#fb7185', weight: 1, fillColor: '#fb7185',
+          fillOpacity: 0.9, opacity: 0.95, interactive: false,
+        }).addTo(grupoAjustes)
+      }
+    }
+    sincronizarCapas()
+  }, [geometriaActual, analisis, mapoListo, sincronizarCapas])
 
   useEffect(() => {
     sincronizarCapas()
@@ -584,6 +667,24 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
     }
   }
 
+  const alElegirGeometrias = async (evento: ChangeEvent<HTMLInputElement>) => {
+    const archivo = evento.target.files?.[0]
+    evento.target.value = ''
+    if (!archivo) return
+    try {
+      if (archivo.size > TAMANO_MAXIMO_GEOMETRIAS_BYTES) {
+        throw new Error('El archivo de geometrías supera el tamaño máximo permitido')
+      }
+      const texto = await archivo.text()
+      const documento = parsearGeometriasHistorial(texto)
+      setGeometrias(indexarGeometriasHistorial(documento))
+      setNombreGeometrias(archivo.name)
+      setErrorGeometrias('')
+    } catch (err: any) {
+      setErrorGeometrias(String(err?.message || err))
+    }
+  }
+
   const fijarTiempo = (valor: number) => {
     const dur = duracionRef.current
     const t = Math.max(0, Math.min(dur, Number.isFinite(valor) ? valor : 0))
@@ -629,6 +730,10 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
       gps: nuevo === 'observado' ? true : prev.gps,
       actual: nuevo === 'actual' ? true : prev.actual,
       legado: nuevo === 'legado' ? true : prev.legado,
+      calibrado: nuevo === 'calibrado' ? true : prev.calibrado,
+      calibradoCalles: nuevo === 'calibrado-calles' ? true : prev.calibradoCalles,
+      geometria: nuevo === 'calibrado-calles' ? true : prev.geometria,
+      ajustes: nuevo === 'calibrado-calles' ? true : prev.ajustes,
       resync: nuevo === 'observado' ? false : true,
     }))
   }
@@ -667,18 +772,39 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
           etiqueta="Modo de reproducción"
           valor={modo}
           opciones={[
-            { valor: 'observado', texto: 'Observado (por defecto)' },
+            { valor: 'observado', texto: 'GPS observado (por defecto)' },
             { valor: 'actual', texto: 'Motor actual · simulado' },
+            { valor: 'calibrado', texto: 'Motor calibrado · simulado' },
+            { valor: 'calibrado-calles', texto: 'Motor calibrado con geometría validada' },
             { valor: 'legado', texto: 'Motor legado · simulado' },
           ]}
           onChange={v => cambiarModo(v as ModoReproductorHistorial)}
         />
-        <Selector
-          etiqueta="Perfil motor (simulado)"
-          valor={perfil}
-          opciones={PERFILES_MOTOR_GPS_PRUEBA.map(p => ({ valor: p.id, texto: p.etiqueta }))}
-          onChange={v => setPerfil(normalizarPerfilMotorGps(v))}
-        />
+        <div className="space-y-1.5 rounded-lg border border-sky-400/20 bg-sky-500/5 p-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-sky-300">Geometrías privadas</span>
+            <button
+              type="button"
+              onClick={() => inputGeometriasRef.current?.click()}
+              className="flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-bold text-sky-200 hover:bg-sky-500/20"
+            >
+              <Upload size={12} /> Importar geometrías
+            </button>
+          </div>
+          <p className="text-[10px] text-slate-400 truncate">{nombreGeometrias || 'Sin archivo de geometrías cargado'}</p>
+          <p className="text-[10px] text-slate-400">
+            {geometriaActual ? 'Geometría disponible para este recorrido (' + geometriaActual.length + ' puntos)' : 'Sin geometría para este recorrido'}
+          </p>
+          {errorGeometrias && <p className="text-[10px] text-rose-300">{errorGeometrias}</p>}
+          <p className="text-[10px] leading-relaxed text-slate-500">
+            Archivo local preparado con OSRM en loopback; el navegador no consulta OSRM ni servidores externos.
+          </p>
+        </div>
+        {modo === 'calibrado-calles' && !geometriaActual && (
+          <div className="rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-1.5 text-[10px] text-amber-200">
+            Importá geometrías privadas para comparar el motor calibrado con ajuste a calles; sin geometría se muestra el motor calibrado.
+          </div>
+        )}
         {modo !== 'observado' && (
           <div className="rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-1.5 text-[10px] text-amber-200">
             Reconstrucción simulada: el movimiento entre muestras observadas no es Realtime original.
@@ -864,6 +990,53 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
                     ))}
                   </tbody>
                 </table>
+                {(() => {
+                  const cal = analisis.calibrado
+                  const calles = analisis.calibradoCalles
+                  const ajuste = analisis.ajusteCalles
+                  const textoCalles = (valor: string) => calles ? valor : '—'
+                  return (
+                    <div className="mt-2 space-y-1 border-t border-white/5 pt-2 text-[10px] text-slate-400">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-sky-300">Motor calibrado y geometría validada</p>
+                      <table className="w-full text-[10px]">
+                        <thead className="text-slate-400">
+                          <tr>
+                            <th className="py-1 text-left font-bold">Métrica</th>
+                            <th className="py-1 text-right font-bold text-sky-300">Calibrado</th>
+                            <th className="py-1 text-right font-bold text-pink-300">Cal. + calles</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {([
+                            ['Mayor salto con resync (m/s)', cal.mayorSaltoVisualMps.toFixed(1), textoCalles(calles?.mayorSaltoVisualMps.toFixed(1) ?? '')],
+                            ['Mayor salto sin resync (m/s)', cal.mayorSaltoSinResyncMps.toFixed(1), textoCalles(calles?.mayorSaltoSinResyncMps.toFixed(1) ?? '')],
+                            ['Recuperaciones (resync)', String(cal.recuperaciones), textoCalles(String(calles?.recuperaciones ?? ''))],
+                            ['Latencia simulada (N/D si no se estima)', formatearDuracion(cal.latenciaEstimadaMs), textoCalles(formatearDuracion(calles?.latenciaEstimadaMs))],
+                            ['Atraso prom. vs última obs.', formatearMetros(cal.atrasoPromedioUltimaObservadaM), textoCalles(formatearMetros(calles?.atrasoPromedioUltimaObservadaM))],
+                            ['Congelamiento con cola', formatearDuracion(cal.tiempoDetenidoConColaMs), textoCalles(formatearDuracion(calles?.tiempoDetenidoConColaMs))],
+                            ['Espera motor sin cola', formatearDuracion(cal.tiempoEsperandoDatosMs), textoCalles(formatearDuracion(calles?.tiempoEsperandoDatosMs))],
+                            ['Resync por km', cal.resincronizacionesPorKm.toFixed(2), textoCalles(calles?.resincronizacionesPorKm.toFixed(2) ?? '')],
+                          ] as [string, string, string][]).map(([etiqueta, calibrado, conCalles]) => (
+                            <tr key={etiqueta} className="border-t border-white/5">
+                              <td className="py-1 text-slate-400">{etiqueta}</td>
+                              <td className="py-1 text-right font-mono font-bold text-sky-200">{calibrado}</td>
+                              <td className="py-1 text-right font-mono text-pink-200">{conCalles}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                      <Dato etiqueta="Geometría privada del recorrido" valor={ajuste.disponible ? ajuste.geometriaPuntos + ' puntos' : 'sin geometría'} />
+                      <Dato etiqueta="Ajustes a calle (aceptados / descartados)" valor={ajuste.ajustados + ' / ' + ajuste.descartados} />
+                      <Dato etiqueta="Motivos de ajuste" valor={Object.entries(ajuste.motivos).map(([motivo, cantidad]) => motivo + ': ' + cantidad).join(' · ') || '—'} />
+                      <Dato etiqueta="Sugerencias de recálculo" valor={String(ajuste.sugerenciasRecalculo)} />
+                      <Dato etiqueta="Desplazamiento original a ajustado (mediana · P95 · máx.)" valor={
+                        (ajuste.desplazamientoMedianoM === null ? '—' : formatearMetros(ajuste.desplazamientoMedianoM)) + ' · ' +
+                        (ajuste.desplazamientoP95M === null ? '—' : formatearMetros(ajuste.desplazamientoP95M)) + ' · ' +
+                        (ajuste.desplazamientoMaximoM === null ? '—' : formatearMetros(ajuste.desplazamientoMaximoM))
+                      } />
+                    </div>
+                  )
+                })()}
                 <div className="mt-2 space-y-1 border-t border-white/5 pt-2 text-[10px] text-slate-400">
                   <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Período de vaciado (simulado)</p>
                   <Dato etiqueta="Vaciado de cola (actual · legado)" valor={formatearDuracion(analisis.actual.duracionVaciadoColaMs) + ' · ' + formatearDuracion(analisis.legado.duracionVaciadoColaMs)} />
@@ -937,6 +1110,13 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
         accept=".json,application/json"
         className="hidden"
         onChange={alElegirArchivo}
+      />
+      <input
+        ref={inputGeometriasRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        onChange={alElegirGeometrias}
       />
 
       <header className="absolute top-3 left-3 right-3 z-40 flex flex-wrap items-center justify-between gap-2 pointer-events-none">

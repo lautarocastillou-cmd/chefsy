@@ -8,11 +8,13 @@ import {
   type RecorridoHistorial,
   type ResumenObservadoRecorrido,
 } from './historial-recorridos'
+import { crearAjusteCalles, type AjusteCalle } from './ajuste-calles'
+import { opcionesPerfilMotorGps } from './perfil-motor-gps'
 import { crearReproductorGps, type OpcionesReproductorGps } from './trayecto-gps'
 import { crearReproductorGpsLegado } from './trayecto-gps-base'
 
 export type MotorHistorial = 'actual' | 'legado'
-export type ModoReproductorHistorial = 'observado' | 'actual' | 'legado'
+export type ModoReproductorHistorial = 'observado' | 'actual' | 'legado' | 'calibrado' | 'calibrado-calles'
 
 export const PASO_SIMULACION_HISTORIAL_MS = 64
 export const MAX_CUADROS_POR_MOTOR = 50_000
@@ -117,6 +119,110 @@ export type ClasificacionObservadaHistorial = {
   huecoObservacionMs: number
 }
 
+export type MotivoAjusteHistorial = AjusteCalle['motivo'] | 'ignorado' | 'sin-geometria'
+
+export type ResultadoAjusteMuestraHistorial = {
+  indice: number
+  tRelMs: number
+  original: [number, number]
+  ajustado: [number, number]
+  motivo: MotivoAjusteHistorial
+  distanciaRutaM: number | null
+  avanceM: number | null
+  sugerirRecalculo: boolean
+}
+
+export type ResumenAjusteCallesHistorial = {
+  disponible: boolean
+  geometriaPuntos: number
+  total: number
+  ajustados: number
+  descartados: number
+  sugerenciasRecalculo: number
+  motivos: Record<string, number>
+  desplazamientoMedianoM: number | null
+  desplazamientoP95M: number | null
+  desplazamientoMaximoM: number | null
+  puntos: ResultadoAjusteMuestraHistorial[]
+}
+
+export function ajustarMuestrasHistorial(
+  muestras: MuestraHistorial[],
+  geometria?: readonly (readonly [number, number])[] | null,
+): { muestrasAjustadas: MuestraHistorial[]; resumen: ResumenAjusteCallesHistorial } {
+  if (muestras.length < 2) throw new Error('El recorrido necesita al menos dos muestras')
+  const disponible = Array.isArray(geometria) && geometria.length >= 2
+  const ajustar = crearAjusteCalles(disponible && geometria ? geometria : [])
+  const inicioMs = muestras[0].t
+  const muestrasAjustadas: MuestraHistorial[] = []
+  const puntos: ResultadoAjusteMuestraHistorial[] = []
+  const motivos: Record<string, number> = {}
+  const desplazamientos: number[] = []
+  let sugerenciasRecalculo = 0
+  let ajustados = 0
+
+  for (let i = 0; i < muestras.length; i++) {
+    const m = muestras[i]
+    const original: [number, number] = [m.lat, m.lng]
+    const resultado = disponible
+      ? ajustar({ lat: m.lat, lng: m.lng, t: m.t, precision: m.precision ?? null })
+      : null
+    const motivo: MotivoAjusteHistorial = !disponible
+      ? 'sin-geometria'
+      : resultado ? resultado.motivo : 'ignorado'
+    const ajustado: [number, number] =
+      resultado && resultado.motivo === 'ajustado'
+        ? [resultado.punto[0], resultado.punto[1]]
+        : [m.lat, m.lng]
+    if (motivo === 'ajustado') {
+      ajustados++
+      desplazamientos.push(distanciaMetros(
+        { lat: original[0], lng: original[1] },
+        { lat: ajustado[0], lng: ajustado[1] },
+      ))
+    }
+    const sugerirRecalculo = Boolean(resultado?.sugerirRecalculo)
+    if (sugerirRecalculo) sugerenciasRecalculo++
+    motivos[motivo] = (motivos[motivo] ?? 0) + 1
+    puntos.push({
+      indice: i,
+      tRelMs: m.t - inicioMs,
+      original,
+      ajustado,
+      motivo,
+      distanciaRutaM: resultado?.distanciaRutaM ?? null,
+      avanceM: resultado?.avanceM ?? null,
+      sugerirRecalculo,
+    })
+    muestrasAjustadas.push({ ...m, lat: ajustado[0], lng: ajustado[1] })
+  }
+
+  const ordenados = [...desplazamientos].sort((a, b) => a - b)
+  const percentil = (q: number): number | null => {
+    if (!ordenados.length) return null
+    const i = (ordenados.length - 1) * q
+    const lo = Math.floor(i)
+    const hi = Math.ceil(i)
+    return lo === hi ? ordenados[lo] : ordenados[lo] + (ordenados[hi] - ordenados[lo]) * (i - lo)
+  }
+  return {
+    muestrasAjustadas,
+    resumen: {
+      disponible,
+      geometriaPuntos: disponible && geometria ? geometria.length : 0,
+      total: puntos.length,
+      ajustados,
+      descartados: puntos.length - ajustados,
+      sugerenciasRecalculo,
+      motivos,
+      desplazamientoMedianoM: percentil(0.5),
+      desplazamientoP95M: percentil(0.95),
+      desplazamientoMaximoM: ordenados.length ? ordenados[ordenados.length - 1] : null,
+      puntos,
+    },
+  }
+}
+
 export type AnalisisRecorridoHistorial = {
   recorridoId: string
   /** Duración del historial observado (compatibilidad). */
@@ -129,6 +235,9 @@ export type AnalisisRecorridoHistorial = {
   marcasInterrupciones: MarcaInterrupcionHistorial[]
   actual: MetricasMotorHistorial
   legado: MetricasMotorHistorial
+  calibrado: MetricasMotorHistorial
+  calibradoCalles: MetricasMotorHistorial | null
+  ajusteCalles: ResumenAjusteCallesHistorial
   comparacion: {
     calendarioIgual: boolean
     mismasMuestras: boolean
@@ -606,6 +715,8 @@ export function simularMotorHistorial(
 
 export type OpcionesAnalisisRecorridoHistorial = {
   motor?: OpcionesReproductorGps
+  motorCalibrado?: OpcionesReproductorGps
+  geometria?: readonly (readonly [number, number])[] | null
   pasoMs?: number
   maxVaciadoMs?: number
 }
@@ -629,6 +740,20 @@ export function analizarRecorridoHistorial(
     pasoMs: opciones.pasoMs,
     maxVaciadoMs: opciones.maxVaciadoMs,
   })
+  const opcionesCalibradas = opciones.motorCalibrado ?? opcionesPerfilMotorGps('calibrado')
+  const calibrado = simularMotorHistorial(muestras, 'actual', {
+    motor: opcionesCalibradas,
+    pasoMs: opciones.pasoMs,
+    maxVaciadoMs: opciones.maxVaciadoMs,
+  })
+  const ajuste = ajustarMuestrasHistorial(muestras, opciones.geometria ?? null)
+  const calibradoCalles = ajuste.resumen.disponible
+    ? simularMotorHistorial(ajuste.muestrasAjustadas, 'actual', {
+        motor: opcionesCalibradas,
+        pasoMs: opciones.pasoMs,
+        maxVaciadoMs: opciones.maxVaciadoMs,
+      })
+    : null
   const calendarioIgual = actual.calendarioFirma === legado.calendarioFirma &&
     actual.eventosCalendario === legado.eventosCalendario
   const duracionTotalVisualMs = Math.max(
@@ -649,6 +774,9 @@ export function analizarRecorridoHistorial(
     marcasInterrupciones,
     actual,
     legado,
+    calibrado,
+    calibradoCalles,
+    ajusteCalles: ajuste.resumen,
     comparacion: {
       calendarioIgual,
       mismasMuestras: calendarioIgual,
@@ -785,6 +913,18 @@ export function siguienteTiempoReproductor(
   return Math.max(0, Math.min(duracionMs, tiempoMs + deltaMs * velocidad))
 }
 
+export function metricasMotorPorModo(
+  analisis: AnalisisRecorridoHistorial | null,
+  modo: ModoReproductorHistorial,
+): MetricasMotorHistorial | null {
+  if (!analisis) return null
+  if (modo === 'actual') return analisis.actual
+  if (modo === 'legado') return analisis.legado
+  if (modo === 'calibrado') return analisis.calibrado
+  if (modo === 'calibrado-calles') return analisis.calibradoCalles
+  return null
+}
+
 /** Duración visual a utilizar por el reproductor según el modo elegido. */
 export function duracionReproduccionHistorial(
   analisis: AnalisisRecorridoHistorial | null,
@@ -792,7 +932,11 @@ export function duracionReproduccionHistorial(
   duracionObservadaMs: number,
 ): number {
   if (!analisis || modo === 'observado') return Math.max(0, duracionObservadaMs)
-  return Math.max(duracionObservadaMs, analisis.duracionTotalVisualMs)
+  if (modo === 'actual' || modo === 'legado') {
+    return Math.max(duracionObservadaMs, analisis.duracionTotalVisualMs)
+  }
+  const metricas = modo === 'calibrado' ? analisis.calibrado : analisis.calibradoCalles ?? analisis.calibrado
+  return Math.max(duracionObservadaMs, metricas.duracionTotalVisualMs)
 }
 
 export const VELOCIDADES_HISTORIAL = [0.5, 1, 2, 4, 8] as const

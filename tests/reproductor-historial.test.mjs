@@ -20,7 +20,10 @@ if (!globalThis.__chefsyResolverPruebas) {
 }
 
 const {
+  ajustarMuestrasHistorial,
   analizarRecorridoHistorial,
+  duracionReproduccionHistorial,
+  metricasMotorPorModo,
   simularMotorHistorial,
   posicionObservadaEnTiempo,
   posicionMotorEnTiempo,
@@ -485,4 +488,90 @@ test('7D: las opciones experimentales del motor se propagan al simulador y anál
   assert.notEqual(analisisOpciones.actual.latenciaEstimadaMs, analisisBase.actual.latenciaEstimadaMs)
   assert.equal(analisisOpciones.legado.latenciaEstimadaMs, analisisBase.legado.latenciaEstimadaMs)
   assert.equal(analisisOpciones.comparacion.calendarioIgual, true)
+})
+
+
+test('8B.2: ajuste a calles causal conserva tiempos, imprecisos y original/ajustado', () => {
+  const lngOffset = 4 / (111_320 * Math.cos(latBase * Math.PI / 180))
+  const muestras = [0, 25, 50, 75, 100].map((norte, i) => ({
+    ...muestra(i * 2500, norte),
+    lng: lngBase + lngOffset,
+    ...(i === 2 ? { precision: 45 } : {}),
+  }))
+  const ruta = [
+    [latBase, lngBase],
+    [latBase + 200 / 111_320, lngBase],
+  ]
+  const ajuste = ajustarMuestrasHistorial(muestras, ruta)
+  assert.equal(ajuste.resumen.disponible, true)
+  assert.equal(ajuste.resumen.total, muestras.length)
+  assert.equal(ajuste.resumen.motivos.impreciso, 1)
+  assert.ok(ajuste.resumen.ajustados >= 4)
+  assert.ok((ajuste.resumen.desplazamientoMaximoM ?? 0) > 3)
+  const imprecisa = ajuste.resumen.puntos[2]
+  assert.equal(imprecisa.motivo, 'impreciso')
+  assert.deepEqual(imprecisa.ajustado, imprecisa.original)
+  const ajustada = ajuste.resumen.puntos[0]
+  assert.equal(ajustada.motivo, 'ajustado')
+  assert.ok(Math.abs(ajustada.ajustado[1] - lngBase) < 1e-8)
+  assert.ok(Math.abs(ajustada.original[1] - lngBase) > 1e-5)
+  assert.deepEqual(ajuste.muestrasAjustadas.map(m => m.t), muestras.map(m => m.t))
+  // Causalidad: el prefijo no cambia por conocer muestras futuras.
+  const prefijo = ajustarMuestrasHistorial(muestras.slice(0, 3), ruta)
+  assert.deepEqual(prefijo.resumen.puntos, ajuste.resumen.puntos.slice(0, 3))
+
+  const sinGeometria = ajustarMuestrasHistorial(muestras, null)
+  assert.equal(sinGeometria.resumen.disponible, false)
+  assert.equal(sinGeometria.resumen.motivos['sin-geometria'], muestras.length)
+  assert.deepEqual(sinGeometria.resumen.puntos[0].ajustado, sinGeometria.resumen.puntos[0].original)
+})
+
+test('8B.2: análisis histórico incorpora motor calibrado y geometría validada sin perder huecos', () => {
+  const lngOffset = 4 / (111_320 * Math.cos(latBase * Math.PI / 180))
+  const muestras = [
+    muestra(0, 0), muestra(2500, 25), muestra(5000, 50),
+    muestra(30_000, 300), muestra(35_000, 350),
+  ].map(m => ({ ...m, lng: lngBase + lngOffset }))
+  const ruta = [
+    [latBase, lngBase],
+    [latBase + 400 / 111_320, lngBase],
+  ]
+  const r = recorrido('local-0008', muestras, ['corto', 'con-interrupciones'])
+  const sinRuta = analizarRecorridoHistorial(r)
+  assert.equal(sinRuta.ajusteCalles.disponible, false)
+  assert.equal(sinRuta.calibradoCalles, null)
+  assert.ok(sinRuta.calibrado.cuadros.length > 1)
+  assert.equal(metricasMotorPorModo(sinRuta, 'calibrado'), sinRuta.calibrado)
+  assert.equal(metricasMotorPorModo(sinRuta, 'calibrado-calles'), null)
+
+  const conRuta = analizarRecorridoHistorial(r, { geometria: ruta })
+  assert.equal(conRuta.ajusteCalles.disponible, true)
+  assert.equal(conRuta.ajusteCalles.total, muestras.length)
+  assert.ok(conRuta.calibradoCalles)
+  assert.equal(conRuta.marcasInterrupciones.length, 1)
+  assert.equal(conRuta.calibradoCalles.resincronizaciones, conRuta.calibrado.resincronizaciones)
+  assert.equal(conRuta.calibradoCalles.calendarioFirma === conRuta.actual.calendarioFirma, false)
+  assert.equal(metricasMotorPorModo(conRuta, 'calibrado-calles'), conRuta.calibradoCalles)
+  assert.equal(
+    duracionReproduccionHistorial(conRuta, 'calibrado-calles', conRuta.duracionObservadaMs),
+    Math.max(conRuta.duracionObservadaMs, conRuta.calibradoCalles.duracionTotalVisualMs),
+  )
+})
+
+test('8B.2: la UI histórica permite modos calibrados, geometrías privadas y capas de comparación', async () => {
+  const ui = await fs.readFile(new URL('../components/maptest/ReproductorHistorial.tsx', import.meta.url), 'utf8')
+  assert.match(ui, /GPS observado \(por defecto\)/)
+  assert.match(ui, /Motor actual · simulado/)
+  assert.match(ui, /Motor calibrado · simulado/)
+  assert.match(ui, /Motor calibrado con geometría validada/)
+  assert.match(ui, /parsearGeometriasHistorial/)
+  assert.match(ui, /indexarGeometriasHistorial/)
+  assert.match(ui, /alElegirGeometrias/)
+  assert.match(ui, /capaGeometriaRef/)
+  assert.match(ui, /capaAjustesRef/)
+  assert.match(ui, /metricasMotorPorModo/)
+  assert.match(ui, /Ajustes a calle \(aceptados \/ descartados\)/)
+  assert.match(ui, /Sugerencias de recálculo/)
+  assert.doesNotMatch(ui, /\bfetch\s*\(/)
+  assert.doesNotMatch(ui, /\/route\/v1\/|\/match\/v1\/|127\.0\.0\.1:5000/)
 })
