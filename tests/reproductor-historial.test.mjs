@@ -66,7 +66,10 @@ test('7B: análisis observado y comparación de motores con calendario idéntico
     assert.ok(motor.cuadros.length > 1)
     assert.equal(motor.cuadros[0].t, 0)
     assert.ok(Math.abs(motor.cuadros[0].lat - punto(0).lat) < 1e-12)
-    assert.equal(motor.cuadros[motor.cuadros.length - 1].t, 22_500)
+    assert.equal(motor.duracionObservadaMs, 22_500)
+    assert.equal(motor.duracionTotalVisualMs, motor.duracionObservadaMs + motor.duracionVaciadoColaMs)
+    assert.equal(motor.cuadros[motor.cuadros.length - 1].t, motor.duracionTotalVisualMs)
+    assert.equal(motor.vaciado.duracionMs, motor.duracionVaciadoColaMs)
     for (const clave of [
       'resincronizaciones', 'resincronizacionesPorKm', 'mayorSaltoVisualM',
       'mayorSaltoSinResyncM', 'tiempoEsperandoDatosMs', 'tiempoDetenidoConColaMs',
@@ -203,6 +206,10 @@ test('7B: la vista histórica está protegida por admin, importa localmente y no
   assert.match(ui, /cancelarTransicionesHistorial/)
   assert.match(ui, /hayResyncEnRango/)
   assert.match(ui, /siguienteTiempoReproductor/)
+  assert.match(ui, /duracionReproduccionHistorial/)
+  assert.match(ui, /duracionVaciadoColaMs/)
+  assert.match(ui, /distanciaPendienteM/)
+  assert.match(ui, /vaciadoTruncado/)
   assert.match(ui, /VELOCIDADES_HISTORIAL/)
   assert.match(ui, /moverTiempo\(-5000\)/)
   assert.match(ui, /moverTiempo\(5000\)/)
@@ -293,4 +300,56 @@ test('7B.1A: el remuestreo visual conserva el cuadro de resincronización', () =
   for (let i = 1; i < m.cuadros.length; i++) {
     assert.ok(m.cuadros[i].t > m.cuadros[i - 1].t, 'cuadros estrictamente ordenados')
   }
+})
+
+test('7B.1B: recorrido mínimo consume la cola y termina en la última muestra', () => {
+  const muestras = [muestra(0, 0), muestra(5000, 50)]
+  const a = analizarRecorridoHistorial(recorrido('local-0005', muestras))
+  const m = a.actual
+  assert.equal(a.duracionObservadaMs, 5000)
+  assert.ok(m.duracionVaciadoColaMs > 0, 'hay vaciado de cola tras la última muestra')
+  assert.equal(m.duracionTotalVisualMs, 5000 + m.duracionVaciadoColaMs)
+  assert.equal(a.duracionTotalVisualMs, m.duracionTotalVisualMs)
+  const final = posicionMotorEnTiempo(m.cuadros, m.duracionTotalVisualMs)
+  assert.ok(Math.abs(final.lat - muestra(5000, 50).lat) < 0.01, 'termina en 50 m, no en 0 m')
+  assert.ok(m.distanciaPendienteM < 0.01)
+  assert.ok(m.distanciaPendienteAlCierreObservadoM > 0.01, 'al cierre observado aún había cola pendiente')
+  assert.equal(m.vaciado.distanciaRecorridaM, undefined)
+})
+
+test('7B.1B: la recuperación 300→350 m termina en 350 m tras vaciar la cola', () => {
+  const muestras = [
+    muestra(0, 0), muestra(5000, 50), muestra(30_000, 300), muestra(35_000, 350),
+  ]
+  const a = analizarRecorridoHistorial(recorrido('local-0006', muestras))
+  const m = a.actual
+  assert.equal(a.duracionObservadaMs, 35_000)
+  assert.ok(m.duracionVaciadoColaMs > 0)
+  assert.ok(m.duracionTotalVisualMs > 35_000)
+  const final = posicionMotorEnTiempo(m.cuadros, m.duracionTotalVisualMs)
+  assert.ok(Math.abs(final.lat - muestra(35_000, 350).lat) < 0.01, 'termina en 350 m, no en 300 m')
+  assert.ok(m.distanciaPendienteM < 0.01)
+  assert.ok(m.cuadros[m.cuadros.length - 1].t === m.duracionTotalVisualMs)
+})
+
+test('7B.1B: un último punto rechazado no se fuerza y se informa la distancia pendiente', () => {
+  const muestras = [muestra(0, 0), muestra(5000, 50), muestra(60_000, 5000)]
+  const a = analizarRecorridoHistorial(recorrido('local-0007', muestras))
+  const m = a.actual
+  assert.ok(m.eventosRechazados >= 1)
+  assert.ok(m.ultimaMuestraRechazada)
+  assert.equal(m.ultimaMuestraRechazada.tRelMs, 60_000)
+  assert.ok(m.distanciaPendienteM > 1000, 'no forzó el punto rechazado: ' + m.distanciaPendienteM)
+  const final = posicionMotorEnTiempo(m.cuadros, m.duracionTotalVisualMs)
+  assert.ok(Math.abs(final.lat - muestra(5000, 50).lat) < 0.01, 'permanece en la última posición aceptada')
+})
+
+test('7B.1B: el vaciado de cola respeta el límite de seguridad y lo informa', () => {
+  const muestras = [muestra(0, 0), muestra(5000, 50)]
+  const m = simularMotorHistorial(muestras, 'actual', { maxVaciadoMs: 100 })
+  assert.equal(m.duracionVaciadoColaMs, 100)
+  assert.equal(m.vaciadoTruncado, true)
+  assert.equal(m.duracionTotalVisualMs, 5100)
+  assert.ok(m.distanciaPendienteM > 0)
+  assert.equal(m.cuadros[m.cuadros.length - 1].t, 5100)
 })

@@ -15,6 +15,7 @@ import {
   UMBRAL_INTERRUPCION_HISTORIAL_MS,
   VELOCIDADES_HISTORIAL,
   analizarRecorridoHistorial,
+  duracionReproduccionHistorial,
   hayResyncEnRango,
   posicionMotorEnTiempo,
   posicionObservadaEnTiempo,
@@ -153,9 +154,13 @@ export default function ReproductorHistorial() {
     () => recorridoActual ? resumirRecorrido(recorridoActual.muestras) : null,
     [recorridoActual],
   )
-  const duracionVisible = resumenInmediato?.duracionMs ?? 0
+  const duracionVisible = duracionReproduccionHistorial(
+    analisis,
+    modo,
+    resumenInmediato?.duracionMs ?? 0,
+  )
   const marcasTiempo = useMemo(() => {
-    if (!recorridoActual || !resumenInmediato || resumenInmediato.duracionMs <= 0) return []
+    if (!recorridoActual || !resumenInmediato || duracionVisible <= 0) return []
     const inicio = recorridoActual.muestras[0].t
     const marcas: { pct: number; color: string; titulo: string }[] = []
     for (let i = 1; i < recorridoActual.muestras.length; i++) {
@@ -164,7 +169,7 @@ export default function ReproductorHistorial() {
       const gap = act.t - prev.t
       if (gap > UMBRAL_INTERRUPCION_HISTORIAL_MS) {
         marcas.push({
-          pct: (prev.t - inicio) / resumenInmediato.duracionMs * 100,
+          pct: (prev.t - inicio) / duracionVisible * 100,
           color: '#c084fc',
           titulo: 'Interrupción ' + formatearIntervalo(gap),
         })
@@ -174,14 +179,14 @@ export default function ReproductorHistorial() {
       const lista = modo === 'actual' ? analisis.actual.marcasResync : analisis.legado.marcasResync
       for (const marca of lista.slice(0, 300)) {
         marcas.push({
-          pct: marca.tRelMs / resumenInmediato.duracionMs * 100,
+          pct: marca.tRelMs / duracionVisible * 100,
           color: '#f87171',
           titulo: 'Resincronización simulada',
         })
       }
     }
     return marcas.slice(0, 500)
-  }, [recorridoActual, resumenInmediato, analisis, modo, capas.resync])
+  }, [recorridoActual, resumenInmediato, analisis, modo, capas.resync, duracionVisible])
 
   useEffect(() => { velocidadRef.current = velocidad }, [velocidad])
   useEffect(() => { seguirRef.current = seguir }, [seguir])
@@ -390,6 +395,17 @@ export default function ReproductorHistorial() {
       clearTimeout(timer)
     }
   }, [recorridoActual])
+
+  // Ajusta la línea de tiempo a la duración total visual del modo elegido.
+  useEffect(() => {
+    if (!recorridoActual || !resumenInmediato) return
+    const duracion = duracionReproduccionHistorial(analisis, modo, resumenInmediato.duracionMs)
+    duracionRef.current = duracion
+    if (tiempoRef.current > duracion) tiempoRef.current = duracion
+    if (sliderRef.current) sliderRef.current.max = String(Math.round(duracion))
+    if (tiempoTotalRef.current) tiempoTotalRef.current.textContent = formatearTiempoRel(duracion)
+    actualizarVistaTiempo(tiempoRef.current)
+  }, [analisis, modo, recorridoActual, resumenInmediato, actualizarVistaTiempo])
 
   // Dibujo base de la ruta observada y capas estáticas.
   useEffect(() => {
@@ -774,7 +790,7 @@ export default function ReproductorHistorial() {
             <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
               <Clock size={12} /> Datos observados
             </div>
-            <Dato etiqueta="Duración" valor={formatearDuracion(resumenInmediato.duracionMs)} />
+            <Dato etiqueta="Duración observada" valor={formatearDuracion(resumenInmediato.duracionMs)} />
             <Dato etiqueta="Distancia observada" valor={formatearMetros(resumenInmediato.distanciaM)} />
             <Dato etiqueta="Puntos GPS" valor={String(resumenInmediato.puntos)} />
             <Dato etiqueta="Intervalo mediano · P95" valor={formatearIntervalo(resumenInmediato.intervaloMedianoMs) + ' · ' + formatearIntervalo(resumenInmediato.intervaloP95Ms)} />
@@ -818,11 +834,22 @@ export default function ReproductorHistorial() {
                     ))}
                   </tbody>
                 </table>
-                <div className="mt-2 flex items-center justify-between gap-2 text-[10px] text-slate-400">
-                  <span>Calendario {analisis.comparacion.eventosCalendario} muestras · {analisis.actual.cuadros.length} cuadros</span>
-                  <span className={analisis.comparacion.calendarioIgual ? 'text-emerald-300' : 'text-rose-300'}>
-                    {analisis.comparacion.calendarioIgual ? 'Calendario idéntico' : 'Calendarios distintos'}
-                  </span>
+                <div className="mt-2 space-y-1 border-t border-white/5 pt-2 text-[10px] text-slate-400">
+                  <Dato etiqueta="Vaciado de cola (actual · legado)" valor={formatearDuracion(analisis.actual.duracionVaciadoColaMs) + ' · ' + formatearDuracion(analisis.legado.duracionVaciadoColaMs)} />
+                  <Dato etiqueta="Duración total visual" valor={formatearDuracion(analisis.duracionTotalVisualMs)} />
+                  <Dato etiqueta="Distancia pendiente (actual · legado)" valor={formatearMetros(analisis.actual.distanciaPendienteM) + ' · ' + formatearMetros(analisis.legado.distanciaPendienteM)} clase={(analisis.actual.distanciaPendienteM > 0.01 || analisis.legado.distanciaPendienteM > 0.01) ? 'text-amber-300' : 'text-white'} />
+                  <Dato etiqueta="Puntos rechazados (actual · legado)" valor={String(analisis.actual.eventosRechazados) + ' · ' + String(analisis.legado.eventosRechazados)} />
+                  {(analisis.actual.vaciadoTruncado || analisis.legado.vaciadoTruncado) && (
+                    <p className="rounded border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-amber-200">
+                      Vaciado de cola alcanzó el límite de seguridad; la distancia pendiente se informa sin extrapolar posiciones.
+                    </p>
+                  )}
+                  <div className="flex items-center justify-between gap-2">
+                    <span>Calendario {analisis.comparacion.eventosCalendario} muestras · {analisis.actual.cuadros.length} cuadros</span>
+                    <span className={analisis.comparacion.calendarioIgual ? 'text-emerald-300' : 'text-rose-300'}>
+                      {analisis.comparacion.calendarioIgual ? 'Calendario idéntico' : 'Calendarios distintos'}
+                    </span>
+                  </div>
                 </div>
               </div>
             ) : (
@@ -830,7 +857,8 @@ export default function ReproductorHistorial() {
             )}
             <p className="mt-2 text-[10px] leading-relaxed text-slate-500">
               Motor actual y legado reciben el mismo calendario observado. Movimiento y métricas son una reconstrucción simulada;
-              el historial persistido tiene menor frecuencia que el flujo Realtime original.
+              el historial persistido tiene menor frecuencia que el flujo Realtime original. Tras la última muestra se continúa
+              vaciando la cola sin inventar muestras ni forzar puntos rechazados, con límite de seguridad.
             </p>
           </section>
 
