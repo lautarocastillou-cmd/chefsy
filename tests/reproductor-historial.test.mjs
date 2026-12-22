@@ -1,0 +1,235 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
+import { registerHooks } from 'node:module'
+
+if (!globalThis.__chefsyResolverPruebas) {
+  globalThis.__chefsyResolverPruebas = true
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      try {
+        return nextResolve(specifier, context)
+      } catch (error) {
+        if (error?.code === 'ERR_MODULE_NOT_FOUND' && specifier.startsWith('.')) {
+          return nextResolve(specifier + '.ts', context)
+        }
+        throw error
+      }
+    },
+  })
+}
+
+const {
+  analizarRecorridoHistorial,
+  simularMotorHistorial,
+  posicionObservadaEnTiempo,
+  posicionMotorEnTiempo,
+  indiceMuestraEnTiempo,
+  indiceCuadroEnTiempo,
+  siguienteTiempoReproductor,
+  firmaCalendarioHistorial,
+  MAX_DURACION_SIMULACION_HISTORIAL_MS,
+  VELOCIDADES_HISTORIAL,
+  PASO_SIMULACION_HISTORIAL_MS,
+} = await import('../lib/reproductor-historial.ts')
+
+const T0 = Date.UTC(2026, 11, 20, 12, 0, 0)
+const latBase = -28.4628
+const lngBase = -65.7785
+const punto = (norte) => ({
+  lat: latBase + norte / 111_320,
+  lng: lngBase,
+})
+const muestra = (relMs, norte, extra = {}) => ({ t: T0 + relMs, ...punto(norte), ...extra })
+const recorrido = (id, muestras, etiquetas = ['corto']) => ({
+  id, observado: true, reconstruido: false, etiquetas, muestras,
+})
+
+test('7B: análisis observado y comparación de motores con calendario idéntico', () => {
+  const muestras = Array.from({ length: 10 }, (_, i) => muestra(i * 2500, i * 25))
+  const r = recorrido('local-0001', muestras)
+  const a = analizarRecorridoHistorial(r)
+  assert.equal(a.recorridoId, 'local-0001')
+  assert.equal(a.duracionMs, 22_500)
+  assert.equal(a.observadas.puntos, 10)
+  assert.ok(Math.abs(a.observadas.distanciaM - 225) < 2)
+  assert.equal(a.observadas.intervaloMedianoMs, 2500)
+  assert.equal(a.observadas.intervaloP95Ms, 2500)
+  assert.equal(a.observadas.huecosMas10s, 0)
+  assert.equal(a.observadas.tienePrecision, false)
+  assert.equal(a.marcasInterrupciones.length, 0)
+  assert.equal(a.comparacion.calendarioIgual, true)
+  assert.equal(a.comparacion.mismasMuestras, true)
+  assert.equal(a.comparacion.eventosCalendario, 10)
+  for (const motor of [a.actual, a.legado]) {
+    assert.ok(motor.cuadros.length > 1)
+    assert.equal(motor.cuadros[0].t, 0)
+    assert.ok(Math.abs(motor.cuadros[0].lat - punto(0).lat) < 1e-12)
+    assert.equal(motor.cuadros[motor.cuadros.length - 1].t, 22_500)
+    for (const clave of [
+      'resincronizaciones', 'resincronizacionesPorKm', 'mayorSaltoVisualM',
+      'mayorSaltoSinResyncM', 'tiempoEsperandoDatosMs', 'tiempoDetenidoConColaMs',
+      'latenciaEstimadaMs',
+    ]) {
+      assert.ok(Number.isFinite(motor[clave]), clave + ' finito')
+      assert.ok(motor[clave] >= 0, clave + ' no negativo')
+    }
+    assert.equal(motor.eventosCalendario, 10)
+    assert.equal(typeof motor.calendarioFirma, 'string')
+    for (let i = 1; i < motor.cuadros.length; i++) {
+      assert.ok(motor.cuadros[i].t > motor.cuadros[i - 1].t, 'cuadros ordenados')
+    }
+  }
+  assert.equal(a.actual.calendarioFirma, a.legado.calendarioFirma)
+  assert.equal(firmaCalendarioHistorial(muestras), a.actual.calendarioFirma)
+})
+
+test('7B: recuperación con hueco real marca interrupción y resync simulado', () => {
+  const muestras = [
+    muestra(0, 0), muestra(2500, 25), muestra(5000, 50),
+    muestra(30_000, 300), muestra(35_000, 350),
+  ]
+  const a = analizarRecorridoHistorial(recorrido('rec-0001', muestras, ['corto', 'con-interrupciones']))
+  assert.equal(a.observadas.huecosMas15s, 1)
+  assert.equal(a.observadas.huecosMas10s, 1)
+  assert.equal(a.marcasInterrupciones.length, 1)
+  assert.equal(a.marcasInterrupciones[0].duracionMs, 25_000)
+  assert.equal(a.marcasInterrupciones[0].inicioRelMs, 5_000)
+  assert.equal(a.marcasInterrupciones[0].finRelMs, 30_000)
+  assert.ok(a.actual.resincronizaciones >= 1, 'motor actual marca la recuperación')
+  assert.ok(a.actual.marcasResync.length >= 1)
+  assert.ok(a.actual.mayorSaltoVisualM > 100, 'el salto de recuperación es visible')
+  assert.ok(a.actual.mayorSaltoSinResyncM < 5)
+  assert.equal(a.legado.resincronizaciones, 0)
+  assert.ok(a.actual.tiempoEsperandoDatosMs > 10_000)
+  assert.ok(a.comparacion.calendarioIgual)
+  assert.ok(a.comparacion.eventosCalendario === 5)
+})
+
+test('7B: simulación determinista, búsqueda temporal y posiciones', () => {
+  const muestras = Array.from({ length: 32 }, (_, i) => muestra(i * 2500, i * 30))
+  const r = recorrido('local-0002', muestras)
+  const a1 = analizarRecorridoHistorial(r)
+  const a2 = analizarRecorridoHistorial(r)
+  assert.equal(a1.actual.latenciaEstimadaMs, a2.actual.latenciaEstimadaMs)
+  assert.equal(a1.actual.mayorSaltoVisualM, a2.actual.mayorSaltoVisualM)
+  assert.equal(a1.actual.tiempoDetenidoConColaMs, a2.actual.tiempoDetenidoConColaMs)
+  assert.equal(a1.legado.latenciaEstimadaMs, a2.legado.latenciaEstimadaMs)
+
+  // Observado: no interpola posiciones entre muestras.
+  const obs0 = posicionObservadaEnTiempo(muestras, 0)
+  assert.equal(obs0.indice, 0)
+  assert.equal(obs0.lat, muestras[0].lat)
+  const obsAntes = posicionObservadaEnTiempo(muestras, 2499)
+  assert.equal(obsAntes.indice, 0)
+  const obs2500 = posicionObservadaEnTiempo(muestras, 2500)
+  assert.equal(obs2500.indice, 1)
+  assert.equal(obs2500.lat, muestras[1].lat)
+  const obsFinal = posicionObservadaEnTiempo(muestras, 9_999_999)
+  assert.equal(obsFinal.indice, muestras.length - 1)
+  assert.equal(indiceMuestraEnTiempo(muestras, T0, 2501), 1)
+  assert.equal(indiceMuestraEnTiempo(muestras, T0, -50), 0)
+
+  // Motor simulado: cuadros acotados y búsqueda interpolada.
+  const cuadros = a1.actual.cuadros
+  assert.ok(cuadros.length <= 50_000)
+  const idx = indiceCuadroEnTiempo(cuadros, 10_000)
+  assert.ok(cuadros[idx].t <= 10_000)
+  assert.ok(!cuadros[idx + 1] || cuadros[idx + 1].t > 10_000)
+  const p0 = posicionMotorEnTiempo(cuadros, 0)
+  assert.ok(Math.abs(p0.lat - muestras[0].lat) < 1e-9)
+  const pFin = posicionMotorEnTiempo(cuadros, 99_999_999)
+  assert.equal(pFin.lat, cuadros[cuadros.length - 1].lat)
+  const pMuestra = posicionMotorEnTiempo(cuadros, cuadros[10].t)
+  assert.ok(Math.abs(pMuestra.lat - cuadros[10].lat) < 1e-9)
+  const pMedioTiempo = posicionMotorEnTiempo(cuadros, cuadros[10].t + PASO_SIMULACION_HISTORIAL_MS / 2)
+  assert.ok(pMedioTiempo.lat >= Math.min(cuadros[10].lat, cuadros[11].lat) - 1e-9)
+  assert.ok(pMedioTiempo.lat <= Math.max(cuadros[10].lat, cuadros[11].lat) + 1e-9)
+
+  // Velocidades permitidas y límites del reproductor.
+  assert.deepEqual([...VELOCIDADES_HISTORIAL], [0.5, 1, 2, 4, 8])
+  for (const v of VELOCIDADES_HISTORIAL) {
+    assert.equal(siguienteTiempoReproductor(1000, 1000, v, 100_000), 1000 + 1000 * v)
+  }
+  assert.equal(siguienteTiempoReproductor(1000, 1000, 8, 5000), 5000)
+  assert.equal(siguienteTiempoReproductor(1500, -500, 1, 5000), 1500)
+  assert.equal(siguienteTiempoReproductor(0, 0, 4, 5000), 0)
+})
+
+test('7B: el análisis histórico no usa red y rechaza recorridos excesivos', () => {
+  const fetchOriginal = globalThis.fetch
+  let llamadas = 0
+  globalThis.fetch = async () => { llamadas++; throw new Error('fetch prohibido en historial') }
+  try {
+    const muestras = [muestra(0, 0), muestra(2500, 25), muestra(5000, 50)]
+    analizarRecorridoHistorial(recorrido('local-0003', muestras))
+    posicionObservadaEnTiempo(muestras, 3000)
+    const cuadros = simularMotorHistorial(muestras, 'actual').cuadros
+    posicionMotorEnTiempo(cuadros, 3000)
+    assert.equal(llamadas, 0, 'procesamiento histórico sin llamadas de red')
+  } finally {
+    globalThis.fetch = fetchOriginal
+  }
+  const largas = [muestra(0, 0), muestra(MAX_DURACION_SIMULACION_HISTORIAL_MS + 1000, 10)]
+  assert.throws(() => simularMotorHistorial(largas, 'actual'), /duración máxima/i)
+})
+
+test('7B: la vista histórica está protegida por admin, importa localmente y no usa red por defecto', async () => {
+  const ui = await fs.readFile(new URL('../components/maptest/ReproductorHistorial.tsx', import.meta.url), 'utf8')
+  const page = await fs.readFile(new URL('../app/maptest/page.tsx', import.meta.url), 'utf8')
+  const layout = await fs.readFile(new URL('../app/maptest/layout.tsx', import.meta.url), 'utf8')
+
+  assert.match(page, /modo === 'historial'/)
+  assert.match(page, /ReproductorHistorial/)
+  assert.match(layout, /obtenerSesion/)
+  assert.match(layout, /sesion\.rol !== 'admin'/)
+  assert.match(layout, /redirect\(/)
+
+  assert.match(ui, /type="file"/)
+  assert.match(ui, /accept="\.json,application\/json"/)
+  assert.match(ui, /archivo\.text\(\)/)
+  assert.match(ui, /parsearDatasetHistorial\(/)
+  assert.match(ui, /useState<ModoReproductorHistorial>\('observado'\)/)
+  assert.match(ui, /const \[mapaExterno, setMapaExterno\] = useState\(false\)/)
+  assert.match(ui, /if \(mapaExterno\) \{[\s\S]{0,500}?tileLayer/)
+  assert.doesNotMatch(ui, /XMLHttpRequest|createClient|@supabase\/|\bfetch\s*\(/)
+  assert.doesNotMatch(ui, /supabase\.from|createClient|@supabase\//)
+  assert.match(ui, /setTimeout\([\s\S]{0,800}?analizarRecorridoHistorial/)
+  assert.match(ui, /requestAnimationFrame/)
+  assert.match(ui, /siguienteTiempoReproductor/)
+  assert.match(ui, /VELOCIDADES_HISTORIAL/)
+  assert.match(ui, /moverTiempo\(-5000\)/)
+  assert.match(ui, /moverTiempo\(5000\)/)
+  assert.match(ui, /type="range"/)
+  assert.match(ui, /Seguir moto/)
+  assert.match(ui, /Ajustar recorrido/)
+  assert.match(ui, /Ocultar paneles/)
+  assert.match(ui, /Capas de diagnóstico/)
+  assert.match(ui, /subida de archivos/)
+  assert.match(ui, /Reconstrucción simulada/)
+  assert.match(ui, /md:hidden/)
+  assert.match(ui, /md:block/)
+})
+
+test('7B: las etiquetas del historial cubren las categorías de selección 7A', async () => {
+  const modulo7a = await import('../lib/historial-recorridos.ts')
+  for (const etiqueta of ['corto', 'mediano', 'largo', 'individual', 'simultaneo', 'con-interrupciones', 'detenido-prolongado']) {
+    assert.ok(modulo7a.ETIQUETAS_PERMITIDAS.includes(etiqueta))
+  }
+  // Un recorrido importado con precisión ausente se mantiene sin inventarla.
+  const datos = {
+    formato: modulo7a.FORMATO_HISTORIAL,
+    version: modulo7a.VERSION_HISTORIAL,
+    generadoEn: '2026-12-22T00:00:00.000Z',
+    origen: 'fixture-sintetico',
+    advertencias: modulo7a.ADVERTENCIAS_HISTORIAL,
+    recorridos: [{
+      id: 'local-0001', observado: true, reconstruido: false, etiquetas: ['corto', 'individual'],
+      muestras: [{ t: T0, ...punto(0) }, { t: T0 + 2500, ...punto(25) }],
+    }],
+  }
+  const ds = modulo7a.parsearDatasetHistorial(JSON.stringify(datos))
+  assert.equal('precision' in ds.recorridos[0].muestras[0], false)
+  const analisis = analizarRecorridoHistorial(ds.recorridos[0])
+  assert.equal(analisis.observadas.tienePrecision, false)
+})
