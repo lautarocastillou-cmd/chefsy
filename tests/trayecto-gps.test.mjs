@@ -592,3 +592,86 @@ test('6F.1: lecturas válidas contradictorias, incluidas filtradas, invalidan la
   assert.equal(gpsFiltrado.agregar(metro(1000, 0), 30_000, 30_000, [], 0, { intervalo: 30_000, precision: 45 }), false,
     'el filtro de ruido invalida la sospecha pendiente')
 })
+
+test('6F.2: Astra — dos muestras antes de un cuadro no pierden la última tras el resync', () => {
+  const gps = crearReproductorGps(metro(0, 0), 1000, 0, { intervaloEsperadoMs: 5000 })
+  assert.equal(gps.agregar(metro(50, 0), 5000, 5000, [], 0, { intervalo: 5000 }), true)
+  for (let t = 5016; t <= 10_000; t += 16) gps.avanzar(t)
+  // Llegan 300 m (resync) y 350 m (normal) antes del siguiente cuadro.
+  assert.equal(gps.agregar(metro(300, 0), 30_000, 30_000, [], 0, { intervalo: 5000 }), true)
+  assert.equal(gps.agregar(metro(350, 0), 35_000, 30_001, [], 0, { intervalo: 5000 }), true)
+  const estado = gps.avanzar(30_016)
+  assert.equal(estado.resincronizado, true)
+  assert.equal(estado.final, false, 'queda la muestra posterior en cola')
+  assert.equal(estado.punto[0], metro(300, 0)[0])
+  assert.equal(gps.pendiente(), true)
+  let ultimo = estado.punto
+  let final = estado
+  for (let t = 30_032; t <= 45_000; t += 16) {
+    const paso = gps.avanzar(t)
+    if (!paso) break
+    assert.ok(paso.punto[0] >= ultimo[0] - 1e-9, 'no retrocede durante el tramo normal posterior')
+    ultimo = paso.punto
+    final = paso
+    if (paso.final) break
+  }
+  assert.equal(final.final, true)
+  assert.ok(distanciaLocal(final.punto, metro(350, 0)) < 0.01, 'termina en la última muestra aceptada')
+  assert.equal(gps.pendiente(), false)
+})
+
+test('6F.2: tres muestras antes de un cuadro y resync seguido de movimiento normal', () => {
+  const gps = crearReproductorGps(metro(0, 0), 1000, 0, { intervaloEsperadoMs: 5000 })
+  assert.equal(gps.agregar(metro(50, 0), 5000, 5000, [], 0, { intervalo: 5000 }), true)
+  for (let t = 5016; t <= 10_000; t += 16) gps.avanzar(t)
+  assert.equal(gps.agregar(metro(300, 0), 30_000, 30_000, [], 0, { intervalo: 5000 }), true)
+  assert.equal(gps.agregar(metro(350, 0), 35_000, 30_001, [], 0, { intervalo: 5000 }), true)
+  assert.equal(gps.agregar(metro(400, 0), 40_000, 30_002, [], 0, { intervalo: 5000 }), true)
+  const resync = gps.avanzar(30_016)
+  assert.equal(resync.resincronizado, true)
+  assert.equal(resync.final, false)
+  assert.equal(resync.punto[0], metro(300, 0)[0])
+  let ultimo = resync.punto
+  let final = resync
+  for (let t = 30_032; t <= 55_000; t += 16) {
+    const paso = gps.avanzar(t)
+    if (!paso) break
+    assert.ok(paso.punto[0] >= ultimo[0] - 1e-9, 'sin retrocesos')
+    ultimo = paso.punto
+    final = paso
+    if (paso.final) break
+  }
+  assert.equal(final.final, true)
+  assert.ok(distanciaLocal(final.punto, metro(400, 0)) < 0.01, 'conserva las tres muestras')
+})
+
+test('6F.2: resync consecutivos consolidan en la última posición confirmada', () => {
+  const gps = crearReproductorGps(metro(0, 0), 1000, 0, { intervaloEsperadoMs: 5000 })
+  assert.equal(gps.agregar(metro(50, 0), 5000, 5000, [], 0, { intervalo: 5000 }), true)
+  for (let t = 5016; t <= 10_000; t += 16) gps.avanzar(t)
+  assert.equal(gps.agregar(metro(300, 0), 30_000, 30_000, [], 0, { intervalo: 5000 }), true)
+  // 200 m en 5 s es plausible para la validación de salto, pero demasiado
+  // rápido para animarlo: dispara un segundo resync antes del cuadro.
+  assert.equal(gps.agregar(metro(500, 0), 35_000, 30_001, [], 0, { intervalo: 5000 }), true)
+  const estado = gps.avanzar(30_016)
+  assert.equal(estado.resincronizado, true)
+  assert.equal(estado.final, true)
+  assert.ok(distanciaLocal(estado.punto, metro(500, 0)) < 0.01, 'gana la última posición confirmada')
+  assert.equal(gps.pendiente(), false)
+  assert.ok(gps.metricas().resincronizaciones >= 1)
+})
+
+test('6F.2: un latido no altera la cola y la pestaña oculta consolida sin perder la última muestra', () => {
+  const gps = crearReproductorGps(metro(0, 0), 1000, 0, { intervaloEsperadoMs: 5000 })
+  assert.equal(gps.agregar(metro(50, 0), 5000, 5000, [], 0, { intervalo: 5000 }), true)
+  for (let t = 5016; t <= 10_000; t += 16) gps.avanzar(t)
+  assert.equal(gps.agregar(metro(300, 0), 30_000, 30_000, [], 0, { intervalo: 5000 }), true)
+  assert.equal(gps.agregar(metro(300, 0), 35_000, 30_001, [], 0, { intervalo: 5000 }), false, 'latido')
+  assert.equal(gps.agregar(metro(350, 0), 40_000, 30_002, [], 0, { intervalo: 5000 }), true)
+  const oculto = gps.avanzar(30_016, true)
+  assert.equal(oculto.final, true)
+  assert.equal(oculto.resincronizado, true, 'informa la resincronización pendiente al completar')
+  assert.ok(distanciaLocal(oculto.punto, metro(350, 0)) < 0.01, 'consolida en la última posición')
+  assert.equal(gps.pendiente(), false)
+  assert.equal(gps.avanzar(30_032), undefined)
+})

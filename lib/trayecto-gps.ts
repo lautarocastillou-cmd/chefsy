@@ -432,9 +432,14 @@ export function crearReproductorGps(
     ultimoPasoMs = dt
 
     if (completar) {
-      const margen = Math.min(0.15, 4 / Math.max(1, tramo.camino.metros))
-      const a = tramo.camino.posicion(Math.max(0, 1 - margen))
-      const b = tramo.camino.posicion(1)
+      // Al completar de golpe (pestaña oculta o reduced-motion) se consolida
+      // la cola en la última posición confirmada, sin retroceder ni perder
+      // muestras posteriores. Si había una resincronización pendiente, el
+      // control lógico también se informa.
+      const ultimo = cola[cola.length - 1] ?? tramo
+      const margen = Math.min(0.15, 4 / Math.max(1, ultimo.camino.metros))
+      const a = ultimo.camino.posicion(Math.max(0, 1 - margen))
+      const b = ultimo.camino.posicion(1)
       const dx = (b[1] - a[1]) * Math.cos(a[0] * Math.PI / 180)
       const dy = b[0] - a[0]
       if (Math.hypot(dx, dy) > 1e-12) {
@@ -442,21 +447,37 @@ export function crearReproductorGps(
         const delta = ((angulo - rumbo + 540) % 360) - 180
         rumbo = (rumbo + delta + 360) % 360
       }
+      const resyncsEnCola = cola.filter(t => t.tipo === 'resync').length
       visible = destino
       cola.length = 0
       velocidad = 0
-      return { punto: visible, rumbo, final: true, resincronizado: false }
+      resincronizaciones += resyncsEnCola
+      return {
+        punto: visible,
+        rumbo,
+        final: true,
+        resincronizado: resyncsEnCola > 0,
+      }
     }
 
     if (tramo.tipo === 'resync') {
-      visible = tramo.camino.posicion(1)
-      const dx = (destino[1] - tramo.camino.posicion(0)[1]) * Math.cos(destino[0] * Math.PI / 180)
-      const dy = destino[0] - tramo.camino.posicion(0)[0]
+      // Consumir sólo este tramo. Puede haber muestras posteriores ya
+      // aceptadas en la cola: se conservan y continúan desde esta posición.
+      const inicioTramo = tramo.camino.posicion(0)
+      const finTramo = tramo.camino.posicion(1)
+      visible = finTramo
+      const dx = (finTramo[1] - inicioTramo[1]) * Math.cos(inicioTramo[0] * Math.PI / 180)
+      const dy = finTramo[0] - inicioTramo[0]
       if (Math.hypot(dx, dy) > 1e-12) rumbo = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360
-      cola.length = 0
+      cola.shift()
       velocidad = 0
       resincronizaciones++
-      return { punto: visible, rumbo, final: true, resincronizado: true }
+      return {
+        punto: visible,
+        rumbo,
+        final: !cola.length,
+        resincronizado: true,
+      }
     }
 
     const edadMuestra = Math.max(0, ahora - llegada)
