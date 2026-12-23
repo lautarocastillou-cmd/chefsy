@@ -55,6 +55,11 @@ import {
   type DatasetHistorial,
   type RecorridoHistorial,
 } from '@/lib/historial-recorridos'
+import {
+  evaluarDatasetValidacion,
+  evaluarRecorridoValidacion,
+  type EvaluacionRecorridoValidacion,
+} from '@/lib/validacion-terreno'
 
 const LAT_INICIAL = -28.462809031658047
 const LNG_INICIAL = -65.77850065400358
@@ -180,6 +185,7 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
   const [analisis, setAnalisis] = useState<AnalisisRecorridoHistorial | null>(null)
   const [analizando, setAnalizando] = useState(false)
   const [mapoListo, setMapoListo] = useState(false)
+  const [revisadosManual, setRevisadosManual] = useState<Record<string, boolean>>({})
 
   const contenedorMapaRef = useRef<HTMLDivElement>(null)
   const inputArchivoRef = useRef<HTMLInputElement>(null)
@@ -191,6 +197,7 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
   const capaGpsRef = useRef<any>(null)
   const capaInterrupcionesRef = useRef<any>(null)
   const capaResyncRef = useRef<any>(null)
+  const capaValidacionTerrenoRef = useRef<any>(null)
   const capaGeometriaRef = useRef<any>(null)
   const capaAjustesRef = useRef<any>(null)
   const capaRutaEstrategiaRef = useRef<any>(null)
@@ -250,6 +257,19 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
     () => recorridoActual ? resumirRecorrido(recorridoActual.muestras) : null,
     [recorridoActual],
   )
+  const validacionTerreno = useMemo(() => {
+    if (!dataset) return null
+    try {
+      return evaluarDatasetValidacion(dataset)
+    } catch {
+      return null
+    }
+  }, [dataset])
+  const validacionActual = useMemo<EvaluacionRecorridoValidacion | null>(() => {
+    if (!recorridoActual) return null
+    return validacionTerreno?.recorridos.find(r => r.id === recorridoActual.id) ??
+      evaluarRecorridoValidacion(recorridoActual)
+  }, [validacionTerreno, recorridoActual])
   const duracionVisible = duracionReproduccionHistorial(
     analisis,
     modo,
@@ -284,8 +304,22 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
         })
       }
     }
+    if (validacionActual && modo === 'observado') {
+      const eventos: { ms: number | null; color: string; titulo: string }[] = [
+        { ms: validacionActual.referencia.entradaRadioMs, color: '#38bdf8', titulo: 'Entrada al radio de destino (referencia retrospectiva)' },
+        { ms: validacionActual.referencia.primeraDetencionCompatibleMs, color: '#a855f7', titulo: 'Parada retrospectiva aproximada' },
+        { ms: validacionActual.referencia.reposo15sMs, color: '#f59e0b', titulo: 'Reposo de 15 s de referencia' },
+        { ms: validacionActual.llegadaEstimada.confirmadaEnMs, color: '#22c55e', titulo: 'Llegada estimada (detector causal)' },
+        { ms: validacionActual.entregaAdministrativa.entregadoMs, color: '#e5e7eb', titulo: 'Entrega administrativa (secundaria)' },
+      ]
+      for (const evento of eventos) {
+        if (evento.ms === null || !Number.isFinite(evento.ms)) continue
+        const pct = Math.max(0, Math.min(100, ((evento.ms - inicio) / duracionVisible) * 100))
+        marcas.push({ pct, color: evento.color, titulo: evento.titulo })
+      }
+    }
     return marcas.slice(0, 500)
-  }, [recorridoActual, resumenInmediato, analisis, modo, capas.resync, duracionVisible, estrategiaActiva])
+  }, [recorridoActual, resumenInmediato, analisis, modo, capas.resync, duracionVisible, estrategiaActiva, validacionActual])
 
   useEffect(() => { velocidadRef.current = velocidad }, [velocidad])
   useEffect(() => { seguirRef.current = seguir }, [seguir])
@@ -423,6 +457,7 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
     if (!mapa || !ruta || ruta.muestras.length === 0) return
     const L: typeof import('leaflet') = require('leaflet')
     const limites = L.latLngBounds(ruta.muestras.map(m => [m.lat, m.lng]))
+    if (ruta.destino) limites.extend([ruta.destino.lat, ruta.destino.lng])
     if (limites.isValid()) {
       mapa.fitBounds(limites, { paddingTopLeft: [20, 84], paddingBottomRight: [20, 100], maxZoom: 18, animate: false })
     }
@@ -499,6 +534,7 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
     capaEventosRecalculoRef.current = L.layerGroup()
     capaInterrupcionesRef.current = L.layerGroup()
     capaResyncRef.current = L.layerGroup()
+    capaValidacionTerrenoRef.current = L.layerGroup().addTo(mapa)
     setMapoListo(true)
 
     const alRedimensionar = () => mapa.invalidateSize()
@@ -525,6 +561,7 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
       capaEventosRecalculoRef.current = null
       capaInterrupcionesRef.current = null
       capaResyncRef.current = null
+      capaValidacionTerrenoRef.current = null
       marcaObservadaRef.current = null
       marcaActualRef.current = null
       marcaLegadoRef.current = null
@@ -691,6 +728,43 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
     actualizarVistaTiempo(tiempoRef.current)
   }, [analisis, modo, mapoListo, sincronizarCapas, actualizarVistaTiempo])
 
+  // Validación de terreno: destino verificado, radios, llegada estimada y referencia retrospectiva.
+  useEffect(() => {
+    const grupo = capaValidacionTerrenoRef.current
+    if (!grupo) return
+    const L: typeof import('leaflet') = require('leaflet')
+    grupo.clearLayers()
+    if (!validacionActual || !validacionActual.destinoVerificable || !validacionActual.destino) return
+    const destino = validacionActual.destino
+    const centro: [number, number] = [destino.lat, destino.lng]
+    for (const radio of [
+      { radioM: 150, color: '#eab308', dashArray: '4 6', fillOpacity: 0.03 },
+      { radioM: 90, color: '#38bdf8', dashArray: undefined, fillOpacity: 0.04 },
+      { radioM: 60, color: '#10b981', dashArray: undefined, fillOpacity: 0.1 },
+    ]) {
+      L.circle(centro, {
+        radius: radio.radioM, color: radio.color, weight: radio.radioM === 90 || radio.radioM === 60 ? 2 : 1.5,
+        dashArray: radio.dashArray, fillColor: radio.color, fillOpacity: radio.fillOpacity, interactive: false,
+      }).addTo(grupo)
+    }
+    L.circleMarker(centro, {
+      radius: 8, color: '#ffffff', weight: 2, fillColor: '#ef4444', fillOpacity: 1, interactive: false,
+    }).addTo(grupo)
+    const referencia = validacionActual.referencia
+    if (referencia.disponible && referencia.centro) {
+      L.circleMarker([referencia.centro.lat, referencia.centro.lng], {
+        radius: 16, color: '#a855f7', weight: 2, fillColor: '#a855f7', fillOpacity: 0.12, interactive: false,
+      }).addTo(grupo)
+    }
+    const llegada = validacionActual.llegadaEstimada
+    const posicionLlegada = llegada.centroZona ?? llegada.posicionConfirmacion
+    if (llegada.confirmada && posicionLlegada) {
+      L.circleMarker([posicionLlegada.lat, posicionLlegada.lng], {
+        radius: 13, color: '#22c55e', weight: 2, dashArray: '2 4', fillColor: '#22c55e', fillOpacity: 0.15, interactive: false,
+      }).addTo(grupo)
+    }
+  }, [validacionActual, mapoListo])
+
   // Geometría privada importada y puntos ajustados a calle (solo archivo local).
   useEffect(() => {
     const grupoGeometria = capaGeometriaRef.current
@@ -849,6 +923,7 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
       tiempoRef.current = 0
       duracionRef.current = 0
       setRecorridoId(nuevoDataset.recorridos[0].id)
+      setRevisadosManual({})
     } catch (err: any) {
       if (lectura === lecturaHistorial.current) setError(String(err?.message || err))
     }
@@ -1214,6 +1289,80 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
           </section>
 
           <section className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
+            <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-sky-300">
+              <Activity size={12} /> Validación de terreno · llegada y ETA
+            </div>
+            {!validacionActual ? (
+              <p className="text-[11px] text-slate-500">Seleccioná un recorrido para evaluar la llegada.</p>
+            ) : !validacionActual.destinoVerificable ? (
+              <>
+                <Dato etiqueta="Destino verificado" valor="No · ETA N/D" clase="text-amber-300" />
+                <p className="text-[10px] leading-relaxed text-slate-500">
+                  Sin destino verificable no se inventa ETA ni se usa el último GPS como destino.
+                  La entrega administrativa no se utiliza como verdad física.
+                </p>
+              </>
+            ) : (
+              <>
+                <Dato etiqueta="Destino verificado" valor="Sí · pin + radios 90/60 m" clase="text-rose-300" />
+                <Dato etiqueta="Categoría del caso" valor={validacionActual.categoria} />
+                <Dato etiqueta="Entrada al radio (referencia)" valor={formatearDuracion(validacionActual.referencia.entradaRadioMs === null ? null : validacionActual.referencia.entradaRadioMs - validacionActual.inicioMs)} />
+                <Dato etiqueta="Parada retrospectiva (aprox.)" valor={formatearDuracion(validacionActual.referencia.primeraDetencionCompatibleMs === null ? null : validacionActual.referencia.primeraDetencionCompatibleMs - validacionActual.inicioMs) + (validacionActual.referencia.permanenciaFisicaMs === null ? '' : ' · permanencia ' + formatearDuracion(validacionActual.referencia.permanenciaFisicaMs))} clase="text-fuchsia-300" />
+                <Dato etiqueta="Reposo 15 s de referencia" valor={formatearDuracion(validacionActual.referencia.reposo15sMs === null ? null : validacionActual.referencia.reposo15sMs - validacionActual.inicioMs)} />
+                <Dato etiqueta="Llegada estimada (detector)" valor={validacionActual.llegadaEstimada.confirmadaEnMs === null ? 'N/D · ' + validacionActual.llegadaEstimada.estadoFinal : formatearDuracion(validacionActual.llegadaEstimada.confirmadaEnMs - validacionActual.inicioMs)} clase="text-emerald-300" />
+                <Dato etiqueta="Anticipación respecto a reposo" valor={validacionActual.anticipacionRespectoAReposoMs === null ? 'N/D' : (validacionActual.anticipacionRespectoAReposoMs > 0 ? 'anticipada ' : 'reposo completo +') + formatearDuracion(Math.abs(validacionActual.anticipacionRespectoAReposoMs))} clase={validacionActual.confirmacionAnticipada ? 'text-amber-300' : 'text-emerald-300'} />
+                <Dato etiqueta="Centro referencia · distancia al destino" valor={formatearMetros(validacionActual.referencia.distanciaCentroDestinoM)} />
+                <Dato etiqueta="Entrega administrativa (secundaria)" valor={validacionActual.entregaAdministrativa.disponible ? formatearDuracion(validacionActual.entregaAdministrativa.tRelEntregadoMs) : 'N/D'} clase="text-slate-300" />
+                <Dato etiqueta="Cadencia GPS · señal" valor={(validacionActual.cadenciaMedianaMs === null ? 'N/D' : formatearIntervalo(validacionActual.cadenciaMedianaMs)) + (validacionActual.senalInsuficiente ? ' · insuficiente' : ' · suficiente')} />
+                <Dato etiqueta="Falso positivo / llegada perdida" valor={(validacionActual.falsosPositivos > 0 ? 'falso positivo' : 'sin falso positivo') + ' · ' + (validacionActual.llegadaPerdida ? 'llegada perdida' : 'sin llegada perdida')} clase={(validacionActual.falsosPositivos > 0 || validacionActual.llegadaPerdida) ? 'text-amber-300' : 'text-white'} />
+                <Dato etiqueta="Revisión manual" valor={validacionActual.revisionManual.sugerida ? validacionActual.revisionManual.motivos.join(' · ') : 'no sugerida'} clase={validacionActual.revisionManual.sugerida ? 'text-amber-300' : 'text-slate-400'} />
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <span className="text-[10px] text-slate-400">Revisión manual local de este caso</span>
+                  <button
+                    type="button"
+                    onClick={() => setRevisadosManual(prev => ({ ...prev, [validacionActual.id]: !prev[validacionActual.id] }))}
+                    className={'rounded-lg border px-2 py-1 text-[10px] font-bold ' + (revisadosManual[validacionActual.id]
+                      ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                      : 'border-white/10 bg-white/5 text-slate-300 hover:text-white')}
+                  >
+                    {revisadosManual[validacionActual.id] ? 'Revisado manualmente' : 'Marcar revisado manualmente'}
+                  </button>
+                </div>
+                <div className="mt-1.5 grid grid-cols-2 gap-1 text-[10px] text-slate-400">
+                  <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-rose-500" /> Destino</span>
+                  <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-emerald-500" /> Llegada estimada</span>
+                  <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-fuchsia-500" /> Referencia retrospectiva</span>
+                  <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-slate-300" /> Entrega admin. (tiempo)</span>
+                </div>
+                <p className="mt-1 text-[10px] leading-relaxed text-slate-500">
+                  La referencia retrospectiva es independiente y aproximada; la entrega administrativa se muestra por separado
+                  y no se usa como verdad física. El detector es causal e informativo; nunca marca un pedido como entregado.
+                </p>
+              </>
+            )}
+          </section>
+
+          {validacionTerreno && (
+            <section className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
+              <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-fuchsia-300">
+                <Activity size={12} /> Resumen offline · banco de validación
+              </div>
+              <Dato etiqueta="Recorridos · con destino / sin destino (ETA N/D)" valor={validacionTerreno.totalRecorridos + ' · ' + validacionTerreno.conDestinoVerificable + ' / ' + validacionTerreno.sinDestino} />
+              <Dato etiqueta="Referencias disponibles · sin parada · indeterminados · señal insuficiente" valor={validacionTerreno.referenciasDisponibles + ' · ' + validacionTerreno.sinParada + ' · ' + validacionTerreno.indeterminados + ' · ' + validacionTerreno.senalInsuficiente} />
+              <Dato etiqueta="Falsos positivos · llegadas perdidas" valor={validacionTerreno.falsosPositivos + ' · ' + validacionTerreno.llegadasPerdidas} clase={(validacionTerreno.falsosPositivos > 0 || validacionTerreno.llegadasPerdidas > 0) ? 'text-amber-300' : 'text-white'} />
+              <Dato etiqueta="Anticipadas / reposo completo" valor={validacionTerreno.confirmacionesAnticipadas + ' / ' + validacionTerreno.confirmacionesReposoCompleto} />
+              <Dato etiqueta="ETA entrada MAE · P90 · P95" valor={formatearDuracion(validacionTerreno.metricas.llegada.maeMs) + ' · ' + formatearDuracion(validacionTerreno.metricas.llegada.p90Ms) + ' · ' + formatearDuracion(validacionTerreno.metricas.llegada.p95Ms)} />
+              <Dato etiqueta="ETA confirmación MAE · P90 · P95 · cobertura" valor={formatearDuracion(validacionTerreno.metricas.confirmacion.maeMs) + ' · ' + formatearDuracion(validacionTerreno.metricas.confirmacion.p90Ms) + ' · ' + formatearDuracion(validacionTerreno.metricas.confirmacion.p95Ms) + ' · ' + (validacionTerreno.metricas.confirmacion.coberturaPct === null ? 'N/D' : validacionTerreno.metricas.confirmacion.coberturaPct.toFixed(1) + ' %')} />
+              <Dato etiqueta="Calibración / validación · MAE confirmación" valor={formatearDuracion(validacionTerreno.metricas.calibracion.confirmacion.maeMs) + ' / ' + formatearDuracion(validacionTerreno.metricas.validacion.confirmacion.maeMs)} />
+              <Dato etiqueta="Casos para revisión manual" valor={String(validacionTerreno.revisionManual)} />
+              <Dato etiqueta="Revisados manualmente en esta sesión" valor={String(Object.values(revisadosManual).filter(Boolean).length)} />
+              <p className="mt-1 text-[10px] leading-relaxed text-slate-500">
+                Sin destinos verificables la ETA es N/D. El banco está fuera de producción y no calibra umbrales ni activa el perfil 0.80.
+              </p>
+            </section>
+          )}
+
+          <section className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
             <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
               <Activity size={12} /> Comparación de motores · simulado
             </div>
@@ -1523,7 +1672,7 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
               <FileText size={16} className="text-emerald-300" /> Importar historial local
             </div>
             <p className="mb-3 text-[12px] leading-relaxed text-slate-400">
-              Seleccioná un archivo JSON con formato versionado {'"chefsy.historial-recorridos"'} v1. El archivo se procesa
+              Seleccioná un archivo JSON con formato versionado {'"chefsy.historial-recorridos"'} v1 o v2. El archivo se procesa
               únicamente en este navegador y no se sube a ningún servidor.
             </p>
             <button
