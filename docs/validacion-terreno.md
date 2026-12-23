@@ -145,3 +145,7 @@ La disponibilidad se informa junto al error para no presentar mejoras que sólo 
 - Todo el diagnóstico es offline y experimental; el dataset real no está en Git.
 - No se ejecutó una nueva extracción ni se modificó persistencia GPS, producción, ETA público, entrega automática o perfil 0.80.
 - Los criterios originales del banco de comparación no se relajaron.
+
+## Cierre experimental
+
+El presentador de ETA, la tarjeta de seguimiento en laboratorio y la evaluación de estabilidad del Bloque 10 se documentan en [cierre-experimental-tracking.md](./cierre-experimental-tracking.md).
