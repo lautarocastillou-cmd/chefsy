@@ -21,6 +21,60 @@ if (!globalThis.__chefsyResolverPruebas) {
 
 const escenarios = await import('../lib/escenarios-llegada.ts')
 
+test('9B: cambio entre muestras, sin reutilizar posición ni confirmación anterior', () => {
+  const esc = escenarios.generarEscenarioLlegada('cambio_destino', { intervaloMs: 8000 })
+  const avanzar = escenarios.crearReproduccionLlegada(esc)
+  assert.equal(avanzar(29999).ultimaMuestra.t, 24000)
+  const cambio = avanzar(30000)
+  assert.deepEqual(cambio.destinoFinalActivo, esc.eventos[0].nuevoDestino)
+  assert.equal(cambio.ultimaMuestra, null)
+  assert.equal(avanzar(31999).ultimaEstimacion, null)
+  assert.equal(avanzar(32000).ultimaEstimacion.fuenteVelocidad, 'referencia')
+  const previo = escenarios.generarEscenarioLlegada('latidos_45s')
+  previo.eventos = [{ ...esc.eventos[0], tRelMs: 100000 }]
+  const reproducir = escenarios.crearReproduccionLlegada(previo)
+  assert.equal(reproducir(90000).confirmadaEnMs, 90000)
+  assert.equal(reproducir(100000).confirmadaEnMs, null)
+  assert.equal(escenarios.simularEscenarioLlegadaCompleto(previo).confirmadaEnMs, null)
+})
+
+test('9B: en silencio se vence la señal y un duplicado no mueve el marcador', () => {
+  const esc = escenarios.generarEscenarioLlegada('perdida_recuperacion', { intervaloMs: 5000 })
+  const avanzar = escenarios.crearReproduccionLlegada(esc)
+  assert.equal(avanzar(45000).sinSenal, false)
+  assert.equal(avanzar(45001).sinSenal, true)
+  assert.equal(avanzar(89999).ultimaMuestra.t, 35000)
+  assert.equal(avanzar(90000).sinSenal, false)
+  const primera = esc.muestras[0]
+  esc.muestras = [primera, { ...primera, lat: primera.lat + 1 }]
+  const estado = escenarios.crearReproduccionLlegada(esc)(0)
+  assert.equal(estado.muestrasDescartadas, 1)
+  assert.deepEqual(estado.ultimaMuestra, primera)
+  assert.equal(estado.ultimaEstimacion.aceptada, true)
+})
+
+test('9B: matriz de escenarios con 20 semillas por cadencia efectiva', () => {
+  let casos = 0, confirmadas = 0, anticipadas = 0
+  for (const def of escenarios.ESCENARIOS_LLEGADA) {
+    for (const intervaloMs of def.cadenciaFijaMs ? [def.cadenciaFijaMs] : escenarios.CADENCIAS_LLEGADA_MS) {
+      for (let semilla = 1; semilla <= 20; semilla++) {
+        const esc = escenarios.generarEscenarioLlegada(def.id, { intervaloMs, semilla })
+        const { confirmadaEnMs } = escenarios.simularEscenarioLlegadaCompleto(esc)
+        casos++
+        const caso = [def.id, intervaloMs, semilla].join('/')
+        assert.equal(confirmadaEnMs !== null, def.esperaConfirmacion, caso)
+        if (confirmadaEnMs === null) continue
+        assert.ok(confirmadaEnMs >= esc.verdad.tDestinoFisicoMs, caso)
+        confirmadas++
+        if (confirmadaEnMs < esc.verdad.tConfirmacionFisicaMs) anticipadas++
+      }
+    }
+  }
+  assert.equal(casos, 660)
+  assert.equal(confirmadas, 420)
+  assert.ok(anticipadas <= 126, 'no aumentar las anticipadas de la referencia 9B')
+})
+
 test('9B: escenarios sintéticos completos, deterministas y con cadencia configurable', () => {
   assert.deepEqual(escenarios.ESCENARIOS_LLEGADA.map(e => e.id), [
     'normal', 'semaforo_cercano', 'paso_lento', 'pasa_y_regresa', 'parada_intermedia',
@@ -110,7 +164,7 @@ test('9B: UI de laboratorio de llegada es imperativa, sintética y muestra todos
     /ESCENARIOS_LLEGADA/,
     /CADENCIAS_LLEGADA_MS/,
     /generarEscenarioLlegada/,
-    /crearEstimadorEtaReparto/,
+    /crearReproduccionLlegada/,
     /requestAnimationFrame/,
     /setLatLng/,
     /textContent/,

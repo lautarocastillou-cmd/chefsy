@@ -9,16 +9,13 @@ import {
   CADENCIAS_LLEGADA_MS,
   ESCENARIOS_LLEGADA,
   generarEscenarioLlegada,
+  crearReproduccionLlegada,
   type CadenciaLlegadaMs,
   type EscenarioLlegadaGenerado,
   type EscenarioLlegadaId,
 } from '@/lib/escenarios-llegada'
 import type { PuntoLlegada } from '@/lib/deteccion-llegada'
-import {
-  crearEstimadorEtaReparto,
-  type EstimadorEtaReparto,
-  type EstimacionEtaReparto,
-} from '@/lib/eta-reparto'
+import type { EstimacionEtaReparto } from '@/lib/eta-reparto'
 
 const VELOCIDADES = [1, 2, 4, 8] as const
 const RADIOS = [
@@ -67,6 +64,8 @@ export default function EscenarioLlegadaEta() {
   )
   const escenarioRef = useRef<EscenarioLlegadaGenerado>(escenario)
   const contenedorRef = useRef<HTMLDivElement>(null)
+  const cabeceraRef = useRef<HTMLElement>(null)
+  const limitesRef = useRef<import('leaflet').LatLngBounds | null>(null)
   const metricasRef = useRef<HTMLDivElement>(null)
   const sliderRef = useRef<HTMLInputElement>(null)
   const tiempoRef = useRef<HTMLSpanElement>(null)
@@ -76,8 +75,9 @@ export default function EscenarioLlegadaEta() {
   const capaMarcadorRef = useRef<any>(null)
   const capaDestinoRef = useRef<any>(null)
   const marcadorRef = useRef<any>(null)
-  const estimadorRef = useRef<EstimadorEtaReparto | null>(null)
-  const indiceRef = useRef(0)
+  const avanzarRef = useRef<ReturnType<typeof crearReproduccionLlegada> | null>(null)
+  const sinSenalRef = useRef(false)
+  const ultimaMuestraRef = useRef<number | null>(null)
   const tiempoSimRef = useRef(0)
   const eventosAplicadosRef = useRef(0)
   const muestrasValidasRef = useRef(0)
@@ -93,7 +93,19 @@ export default function EscenarioLlegadaEta() {
 
   const actualizarMetrica = useCallback((clave: string, valor: string) => {
     const nodo = metricasRef.current?.querySelector('[data-metrica="' + clave + '"]')
-    if (nodo) nodo.textContent = valor
+    if (nodo && nodo.textContent !== valor) nodo.textContent = valor
+  }, [])
+
+  const encuadrar = useCallback(() => {
+    const mapa = mapaRef.current
+    const limites = limitesRef.current
+    if (!mapa || !limites?.isValid()) return
+    const alto = mapa.getSize().y
+    const arriba = Math.min(alto * 0.45, (cabeceraRef.current?.offsetHeight ?? 0) + 22)
+    mapa.fitBounds(limites, {
+      paddingTopLeft: [16, arriba], paddingBottomRight: [16, Math.min(80, alto * 0.2)],
+      maxZoom: 16, animate: false,
+    })
   }, [])
 
   const dibujarRutaYRadios = useCallback((destino: PuntoLlegada, ruta: readonly [number, number][]) => {
@@ -113,8 +125,9 @@ export default function EscenarioLlegadaEta() {
         color: '#94a3b8', weight: 3, opacity: 0.65, dashArray: '6 4', interactive: false,
       }).addTo(capaRuta)
     }
+    const limites = L.latLngBounds(puntos.length ? puntos : [centro])
     for (const item of RADIOS) {
-      L.circle(centro, {
+      const circulo = L.circle(centro, {
         radius: item.radioM,
         color: item.color,
         weight: item.clave === 'entrada' || item.clave === 'confirmacion' ? 2 : 1.5,
@@ -123,20 +136,20 @@ export default function EscenarioLlegadaEta() {
         fillOpacity: item.clave === 'confirmacion' ? 0.12 : 0.04,
         interactive: false,
       }).addTo(capaRadios)
+      limites.extend(circulo.getBounds())
     }
     L.circleMarker(centro, {
       radius: 7, color: '#ffffff', weight: 2, fillColor: '#ef4444', fillOpacity: 1,
     }).addTo(capaDestino)
-    const limites = L.latLngBounds(puntos.length ? puntos : [centro])
-    limites.extend(centro)
-    if (limites.isValid()) mapa.fitBounds(limites, { padding: [28, 28], maxZoom: 16, animate: false })
-  }, [])
+    limitesRef.current = limites
+    encuadrar()
+  }, [encuadrar])
 
   const actualizarPanel = useCallback(() => {
     const esc = escenarioRef.current
     const est = ultimaEstimacionRef.current
-    if (!est) {
-      actualizarMetrica('estadoAproximacion', 'sin-datos')
+    if (!est || (sinSenalRef.current && !est.llegada.confirmada)) {
+      actualizarMetrica('estadoAproximacion', sinSenalRef.current ? 'Sin señal · última posición conocida' : 'Esperando GPS')
       actualizarMetrica('etaEntrada', 'N/D')
       actualizarMetrica('etaConfirmacion', 'N/D')
       actualizarMetrica('rango', 'N/D')
@@ -144,7 +157,7 @@ export default function EscenarioLlegadaEta() {
       actualizarMetrica('distancia', 'N/D')
       actualizarMetrica('velocidad', 'N/D')
       actualizarMetrica('permanencia', '0.0 s')
-      actualizarMetrica('muestras', '0 válidas · 0 descartadas · 0 en zona')
+      actualizarMetrica('muestras', muestrasValidasRef.current + ' válidas · ' + muestrasDescartadasRef.current + ' descartadas')
       actualizarMetrica('motivoDescarte', ultimoMotivoDescarteRef.current)
       actualizarMetrica('fuenteDistancia', 'sin-datos')
       actualizarMetrica('fuenteVelocidad', 'referencia')
@@ -170,8 +183,8 @@ export default function EscenarioLlegadaEta() {
     actualizarMetrica('fuenteVelocidad', est.fuenteVelocidad)
     if (confirmadaEnMsRef.current === null) {
       actualizarMetrica('confirmacionFisica', '—')
-    } else if (esc.verdad.tDestinoFisicoMs === null) {
-      actualizarMetrica('confirmacionFisica', formatMs(confirmadaEnMsRef.current - (esc.muestras[0]?.t ?? 0)) + ' (sin parada física esperada)')
+    } else if (!esc.verdad.esperaConfirmacion || esc.verdad.tDestinoFisicoMs === null || confirmadaEnMsRef.current < esc.verdad.tDestinoFisicoMs) {
+      actualizarMetrica('confirmacionFisica', formatMs(confirmadaEnMsRef.current - (esc.muestras[0]?.t ?? 0)) + ' (falso positivo)')
     } else {
       const reposoFisico = confirmadaEnMsRef.current - esc.verdad.tDestinoFisicoMs
       const anticipada = esc.verdad.tConfirmacionFisicaMs !== null &&
@@ -186,8 +199,9 @@ export default function EscenarioLlegadaEta() {
   const inicializarEstado = useCallback((esc: EscenarioLlegadaGenerado) => {
     const destino = esc.destinoInicial
     const ruta = esc.rutaInicial
-    estimadorRef.current = crearEstimadorEtaReparto({ destino, ruta })
-    indiceRef.current = 0
+    avanzarRef.current = crearReproduccionLlegada(esc)
+    sinSenalRef.current = false
+    ultimaMuestraRef.current = null
     tiempoSimRef.current = 0
     eventosAplicadosRef.current = 0
     muestrasValidasRef.current = 0
@@ -196,16 +210,8 @@ export default function EscenarioLlegadaEta() {
     ultimoEventoRef.current = 'Sin eventos'
     ultimaEstimacionRef.current = null
     confirmadaEnMsRef.current = null
-    const capaMarcador = capaMarcadorRef.current
-    const L: typeof import('leaflet') = require('leaflet')
-    if (capaMarcador && marcadorRef.current) capaMarcador.clearLayers()
-    if (capaMarcador) {
-      const m0 = esc.muestras[0]
-      const centro: [number, number] = m0 ? [m0.lat, m0.lng] : [destino.lat, destino.lng]
-      marcadorRef.current = L.circleMarker(centro, {
-        radius: 8, color: '#ffffff', weight: 2, fillColor: '#f472b6', fillOpacity: 1,
-      }).addTo(capaMarcador).bindTooltip('Cadete sintético', { permanent: false })
-    }
+    capaMarcadorRef.current?.clearLayers()
+    marcadorRef.current = null
     dibujarRutaYRadios(destino, ruta)
     if (sliderRef.current) {
       sliderRef.current.min = '0'
@@ -217,37 +223,38 @@ export default function EscenarioLlegadaEta() {
 
   const procesarHastaTiempo = useCallback((tMs: number) => {
     const esc = escenarioRef.current
-    if (!esc || !estimadorRef.current) return
-    while (indiceRef.current < esc.muestras.length &&
-           esc.muestras[indiceRef.current].t <= tMs + 1e-9) {
-      const muestra = esc.muestras[indiceRef.current]
-      while (eventosAplicadosRef.current < esc.eventos.length &&
-             esc.eventos[eventosAplicadosRef.current].tRelMs <= muestra.t + 1e-9) {
-        const evento = esc.eventos[eventosAplicadosRef.current++]
-        estimadorRef.current = crearEstimadorEtaReparto({
-          destino: evento.nuevoDestino,
-          ruta: evento.nuevaRuta,
-        })
-        ultimoEventoRef.current = 'Cambio de destino → ' + evento.nuevoPedidoId + ' · ' + evento.motivo
-        dibujarRutaYRadios(evento.nuevoDestino, evento.nuevaRuta)
-      }
-      const estimacion = estimadorRef.current.actualizar(muestra)
-      if (estimacion.aceptada) {
-        muestrasValidasRef.current++
-        if (estimacion.llegada.motivo === 'precision-insuficiente') {
-          ultimoMotivoDescarteRef.current = 'precision-insuficiente'
-        }
-      } else {
-        muestrasDescartadasRef.current++
-        ultimoMotivoDescarteRef.current = estimacion.motivo || estimacion.llegada.motivo
-      }
-      ultimaEstimacionRef.current = estimacion
-      if (estimacion.llegada.confirmada && confirmadaEnMsRef.current === null) {
-        confirmadaEnMsRef.current = estimacion.llegada.confirmadaEnMs
-      }
-      marcadorRef.current?.setLatLng([muestra.lat, muestra.lng])
-      indiceRef.current++
+    const avanzar = avanzarRef.current
+    if (!avanzar) return
+    const estado = avanzar(tMs)
+    const cambio = eventosAplicadosRef.current !== estado.eventosAplicados
+    if (!cambio && sinSenalRef.current === estado.sinSenal &&
+        muestrasValidasRef.current === estado.muestrasValidas &&
+        muestrasDescartadasRef.current === estado.muestrasDescartadas) return
+    if (cambio) {
+      eventosAplicadosRef.current = estado.eventosAplicados
+      const evento = esc.eventos[estado.eventosAplicados - 1]
+      ultimoEventoRef.current = 'Cambio de destino → ' + evento.nuevoPedidoId
+      dibujarRutaYRadios(evento.nuevoDestino, evento.nuevaRuta)
+      capaMarcadorRef.current?.clearLayers()
+      marcadorRef.current = null
+      ultimaMuestraRef.current = null
     }
+    muestrasValidasRef.current = estado.muestrasValidas
+    muestrasDescartadasRef.current = estado.muestrasDescartadas
+    ultimoMotivoDescarteRef.current = estado.ultimoDescarte
+    ultimaEstimacionRef.current = estado.ultimaEstimacion
+    confirmadaEnMsRef.current = estado.confirmadaEnMs
+    sinSenalRef.current = estado.sinSenal
+    const m = estado.ultimaMuestra
+    if (m && m.t !== ultimaMuestraRef.current && capaMarcadorRef.current) {
+      ultimaMuestraRef.current = m.t
+      const L: typeof import('leaflet') = require('leaflet')
+      if (marcadorRef.current) marcadorRef.current.setLatLng([m.lat, m.lng])
+      else marcadorRef.current = L.circleMarker([m.lat, m.lng], {
+        radius: 8, color: '#ffffff', weight: 2, fillColor: '#f472b6', fillOpacity: 1,
+      }).addTo(capaMarcadorRef.current).bindTooltip('Cadete sintético')
+    }
+    marcadorRef.current?.setStyle({ fillOpacity: estado.sinSenal ? 0.25 : 1 })
     actualizarPanel()
   }, [dibujarRutaYRadios, actualizarPanel])
 
@@ -268,7 +275,10 @@ export default function EscenarioLlegadaEta() {
     capaMarcadorRef.current = L.layerGroup().addTo(mapa)
     mapaRef.current = mapa
     setMapoListo(true)
-    const alRedimensionar = () => mapa.invalidateSize()
+    const alRedimensionar = () => {
+      mapa.invalidateSize()
+      encuadrar()
+    }
     window.addEventListener('resize', alRedimensionar)
     return () => {
       window.removeEventListener('resize', alRedimensionar)
@@ -278,11 +288,12 @@ export default function EscenarioLlegadaEta() {
         capa.current = null
       }
       mapa.remove()
+      limitesRef.current = null
       mapaRef.current = null
       marcadorRef.current = null
       setMapoListo(false)
     }
-  }, [])
+  }, [encuadrar])
 
   useEffect(() => {
     escenarioRef.current = escenario
@@ -295,7 +306,6 @@ export default function EscenarioLlegadaEta() {
 
   useEffect(() => {
     if (!corriendo || !mapoListo) return
-    let raf = 0
     let ultimo = performance.now()
     const paso = (ahora: number) => {
       const esc = escenarioRef.current
@@ -312,10 +322,21 @@ export default function EscenarioLlegadaEta() {
         setCorriendo(false)
         return
       }
-      raf = requestAnimationFrame(paso)
+      rafRef.current = requestAnimationFrame(paso)
     }
     rafRef.current = requestAnimationFrame(paso)
-    return () => cancelAnimationFrame(raf)
+    const visibilidad = () => {
+      cancelAnimationFrame(rafRef.current)
+      if (!document.hidden) {
+        ultimo = performance.now()
+        rafRef.current = requestAnimationFrame(paso)
+      }
+    }
+    document.addEventListener('visibilitychange', visibilidad)
+    return () => {
+      document.removeEventListener('visibilitychange', visibilidad)
+      cancelAnimationFrame(rafRef.current)
+    }
   }, [corriendo, mapoListo, procesarHastaTiempo])
 
   const irATiempo = (valorMs: number) => {
@@ -353,7 +374,7 @@ export default function EscenarioLlegadaEta() {
             backgroundSize: '32px 32px',
           }}
         />
-        <header className="absolute left-3 right-3 top-3 z-20 flex flex-wrap items-start justify-between gap-2">
+        <header ref={cabeceraRef} className="absolute left-3 right-3 top-3 z-20 flex flex-wrap items-start justify-between gap-2">
           <div className="rounded-2xl border border-white/10 bg-slate-950/95 px-4 py-2.5 shadow-2xl">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-sm font-black tracking-wide">Laboratorio de llegada y ETA</h1>
@@ -407,13 +428,15 @@ export default function EscenarioLlegadaEta() {
             <label className="block">
               <span className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-500">Cadencia de muestras</span>
               <select
-                value={cadenciaMs}
+                value={escenario.intervaloMs}
+                disabled={escenario.intervaloMs === 45000}
                 onChange={e => {
                   setCorriendo(false)
                   setCadenciaMs(Number(e.target.value) as CadenciaLlegadaMs)
                 }}
                 className="w-full rounded-lg border border-white/10 bg-slate-950 px-2 py-1.5 text-[11px] text-slate-100"
               >
+                {escenario.intervaloMs === 45000 && <option value={45000}>45 s</option>}
                 {CADENCIAS_LLEGADA_MS.map(ms => (
                   <option key={ms} value={ms}>{(ms / 1000).toLocaleString('es-AR')} s</option>
                 ))}

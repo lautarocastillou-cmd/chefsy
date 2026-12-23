@@ -428,48 +428,60 @@ export type ResultadoSimulacionLlegada = {
   muestrasDescartadas: number
 }
 
-/** Reproduce todo el escenario de forma causal, reiniciando al cambiar destino. */
+/** Reloj compartido del banco y del mapa. Los eventos no esperan al GPS. */
+export function crearReproduccionLlegada(escenario: EscenarioLlegadaGenerado) {
+  let destino = escenario.destinoInicial
+  let ruta = escenario.rutaInicial
+  let estimador = crearEstimadorEtaReparto({ destino, ruta })
+  let indice = 0, eventosAplicados = 0
+  let ultimaMuestra: MuestraLlegada | null = null
+  let ultimoDescarte = '-'
+  let muestrasValidas = 0, muestrasDescartadas = 0
+
+  return (tiempo: number, registrar?: (paso: PasoSimulacionLlegada) => void) => {
+    while (true) {
+      const evento = escenario.eventos[eventosAplicados]
+      const muestra = escenario.muestras[indice]
+      if (evento && evento.tRelMs <= tiempo && (!muestra || evento.tRelMs <= muestra.t)) {
+        eventosAplicados++
+        destino = evento.nuevoDestino
+        ruta = evento.nuevaRuta
+        estimador = crearEstimadorEtaReparto({ destino, ruta })
+        ultimaMuestra = null
+        ultimoDescarte = '-'
+        continue
+      }
+      if (!muestra || muestra.t > tiempo) break
+      const estimacion = estimador.actualizar(muestra)
+      if (estimacion.aceptada) {
+        muestrasValidas++
+        ultimaMuestra = muestra
+        if (estimacion.llegada.motivo === 'precision-insuficiente') ultimoDescarte = estimacion.llegada.motivo
+      } else {
+        muestrasDescartadas++
+        ultimoDescarte = estimacion.motivo
+      }
+      registrar?.({ indice, muestra, estimacion, eventosAplicados })
+      indice++
+    }
+    const ultimaEstimacion = estimador.estado()
+    const confirmadaEnMs = ultimaEstimacion?.llegada.confirmadaEnMs ?? null
+    // Una lectura vencida sigue visible como última posición conocida.
+    const sinSenal = ultimaMuestra !== null && tiempo - ultimaMuestra.t > 2 * escenario.intervaloMs
+    return {
+      destinoFinalActivo: destino, rutaFinalActiva: ruta, ultimaEstimacion, confirmadaEnMs,
+      muestrasValidas, muestrasDescartadas, ultimaMuestra, ultimoDescarte, eventosAplicados, sinSenal,
+    }
+  }
+}
+
 export function simularEscenarioLlegadaCompleto(
   escenario: EscenarioLlegadaGenerado,
 ): ResultadoSimulacionLlegada {
-  let destinoActivo = escenario.destinoInicial
-  let rutaActiva = escenario.rutaInicial
-  let estimador = crearEstimadorEtaReparto({ destino: destinoActivo, ruta: rutaActiva })
-  let eventosAplicados = 0
   const pasos: PasoSimulacionLlegada[] = []
-  let confirmadaEnMs: number | null = null
-  let muestrasValidas = 0
-  let muestrasDescartadas = 0
-
-  for (let i = 0; i < escenario.muestras.length; i++) {
-    const muestra = escenario.muestras[i]
-    while (eventosAplicados < escenario.eventos.length &&
-           escenario.eventos[eventosAplicados].tRelMs <= muestra.t + 1e-9) {
-      const evento = escenario.eventos[eventosAplicados++]
-      destinoActivo = evento.nuevoDestino
-      rutaActiva = evento.nuevaRuta
-      estimador = crearEstimadorEtaReparto({ destino: destinoActivo, ruta: rutaActiva })
-    }
-    const estimacion = estimador.actualizar(muestra)
-    if (estimacion.aceptada) muestrasValidas++
-    else muestrasDescartadas++
-    if (estimacion.llegada.confirmada && confirmadaEnMs === null) {
-      confirmadaEnMs = estimacion.llegada.confirmadaEnMs
-    }
-    pasos.push({
-      indice: i,
-      muestra,
-      estimacion,
-      eventosAplicados,
-    })
-  }
-  return {
-    pasos,
-    destinoFinalActivo: destinoActivo,
-    rutaFinalActiva: rutaActiva,
-    ultimaEstimacion: estimador.estado(),
-    confirmadaEnMs,
-    muestrasValidas,
-    muestrasDescartadas,
-  }
+  const avanzar = crearReproduccionLlegada(escenario)
+  const fin = Math.max(escenario.muestras.at(-1)?.t ?? 0, escenario.eventos.at(-1)?.tRelMs ?? 0)
+  const { destinoFinalActivo, rutaFinalActiva, ultimaEstimacion, confirmadaEnMs, muestrasValidas, muestrasDescartadas } =
+    avanzar(fin, paso => pasos.push(paso))
+  return { pasos, destinoFinalActivo, rutaFinalActiva, ultimaEstimacion, confirmadaEnMs, muestrasValidas, muestrasDescartadas }
 }
