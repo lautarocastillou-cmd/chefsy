@@ -41,6 +41,18 @@ const EscenarioFlotaExperimental = dynamic(
   }
 )
 
+const EscenarioLlegadaEta = dynamic(
+  () => import('@/components/maptest/EscenarioLlegadaEta'),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="w-full h-full flex items-center justify-center bg-slate-950 text-white">
+        <div className="w-8 h-8 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin" />
+      </div>
+    ),
+  }
+)
+
 const ReproductorHistorial = dynamic(
   () => import('@/components/maptest/ReproductorHistorial'),
   {
@@ -60,6 +72,7 @@ function MapTestSelector() {
   if (modo === 'simulacion') return <LaboratorioSimulacion perfilInicial={perfilInicial} />
   if (modo === 'historial') return <ReproductorHistorial perfilInicial={perfilInicial} />
   if (modo === 'flota') return <EscenarioFlotaExperimental />
+  if (modo === 'llegada') return <EscenarioLlegadaEta />
   return <MapTestEnVivo />
 }
 

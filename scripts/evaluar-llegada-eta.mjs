@@ -182,6 +182,13 @@ function resumirEscenario(esc, filas) {
   const retrasosEntrada = confirmadas
     .filter(f => f.tray.tEntrada !== null)
     .map(f => f.confirmadaEnMs - f.tray.tEntrada)
+  const confirmadasConReposoCompleto = confirmadas.filter(f => f.confirmadaEnMs >= f.tray.tConfirmacion).length
+  const permanenciasFisicas = confirmadas
+    .filter(f => f.tray.tDestino !== null)
+    .map(f => f.confirmadaEnMs - f.tray.tDestino)
+  const anticipaciones = confirmadas
+    .filter(f => f.confirmadaEnMs < f.tray.tConfirmacion)
+    .map(f => f.tray.tConfirmacion - f.confirmadaEnMs)
   const erroresLlegada = filas.flatMap(f => f.erroresLlegada)
   const erroresConfirmacion = filas.flatMap(f => f.erroresConfirmacion)
   const erroresConfirmacionAbs = filas.flatMap(f => f.erroresConfirmacionAbs)
@@ -207,6 +214,11 @@ function resumirEscenario(esc, filas) {
     retrasoConfirmacionMedianoMs: red(med(retrasosConfirmacion), 0),
     retrasoConfirmacionP90Ms: red(q(retrasosConfirmacion, 0.9), 0),
     retrasoDesdeEntradaMedianoMs: red(med(retrasosEntrada), 0),
+    confirmadasConReposoCompleto,
+    confirmadasAnticipadas: confirmadas.length - confirmadasConReposoCompleto,
+    permanenciaFisicaMedianaMs: red(med(permanenciasFisicas), 0),
+    permanenciaFisicaP90Ms: red(q(permanenciasFisicas, 0.9), 0),
+    anticipacionRespectoAReposoMedianaMs: red(med(anticipaciones), 0),
     muestrasEtaLlegada: erroresLlegada.length,
     etaLlegadaMaeMs: red(erroresLlegada.length ? erroresLlegada.reduce((n, v) => n + Math.abs(v), 0) / erroresLlegada.length : null, 0),
     etaLlegadaSesgoMs: red(erroresLlegada.length ? erroresLlegada.reduce((n, v) => n + v, 0) / erroresLlegada.length : null, 0),
@@ -296,12 +308,22 @@ async function main() {
     advertencia: 'Escenarios sintéticos claramente identificados; no representan entregas reales ni activan producción.',
     semillas,
     escenarios,
+    historialReal: {
+      eta: 'N/D',
+      motivo: 'El dataset local no contiene destinos verificables ni entregado_at; no se usa el ultimo GPS como destino ni se calibra contra entregado_at.',
+    },
     sintesis: {
       anticipadas: todas.reduce((n, e) => n + e.anticipadas, 0),
       confirmacionesEsperadas,
       confirmaciones,
       falsosPositivos,
       confirmacionesPerdidas: perdidas,
+      confirmadasConReposoCompleto: todas.reduce((n, e) => n + e.confirmadasConReposoCompleto, 0),
+      confirmadasAnticipadasRespectoAReposo: todas.reduce((n, e) => n + e.confirmadasAnticipadas, 0),
+      permanenciaFisicaMedianaMs: red(med(escenarios
+        .filter(e => e.confirmadasConReposoCompleto + e.confirmadasAnticipadas > 0)
+        .map(e => e.permanenciaFisicaMedianaMs)
+        .filter(v => v !== null)), 0),
       etaLlegadaMaeMedioMs: red(erroresLlegadaTotales.length ? erroresLlegadaTotales.reduce((n, v) => n + v, 0) / erroresLlegadaTotales.length : null, 0),
       etaLlegadaP90AbsMs: red(q(erroresLlegadaTotales, 0.9), 0),
       etaConfirmacionMaeMedioMs: red(erroresConfirmacionAbsTotales.length ? erroresConfirmacionAbsTotales.reduce((n, v) => n + v, 0) / erroresConfirmacionAbsTotales.length : null, 0),
@@ -335,7 +357,8 @@ async function main() {
   lineas.push('')
   lineas.push('## Deteccion de llegada')
   lineas.push('Entrada al radio de 90 m y parada en destino se miden por separado. Referencia de confirmacion = parada + 15 s. Una deteccion antes de parar cuenta como falso positivo.')
-  lineas.push('Confirmaciones despues de parar pero antes de 15 s de reposo: ' + reporte.sintesis.anticipadas)
+  lineas.push('Confirmaciones despues de parar pero antes de 15 s de reposo: ' + reporte.sintesis.anticipadas +
+    ' (con reposo completo: ' + reporte.sintesis.confirmadasConReposoCompleto + ' de ' + reporte.sintesis.confirmaciones + ').')
   lineas.push('')
   lineas.push('| Escenario | Esperadas | Confirmadas | Falsos positivos | Perdidas | Retraso confirmacion med. / P90 (ms) |')
   lineas.push('|' + '---|'.repeat(6))
@@ -344,6 +367,20 @@ async function main() {
       e.id, e.confirmacionesEsperadas, e.confirmaciones, e.falsosPositivos, e.confirmacionesPerdidas,
       (e.retrasoConfirmacionMedianoMs === null ? 'N/D' : e.retrasoConfirmacionMedianoMs) + ' / ' +
       (e.retrasoConfirmacionP90Ms === null ? 'N/D' : e.retrasoConfirmacionP90Ms),
+    ].join(' | ') + ' |')
+  }
+  lineas.push('')
+  lineas.push('## Entrada en zona vs permanencia fisica')
+  lineas.push('La entrada al radio de 90 m se registra antes que la parada fisica en destino. La confirmacion referencia la parada fisica + 15 s de reposo; no se modifican esos tiempos de referencia.')
+  lineas.push('')
+  lineas.push('| Escenario | Confirmadas | Reposo completo | Anticipadas | Permanencia fisica med. / P90 (ms) | Anticipacion med. respecto a reposo (ms) |')
+  lineas.push('|' + '---|'.repeat(6))
+  for (const e of escenarios) {
+    lineas.push('| ' + [
+      e.id, e.confirmaciones, e.confirmadasConReposoCompleto, e.confirmadasAnticipadas,
+      (e.permanenciaFisicaMedianaMs === null ? 'N/D' : e.permanenciaFisicaMedianaMs) + ' / ' +
+      (e.permanenciaFisicaP90Ms === null ? 'N/D' : e.permanenciaFisicaP90Ms),
+      e.anticipacionRespectoAReposoMedianaMs === null ? 'N/D' : e.anticipacionRespectoAReposoMedianaMs,
     ].join(' | ') + ' |')
   }
   lineas.push('')
@@ -368,6 +405,7 @@ async function main() {
   lineas.push('- Llegada: ' + reporte.sintesis.confirmaciones + '/' + reporte.sintesis.confirmacionesEsperadas +
     ' confirmaciones esperadas; falsos positivos ' + reporte.sintesis.falsosPositivos +
     '; confirmaciones perdidas ' + reporte.sintesis.confirmacionesPerdidas + '.')
+  lineas.push('- Historial real: ETA N/D. ' + reporte.historialReal.motivo)
   lineas.push('- ETA llegada MAE ' + (reporte.sintesis.etaLlegadaMaeMedioMs === null ? 'N/D' : reporte.sintesis.etaLlegadaMaeMedioMs) +
     ' ms, P90 abs ' + (reporte.sintesis.etaLlegadaP90AbsMs === null ? 'N/D' : reporte.sintesis.etaLlegadaP90AbsMs) +
     ' ms; ETA confirmacion MAE ' + (reporte.sintesis.etaConfirmacionMaeMedioMs === null ? 'N/D' : reporte.sintesis.etaConfirmacionMaeMedioMs) +
