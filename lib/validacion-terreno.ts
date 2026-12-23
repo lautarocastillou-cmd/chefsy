@@ -577,8 +577,8 @@ export function evaluarRecorridoValidacion(
       const errorMs = (muestra.t + eta) - objetivo.ms
       let cubierto: boolean | null = null
       if (objetivo.tipo === 'confirmacion' && estimacion.rangoMinMs !== null && estimacion.rangoMaxMs !== null) {
-        const predicho = muestra.t + eta
-        cubierto = objetivo.ms >= predicho - estimacion.rangoMinMs && objetivo.ms <= predicho + estimacion.rangoMaxMs
+        // Los dos límites ya son duraciones desde la muestra, como en el banco 9A.
+        cubierto = restante >= estimacion.rangoMinMs && restante <= estimacion.rangoMaxMs
       }
       registrarObservacion(objetivo.tipo, errorMs, cubierto, null, restante)
 

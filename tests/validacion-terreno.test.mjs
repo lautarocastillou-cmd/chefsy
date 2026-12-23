@@ -61,6 +61,23 @@ const escenarioNormal = () => recorridoRecto({
   id: 'local-0001', destinoM: 600, duracionMs: 170_000, intervaloMs: 5000, velocidad: 6,
 })
 
+test('9C.3: cobertura compara el tiempo restante con los límites del estimador, sin volver a sumar la ETA', async () => {
+  const { crearEstimadorEtaReparto } = await import('../lib/eta-reparto.ts')
+  const recorrido = escenarioNormal()
+  const resultado = val.evaluarRecorridoValidacion(recorrido)
+  const estimador = crearEstimadorEtaReparto({destino: recorrido.destino, ruta: null})
+  const esperadas = []
+  for (const muestra of recorrido.muestras) {
+    const est = estimador.actualizar(muestra)
+    const restante = resultado.referencia.reposo15sMs - muestra.t
+    if (restante <= 0 || !est.aceptada || est.etaConfirmacionMs === null) continue
+    esperadas.push(restante >= est.rangoMinMs && restante <= est.rangoMaxMs)
+  }
+  assert.ok(esperadas.includes(true) && esperadas.includes(false))
+  assert.deepEqual(resultado.observaciones.filter(o => o.tipo === 'confirmacion' && o.horizonteMs === null)
+    .map(o => o.cubierto), esperadas)
+})
+
 const escenarioAnticipada = () => {
   const muestras = []
   const norteEn = (t) => {
