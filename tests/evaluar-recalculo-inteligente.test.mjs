@@ -113,6 +113,16 @@ test('8B.3: ensayo CLI de recálculo con OSRM loopback, caché, privacidad y rec
     assert.ok(conUno.coberturaPct > 0)
     assert.ok(conUno.solicitudesRed >= 2)
     assert.ok(json.metricasCoordinador.cacheHits >= 6, 'reutiliza geometrías iniciales en caché')
+    assert.equal(json.cache, 'compartida')
+    const aislada = await correrScript([
+      script, '--archivo=' + archivo, '--base=' + base, '--cache=aislada', '--json',
+    ], { env })
+    assert.equal(aislada.status, 0, aislada.stderr)
+    const frio = JSON.parse(aislada.stdout)
+    assert.equal(frio.cache, 'aislada')
+    assert.equal(frio.metricasCoordinador.cacheHits, 0)
+    assert.deepEqual(frio.estrategias.map(e => e.ajustados), json.estrategias.map(e => e.ajustados))
+    assert.ok(frio.metricasCoordinador.solicitudesRed > json.metricasCoordinador.solicitudesRed)
     assert.ok(json.metricasCoordinador.geometriasEnCache <= 64)
     assert.equal(json.metricasCoordinador.timeouts, 0)
     assert.equal(json.metricasCoordinador.errores, 0)

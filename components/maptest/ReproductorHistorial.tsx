@@ -130,6 +130,8 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
   const [dataset, setDataset] = useState<DatasetHistorial | null>(null)
   const [geometrias, setGeometrias] = useState<Record<string, readonly (readonly [number, number])[]> | null>(null)
   const [nombreGeometrias, setNombreGeometrias] = useState('')
+  const lecturaHistorial = useRef(0)
+  const lecturaGeometrias = useRef(0)
   const [errorGeometrias, setErrorGeometrias] = useState('')
   const [nombreArchivo, setNombreArchivo] = useState('')
   const [error, setError] = useState('')
@@ -636,11 +638,13 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
     const archivo = evento.target.files?.[0]
     evento.target.value = ''
     if (!archivo) return
+    const lectura = ++lecturaHistorial.current
     try {
       if (archivo.size > TAMANO_MAXIMO_IMPORTACION_BYTES) {
         throw new Error('El archivo supera el tamaño máximo permitido para importación local')
       }
       const texto = await archivo.text()
+      if (lectura !== lecturaHistorial.current) return
       const nuevoDataset = parsearDatasetHistorial(texto)
       if (!nuevoDataset.recorridos.length) throw new Error('El archivo no contiene recorridos para reproducir')
       // Privacidad: antes de encuadrar coordenadas nuevas, retirar mosaicos externos.
@@ -651,6 +655,10 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
       capaTilesRef.current = null
       setMapaExterno(false)
       cancelarTransicionesHistorial()
+      ++lecturaGeometrias.current
+      setGeometrias(null)
+      setNombreGeometrias('')
+      setErrorGeometrias('')
       setDataset(nuevoDataset)
       setNombreArchivo(archivo.name)
       setError('')
@@ -663,7 +671,7 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
       duracionRef.current = 0
       setRecorridoId(nuevoDataset.recorridos[0].id)
     } catch (err: any) {
-      setError(String(err?.message || err))
+      if (lectura === lecturaHistorial.current) setError(String(err?.message || err))
     }
   }
 
@@ -671,17 +679,20 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
     const archivo = evento.target.files?.[0]
     evento.target.value = ''
     if (!archivo) return
+    const lectura = ++lecturaGeometrias.current
     try {
+      if (!dataset) throw new Error('Primero seleccioná el historial.')
       if (archivo.size > TAMANO_MAXIMO_GEOMETRIAS_BYTES) {
         throw new Error('El archivo de geometrías supera el tamaño máximo permitido')
       }
       const texto = await archivo.text()
+      if (lectura !== lecturaGeometrias.current) return
       const documento = parsearGeometriasHistorial(texto)
-      setGeometrias(indexarGeometriasHistorial(documento))
+      setGeometrias(indexarGeometriasHistorial(documento, dataset))
       setNombreGeometrias(archivo.name)
       setErrorGeometrias('')
     } catch (err: any) {
-      setErrorGeometrias(String(err?.message || err))
+      if (lectura === lecturaGeometrias.current) setErrorGeometrias(String(err?.message || err))
     }
   }
 

@@ -22,6 +22,7 @@ const SALIDA_ARG = opcion('salida', '')
 const BASE_ARG = opcion('base', 'http://127.0.0.1:5000')
 const JSON_OUT = args.includes('--json')
 const ESTRATEGIAS = [0, 1, 3, 5]
+const CACHE = opcion('cache', 'compartida')
 
 function baseLoopback(raw) {
   let url
@@ -63,11 +64,11 @@ const pct = (v, q) => {
 const med = v => pct(v, 0.5)
 const num = (v, d = 2) => v === null || v === undefined || !Number.isFinite(v) ? 'N/D' : v.toFixed(d)
 
-async function rutaLocal(base, origen, destino) {
+async function rutaLocal(base, origen, destino, signal) {
   const par = p => p[1].toFixed(6) + ',' + p[0].toFixed(6)
   const url = base + '/route/v1/driving/' + par(origen) + ';' + par(destino) + '?overview=full&geometries=geojson&steps=false'
   let res
-  try { res = await fetch(url, { signal: AbortSignal.timeout(10000), redirect: 'error' }) }
+  try { res = await fetch(url, { signal, redirect: 'error' }) }
   catch (e) { throw new Error('OSRM local no respondio: ' + String(e?.message || e)) }
   if (!res.ok) throw new Error('OSRM local devolvio HTTP ' + res.status)
   const data = await res.json()
@@ -197,6 +198,7 @@ async function evaluarEstrategia(maxRecalcs, recorridos, coordinador) {
 
 const NL = String.fromCharCode(10)
 async function main() {
+  if (!['aislada', 'compartida'].includes(CACHE)) throw new Error('Usar --cache=aislada o --cache=compartida')
   const inicio = performance.now()
   const base = baseLoopback(BASE_ARG)
   const archivo = await buscarArchivo()
@@ -205,8 +207,8 @@ async function main() {
   const dataset = parsearDatasetHistorial(await readFile(archivo, 'utf8'))
   const recorridos = dataset.recorridos.slice(0, 10)
   if (!recorridos.length) throw new Error('El dataset no contiene recorridos')
-  const coordinador = crearCoordinadorRecalculo({
-    solicitarRuta: solicitud => rutaLocal(base, solicitud.origen, solicitud.destino),
+  const nuevoCoordinador = () => crearCoordinadorRecalculo({
+    solicitarRuta: solicitud => rutaLocal(base, solicitud.origen, solicitud.destino, solicitud.signal),
     limiteConcurrencia: 2,
     timeoutMs: 10000,
     maxCache: 64,
@@ -215,13 +217,27 @@ async function main() {
     cooldownCircuitoMs: 30000,
   })
   const estrategias = []
-  for (const max of ESTRATEGIAS) estrategias.push(await evaluarEstrategia(max, recorridos, coordinador))
-  const metricas = coordinador.metricas()
+  const coordinadores = []
+  for (const max of ESTRATEGIAS) {
+    if (!coordinadores.length || CACHE === 'aislada') coordinadores.push(nuevoCoordinador())
+    estrategias.push(await evaluarEstrategia(max, recorridos, coordinadores.at(-1)))
+  }
+  const metricas = {}
+  for (const coord of coordinadores) {
+    for (const [campo, valor] of Object.entries(coord.metricas())) {
+      metricas[campo] = (metricas[campo] ?? 0) + valor
+    }
+  }
+  const nota = 'Ultimo registro como destino aproximado, sin paradas intermedias reales. ' +
+    (CACHE === 'aislada'
+      ? 'Cache y circuito independientes por estrategia. Totales sumados entre coordinadores.'
+      : 'Cache compartida entre estrategias. Red incremental, no costo independiente de cada estrategia.')
   const duracionMs = performance.now() - inicio
   const reporte = {
     dataset: { archivo: path.basename(archivo), bytes: info.size, recorridos: recorridos.length, puntos: estrategias[0]?.puntosIntermedios ?? 0 },
     osrm: { baseLoopback: base, solicitudesExternas: 0, redirecciones: 'error' },
-    nota: 'El ultimo registro se usa como destino aproximado; no representa paradas intermedias reales. Cache compartida entre estrategias.',
+    nota,
+    cache: CACHE,
     estrategias,
     metricasCoordinador: metricas,
     duracionMs,
@@ -241,7 +257,7 @@ async function main() {
   lineas.push('')
   lineas.push('- Dataset local: ' + path.basename(archivo) + ' (' + info.size + ' bytes, ' + recorridos.length + ' recorridos, ' + reporte.dataset.puntos + ' posiciones intermedias). Sin extraccion Supabase.')
   lineas.push('- OSRM exclusivamente en loopback (' + base + '), sin fallback externo, sin redirecciones y sin coordenadas en el informe.')
-  lineas.push('- Ultimo registro usado como destino aproximado; no representa paradas intermedias reales. Cache compartida entre estrategias para reutilizar geometrias identicas.')
+  lineas.push('- ' + nota)
   lineas.push('- El recalculo solo se solicita cuando el ajuste local devuelve sugerirRecalculo; no se piden rutas por muestra. Duracion total: ' + (duracionMs / 1000).toFixed(2) + ' s.')
   lineas.push('')
   lineas.push('## Comparacion de estrategias')

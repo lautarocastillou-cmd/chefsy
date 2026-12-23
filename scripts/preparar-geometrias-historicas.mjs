@@ -33,6 +33,7 @@ const {
   parsearDatasetHistorial,
   TAMANO_MAXIMO_IMPORTACION_BYTES,
 } = await import('../lib/historial-recorridos.ts')
+const { firmaCalendarioHistorial } = await import('../lib/reproductor-historial.ts')
 
 const argumentos = process.argv.slice(2)
 const opcion = (nombre, defecto) => {
@@ -172,7 +173,7 @@ async function main() {
     const puntos = await rutaLocal(base, muestras[0], muestras[muestras.length - 1])
     solicitudes++
     puntosTotales += puntos.length
-    recorridos.push({ id: recorrido.id, puntos })
+    recorridos.push({ id: recorrido.id, calendario: firmaCalendarioHistorial(recorrido.muestras), puntos })
   }
   if (!recorridos.length) throw new Error('No se pudo obtener ninguna geometría')
   const documento = {

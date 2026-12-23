@@ -169,6 +169,48 @@ test('8B.3: invalidación por viaje/cadete/pedido/itinerario descarta respuestas
   assert.equal(coordinador.metricas().geometriasEnCache, 0)
 })
 
+test('8B: una ráfaga reserva el presupuesto antes de esperar y comparte la misma clave', async () => {
+  let llamadas = 0
+  const coord = crearCoordinadorRecalculo({
+    solicitarRuta: async () => { llamadas++; return rutaBase },
+  })
+  const viaje = coord.crearViaje({ id: 'rafaga', presupuestoRecalculos: 1 })
+  const pedir = x => viaje.solicitarRecalculo({ origen: punto(x), destino: punto(200) })
+  const estados = await Promise.all([pedir(0), pedir(0), pedir(50)])
+  assert.deepEqual(estados.map(r => r.estado), ['ok', 'compartida', 'fallback'])
+  assert.equal(estados[2].motivoFallo, 'presupuesto')
+  assert.equal(viaje.recalculados, 1)
+  assert.equal(llamadas, 1)
+})
+
+test('8B: una respuesta anterior no pisa una ruta nueva del mismo viaje', async () => {
+  const pendientes = []
+  const coord = crearCoordinadorRecalculo({
+    solicitarRuta: ({ origen, destino }) => new Promise(resolve => {
+      pendientes.push(() => resolve([origen, destino]))
+    }),
+  })
+  const viaje = coord.crearViaje({ id: 'orden' })
+  const inicial = viaje.solicitarInicial({ origen: punto(0), destino: punto(200) })
+  const nueva = viaje.solicitarRecalculo({ origen: punto(50), destino: punto(200) })
+  await demora(0)
+  pendientes[1]()
+  const vigente = await nueva
+  pendientes[0]()
+  assert.equal((await inicial).estado, 'descartada')
+  assert.deepEqual(viaje.rutaActual, vigente.puntos)
+  assert.equal(coord.metricas().geometriasEnCache, 1)
+})
+
+test('8B: una solicitud fallida no permite reintentos ilimitados', async () => {
+  const coord = crearCoordinadorRecalculo({ solicitarRuta: async () => { throw new Error('fallo') } })
+  const viaje = coord.crearViaje({ id: 'fallo', presupuestoRecalculos: 1 })
+  const datos = { origen: punto(0), destino: punto(200) }
+  assert.equal((await viaje.solicitarRecalculo(datos)).motivoFallo, 'error')
+  assert.equal((await viaje.solicitarRecalculo(datos)).motivoFallo, 'presupuesto')
+  assert.equal(coord.metricas().solicitudesRed, 1)
+})
+
 test('8B.3: presupuesto por viaje, timeout, circuito, fallback y recuperación', async () => {
   let llamadas = 0
   let reloj = 1000

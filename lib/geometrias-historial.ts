@@ -1,4 +1,5 @@
-import { TAMANO_MAXIMO_IMPORTACION_BYTES } from './historial-recorridos'
+import { TAMANO_MAXIMO_IMPORTACION_BYTES, distanciaMetros, type DatasetHistorial } from './historial-recorridos'
+import { firmaCalendarioHistorial } from './reproductor-historial'
 
 export const FORMATO_GEOMETRIAS_HISTORIAL = 'chefsy.geometrias-historial'
 export const VERSION_GEOMETRIAS_HISTORIAL = 1
@@ -10,6 +11,7 @@ export const TAMANO_MAXIMO_GEOMETRIAS_BYTES = TAMANO_MAXIMO_IMPORTACION_BYTES
 export type PuntoGeometriaHistorial = [number, number]
 export type GeometriaHistorial = {
   id: string
+  calendario?: string
   puntos: PuntoGeometriaHistorial[]
 }
 export type DatasetGeometriasHistorial = {
@@ -85,7 +87,11 @@ export function parsearGeometriasHistorial(texto: string): DatasetGeometriasHist
     if (puntosTotales > MAX_PUNTOS_TOTALES_GEOMETRIA) {
       throw new Error('El archivo de geometrías contiene demasiados puntos')
     }
-    recorridos.push({ id: entrada.id, puntos })
+    const calendario = entrada.calendario
+    if (calendario !== undefined && (typeof calendario !== 'string' || !/^\d{1,6}:[a-f0-9]{2,16}$/.test(calendario))) {
+      throw new Error('Referencia de calendario inválida')
+    }
+    recorridos.push({ id: entrada.id, puntos, ...(calendario ? { calendario } : {}) })
   }
   return {
     formato: FORMATO_GEOMETRIAS_HISTORIAL,
@@ -96,9 +102,24 @@ export function parsearGeometriasHistorial(texto: string): DatasetGeometriasHist
   }
 }
 
-export function indexarGeometriasHistorial(dataset: DatasetGeometriasHistorial): GeometriasPorRecorrido {
+export function indexarGeometriasHistorial(dataset: DatasetGeometriasHistorial, historial?: DatasetHistorial): GeometriasPorRecorrido {
+  const porId = historial && new Map(historial.recorridos.map(r => [r.id, r.muestras]))
   const mapa: GeometriasPorRecorrido = {}
   for (const recorrido of dataset.recorridos) {
+    if (porId) {
+      const muestras = porId.get(recorrido.id)
+      const error = 'Las geometrías no corresponden a este historial. Generá el archivo para el historial seleccionado.'
+      if (!muestras) throw new Error(error)
+      if (recorrido.calendario) {
+        if (firmaCalendarioHistorial(muestras) !== recorrido.calendario) throw new Error(error)
+      } else {
+        // Los primeros archivos v1 sólo permiten comprobar proximidad en los extremos.
+        const cerca = (m: typeof muestras[number], [lat, lng]: PuntoGeometriaHistorial) =>
+          distanciaMetros(m, { lat, lng }) <= 100
+        if (!cerca(muestras[0], recorrido.puntos[0]) ||
+            !cerca(muestras[muestras.length - 1], recorrido.puntos[recorrido.puntos.length - 1])) throw new Error(error)
+      }
+    }
     mapa[recorrido.id] = recorrido.puntos.map(p => [p[0], p[1]] as PuntoGeometriaHistorial)
   }
   return mapa

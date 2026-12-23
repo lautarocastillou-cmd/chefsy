@@ -81,6 +81,7 @@ export type ViajeCoordinado = {
   readonly firmaItinerario: string
   readonly generacion: number
   readonly rutaActual: readonly PuntoRuta[] | null
+  /** Intentos admitidos, incluso si el proveedor falla. Los duplicados en vuelo cuentan una vez. */
   readonly recalculados: number
   readonly presupuestoRecalculos: number
   solicitarInicial: (datos: DatosSolicitudRuta) => Promise<ResultadoSolicitudRuta>
@@ -227,7 +228,6 @@ export function crearCoordinadorRecalculo(
   const maxRecalculosPorViaje = Math.max(0, Math.floor(configuracion.maxRecalculosPorViaje ?? 3))
   const ahora = configuracion.ahora ?? (() => Date.now())
 
-  const viajes = new Map<string, EstadoInternoViaje>()
   const objetosViaje = new Map<string, ViajeCoordinado>()
   const cache = new Map<string, readonly PuntoRuta[]>()
   const enVuelo = new Map<string, Promise<{ ok: boolean; puntos: readonly PuntoRuta[]; motivoFallo?: MotivoFalloRecalculo; error?: string }>>()
@@ -334,7 +334,6 @@ export function crearCoordinadorRecalculo(
           }
         }
         fallosConsecutivos = 0
-        guardarCache(solicitud.clave, puntos)
         return { ok: true, puntos }
       } catch (error: unknown) {
         if (temporizador) clearTimeout(temporizador)
@@ -396,9 +395,11 @@ export function crearCoordinadorRecalculo(
       rutaActual: null,
       claves: new Set(),
     }
-    viajes.set(opciones.id, estado)
+    let ultimaClave = ''
+    let secuencia = 0
 
     const invalidarInterno = () => {
+      ultimaClave = ''
       estado.generacion++
       estado.rutaActual = null
       borrarClavesViaje(estado)
@@ -424,10 +425,6 @@ export function crearCoordinadorRecalculo(
         solicitudEnviada: false,
         recalculados: estado.recalculados,
       })
-      if (esRecalculo && estado.recalculados >= estado.presupuestoRecalculos) {
-        metricas.presupuestoAgotado++
-        return fallback('presupuesto', 'Presupuesto de recálculos agotado')
-      }
       let clave: string
       let origen: PuntoRuta
       let destino: PuntoRuta
@@ -441,13 +438,25 @@ export function crearCoordinadorRecalculo(
         return fallback('invalida', String((error as Error)?.message || error))
       }
 
+      // Reservar antes de ceder el control. Un intento rechazado no invalida
+      // la respuesta de una solicitud que sí fue admitida.
+      const repetida = ultimaClave === clave && enVuelo.has(clave)
+      if (esRecalculo && !repetida) {
+        if (estado.recalculados >= estado.presupuestoRecalculos) {
+          metricas.presupuestoAgotado++
+          return fallback('presupuesto', 'Presupuesto de recálculos agotado')
+        }
+        estado.recalculados++
+      }
+      if (!repetida) secuencia++
+      const turno = secuencia
+      ultimaClave = clave
       const enCache = leerCache(clave)
       if (enCache) {
         metricas.cacheHits++
         actualizarMetricas()
         estado.rutaActual = enCache
         estado.claves.add(clave)
-        if (esRecalculo) estado.recalculados++
         return {
           estado: 'cache',
           puntos: enCache,
@@ -471,8 +480,7 @@ export function crearCoordinadorRecalculo(
         signal: new AbortController().signal,
       })
       const resultado = await promesa
-      if (estado.generacion !== gen) {
-        cache.delete(clave)
+      if (estado.generacion !== gen || turno !== secuencia) {
         actualizarMetricas()
         metricas.respuestasDescartadas++
         return {
@@ -497,9 +505,10 @@ export function crearCoordinadorRecalculo(
           recalculados: estado.recalculados,
         }
       }
+      // Sólo un consumidor vigente puede incorporar la respuesta a la caché.
+      guardarCache(clave, resultado.puntos)
       estado.rutaActual = resultado.puntos
       estado.claves.add(clave)
-      if (esRecalculo) estado.recalculados++
       return {
         estado: compartida ? 'compartida' : 'ok',
         puntos: resultado.puntos,

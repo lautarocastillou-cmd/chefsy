@@ -136,6 +136,11 @@ test('8B.2: script local prepara geometrías privadas con OSRM loopback y bloque
     assert.equal(ejecucion.stdout.includes(String(lngBase)), false)
     const contenido = await readFile(salida, 'utf8')
     const documento = geom.parsearGeometriasHistorial(contenido)
+    assert.ok(documento.recorridos.every(r => r.calendario))
+    assert.doesNotThrow(() => geom.indexarGeometriasHistorial(documento, datasetSintetico))
+    const otro = structuredClone(datasetSintetico)
+    otro.recorridos[0].muestras[1].t += 500
+    assert.throws(() => geom.indexarGeometriasHistorial(documento, otro), /no corresponden/)
     assert.equal(documento.recorridos.length, 2)
     assert.deepEqual(documento.recorridos.map(r => r.id), ['local-0001', 'local-0002'])
     assert.ok(documento.recorridos.every(r => r.puntos.length === 2))
