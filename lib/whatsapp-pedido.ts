@@ -89,5 +89,6 @@ export function construirMensajePedidoWhatsApp(params: ParamsMensajePedidoWhatsA
 
 export function construirEnlaceWhatsAppPedido(telefonoDestino: string, mensaje: string): string {
   const telLimpio = telefonoDestino.replace(/\D/g, '')
-  return `https://wa.me/${telLimpio}?text=${encodeURIComponent(mensaje)}`
+  // URLSearchParams tolera caracteres Unicode incompletos en notas pegadas.
+  return `https://wa.me/${telLimpio}?${new URLSearchParams({text: mensaje}).toString().replace(/\+/g, '%20')}`
 }

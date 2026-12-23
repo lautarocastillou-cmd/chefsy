@@ -1,5 +1,8 @@
 'use client'
 
+import RespaldoWhatsApp from '@/components/tienda/RespaldoWhatsApp'
+import { idPedidoCarta, pedidoConfirmado } from '@/lib/confirmacion-compra'
+
 import React, { useEffect, useMemo, useState } from 'react'
 import {
   ArrowLeft,
@@ -334,7 +337,6 @@ export default function ModalPedidoCarta({
         : 'Retiro por el local'
 
     setErrorEnvio(null)
-    setEnviando(true)
 
     // Recordar datos para el próximo pedido
     if (!socio) {
@@ -350,8 +352,13 @@ export default function ModalPedidoCarta({
     const subtotalSnapshot = resumenPrecios.subtotal
     const envioSnapshot = costoEnvio
 
-    const firma = JSON.stringify([itemsSnapshot,nombreLimpio,telefonoLimpio,tipoEntrega,direccionCompleta,metodoPago,notaPedido,envioSnapshot,seleccion,registro])
-    if (intento.current?.firma!==firma) intento.current = {id:'carta-'+crypto.randomUUID(),firma}
+    const firma = JSON.stringify([itemsSnapshot,nombreLimpio,telefonoLimpio,tipoEntrega,direccionCompleta,coordenadas,metodoPago,notaPedido,envioSnapshot,seleccion,registro])
+    try {
+      if (intento.current?.firma!==firma) intento.current = {id:idPedidoCarta(),firma}
+    } catch {
+      setErrorEnvio('Este navegador no permite preparar el pedido. Abrí la carta en Safari o Chrome.')
+      return
+    }
     const nuevoId = intento.current.id
     const observaciones = notaPedido.trim()
 
@@ -386,15 +393,17 @@ export default function ModalPedidoCarta({
       archivado: false,
     }
 
+    setEnviando(true)
     try {
       const res = await fetch(extra ? '/api/puntos/pedido' : '/api/tienda/pedido', {
         method: 'POST',
+        redirect: 'error',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payloadPedido),
       })
       const data = await res.json().catch(() => ({}))
 
-      if (!res.ok || !data?.ok) {
+      if (!res.ok || !pedidoConfirmado(data, nuevoId)) {
         const msg =
           typeof data?.error === 'string' && data.error.trim()
             ? data.error.trim()
@@ -410,7 +419,6 @@ export default function ModalPedidoCarta({
       }
 
       const pedidoIdRegistrado = String(data.id || nuevoId)
-      onRegistrarEventoEnvio(itemsSnapshot)
 
       const whatsappUrl = construirEnlaceWhatsAppPedido(
         whatsappTelefono,
@@ -440,20 +448,16 @@ export default function ModalPedidoCarta({
       })
       setPaso('listo')
       quitar()
-      if (extra && typeof BroadcastChannel!=='undefined') {
-        const canal = new BroadcastChannel('chefsitos')
-        canal.postMessage('saldo')
-        canal.close()
-      }
-
-      try {
-        window.location.assign(whatsappUrl)
-      } catch {
-        // El usuario tiene el botón "Abrir WhatsApp" en pantalla
+      try { onRegistrarEventoEnvio(itemsSnapshot) } catch { /* Analítica opcional */ }
+      if (extra) {
+        try {
+          const canal = new BroadcastChannel('chefsitos')
+          try { canal.postMessage('saldo') } finally { canal.close() }
+        } catch { /* La compra ya está registrada aunque el navegador bloquee el canal. */ }
       }
     } catch {
       setEnviando(false)
-      setErrorEnvio('Sin conexión para registrar el pedido. Revisá tu internet e intentá de nuevo.')
+      setErrorEnvio('No pudimos verificar el registro. Revisá tu conexión y reintentá sin cambiar el pedido.')
     }
   }
 
@@ -872,6 +876,16 @@ export default function ModalPedidoCarta({
                 Cambió la disponibilidad de tu extra. Volvé al carrito para revisarlo.
               </button>
             )}
+            {seleccion && !extra && (club || errorClub) && (
+              <button type="button" onClick={() => {
+                elegir(null)
+                sugerir('')
+                setErrorEnvio(null)
+                try { sessionStorage.removeItem(elegirEnCarta) } catch { /* Sin almacenamiento */ }
+              }} className="w-full p-2 text-sm font-bold text-stone-800 underline">
+                Quitar el extra y continuar sin canjear
+              </button>
+            )}
             {errorEnvio && (
               <p role="alert" className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700">
                 {errorEnvio}
@@ -906,14 +920,14 @@ export default function ModalPedidoCarta({
                   ? 'Local cerrado'
                   : enviando
                     ? 'Registrando pedido...'
-                    : 'Confirmar y abrir WhatsApp'}
+                    : 'Registrar pedido y continuar'}
               </span>
             </button>
             </fieldset>
           </form>
         )}
 
-        {/* ── PASO 3: CONFIRMACIÓN + RESPALDO WHATSAPP ── */}
+        {/* Confirmación y acceso manual a WhatsApp */}
         {paso === 'listo' && resultadoFinal && (
           <div className="space-y-4 text-center py-2">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-[#2A6348]">
@@ -923,12 +937,12 @@ export default function ModalPedidoCarta({
             <div className="space-y-1">
               <h2 id="bandeja-pedido-titulo" className="text-lg font-black text-stone-900">
                 {resultadoFinal.registradoEnPanel && resultadoFinal.pedidoId
-                  ? `Pedido #${resultadoFinal.pedidoId} registrado`
+                  ? 'Pedido registrado'
                   : 'Listo para enviar por WhatsApp'}
               </h2>
               <p className="text-xs leading-relaxed text-stone-500">
                 {resultadoFinal.registradoEnPanel
-                  ? 'Ya entró a nuestro sistema de cocina. Tocá abajo si no se abrió WhatsApp automáticamente.'
+                  ? 'Enviá el mensaje por WhatsApp para confirmar con el local. Si no abre, no vuelvas a cargar el pedido.'
                   : resultadoFinal.aviso || 'Tocá abajo para mandar el mensaje por WhatsApp.'}
               </p>
             </div>
@@ -945,6 +959,9 @@ export default function ModalPedidoCarta({
                 <img src="/whatsapp-oficial.svg" alt="" aria-hidden="true" className="h-5 w-5 shrink-0" />
                 <span>Abrir WhatsApp</span>
               </a>
+              <div className="text-stone-800">
+                <RespaldoWhatsApp enlace={resultadoFinal.whatsappUrl} />
+              </div>
               <button
                 type="button"
                 onClick={onCerrar}

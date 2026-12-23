@@ -101,6 +101,7 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
     'El local se encuentra cerrado en este momento. Horarios: Lunes a Sábados de 20:30 a 01:00 hs. Domingos cerrado.'
   )
   const [procesandoCompra, setProcesandoCompra] = useState(false)
+  const intentoCompra = useRef<{firma: string; id: string} | null>(null)
 
   useEffect(() => {
     let consultando = false
@@ -534,8 +535,12 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
       } catch (_) {}
     }
 
+    // Conservar la clave ante un corte después de guardar. Excluir tokens y horas de cada intento.
+    const firma = JSON.stringify([carrito, nombreCliente.trim(), telefonoCliente.trim(), tipoEntrega,
+      direccionCliente.trim(), coordenadasCliente, metodoPago, observaciones.trim(), subtotalCarrito, costoEnvioGarantizado])
+    if (intentoCompra.current?.firma !== firma) intentoCompra.current = { firma, id: generarId() }
     const nuevoPedido: Pedido & { cliente_id?: string; access_token?: string; puntos_gastados?: number; puntos_ganados?: number } = {
-      id: generarId(),
+      id: intentoCompra.current.id,
       cliente: nombreCliente.trim(),
       telefono: telefonoCliente.trim(),
       tipoEntrega,
@@ -601,6 +606,7 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
 
     try {
       await insertarPedidoLocal({ ...nuevoPedido, archivado: false })
+      intentoCompra.current = null
     } catch (err: any) {
       console.error('Error enviando pedido', err)
       const mensajeError = err?.message || 'Hubo un error al procesar tu pedido. Por favor intentá de nuevo o contactanos por WhatsApp.'

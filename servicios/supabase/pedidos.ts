@@ -1,3 +1,4 @@
+import { pedidoConfirmado } from '@/lib/confirmacion-compra'
 import { CANAL_PEDIDOS, crearClienteEscucha, type TipoCambioPedido } from '@/lib/pedidos-broadcast'
 import { Pedido, PuntoRutaBreadcrumb } from '@/tipos'
 import { esAvisoPedidosValido } from '@/lib/aviso-pedidos'
@@ -77,6 +78,7 @@ export async function insertarPedidoLocal(payload: any): Promise<void> {
   // Usamos la API server-side en lugar de Supabase directo para bypassear RLS
   const res = await fetch('/api/tienda/pedido', {
     method: 'POST',
+    redirect: 'error',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...payload, archivado: false }),
   })
@@ -89,6 +91,9 @@ export async function insertarPedidoLocal(payload: any): Promise<void> {
     } catch {}
     console.error('[insertarPedidoLocal] Error:', mensaje)
     throw new Error(mensaje)
+  }
+  if (!pedidoConfirmado(await res.json().catch(() => null), payload.id)) {
+    throw new Error('No pudimos verificar el registro. Reintentá sin cambiar el pedido.')
   }
 }
 

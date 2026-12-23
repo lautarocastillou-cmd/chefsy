@@ -30,6 +30,7 @@ import V2LayersSection from './V2LayersSection'
 import V2DeliveryMapSection from './V2DeliveryMapSection'
 import V2CtaAndFooter from './V2CtaAndFooter'
 import BotonPedidoFlotante from '@/components/tienda/BotonPedidoFlotante'
+import { construirEnlaceWhatsAppPedido } from '@/lib/whatsapp-pedido'
 
 const CartDrawer = dynamic(() => import('@/components/tienda/CartDrawer'), { ssr: false })
 const ModalPersonalizacion = dynamic(
@@ -427,7 +428,7 @@ export default function TiendaV2Shell() {
     mensaje += '• Titular: Hector Alejandro Obregón\n'
     mensaje += '• Banco: Mercado Pago'
 
-    return `https://wa.me/${telLimpio}?text=${encodeURIComponent(mensaje)}`
+    return construirEnlaceWhatsAppPedido(telLimpio, mensaje)
   }
 
   const detallesModal = (() => {

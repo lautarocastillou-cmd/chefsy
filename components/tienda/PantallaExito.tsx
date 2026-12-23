@@ -1,5 +1,7 @@
 'use client'
 
+import RespaldoWhatsApp from './RespaldoWhatsApp'
+
 import React, { useState, useEffect } from 'react'
 import { CheckCircle2, MessageCircle, BellRing, MapPin } from 'lucide-react'
 import Image from 'next/image'
@@ -32,6 +34,7 @@ function urlBase64ToUint8Array(base64String: string) {
 }
 
 export default function PantallaExito({ pedido, generarEnlaceWhatsApp, onNuevoPedido }: PantallaExitoProps) {
+  const enlaceWhatsApp = generarEnlaceWhatsApp(pedido)
   const [suscribiendo, setSuscribiendo] = useState(false)
   const [suscrito, setSuscrito] = useState(false)
   const { usuario } = usarClienteAuth()
@@ -129,7 +132,7 @@ export default function PantallaExito({ pedido, generarEnlaceWhatsApp, onNuevoPe
         {/* Título y Subtítulo solicitados */}
         <div className="space-y-2.5">
           <h2 className="text-3xl font-black text-white tracking-tight drop-shadow-sm">
-            ¡Casi listo!
+            Pedido registrado
           </h2>
           <p className="text-sm text-slate-300 leading-relaxed max-w-md mx-auto">
             Para ingresar tu pedido <span className="inline-block font-mono font-extrabold text-emerald-400 bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 rounded-lg text-xs">#{pedido.id}</span> a la cocina, envianos la orden por WhatsApp.
@@ -203,7 +206,7 @@ export default function PantallaExito({ pedido, generarEnlaceWhatsApp, onNuevoPe
           </div>
 
           <a
-            href={generarEnlaceWhatsApp(pedido)}
+            href={enlaceWhatsApp}
             target="_blank"
             rel="noopener noreferrer"
             className="w-full bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-400 hover:to-emerald-500 text-white font-black py-4 px-5 rounded-2xl text-sm flex items-center justify-center gap-2.5 shadow-[0_10px_25px_rgba(34,197,94,0.35)] hover:shadow-[0_12px_30px_rgba(34,197,94,0.5)] transition-all transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer uppercase tracking-wider"
@@ -211,6 +214,9 @@ export default function PantallaExito({ pedido, generarEnlaceWhatsApp, onNuevoPe
             <MessageCircle size={20} className="fill-white/20" />
             CONFIRMAR PEDIDO POR WHATSAPP
           </a>
+          <div className="text-stone-100">
+            <RespaldoWhatsApp enlace={enlaceWhatsApp} />
+          </div>
 
           {/* Botón Seguir mi Pedido — solo si hay pedido activo en localStorage */}
           {leerPedidoActivo()?.id === pedido.id && (

@@ -19,15 +19,19 @@ export function useClubCompra(abierto:boolean, conExtras = false) {
     let ctrl: AbortController | undefined
     async function consultar() {
       ctrl?.abort()
-      ctrl = new AbortController()
-      const signal = AbortSignal.any([ctrl.signal,AbortSignal.timeout(12000)])
+      const actual = new AbortController()
+      ctrl = actual
+      const { signal } = actual
+      // Compatible también con navegadores integrados sin AbortSignal.any/timeout.
+      const limite = setTimeout(() => actual.abort(), 12000)
       let parcial: Resumen | null = null
       try {
         const res = await fetch('/api/puntos/cuenta', {method:'POST',headers:{'Content-Type':'application/json'},
           body: JSON.stringify({accion:'compra'}),cache:'no-store',signal})
         if (!res.ok) throw new Error()
         const {cuenta,regla} = await res.json()
-        if (signal.aborted) return
+        if (signal.aborted) throw new Error()
+        if (typeof regla?.activo !== 'boolean') throw new Error()
         parcial = {cuenta,regla,premios:[]}
         if (conExtras && regla.activo && Array.isArray(cuenta?.club?.pedidos)) {
           const r = await fetch('/api/puntos/premios',{cache:'no-store',signal})
@@ -35,24 +39,26 @@ export function useClubCompra(abierto:boolean, conExtras = false) {
           const data = await r.json()
           parcial.premios = data.abierto && data.activo!==false ? data.premios : []
         }
-        if (!signal.aborted) {
-          guardar(parcial)
-          fallar(false)
-        }
+        if (signal.aborted) throw new Error()
+        guardar(parcial)
+        fallar(false)
       } catch {
-        if (!signal.aborted || signal.reason?.name === 'TimeoutError') {
+        if (ctrl === actual) {
           guardar(parcial)
           fallar(true)
         }
+      } finally {
+        clearTimeout(limite)
       }
     }
-    const canal = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('chefsitos')
+    let canal: BroadcastChannel | undefined
+    try { canal = new BroadcastChannel('chefsitos') } catch { /* El navegador puede bloquear el canal. */ }
     const cambiar = () => { guardar(null); void consultar() }
     if (canal) canal.onmessage = cambiar
     const volver = () => { if (!document.hidden) void consultar() }
     document.addEventListener('visibilitychange',volver)
     const inicio = setTimeout(cambiar,0)
-    return ()=>{clearTimeout(inicio);ctrl?.abort();canal?.close();document.removeEventListener('visibilitychange',volver)}
+    return ()=>{clearTimeout(inicio);ctrl?.abort();ctrl=undefined;canal?.close();document.removeEventListener('visibilitychange',volver)}
   },[abierto,conExtras,revision])
   return { resumen:abierto ? resumen : null, error, recargar:()=>revisar(r=>r+1) }
 }

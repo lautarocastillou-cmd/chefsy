@@ -9,6 +9,9 @@ on:
       - 'app/api/tienda/pedido/**'
       - 'app/api/admin/premios/**'
       - 'hooks/useClubCompra.ts'
+      - 'components/tienda/**'
+      - 'components/tienda-v2/TiendaV2Shell.tsx'
+      - 'contexto/CarritoContexto.tsx'
       - 'components/carta/**'
       - 'components/chefsitos/**'
       - 'bot-chefsitos/**'
@@ -61,6 +64,9 @@ on:
       - 'app/api/tienda/pedido/**'
       - 'app/api/admin/premios/**'
       - 'hooks/useClubCompra.ts'
+      - 'components/tienda/**'
+      - 'components/tienda-v2/TiendaV2Shell.tsx'
+      - 'contexto/CarritoContexto.tsx'
       - 'components/carta/**'
       - 'components/chefsitos/**'
       - 'bot-chefsitos/**'
@@ -130,6 +136,7 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node --test tests/confirmacion-compra.test.mjs
       - run: node --experimental-strip-types --test tests/ajuste-calles.test.mjs tests/diagnostico-osrm.test.mjs tests/calibracion-historial.test.mjs tests/trayecto-gps.test.mjs tests/geometrias-historial.test.mjs tests/coordinador-recalculo.test.mjs tests/evaluar-recalculo-inteligente.test.mjs tests/geometria-flota.test.mjs tests/geometrias-recalculo.test.mjs tests/escenario-flota.test.mjs tests/deteccion-llegada.test.mjs tests/eta-reparto.test.mjs tests/evaluar-llegada-eta.test.mjs tests/escenarios-llegada.test.mjs tests/auditoria-terreno.test.mjs tests/validacion-terreno.test.mjs tests/laboratorio-terreno.test.mjs tests/repartos-web.test.mjs
       - run: node --experimental-strip-types --test tests/puntos-*.test.mjs tests/consumo.test.mjs tests/rastreo-en-vivo.test.mjs tests/canales-vivo.test.mjs tests/aviso-pedidos.test.mjs tests/whatsapp-pin.test.mjs tests/premios-chefsitos.test.mjs tests/club-chefsitos.test.mjs tests/carta-digital.test.mjs tests/seguimiento-publico.test.mjs tests/escucha-flota.test.mjs tests/laboratorio-gps.test.mjs tests/consumidores-gps.test.mjs tests/historial-recorridos.test.mjs tests/reproductor-historial.test.mjs tests/analisis-historial.test.mjs
       - name: Validar la transacción en PostgreSQL descartable
