@@ -704,19 +704,32 @@ const grupoMetricas = (observaciones: ObservacionEta[], opciones: {
 })
 
 export function evaluarDatasetValidacion(dataset: DatasetHistorial): ResultadoValidacionTerreno {
-  const simultaneosPorGrupo = new Map<string, number>()
+  // El identificador anónimo agrupa al cadete para el split, pero puede
+  // contener varias salidas independientes. Ponderar por ventanas solapadas.
+  const porCadete = new Map<string, RecorridoHistorial[]>()
   for (const recorrido of dataset.recorridos) {
     if (!recorrido.grupoTrayectoria || !recorrido.etiquetas.includes('simultaneo')) continue
-    simultaneosPorGrupo.set(recorrido.grupoTrayectoria,
-      (simultaneosPorGrupo.get(recorrido.grupoTrayectoria) ?? 0) + 1)
+    const grupo = porCadete.get(recorrido.grupoTrayectoria) ?? []
+    grupo.push(recorrido)
+    porCadete.set(recorrido.grupoTrayectoria, grupo)
   }
-  const recorridos = dataset.recorridos.map(recorrido => {
-    const grupo = recorrido.grupoTrayectoria ?? null
-    const peso = grupo && recorrido.etiquetas.includes('simultaneo')
-      ? 1 / Math.max(1, simultaneosPorGrupo.get(grupo) ?? 1)
-      : 1
-    return evaluarRecorridoValidacion(recorrido, { peso })
-  })
+  const pesos = new Map<RecorridoHistorial, number>()
+  for (const grupo of porCadete.values()) {
+    const ventanas = grupo.map(r => ({
+      r, inicio: r.enCaminoMs ?? r.muestras[0].t, fin: r.entregadoMs ?? r.muestras[r.muestras.length - 1].t,
+    })).sort((a, b) => a.inicio - b.inicio)
+    for (let i = 0; i < ventanas.length;) {
+      let fin = ventanas[i].fin
+      let j = i + 1
+      while (j < ventanas.length && ventanas[j].inicio < fin) {
+        fin = Math.max(fin, ventanas[j].fin)
+        j++
+      }
+      const peso = 1 / (j - i)
+      while (i < j) pesos.set(ventanas[i++].r, peso)
+    }
+  }
+  const recorridos = dataset.recorridos.map(r => evaluarRecorridoValidacion(r, { peso: pesos.get(r) ?? 1 }))
   const observaciones = recorridos.flatMap(r => r.observaciones)
   const referenciasConfirmadas = recorridos
     .map(r => r.anticipacionRespectoAReposoMs)

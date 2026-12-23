@@ -68,7 +68,7 @@ La referencia retrospectiva no invoca al detector evaluado ni reutiliza su salid
 - Error según tiempo restante (más de 5 min, 2–5 min, 1–2 min, menos de 1 min).
 - Error según cadencia GPS (≤ 3 s, 3–6 s, 6–12 s, > 12 s, sin cadencia).
 - Horizontes de **10, 5, 3, 2 y 1 minuto** cuando existe una muestra en la ventana del horizonte.
-- Pedidos individuales y simultáneos; los pedidos simultáneos del mismo grupo anónimo comparten peso (`1/n`) para no duplicar el peso de una misma trayectoria.
+- Los pedidos simultáneos comparten peso (`1/n`) dentro de cada salida del mismo cadete. Las ventanas solapadas se unen incluso si el solape es transitivo. Cuando faltan marcas administrativas se usan los extremos observados del GPS. Las salidas separadas conservan pesos independientes.
 - Separación reproducible calibración/validación por hash estable del grupo/recorrido, sin calibrar todavía.
 
 ## 9C.4 — Laboratorio histórico

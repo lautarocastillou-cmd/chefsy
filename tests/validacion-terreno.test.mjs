@@ -125,6 +125,18 @@ const escenarioPerdida = () => recorridoRecto({
   precision: 90, extra: { grupoTrayectoria: 'grupo-perdida' },
 })
 
+test('9C: dos salidas del mismo cadete se ponderan por separado y conservan el mismo split', () => {
+  const base = escenarioNormal()
+  const recorridos = [0, 1, 5, 4, 3].map(i => ({
+    ...base, id: 'local-000' + i, etiquetas: ['mediano', 'simultaneo'],
+    enCaminoMs: T0 + i * 100_000, entregadoMs: T0 + (i + 2) * 100_000,
+    muestras: base.muestras.map(p => ({ ...p, t: p.t + i * 100_000 })),
+  }))
+  const resultado = val.evaluarDatasetValidacion({ ...datasetSintetico(), recorridos })
+  assert.deepEqual(resultado.recorridos.map(r => r.peso), [0.5, 0.5, 1/3, 1/3, 1/3])
+  assert.equal(new Set(resultado.recorridos.map(r => r.split)).size, 1)
+})
+
 function datasetSintetico() {
   const normal = escenarioNormal()
   normal.etiquetas = ['mediano', 'simultaneo']
@@ -325,6 +337,8 @@ test('9C.3: CLI offline entrega JSON/markdown sin coordenadas y mantiene ETA N/D
     assert.match(md.stdout, /Evaluación experimental 9C\.3/)
     assert.match(md.stdout, /Referencia retrospectiva independiente y aproximada/)
     assert.match(md.stdout, /## Horizontes/)
+    assert.match(md.stdout, /Las muestras no son viajes independientes/)
+    assert.doesNotMatch(md.stdout, /min 60 s/)
     assert.match(md.stdout, /Según cadencia GPS/)
     assert.match(md.stdout, /Individual vs simultáneo/)
     assert.match(md.stdout, /calibración \/ validación/)

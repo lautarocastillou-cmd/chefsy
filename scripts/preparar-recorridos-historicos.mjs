@@ -132,6 +132,7 @@ async function extraerDeSupabase() {
   const { createClient } = await import('@supabase/supabase-js')
   const cliente = createClient(url, clave, {
     auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: (input, init) => fetch(input, { ...init, redirect: 'error' }) },
   })
   // Una sola consulta de solo lectura, columnas mínimas, límite configurable.
   // No se selecciona SELECT *, ni datos de cliente/dirección/importe.
@@ -148,7 +149,8 @@ async function extraerDeSupabase() {
     .not('entregado_at', 'is', null)
     .order('entregado_at', { ascending: false })
     .limit(LIMITE)
-  if (error) throw new Error('Error de lectura de pedidos: ' + String(error.message || error))
+    .retry(false)
+  if (error) throw new Error('Error de lectura de pedidos: ' + (error.code || 'conexión no disponible'))
   return data || []
 }
 

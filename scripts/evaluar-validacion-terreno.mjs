@@ -72,11 +72,11 @@ async function buscarArchivoLocal() {
 
 const fmtMs = (ms) => {
   if (ms === null || ms === undefined || !Number.isFinite(ms)) return 'N/D'
-  if (Math.abs(ms) < 60_000) return (ms / 1000 >= 0 ? '' : '-') + Math.abs(ms / 1000).toFixed(1) + ' s'
+  if (Math.abs(ms) < 59_950) return (ms / 1000 >= 0 ? '' : '-') + Math.abs(ms / 1000).toFixed(1) + ' s'
   const signo = ms < 0 ? '-' : ''
-  const total = Math.abs(ms) / 1000
+  const total = Math.round(Math.abs(ms) / 1000)
   const min = Math.floor(total / 60)
-  const seg = Math.round(total % 60)
+  const seg = total % 60
   return signo + min + ' min ' + seg + ' s'
 }
 const fmtMsRel = (absMs, inicioMs) => absMs === null || absMs === undefined ? 'N/D' : fmtMs(absMs - inicioMs)
@@ -125,7 +125,7 @@ function renderizarInforme(resultado, meta) {
   lineas.push('- Referencias retrospectivas disponibles: ' + resultado.referenciasDisponibles)
   lineas.push('- Evidencia sin parada compatible: ' + resultado.sinParada)
   lineas.push('- Casos indeterminados: ' + resultado.indeterminados + ' · señal insuficiente: ' + resultado.senalInsuficiente)
-  lineas.push('- Falsos positivos antes de detenerse: ' + resultado.falsosPositivos)
+  lineas.push('- Posibles falsos positivos sin parada compatible: ' + resultado.falsosPositivos)
   lineas.push('- Llegadas perdidas: ' + resultado.llegadasPerdidas)
   lineas.push('- Confirmaciones anticipadas respecto a 15 s de reposo aproximado: ' + resultado.confirmacionesAnticipadas +
     ' · con reposo completo: ' + resultado.confirmacionesReposoCompleto)
@@ -136,6 +136,13 @@ function renderizarInforme(resultado, meta) {
   }
   lineas.push('')
   lineas.push('## Métricas ETA')
+  for (const tipo of ['llegada', 'confirmacion']) {
+    const casos = resultado.recorridos.filter(r => r.observaciones.some(o => o.tipo === tipo && o.horizonteMs === null))
+    const validacion = casos.filter(r => r.split === 'validacion').length
+    lineas.push('- ETA de ' + (tipo === 'llegada' ? 'entrada' : 'confirmación') +
+      ' — ' + casos.length + (casos.length === 1 ? ' recorrido evaluado, ' : ' recorridos evaluados, ') +
+      validacion + ' en validación. Las muestras no son viajes independientes.')
+  }
   lineas.push('')
   lineas.push(...tablaMetricas('Global', [
     ['ETA de entrada', resultado.metricas.llegada],
