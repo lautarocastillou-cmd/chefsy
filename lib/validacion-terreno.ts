@@ -776,3 +776,67 @@ export function evaluarDatasetValidacion(dataset: DatasetHistorial): ResultadoVa
     recorridos,
   }
 }
+
+export type EvaluacionGrupoIndependiente = {
+  grupo: string
+  recorridos: number
+  recorridosConDestino: number
+  recorridosEvaluables: number
+  splits: ('calibracion' | 'validacion')[]
+  evaluacionGrupo: GrupoMetricasEta
+  evaluacionResto: GrupoMetricasEta
+}
+
+export type ResultadoEvaluacionPorGrupos = {
+  bloque: string
+  nota: string
+  totalGrupos: number
+  grupos: EvaluacionGrupoIndependiente[]
+  limitaciones: string[]
+}
+
+export function evaluarPorGruposIndependientes(
+  dataset: DatasetHistorial,
+  resultado?: ResultadoValidacionTerreno,
+): ResultadoEvaluacionPorGrupos {
+  const evaluacion = resultado ?? evaluarDatasetValidacion(dataset)
+  const gruposMap = new Map<string, EvaluacionRecorridoValidacion[]>()
+  for (const recorrido of evaluacion.recorridos) {
+    const clave = recorrido.grupoTrayectoria ?? 'sin-grupo'
+    const lista = gruposMap.get(clave) ?? []
+    lista.push(recorrido)
+    gruposMap.set(clave, lista)
+  }
+  const grupos: EvaluacionGrupoIndependiente[] = []
+  for (const [grupo, recorridosGrupo] of [...gruposMap.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    const delGrupo = new Set(recorridosGrupo.map(r => r.id))
+    const resto = evaluacion.recorridos.filter(r => !delGrupo.has(r.id))
+    const observacionesGrupo = recorridosGrupo.flatMap(r => r.observaciones)
+    const observacionesResto = resto.flatMap(r => r.observaciones)
+    const splits = [...new Set(recorridosGrupo.map(r => r.split))].sort() as ('calibracion' | 'validacion')[]
+    grupos.push({
+      grupo,
+      recorridos: recorridosGrupo.length,
+      recorridosConDestino: recorridosGrupo.filter(r => r.destinoVerificable).length,
+      recorridosEvaluables: recorridosGrupo.filter(r => r.observaciones.length > 0).length,
+      splits,
+      evaluacionGrupo: grupoMetricas(observacionesGrupo, {}),
+      evaluacionResto: grupoMetricas(observacionesResto, {}),
+    })
+  }
+  const limitaciones: string[] = [
+    'Sólo hay ' + grupos.length + ' grupo(s) anónimo(s) de cadetes en el dataset: se deja fuera un grupo por vez con fines exploratorios y no constituye validación definitiva.',
+    'No hay calibración ni reentrenamiento: se evalúan las predicciones causales del estimador actual; los pliegues describen generalización, no una verdad independiente.',
+    'Se conserva el split original por grupo (hash estable); las métricas de calibración y validación no se recalculan ni se mezclan.',
+  ]
+  if (evaluacion.metricas.validacion.llegada.n === 0 && evaluacion.metricas.validacion.confirmacion.n === 0) {
+    limitaciones.push('El conjunto de validación original no contiene predicciones disponibles; todavía no existe validación independiente de campo.')
+  }
+  return {
+    bloque: '9D.4 evaluacion independiente por grupos',
+    nota: 'Evaluación adicional exploratoria dejando fuera un grupo anónimo de cadetes por vez. Conserva el split original y el peso por salida independiente.',
+    totalGrupos: grupos.length,
+    grupos,
+    limitaciones,
+  }
+}
