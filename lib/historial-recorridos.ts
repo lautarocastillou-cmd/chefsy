@@ -5,6 +5,9 @@
 
 export const FORMATO_HISTORIAL = 'chefsy.historial-recorridos'
 export const VERSION_HISTORIAL = 1
+export const VERSION_HISTORIAL_V2 = 2
+export const VERSIONES_HISTORIAL = [VERSION_HISTORIAL, VERSION_HISTORIAL_V2] as const
+export type VersionHistorial = (typeof VERSIONES_HISTORIAL)[number]
 export const MAX_RECORRIDOS = 2000
 export const MAX_MUESTRAS_POR_RECORRIDO = 100_000
 export const MIN_MUESTRAS_RECORRIDO = 2
@@ -47,11 +50,19 @@ export type RecorridoHistorial = {
   reconstruido: false
   etiquetas: EtiquetaRecorrido[]
   muestras: MuestraHistorial[]
+  /** Opcionales v2: datos observados del pedido, sin PII. */
+  destino?: { lat: number; lng: number }
+  enCaminoMs?: number
+  /** Hora administrativa de entrega; se compara como dato secundario, nunca como verdad física. */
+  entregadoMs?: number
+  ordenEntrega?: number
+  /** Agrupación anónima y transitoria para no duplicar peso de pedidos simultáneos. */
+  grupoTrayectoria?: string
 }
 
 export type DatasetHistorial = {
   formato: typeof FORMATO_HISTORIAL
-  version: typeof VERSION_HISTORIAL
+  version: VersionHistorial
   generadoEn: string
   origen: OrigenDataset
   advertencias: string[]
@@ -63,6 +74,11 @@ export const ADVERTENCIAS_HISTORIAL = [
   'Las muestras son observadas; los huecos temporales se preservan sin interpolar.',
   'Cualquier movimiento o métrica generada por un motor sobre este historial es una reconstrucción simulada.',
   'Las coordenadas son sensibles y este archivo debe permanecer en almacenamiento local privado.',
+]
+
+export const ADVERTENCIAS_HISTORIAL_V2 = [
+  ...ADVERTENCIAS_HISTORIAL,
+  'Los campos v2 (destino, en_camino_at, entregado_at, orden_entrega y grupo anónimo) son observados; entregado_at es administrativo y no se usa como verdad física de llegada.',
 ]
 
 export const ADVERTENCIAS_IMPORTACION_PRIVADA = [
@@ -395,9 +411,10 @@ export function validarDatasetHistorial(valor: unknown): DatasetHistorial {
   if (raiz.formato !== FORMATO_HISTORIAL) {
     throw new Error('Formato de historial inválido')
   }
-  if (raiz.version !== VERSION_HISTORIAL) {
+  if (raiz.version !== VERSION_HISTORIAL && raiz.version !== VERSION_HISTORIAL_V2) {
     throw new Error('Versión de historial no soportada: ' + String(raiz.version))
   }
+  const version = raiz.version as VersionHistorial
   if (typeof raiz.generadoEn !== 'string' || !Number.isFinite(Date.parse(raiz.generadoEn))) {
     throw new Error('dataset.generadoEn debe ser una fecha ISO válida')
   }
@@ -416,7 +433,10 @@ export function validarDatasetHistorial(valor: unknown): DatasetHistorial {
   for (let i = 0; i < raiz.recorridos.length; i++) {
     const contexto = 'recorridos[' + i + ']'
     const r = exigirObjeto(raiz.recorridos[i], contexto)
-    exigirClavesPermitidas(r, ['id', 'observado', 'reconstruido', 'etiquetas', 'muestras'], contexto)
+    const clavesRecorrido = version === VERSION_HISTORIAL_V2
+      ? ['id', 'observado', 'reconstruido', 'etiquetas', 'muestras', 'destino', 'enCaminoMs', 'entregadoMs', 'ordenEntrega', 'grupoTrayectoria']
+      : ['id', 'observado', 'reconstruido', 'etiquetas', 'muestras']
+    exigirClavesPermitidas(r, clavesRecorrido, contexto)
     if (typeof r.id !== 'string' || !/^(local|rec)-[A-Za-z0-9_-]{1,48}$/.test(r.id)) {
       throw new Error(contexto + '.id debe ser un identificador local anónimo (local-... o rec-...)')
     }
@@ -460,17 +480,45 @@ export function validarDatasetHistorial(valor: unknown): DatasetHistorial {
       }
       muestras.push({ t, lat: coord.lat, lng: coord.lng, ...(precision !== undefined ? { precision } : {}) })
     }
+    const extras: Partial<RecorridoHistorial> = {}
+    if (version === VERSION_HISTORIAL_V2) {
+      if (r.destino !== undefined) {
+        const destino = normalizarCoordenada(r.destino)
+        if (!destino) throw new Error(contexto + '.destino: coordenadas de destino inválidas')
+        extras.destino = destino
+      }
+      for (const [clave, campo] of [['enCaminoMs', 'enCaminoMs'], ['entregadoMs', 'entregadoMs']] as const) {
+        if (r[clave] === undefined) continue
+        const valor = normalizarTimestamp(r[clave])
+        if (valor === null) throw new Error(contexto + '.' + campo + ': timestamp inválido')
+        extras[campo] = valor
+      }
+      if (r.ordenEntrega !== undefined) {
+        if (typeof r.ordenEntrega !== 'number' || !Number.isFinite(r.ordenEntrega) ||
+            !Number.isInteger(r.ordenEntrega) || r.ordenEntrega < 0 || r.ordenEntrega > 1_000_000) {
+          throw new Error(contexto + '.ordenEntrega: entero no negativo esperado')
+        }
+        extras.ordenEntrega = r.ordenEntrega
+      }
+      if (r.grupoTrayectoria !== undefined) {
+        if (typeof r.grupoTrayectoria !== 'string' || !/^grupo-[A-Za-z0-9_-]{1,32}$/.test(r.grupoTrayectoria)) {
+          throw new Error(contexto + '.grupoTrayectoria: identificador anónimo esperado (grupo-...)')
+        }
+        extras.grupoTrayectoria = r.grupoTrayectoria
+      }
+    }
     recorridos.push({
       id: r.id,
       observado: true,
       reconstruido: false,
       etiquetas,
       muestras,
+      ...extras,
     })
   }
   return {
     formato: FORMATO_HISTORIAL,
-    version: VERSION_HISTORIAL,
+    version,
     generadoEn: new Date(raiz.generadoEn).toISOString(),
     origen: raiz.origen as OrigenDataset,
     advertencias: [...raiz.advertencias],
@@ -505,6 +553,8 @@ export type OpcionesPrepararFilas = {
   limite?: number
   ahora?: Date
   origen?: OrigenDataset
+  /** v1 por defecto (compatibilidad); v2 agrega destino y metadatos observados opcionales. */
+  version?: VersionHistorial
 }
 
 export type ResumenPreparacion = {
@@ -520,6 +570,12 @@ export type ResumenPreparacion = {
   duracionTotalObservadaMs: number
   huecosObservacion15s: number
   porEtiqueta: Record<string, number>
+  version: VersionHistorial
+  recorridosConDestino: number
+  recorridosSinDestino: number
+  recorridosConGrupo: number
+  recorridosConEnCamino: number
+  recorridosConEntregado: number
 }
 
 export function prepararDatasetDesdeFilasPedidos(
@@ -529,6 +585,7 @@ export function prepararDatasetDesdeFilasPedidos(
   if (!Array.isArray(filas)) throw new Error('Las filas de entrada deben ser un arreglo')
   const limiteCrudo = Number.isFinite(opciones.limite) ? Math.trunc(opciones.limite!) : LIMITE_EXTRACCION_DEFECTO
   const limite = Math.max(1, Math.min(LIMITE_EXTRACCION_MAX, limiteCrudo))
+  const version: VersionHistorial = opciones.version === VERSION_HISTORIAL_V2 ? VERSION_HISTORIAL_V2 : VERSION_HISTORIAL
   const origen = opciones.origen && (ORIGENES_PERMITIDOS as readonly string[]).includes(opciones.origen)
     ? opciones.origen
     : 'archivo-local'
@@ -549,6 +606,12 @@ export function prepararDatasetDesdeFilasPedidos(
     duracionTotalObservadaMs: 0,
     huecosObservacion15s: 0,
     porEtiqueta: {},
+    version,
+    recorridosConDestino: 0,
+    recorridosSinDestino: 0,
+    recorridosConGrupo: 0,
+    recorridosConEnCamino: 0,
+    recorridosConEntregado: 0,
   }
 
   type Candidato = {
@@ -558,6 +621,10 @@ export function prepararDatasetDesdeFilasPedidos(
     ventanaFin: number | null
     muestras: MuestraHistorial[]
     etiquetasBase: EtiquetaRecorrido[]
+    destino: { lat: number; lng: number } | null
+    enCaminoMs: number | null
+    entregadoMs: number | null
+    ordenEntrega: number | null
   }
   const candidatos: Candidato[] = []
 
@@ -585,6 +652,15 @@ export function prepararDatasetDesdeFilasPedidos(
       : null
     const ventanaInicio = normalizarTimestamp(obj.en_camino_at)
     const ventanaFin = normalizarTimestamp(obj.entregado_at)
+    const destino = normalizarCoordenada(obj.coordenadas)
+    const ordenCrudo = numeroFinito(obj.orden_entrega)
+    const ordenEntrega = ordenCrudo !== null && Number.isInteger(ordenCrudo) && ordenCrudo >= 0
+      ? ordenCrudo
+      : null
+    if (version === VERSION_HISTORIAL_V2 && obj.es_prueba === true) {
+      resumen.rutasDescartadas++
+      continue
+    }
     candidatos.push({
       indice: i,
       cadeteTransitorio,
@@ -592,10 +668,19 @@ export function prepararDatasetDesdeFilasPedidos(
       ventanaFin,
       muestras: normalizado.muestras,
       etiquetasBase: clasificarRecorrido(normalizado.muestras),
+      destino,
+      enCaminoMs: ventanaInicio,
+      entregadoMs: ventanaFin,
+      ordenEntrega,
     })
   }
 
   const seleccionados = candidatos.slice(0, limite)
+  const gruposPorCadete = new Map<string, string>()
+  for (const c of seleccionados) {
+    if (!c.cadeteTransitorio || gruposPorCadete.has(c.cadeteTransitorio)) continue
+    gruposPorCadete.set(c.cadeteTransitorio, 'grupo-' + String(gruposPorCadete.size + 1).padStart(3, '0'))
+  }
   const recorridos: RecorridoHistorial[] = []
   for (let k = 0; k < seleccionados.length; k++) {
     const c = seleccionados[k]
@@ -616,16 +701,33 @@ export function prepararDatasetDesdeFilasPedidos(
     etiquetasSet.add(simultaneo ? 'simultaneo' : 'individual')
     const etiquetas = ETIQUETAS_PERMITIDAS.filter(e => etiquetasSet.has(e))
     const id = 'local-' + String(recorridos.length + 1).padStart(4, '0')
+    const extrasV2: Partial<RecorridoHistorial> = {}
+    if (version === VERSION_HISTORIAL_V2) {
+      if (c.destino) extrasV2.destino = { ...c.destino }
+      if (c.enCaminoMs !== null) extrasV2.enCaminoMs = c.enCaminoMs
+      if (c.entregadoMs !== null) extrasV2.entregadoMs = c.entregadoMs
+      if (c.ordenEntrega !== null) extrasV2.ordenEntrega = c.ordenEntrega
+      if (c.cadeteTransitorio) {
+        const grupo = gruposPorCadete.get(c.cadeteTransitorio)
+        if (grupo) extrasV2.grupoTrayectoria = grupo
+      }
+    }
     const recorrido: RecorridoHistorial = {
       id,
       observado: true,
       reconstruido: false,
       etiquetas,
       muestras: c.muestras.map(m => ({ ...m })),
+      ...extrasV2,
     }
     recorridos.push(recorrido)
     resumen.rutasValidas++
     resumen.puntosValidos += c.muestras.length
+    if (recorrido.destino) resumen.recorridosConDestino++
+    else resumen.recorridosSinDestino++
+    if (recorrido.grupoTrayectoria) resumen.recorridosConGrupo++
+    if (recorrido.enCaminoMs !== undefined) resumen.recorridosConEnCamino++
+    if (recorrido.entregadoMs !== undefined) resumen.recorridosConEntregado++
     const metricasRuta = resumirRecorrido(c.muestras)
     resumen.duracionTotalObservadaMs += metricasRuta.duracionMs
     resumen.huecosObservacion15s += metricasRuta.huecosMas15s
@@ -634,10 +736,10 @@ export function prepararDatasetDesdeFilasPedidos(
 
   const dataset: DatasetHistorial = {
     formato: FORMATO_HISTORIAL,
-    version: VERSION_HISTORIAL,
+    version,
     generadoEn: ahora.toISOString(),
     origen,
-    advertencias: [...ADVERTENCIAS_HISTORIAL],
+    advertencias: version === VERSION_HISTORIAL_V2 ? [...ADVERTENCIAS_HISTORIAL_V2] : [...ADVERTENCIAS_HISTORIAL],
     recorridos,
   }
   return { dataset, resumen }

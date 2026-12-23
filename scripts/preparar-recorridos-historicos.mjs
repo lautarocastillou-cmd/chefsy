@@ -35,6 +35,7 @@ const {
   FORMATO_HISTORIAL,
   LIMITE_EXTRACCION_DEFECTO,
   LIMITE_EXTRACCION_MAX,
+  VERSION_HISTORIAL_V2,
   prepararDatasetDesdeFilasPedidos,
   serializarDatasetHistorial,
   tamanoJsonBytes,
@@ -57,8 +58,13 @@ const RAIZ_REPO = path.resolve(fileURLToPath(new URL('../', import.meta.url)))
 const DIRECTORIO_DEFECTO = path.join(homedir(), '.chefsy', 'historial-local')
 const ENTRADA = opcion('entrada', '')
 const EXTRAER = argumentos.includes('--extraer')
+const PLANIFICAR = argumentos.includes('--planificar-extraccion')
+const VERSION_CRUDA = entero(opcion('version', '1'), 1, 1, 2)
+const VERSION = VERSION_CRUDA === VERSION_HISTORIAL_V2 ? VERSION_HISTORIAL_V2 : 1
 const LIMITE_DEFECTO = EXTRAER ? 10 : LIMITE_EXTRACCION_DEFECTO
-const LIMITE = entero(opcion('limite', String(LIMITE_DEFECTO)), LIMITE_DEFECTO, 1, LIMITE_EXTRACCION_MAX)
+const LIMITE_MAX = (EXTRAER || PLANIFICAR) && VERSION === VERSION_HISTORIAL_V2 ? 20 : LIMITE_EXTRACCION_MAX
+const LIMITE_POR_DEFECTO = (EXTRAER || PLANIFICAR) && VERSION === VERSION_HISTORIAL_V2 ? 20 : LIMITE_DEFECTO
+const LIMITE = entero(opcion('limite', String(LIMITE_POR_DEFECTO)), LIMITE_POR_DEFECTO, 1, LIMITE_MAX)
 const SALIDA_CRUDA = opcion('salida', DIRECTORIO_DEFECTO)
 const ORIGEN_ARG = opcion('origen', '')
 const FECHA_ARG = opcion('fecha', '')
@@ -129,9 +135,14 @@ async function extraerDeSupabase() {
   })
   // Una sola consulta de solo lectura, columnas mínimas, límite configurable.
   // No se selecciona SELECT *, ni datos de cliente/dirección/importe.
-  const { data, error } = await cliente
-    .from('pedidos')
-    .select('cadete_id,ruta_historial,en_camino_at,entregado_at')
+  const consulta = VERSION === VERSION_HISTORIAL_V2
+    ? cliente
+      .from('pedidos')
+      .select('cadete_id,ruta_historial,coordenadas,en_camino_at,entregado_at,orden_entrega')
+    : cliente
+      .from('pedidos')
+      .select('cadete_id,ruta_historial,en_camino_at,entregado_at')
+  const { data, error } = await consulta
     .eq('estado', 'entregado')
     .eq('tipoEntrega', 'delivery')
     .not('entregado_at', 'is', null)
@@ -143,6 +154,11 @@ async function extraerDeSupabase() {
 
 function imprimirResumen(dataset, resumen, estimadoBytes, realesBytes, archivo) {
   console.log('Dataset histórico local preparado (formato ' + FORMATO_HISTORIAL + ', versión ' + dataset.version + ')')
+  if (dataset.version === VERSION_HISTORIAL_V2) {
+    console.log('Metadatos v2: destinos=' + resumen.recorridosConDestino + ', sinDestino=' + resumen.recorridosSinDestino +
+      ', gruposAnonimos=' + resumen.recorridosConGrupo + ', enCamino=' + resumen.recorridosConEnCamino +
+      ', entregadoAdministrativo=' + resumen.recorridosConEntregado)
+  }
   console.log('Origen: ' + dataset.origen + ' — recorridos: ' + resumen.rutasValidas +
     ' — descartados: ' + resumen.rutasDescartadas)
   console.log('Cantidad de muestras: entrada=' + resumen.puntosEntrada + ', válidas=' + resumen.puntosValidos +
@@ -156,20 +172,44 @@ function imprimirResumen(dataset, resumen, estimadoBytes, realesBytes, archivo) 
   console.log('Las muestras son observadas; no se inventaron timestamps, precisión ni velocidad.')
 }
 
+function imprimirPlanExtraccion() {
+  const columnas = VERSION === VERSION_HISTORIAL_V2
+    ? 'cadete_id,ruta_historial,coordenadas,en_camino_at,entregado_at,orden_entrega'
+    : 'cadete_id,ruta_historial,en_camino_at,entregado_at'
+  const estimadoPorPedido = 54 * 70 + 200
+  const estimadoTotal = LIMITE * estimadoPorPedido
+  console.log('Plan de extracción piloto (no ejecutado)')
+  console.log('- Versión del dataset: ' + VERSION + ' — formato ' + FORMATO_HISTORIAL)
+  console.log('- Consultas de lectura: 1 (sin N+1)')
+  console.log('- Tabla y filtros: pedidos · estado=entregado · tipoEntrega=delivery · entregado_at no nulo · orden entregado_at descendente')
+  console.log('- Columnas mínimas: ' + columnas)
+  console.log('- Límite máximo de filas: ' + LIMITE + ' (piloto v2 máximo 20)')
+  console.log('- Tamaño previsto orientativo: ~' + estimadoPorPedido + ' bytes/pedido × ' + LIMITE +
+    ' = ~' + estimadoTotal + ' bytes de JSON crudo sin compresión')
+  console.log('- No guarda nombres, teléfonos, direcciones textuales, importes, credenciales ni IDs originales en el dataset preparado.')
+  console.log('- Requiere autorización e informe previo antes de ejecutar; usar --extraer para ejecutar en una etapa posterior.')
+}
+
 async function main() {
+  if (PLANIFICAR) {
+    imprimirPlanExtraccion()
+    return
+  }
   if (!ENTRADA && !EXTRAER) {
-    console.log('Uso offline:  node scripts/preparar-recorridos-historicos.mjs --entrada=<filas.json> [--limite=40] [--salida=<dir privado>]')
-    console.log('Uso extracción piloto: node --env-file=.env.local scripts/preparar-recorridos-historicos.mjs --extraer --limite=10 [--salida=<dir privado>]')
+    console.log('Uso offline:  node scripts/preparar-recorridos-historicos.mjs --entrada=<filas.json> [--version=1|2] [--limite=40] [--salida=<dir privado>]')
+    console.log('Uso extracción piloto: node --env-file=.env.local scripts/preparar-recorridos-historicos.mjs --extraer --limite=10 [--version=2] [--salida=<dir privado>]')
+    console.log('Plan sin red: node scripts/preparar-recorridos-historicos.mjs --version=2 --planificar-extraccion --limite=20')
     console.log('Directorio privado por defecto: ' + DIRECTORIO_DEFECTO + ' (archivos fechados y sin sobrescritura)')
     return
   }
   if (ENTRADA && EXTRAER) throw new Error('Usar un solo modo: --entrada o --extraer')
   const directorio = validarDirectorioPrivado(SALIDA_CRUDA)
+  if (EXTRAER) imprimirPlanExtraccion()
   const filas = ENTRADA ? await leerFilasLocales(ENTRADA) : await extraerDeSupabase()
   const origen = ORIGEN_ARG && ORIGENES_PERMITIDOS.includes(ORIGEN_ARG)
     ? ORIGEN_ARG
     : (EXTRAER ? 'extraccion-supabase' : 'archivo-local')
-  const { dataset, resumen } = prepararDatasetDesdeFilasPedidos(filas, { limite: LIMITE, origen })
+  const { dataset, resumen } = prepararDatasetDesdeFilasPedidos(filas, { limite: LIMITE, origen, version: VERSION })
   if (!dataset.recorridos.length) {
     throw new Error('No se encontraron recorridos históricos válidos en las filas de entrada')
   }

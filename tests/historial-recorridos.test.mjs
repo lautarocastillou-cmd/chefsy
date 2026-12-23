@@ -27,6 +27,7 @@ const modulo = await import('../lib/historial-recorridos.ts')
 const {
   FORMATO_HISTORIAL,
   VERSION_HISTORIAL,
+  VERSION_HISTORIAL_V2,
   ADVERTENCIAS_HISTORIAL,
   normalizarTimestamp,
   normalizarCoordenada,
@@ -211,7 +212,7 @@ test('7A: validación estricta del formato versionado y rechazo de PII/datos rec
 
   const invalidos = [
     [{ ...base, formato: 'otro' }, 'formato'],
-    [{ ...base, version: 2 }, 'versión'],
+    [{ ...base, version: 99 }, 'versión'],
     [{ ...base, origen: 'nube-publica' }, 'origen'],
     [{ ...base, recorridos: [{ ...base.recorridos[0], id: 'PEDIDO-REAL-99' }] }, 'anónimo'],
     [{ ...base, recorridos: [{ ...base.recorridos[0], observado: false }] }, 'observado'],
@@ -307,4 +308,137 @@ test('7A/7B.1D: extracción piloto mínima preparada sin SELECT * ni sobrescritu
   assert.match(script, /flag: 'wx'/)
   assert.match(script, /recorridos-' \+ fecha \+ '-' \+ String\(n\)\.padStart\(3, '0'\) \+ '\.json'/)
   assert.doesNotMatch(script, /NOMBRE_ARCHIVO/)
+})
+
+test('9C.2: formato v2 conserva datos observados de destino y agrupa cadetes sin exponer identidad', () => {
+  const filasV2 = [
+    {
+      id: 'PEDIDO-REAL-A', cadete_id: 'CADETE-ALFA', cliente: 'Persona Uno',
+      telefono: '3834111111', direccion: 'Calle Privada 100', total: 9999,
+      coordenadas: { latitud: punto(800).lat, longitud: punto(800).lng },
+      en_camino_at: new Date(T0).toISOString(), entregado_at: new Date(T0 + 60_000).toISOString(),
+      orden_entrega: 1,
+      ruta_historial: [
+        { t: T0, ...punto(0) }, { t: T0 + 10_000, ...punto(200) },
+        { t: T0 + 30_000, ...punto(800) }, { t: T0 + 50_000, ...punto(802) },
+      ],
+    },
+    {
+      id: 'PEDIDO-REAL-B', cadete_id: 'CADETE-ALFA', cliente: 'Persona Dos',
+      coordenadas: { latitud: punto(1200).lat, longitud: punto(1200).lng },
+      en_camino_at: new Date(T0 + 5_000).toISOString(), entregado_at: new Date(T0 + 80_000).toISOString(),
+      orden_entrega: 2,
+      ruta_historial: [
+        { t: T0 + 5_000, ...punto(100) }, { t: T0 + 40_000, ...punto(900) },
+        { t: T0 + 75_000, ...punto(1200) }, { t: T0 + 79_000, ...punto(1201) },
+      ],
+    },
+    { id: 'PRUEBA', es_prueba: true, ruta_historial: [{ t: T0, ...punto(0) }, { t: T0 + 5000, ...punto(20) }] },
+  ]
+  const { dataset, resumen } = prepararDatasetDesdeFilasPedidos(filasV2, {
+    limite: 10, ahora: new Date('2026-12-23T00:00:00.000Z'),
+    origen: 'extraccion-supabase', version: VERSION_HISTORIAL_V2,
+  })
+  assert.equal(dataset.version, 2)
+  assert.equal(VERSION_HISTORIAL_V2, 2)
+  assert.equal(dataset.recorridos.length, 2, 'excluye pedidos de prueba en v2')
+  assert.equal(resumen.recorridosConDestino, 2)
+  assert.equal(resumen.recorridosConEnCamino, 2)
+  assert.equal(resumen.recorridosConEntregado, 2)
+  assert.equal(resumen.recorridosConGrupo, 2)
+  assert.equal(dataset.recorridos[0].destino?.lat, punto(800).lat)
+  assert.equal(dataset.recorridos[0].enCaminoMs, T0)
+  assert.equal(dataset.recorridos[0].entregadoMs, T0 + 60_000)
+  assert.equal(dataset.recorridos[0].ordenEntrega, 1)
+  assert.match(dataset.recorridos[0].grupoTrayectoria || '', /^grupo-/i)
+  assert.equal(dataset.recorridos[0].grupoTrayectoria, dataset.recorridos[1].grupoTrayectoria)
+  assert.ok(dataset.recorridos[0].etiquetas.includes('simultaneo'))
+  assert.equal(dataset.recorridos[1].etiquetas.includes('individual'), false)
+  const serializado = serializarDatasetHistorial(dataset)
+  for (const prohibido of ['PEDIDO-REAL', 'CADETE-ALFA', 'Persona Uno', 'Calle Privada', '9999']) {
+    assert.equal(serializado.includes(prohibido), false, 'v2 no debe filtrar ' + prohibido)
+  }
+  const leido = parsearDatasetHistorial(serializado)
+  assert.equal(leido.version, 2)
+  assert.deepEqual(leido.recorridos[0].destino, dataset.recorridos[0].destino)
+  assert.deepEqual(leido.recorridos.map(r => r.grupoTrayectoria), ['grupo-001', 'grupo-001'])
+
+  // v1 sigue siendo compatible y no incorpora metadatos v2 al preparar por defecto.
+  const v1 = prepararDatasetDesdeFilasPedidos(filasV2, { limite: 10, origen: 'fixture-sintetico' })
+  assert.equal(v1.dataset.version, 1)
+  assert.equal('destino' in v1.dataset.recorridos[0], false)
+  assert.equal(v1.dataset.recorridos.length, 3, 'v1 mantiene su comportamiento previo')
+
+  // Un v2 sin destino sigue siendo válido para ETA N/D (historial local existente).
+  const sinDestino = validarDatasetHistorial({
+    formato: FORMATO_HISTORIAL, version: VERSION_HISTORIAL_V2,
+    generadoEn: '2026-12-23T00:00:00.000Z', origen: 'archivo-local',
+    advertencias: [...ADVERTENCIAS_HISTORIAL],
+    recorridos: [{
+      id: 'local-0001', observado: true, reconstruido: false, etiquetas: ['corto', 'individual'],
+      enCaminoMs: T0, grupoTrayectoria: 'grupo-001',
+      muestras: [{ t: T0, lat: latBase, lng: lngBase }, { t: T0 + 5_000, ...punto(50) }],
+    }],
+  })
+  assert.equal(sinDestino.recorridos[0].destino, undefined)
+  assert.equal(sinDestino.recorridos[0].enCaminoMs, T0)
+
+  const invalidosV2 = [
+    [{ ...sinDestino, recorridos: [{ ...sinDestino.recorridos[0], destino: { lat: 0, lng: 0 } }] }, /destino/i],
+    [{ ...sinDestino, recorridos: [{ ...sinDestino.recorridos[0], grupoTrayectoria: 'CADETE-REAL' }] }, /grupoTrayectoria/i],
+    [{ ...sinDestino, recorridos: [{ ...sinDestino.recorridos[0], ordenEntrega: -1 }] }, /ordenEntrega/i],
+    [{ ...sinDestino, recorridos: [{ ...sinDestino.recorridos[0], entregadoMs: 'no-fecha' }] }, /entregadoMs/i],
+  ]
+  for (const [valor, fragmento] of invalidosV2) {
+    assert.throws(() => validarDatasetHistorial(valor), fragmento)
+  }
+})
+
+test('9C.2: CLI v2 prepara archivo privado fechado y planifica extracción piloto sin red', async () => {
+  const script = fileURLToPath(new URL('../scripts/preparar-recorridos-historicos.mjs', import.meta.url))
+  const plan = spawnSync(process.execPath, [script, '--version=2', '--planificar-extraccion', '--limite=50'], {
+    encoding: 'utf8',
+    env: { ...process.env, NEXT_PUBLIC_SUPABASE_URL: '', SUPABASE_SERVICE_ROLE_KEY: '' },
+  })
+  assert.equal(plan.status, 0, plan.stderr)
+  assert.match(plan.stdout, /Plan de extracción piloto/)
+  assert.match(plan.stdout, /Consultas de lectura: 1/)
+  assert.match(plan.stdout, /Límite máximo de filas: 20/)
+  assert.match(plan.stdout, /coordenadas,en_camino_at,entregado_at,orden_entrega/)
+  assert.match(plan.stdout, /Tamaño previsto orientativo/)
+  assert.doesNotMatch(plan.stdout, /Faltan NEXT_PUBLIC_SUPABASE_URL/)
+  const fuente = await readFile(script, 'utf8')
+  assert.match(fuente, /\.select\('cadete_id,ruta_historial,coordenadas,en_camino_at,entregado_at,orden_entrega'\)/)
+  assert.match(fuente, /--planificar-extraccion/)
+
+  const dir = await mkdtemp(path.join(tmpdir(), 'chefsy-historial-v2-'))
+  try {
+    const entrada = path.join(dir, 'filas-v2.json')
+    const salida = path.join(dir, 'privado')
+    const filas = [{
+      id: 'NO-GUARDAR', cadete_id: 'NO-GUARDAR', cliente: 'Privado',
+      coordenadas: punto(500), en_camino_at: new Date(T0).toISOString(),
+      entregado_at: new Date(T0 + 20_000).toISOString(), orden_entrega: 1,
+      ruta_historial: [
+        { t: T0, ...punto(0) }, { t: T0 + 10_000, ...punto(450) },
+        { t: T0 + 20_000, ...punto(500) },
+      ],
+    }]
+    await writeFile(entrada, JSON.stringify(filas), 'utf8')
+    const args = [script, '--entrada=' + entrada, '--salida=' + salida, '--version=2', '--limite=5', '--fecha=2026-12-23']
+    const consola = execFileSync(process.execPath, args, { encoding: 'utf8' })
+    assert.match(consola, /versión 2/)
+    assert.match(consola, /Metadatos v2: destinos=1/)
+    assert.doesNotMatch(consola, /-28\.46|-65\.77|NO-GUARDAR|Privado/)
+    const archivos = await readdir(salida)
+    assert.deepEqual(archivos, ['recorridos-2026-12-23-001.json'])
+    const dataset = parsearDatasetHistorial(await readFile(path.join(salida, archivos[0]), 'utf8'))
+    assert.equal(dataset.version, 2)
+    assert.equal(dataset.recorridos[0].destino.lat, punto(500).lat)
+    assert.equal(dataset.recorridos[0].enCaminoMs, T0)
+    assert.equal(dataset.recorridos[0].entregadoMs, T0 + 20_000)
+    assert.equal(dataset.recorridos[0].grupoTrayectoria, 'grupo-001')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })
