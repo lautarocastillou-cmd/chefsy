@@ -7,15 +7,15 @@ import { obtenerSesion } from '@/lib/auth-server'
 import { notificarCambioCadete } from '@/lib/cadetes-broadcast'
 
 // ── GET: Obtener lista de cadetes con estado GPS/Turno en tiempo real ────────
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const sesion = await obtenerSesion()
-    if (!sesion) {
+    if (!sesion || sesion.rol !== 'admin') {
       return NextResponse.json({ error: 'No autenticado' }, { status: 401 })
     }
 
     const lista=obtenerDeCache<unknown[]>('cadetes:lista')
-    if(lista) return NextResponse.json(lista,{headers:{'Cache-Control':'private, no-store'}})
+    if(lista && !new URL(request.url).searchParams.has('actual')) return NextResponse.json(lista,{headers:{'Cache-Control':'private, no-store'}})
     const supabase = obtenerSupabaseAdmin()
 
     // 1. Obtener usuarios con rol cadete
@@ -123,6 +123,20 @@ export async function POST(request: Request) {
       camposActualizar.gps_activo = Boolean(gps_activo)
     }
 
+    const web = sesion.rol === 'cadete'
+    const inicio = web && body.iniciar === true && gps_activo === true
+    if (web && (typeof gps_activo !== 'boolean' || (gps_activo && !coordenadasValidas))) {
+      return NextResponse.json({ error: 'Posicion incompleta' }, { status: 400 })
+    }
+    if (web && body.usuario !== sesion.usuario) {
+      return NextResponse.json({ error: 'Cambio de cuenta' }, { status: 403 })
+    }
+    if (inicio) camposActualizar.apagado_por_admin = false
+    if (web && gps_activo) {
+      camposActualizar.accuracy = extrasGps.precision
+      camposActualizar.speed = extrasGps.velocidad
+      camposActualizar.heading = extrasGps.rumbo
+    }
     const plan = gps_activo===true && coordenadasValidas
       ? await prepararGps(supabase,cadeteId,Number(lat),Number(lng)) : null
     const clave='gps:guardado:'+cadeteId
@@ -139,15 +153,23 @@ export async function POST(request: Request) {
       const guardado = obtenerDeCache<{ t: number }>(clave)
       return Boolean(guardado && Date.now() - guardado.t < 8000)
     }
-    if(plan?.viajes.length && haceMenosDeOchoSegundos() && !body.bufferPuntos?.length){
+    if(!inicio && plan?.viajes.length && haceMenosDeOchoSegundos() && !body.bufferPuntos?.length){
       await avisarGps(cadeteId,Number(lat),Number(lng),plan,extrasGps)
       return NextResponse.json({ok:true,intervaloMs:plan.intervaloMs})
     }
-    const { error } = await supabase
-      .from('cadetes')
-      .upsert(camposActualizar, { onConflict: 'id' })
-
-    if (error) throw error
+    if (web && !inicio) {
+      // Un ping tardio nunca puede volver a activar un turno cerrado en la torre.
+      const { data, error } = await supabase.from('cadetes').update(camposActualizar)
+        .eq('id', cadeteId).eq('gps_activo', true).select('id')
+      if (error) throw error
+      if (gps_activo && !data?.length) {
+        invalidarCache(clave)
+        return NextResponse.json({ ok: false, comando: 'apagar_gps' }, { status: 409 })
+      }
+    } else {
+      const { error } = await supabase.from('cadetes').upsert(camposActualizar, { onConflict: 'id' })
+      if (error) throw error
+    }
 
     if(plan){
       guardarEnCache(clave,{t:Date.now()},8)
@@ -156,7 +178,7 @@ export async function POST(request: Request) {
     // Avisar al panel que este cadete se movió. Fire-and-forget: si falla, el
     // poll de respaldo de useCadetes lo recupera igual.
     invalidarCache('cadetes:lista')
-    await notificarCambioCadete(cadeteId, gps_activo===false?'turno':'gps')
+    await notificarCambioCadete(cadeteId, inicio || gps_activo===false?'turno':'gps')
 
     // Grabar Breadcrumb Trail en pedidos en camino si el GPS está activo y las coordenadas son válidas
     if (Boolean(camposActualizar.gps_activo) && coordenadasValidas && (plan?.viajes.length || body.bufferPuntos?.length || plan?.intervaloMs!==45000)) {
@@ -203,6 +225,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, intervaloMs:plan?.intervaloMs })
   } catch (error: any) {
     console.error('[API Cadetes] Error POST:', error)
-    return NextResponse.json({ error: error?.message || 'Error interno' }, { status: 500 })
+    return NextResponse.json({ error: 'No se pudo guardar la ubicacion' }, { status: 500 })
   }
 }

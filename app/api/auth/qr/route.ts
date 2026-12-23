@@ -15,29 +15,32 @@ export async function GET(request: Request) {
     const payload = await verificarToken(qrToken)
 
     if (!payload || payload.rol !== 'cadete') {
+      if (request.headers.get('accept')?.includes('text/html')) {
+        const respuesta = NextResponse.redirect(new URL('/repartos', request.url))
+        respuesta.headers.set('Referrer-Policy', 'no-referrer')
+        respuesta.headers.set('Cache-Control', 'private, no-store')
+        return respuesta
+      }
       return NextResponse.json({ error: 'Token inválido o expirado' }, { status: 401 })
     }
 
-    // El token del QR es válido. Generamos sesión real por 720 horas (30 días).
-    const sessionToken = await firmarToken(
-      { usuario: payload.usuario, nombre: payload.nombre, rol: payload.rol }, 
-      720 // 720 horas (30 días)
+    // Reabrir el enlace temporal nunca extiende la vigencia original.
+    const temporal = payload.soloHoy === true
+    const segundos = temporal ? (payload.exp ?? 0) - Math.floor(Date.now() / 1000) : 720 * 3600
+    if (segundos <= 0) return NextResponse.json({ error: 'Acceso vencido' }, { status: 401 })
+    const sessionToken = temporal ? qrToken : await firmarToken(
+      { usuario: payload.usuario, nombre: payload.nombre, rol: payload.rol }, 720
     )
-
-    // Configurar la cookie
-    const cookieOpts = configurarCookieSesion(sessionToken, 720) as any
+    const cookieOpts = configurarCookieSesion(sessionToken)
     const cookieStore = await cookies()
-    cookieStore.set(cookieOpts.name, cookieOpts.value, {
-      httpOnly: cookieOpts.httpOnly,
-      secure: cookieOpts.secure,
-      sameSite: cookieOpts.sameSite,
-      path: cookieOpts.path,
-      maxAge: cookieOpts.maxAge,
-    })
+    cookieStore.set({ ...cookieOpts, maxAge: segundos })
 
     // Redirigir al panel de cadetería
-    const url = new URL('/cadeteria', request.url)
-    return NextResponse.redirect(url)
+    const url = new URL('/repartos', request.url)
+    const respuesta = NextResponse.redirect(url)
+    respuesta.headers.set('Referrer-Policy', 'no-referrer')
+    respuesta.headers.set('Cache-Control', 'private, no-store')
+    return respuesta
   } catch (error) {
     console.error('[QR Auth] Error:', error)
     return NextResponse.json({ error: 'Error procesando la autorización' }, { status: 500 })

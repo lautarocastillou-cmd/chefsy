@@ -40,15 +40,25 @@ export function ProveedorAuth({ children }: { children: ReactNode }) {
     // 1. Cargar sesión de caché local en cliente tras montaje
     try {
       const cacheAdmin = getCache<Usuario>('chefsy_admin_sesion_cache', TTL_ADMIN_HS)
-      if (cacheAdmin) setUsuarioActivo(cacheAdmin)
+      if (cacheAdmin && cacheAdmin.rol !== 'cadete' && location.pathname !== '/repartos') setUsuarioActivo(cacheAdmin)
     } catch {}
 
+    let cancelado = false
+    let limite: ReturnType<typeof setTimeout> | undefined
     async function restaurarSesion() {
       try {
-        const res = await fetch('/api/auth/sesion', { credentials: 'same-origin' })
+        const res = await fetch('/api/auth/sesion', { cache: 'no-store', credentials: 'same-origin' })
         if (res.ok) {
           const data = await res.json()
+          if (cancelado) return
+          clearTimeout(limite)
           if (data.usuario) {
+            if (data.rol === 'cadete' && typeof data.venceEnMs === 'number' && data.venceEnMs < 2147483647) {
+              limite = setTimeout(() => {
+                setUsuarioActivo(actual => actual?.rol === 'cadete' && actual.usuario === data.usuario ? null : actual)
+                void restaurarSesion()
+              }, data.venceEnMs + 500)
+            }
             const sesionData = {
               usuario: data.usuario,
               nombre:  data.nombre,
@@ -65,10 +75,19 @@ export function ProveedorAuth({ children }: { children: ReactNode }) {
       } catch {
         // Sin conectividad o timeout — mantener la sesión que se haya cargado de caché offline
       } finally {
-        setEstaListoAuth(true)
+        if (!cancelado) setEstaListoAuth(true)
       }
     }
-    restaurarSesion()
+    void restaurarSesion()
+    const volver = (evento: PageTransitionEvent) => {
+      if (evento.persisted && location.pathname === '/repartos') void restaurarSesion()
+    }
+    window.addEventListener('pageshow', volver)
+    return () => {
+      cancelado = true
+      clearTimeout(limite)
+      window.removeEventListener('pageshow', volver)
+    }
   }, [])
 
   /**

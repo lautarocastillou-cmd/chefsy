@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "agents": "node tools/orchestrator/index.mjs",
     "dev": "next dev",
     "dev:limpio": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/dev-limpio.ps1",
     "build": "npm run verificar:esquema && next build",

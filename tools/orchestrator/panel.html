@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chefsy · Desarrollo</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111416;color:#f7f6ee;font:15px/1.55 system-ui}main{max-width:1100px;margin:auto;padding:32px 22px}
+header,.row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{border-bottom:1px solid #35393b;padding-bottom:16px;margin-bottom:26px}b{color:#ffc15e}h1,h2{margin:0 0 16px;letter-spacing:-.04em}h1{font-size:28px}h2{font-size:21px}
+small,label,p{color:#adb9bd}small,label{display:block;font-size:13px}label{margin-top:16px}section,form{background:#1a1f22;border:1px solid #343c40;padding:22px;border-radius:16px;min-width:0}
+.grid{display:grid;grid-template-columns: minmax(300px, 4fr) minmax(0,6fr);gap:20px;align-items:start}
+button,select,textarea,input{font:inherit;color:inherit;border:1px solid #434c51;border-radius:9px;padding:10px;background:#13181b}
+textarea,input,select{margin-top:5px;width:100%}textarea{resize:vertical}button{cursor:pointer;font-weight:650;font-size:14px}button:hover{border-color:#ffbd48}button:disabled{opacity:.45;cursor:default}button.primary{background:#ffbe53;color:#211902;width:100%;margin-top:16px}pre{font:13px/1.65 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto}#error{color:#ff9d92}#activity{color:#b6e7cd}#summary{overflow-wrap:anywhere}#history{margin:12px 0 18px}details{margin-top:15px}summary{cursor:pointer} @media(max-width:780px){.grid{grid-template-columns:1fr}main{padding:16px}}
+</style>
+<main>
+<header><strong><b>CHEFSY</b> &nbsp; / &nbsp; Desarrollo</strong><small>Panel local · Git aislado por tarea</small></header>
+<div class="grid">
+<form id="job">
+<h2>Nueva tarea</h2>
+<label>Objetivo<textarea id="task" required rows="6" maxlength="6000" placeholder="Describí el cambio y cómo comprobarlo"></textarea></label>
+<label>Modelo de OpenCode<input id="model" required></label>
+<label>Modo<select id="mode"><option value="economico">Económico · hasta 2 auditorías</option><option value="equilibrado">Equilibrado · plan y 2 auditorías</option><option value="critico">Crítico · plan y revisión manual final</option></select></label>
+<p><small>Parte del último commit. Los cambios locales pendientes quedan afuera. OpenCode y Codex pueden enviar código a sus proveedores y consumir cuota. Las pruebas corren en esta PC. Usá tareas de confianza y evitá datos sensibles.</small></p>
+<button class="primary" id="start">Iniciar tarea</button>
+</form>
+<section><div class="row"><h2>Seguimiento</h2><b id="activity">Conectando</b></div>
+<select id="history" aria-label="Historial de tareas"></select>
+<div id="summary"></div><p id="counts"></p>
+<div class="row" id="controls"><button data-action="pause">Pausar al terminar etapa</button><button data-action="resume">Reanudar</button><button data-action="cancel">Cancelar</button></div>
+<pre id="events"></pre>
+<details><summary>Informe de Codex</summary><pre id="audit"></pre></details>
+<details id="changes"><summary>Ver cambios</summary><pre id="patch"></pre></details>
+<pre id="branch"></pre>
+</section></div><p id="error" role="alert"></p>
+</main>
+<script>
+const $=id=>document.getElementById(id), key=location.hash.slice(1)
+let selected=''
+async function api(url,body){
+ const r=await fetch(url,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+key},body:body?JSON.stringify(body):undefined})
+ const data=await r.json()
+ if(!r.ok)throw Error(data)
+ return data
+}
+function fail(e){$('error').textContent=e.message}
+async function refresh(){
+ const s=await api('/state')
+ if(!$('model').value)$('model').value=s.model
+ $('start').disabled=s.active
+ const t=s.tasks.find(t=>t.id===selected)||s.tasks[0]
+ $('activity').textContent=t?t.status:'Disponible'
+ $('controls').style.display=t&&['ejecutando','pausado'].includes(t.status)?'flex':'none'
+ if(!t){$('summary').textContent='Todavía no hay tareas.';return}
+ selected=t.id
+ if($('history').options[0]?.value!==s.tasks[0].id)$('history').replaceChildren(...s.tasks.map(x=>new Option(x.id+' · '+x.task.slice(0,36),x.id)))
+ $('history').value=t.id
+ $('summary').textContent=t.task
+ $('counts').textContent=t.round+' rondas · '+t.audits+' llamadas a Codex · '+t.mode
+ $('events').textContent=t.events.slice().reverse().map(x=>new Date(x.at).toLocaleTimeString()+'  '+x.stage+'  '+x.detail).join('\n')
+ $('branch').textContent=[t.branch,t.commit,t.cwd].filter(Boolean).join('\n')
+ $('audit').textContent=t.audit?JSON.stringify(t.audit,null,2):'Sin informe final'
+}
+$('history').onchange=e=>{selected=e.target.value;$('changes').open=false;refresh().catch(fail)}
+$('changes').ontoggle=async()=>{if(selected&&$('changes').open)$('patch').textContent=await api('/diff/'+selected).catch(fail)}
+async function act(action){
+ $('error').textContent=''
+ selected=await api('/action',{action,id:selected,task:$('task').value,mode:$('mode').value,model:$('model').value})
+ $('changes').open=false
+ await refresh()
+}
+$('job').onsubmit=e=>{e.preventDefault();if(confirm('¿Iniciar con el modelo elegido y ejecutar las pruebas locales?'))act('start').catch(fail)}
+document.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>act(b.dataset.action).catch(fail))
+refresh().catch(fail);setInterval(()=>refresh().catch(fail),3000)
+</script></html>

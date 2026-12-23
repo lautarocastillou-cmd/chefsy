@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
-import { QrCode, X, Copy, Check, Sparkles, Smartphone, ArrowRight, Loader2 } from 'lucide-react'
+import { QrCode, X, Copy, Check, Smartphone, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { usarPedidos } from '@/contexto/PedidosContexto'
 import toast from 'react-hot-toast'
@@ -13,6 +13,7 @@ export default function GeneradorQrCadete() {
   const [cadeteSeleccionado, setCadeteSeleccionado] = useState('')
   const [qrUrl, setQrUrl] = useState('')
   const [cargando, setCargando] = useState(false)
+  const [soloHoy, setSoloHoy] = useState(true)
   const [copiado, setCopiado] = useState(false)
 
   const handleGenerarQR = async () => {
@@ -26,11 +27,16 @@ export default function GeneradorQrCadete() {
       const res = await fetch('/api/admin/generar-qr-token', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ usuario: cadete.id, nombre: cadete.nombre })
+        body: JSON.stringify({ usuario: cadete.id, nombre: cadete.nombre, soloHoy })
       })
       const data = await res.json()
 
+      if (soloHoy && data.soloHoy !== true) {
+        toast.error(data.error || 'No se pudo confirmar el vencimiento del enlace.')
+        return
+      }
       if (data.token) {
+        setCopiado(false)
         const urlOrigen = typeof window !== 'undefined' ? window.location.origin : ''
         const url = `${urlOrigen}/api/auth/qr?token=${data.token}`
         setQrUrl(url)
@@ -46,8 +52,13 @@ export default function GeneradorQrCadete() {
     }
   }
 
-  const copiarEnlace = () => {
-    navigator.clipboard.writeText(qrUrl)
+  const copiarEnlace = async () => {
+    try {
+      await navigator.clipboard.writeText(qrUrl)
+    } catch {
+      toast.error('No se pudo copiar. Usá la cámara del iPhone para escanear el QR.')
+      return
+    }
     setCopiado(true)
     toast.success('Enlace copiado al portapapeles')
     setTimeout(() => setCopiado(false), 2000)
@@ -62,16 +73,21 @@ export default function GeneradorQrCadete() {
           </div>
           <div>
             <h3 className="font-bold text-slate-800 dark:text-slate-100 text-sm">Acceso Rápido Cadetes</h3>
-            <p className="text-[11px] text-slate-400 font-medium">Login express vía código QR</p>
+            <p className="text-[11px] text-slate-400 font-medium">Pedidos por web o app</p>
           </div>
         </div>
         
         <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
-          Generá un QR para que un cadete inicie sesión automáticamente en la app por 72hs.
+          {soloHoy ? 'Acceso web hasta las 00:00 de Argentina. En iPhone, abrir en Safari y mantener la pantalla activa.' : 'El QR habitual dura 72 horas y abre una sesión de 30 días.'}
         </p>
 
         <div className="space-y-2.5">
+          <label className="flex items-center gap-2 text-sm font-semibold">
+            <input type="checkbox" checked={soloHoy} disabled={cargando} onChange={e => setSoloHoy(e.target.checked)} />
+            Solo por hoy (web)
+          </label>
           <select
+            disabled={cargando}
             value={cadeteSeleccionado}
             onChange={(e) => setCadeteSeleccionado(e.target.value)}
             className="w-full bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-2xl px-3.5 py-2.5 text-xs font-bold text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-emerald-500/30 transition-all cursor-pointer"
@@ -95,7 +111,7 @@ export default function GeneradorQrCadete() {
             ) : (
               <>
                 <QrCode size={14} />
-                Generar Código QR
+                {soloHoy ? 'Generar enlace web y QR' : 'Generar QR habitual'}
               </>
             )}
           </Button>
@@ -125,9 +141,9 @@ export default function GeneradorQrCadete() {
               <div className="inline-flex p-3 rounded-2xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 mb-3">
                 <Smartphone size={24} />
               </div>
-              <h2 className="text-lg font-black text-slate-900 dark:text-slate-100">Código de Acceso</h2>
+              <h2 className="text-lg font-black text-slate-900 dark:text-slate-100">{cadetes.find(c => c.id === cadeteSeleccionado)?.nombre}</h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                Escaneá este código con la App de Cadete. Válido por 72 horas.
+                {soloHoy ? 'Compartilo solo con este cadete. El enlace y la sesión vencen a medianoche (Argentina).' : 'QR por 72 horas. Sesión de 30 días.'}
               </p>
             </div>
 

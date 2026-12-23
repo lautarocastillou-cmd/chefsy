@@ -1,3 +1,4 @@
+import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { NextResponse } from 'next/server'
 import { obtenerSesion, firmarToken } from '@/lib/auth-server'
 
@@ -10,21 +11,25 @@ export async function POST(req: Request) {
     }
 
     const body = await req.json()
-    const { usuario, nombre } = body
+    const { usuario, nombre, soloHoy } = body
 
-    if (!usuario || !nombre) {
+    if (typeof usuario !== 'string' || !usuario.trim() || !nombre) {
       return NextResponse.json({ error: 'Faltan datos del cadete' }, { status: 400 })
     }
 
-    // Generar un token con rol cadete que dura 72 horas (o podría ser más corto solo para el escaneo,
-    // pero usamos 72hs así la ruta de validación lo usa directamente).
+    const { data: cadete, error } = await obtenerSupabaseAdmin()
+      .from('usuarios').select('usuario, nombre').eq('usuario', usuario).eq('rol', 'cadete').maybeSingle()
+    if (error) throw error
+    if (!cadete) return NextResponse.json({ error: 'Cadete no encontrado' }, { status: 404 })
+
     const token = await firmarToken({
-      usuario,
-      nombre,
-      rol: 'cadete'
+      usuario: cadete.usuario,
+      nombre: cadete.nombre,
+      rol: 'cadete',
+      ...(soloHoy === true ? { soloHoy: true as const } : {})
     }, 72)
 
-    return NextResponse.json({ token })
+    return NextResponse.json({ token, soloHoy: soloHoy === true }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (error) {
     console.error('Error generando token QR:', error)
     return NextResponse.json({ error: 'Error interno del servidor' }, { status: 500 })

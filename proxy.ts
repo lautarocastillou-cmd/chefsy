@@ -25,7 +25,8 @@ const REGLAS_ACCESO = [
   { prefijo: '/configuracion',      roles: ['admin'] },
   { prefijo: '/dev-tools',          roles: ['admin'] },
   { prefijo: '/maptest',            roles: ['admin'] },
-  { prefijo: '/cadeteria',          roles: ['admin', 'cadete'] },
+  { prefijo: '/cadeteria',          roles: ['admin'] },
+  { prefijo: '/repartos',           roles: ['cadete'] },
   { prefijo: '/api/admin/pedidos',  roles: ['admin', 'cadete'] },
   { prefijo: '/api/admin/configuracion', roles: ['admin', 'cadete'] },
   { prefijo: '/api/admin',          roles: ['admin'] },
@@ -72,7 +73,7 @@ export async function proxy(request: NextRequest) {
   // Sin token
   if (!token) {
     // Si ya va a /dashboard o /auditoria, dejar pasar para que se renderice el LoginPage inline
-    if (pathname === '/dashboard' || pathname === '/auditoria') {
+    if (pathname === '/repartos' || pathname === '/dashboard' || pathname === '/auditoria') {
       return NextResponse.next()
     }
     return rechazarAcceso(request, esPeticionAPI)
@@ -80,14 +81,19 @@ export async function proxy(request: NextRequest) {
 
   try {
     // Verificar firma y expiración del JWT en el Edge Runtime
-    const { payload } = await jwtVerify(token, obtenerClave())
+    const { payload } = await jwtVerify(token, obtenerClave(), { audience: 'chefsy:admin' })
     const rolUsuario = payload.rol as string
 
     // Verificar que el rol del usuario tiene permiso para esta ruta
-    if (!regla.roles.includes(rolUsuario)) {
+    const gpsPropio = rolUsuario === 'cadete' && pathname === '/api/admin/cadetes' && request.method === 'POST'
+    if (!gpsPropio && !regla.roles.includes(rolUsuario)) {
+      if (esPeticionAPI) return NextResponse.json({ error: 'Sin permiso' }, { status: 403 })
+      if (rolUsuario === 'admin' && pathname === '/repartos') {
+        return NextResponse.redirect(new URL('/cadeteria', request.url))
+      }
       // Si es un cadete intentando acceder a una ruta de admin, redirigir a su panel
       if (rolUsuario === 'cadete') {
-        return NextResponse.redirect(new URL('/cadeteria', request.url))
+        return NextResponse.redirect(new URL('/repartos', request.url))
       }
       // Si es un jefe intentando acceder a rutas operativas, redirigir a /auditoria (salvo peticiones API)
       if (rolUsuario === 'jefe' && !esPeticionAPI) {
@@ -102,7 +108,7 @@ export async function proxy(request: NextRequest) {
   } catch {
     // JWT inválido, manipulado o expirado
     // Si ya está en /dashboard o /auditoria, dejar pasar limpiando la cookie para evitar bucles
-    if (pathname === '/dashboard' || pathname === '/auditoria') {
+    if (pathname === '/repartos' || pathname === '/dashboard' || pathname === '/auditoria') {
       const response = NextResponse.next()
       response.cookies.delete(NOMBRE_COOKIE)
       return response
@@ -128,6 +134,7 @@ export const config = {
     '/dev-tools/:path*',
     '/maptest/:path*',
     '/cadeteria/:path*',
+    '/repartos/:path*',
     '/api/admin/:path*',
   ],
 }

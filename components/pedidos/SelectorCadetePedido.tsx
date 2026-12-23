@@ -54,6 +54,7 @@ export default function SelectorCadetePedido({
     e.stopPropagation()
     if (disabled) return
     if (!abierto) {
+      window.dispatchEvent(new Event('chefsy:abrir-selector-cadete'))
       actualizarPosicion()
     }
     setAbierto(!abierto)

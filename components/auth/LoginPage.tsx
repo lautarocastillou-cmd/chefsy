@@ -31,7 +31,7 @@ export default function LoginPage() {
       const rol = await iniciarSesion(uLimpio, cLimpia)
       if (rol) {
         if (rol === 'cadete') {
-          router.push('/cadeteria')
+          router.push('/repartos')
         } else if (rol === 'jefe') {
           router.push('/auditoria')
         } else {

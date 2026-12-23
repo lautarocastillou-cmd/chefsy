@@ -10,7 +10,7 @@
 // datos) que el servidor emite al guardar, y el panel refetchea por la API.
 // ---------------------------------------------------------------------------
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { Cadete } from '@/lib/entrega'
 import { crearClienteEscucha } from '@/lib/realtime-senal'
 import { compartirSenal } from '@/lib/senal-compartida'
@@ -51,13 +51,16 @@ function sonCadetesIguales(a: Cadete[], b: Cadete[]): boolean {
 export function useCadetes({ isAdmin = false }: UseCadetesProps = {}) {
   const [cadetes, setCadetes] = useState<Cadete[]>([])
 
-  const refrescarCadetes = useCallback(async () => {
+  const secuencia = useRef(0)
+  const refrescarCadetes = useCallback(async (actual = false) => {
     if (!isAdmin) return
     if (document.hidden) return
     try {
-      const res = await fetch('/api/admin/cadetes')
+      const turno = ++secuencia.current
+      const res = await fetch('/api/admin/cadetes' + (actual ? '?actual=1' : ''), { cache: 'no-store' })
       if (res.ok) {
         const data: Cadete[] = await res.json()
+        if (turno !== secuencia.current) return
         setCadetes((prev) => {
           if (sonCadetesIguales(prev, data)) {
             return prev // Mantener la misma referencia evita re-renders innecesarios en todo el arbol
@@ -77,7 +80,14 @@ export function useCadetes({ isAdmin = false }: UseCadetesProps = {}) {
 
     // Senal de cambio: el servidor avisa QUE algo cambio (sin decir QUE), y
     // nosotros volvemos a pedir los datos por la API con sesion validada.
-    let ultima=Date.now()
+    let ultima=0
+    let apertura = 0
+    const alAbrir = () => {
+      if (Date.now() - apertura < 8000) return
+      apertura = Date.now()
+      void refrescarCadetes(true)
+    }
+    window.addEventListener('chefsy:abrir-selector-cadete', alAbrir)
     let pendiente:ReturnType<typeof setTimeout>|undefined
     const cerrar=compartirSenal('chefsy:cadetes:aviso',avisar=>{
       const cliente=crearClienteEscucha()
@@ -100,6 +110,7 @@ export function useCadetes({ isAdmin = false }: UseCadetesProps = {}) {
     document.addEventListener('visibilitychange', handleVisibility)
 
     return () => {
+      window.removeEventListener('chefsy:abrir-selector-cadete', alAbrir)
       clearInterval(intervalo)
       document.removeEventListener('visibilitychange', handleVisibility)
       clearTimeout(pendiente)

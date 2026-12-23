@@ -105,11 +105,13 @@ export default function SwipeToConfirm({
     if (estaPresionado) {
       document.addEventListener('touchmove', handleTouchMove)
       document.addEventListener('touchend', handleTouchEnd)
+      document.addEventListener('touchcancel', handleTouchEnd)
     }
 
     return () => {
       document.removeEventListener('touchmove', handleTouchMove)
       document.removeEventListener('touchend', handleTouchEnd)
+      document.removeEventListener('touchcancel', handleTouchEnd)
     }
   }, [estaPresionado])
 
@@ -161,7 +163,7 @@ export default function SwipeToConfirm({
         onTouchStart={handleStart}
         style={{ transform: `translateX(${deslizamiento}px)` }}
         className={cn(
-          "absolute h-12 w-12 rounded-lg left-1 z-20 flex items-center justify-center cursor-grab active:cursor-grabbing",
+          "touch-none select-none absolute h-12 w-12 rounded-lg left-1 z-20 flex items-center justify-center cursor-grab active:cursor-grabbing",
           confirmado ? 'opacity-0' : cn(colorBoton, 'text-white shadow-md'),
           !estaPresionado && !confirmado && 'transition-transform duration-300 ease-out'
         )}

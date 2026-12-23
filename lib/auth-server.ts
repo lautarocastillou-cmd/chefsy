@@ -122,16 +122,23 @@ export async function validarCredenciales(
 
 
 // ── Firmar y emitir un JWT firmado ─────────────────────────────────────────
+function medianocheArgentina(ahora: number) {
+  // Argentina (UTC-3). El JWT usa segundos desde el epoch.
+  const desfase = 3 * 3600
+  return (Math.floor((ahora - desfase) / 86400) + 1) * 86400 + desfase
+}
+
 export async function firmarToken(payload: {
   usuario: string
   nombre:  string
   rol:     RolUsuario
+  soloHoy?: true
 }, duracionHoras: number = DURACION_SESION_HORAS): Promise<string> {
   const ahora = Math.floor(Date.now() / 1000)
   return new SignJWT({ ...payload })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt(ahora)
-    .setExpirationTime(`${duracionHoras}h`)
+    .setExpirationTime(payload.soloHoy ? medianocheArgentina(ahora) : ahora + duracionHoras * 3600)
     .setAudience('chefsy:admin') // Audience claim — impide que tokens de clientes sean usados aquí
     .sign(obtenerClave())
 }
@@ -155,7 +162,7 @@ export async function obtenerSesion(): Promise<PayloadSesion | null> {
 }
 
 // ── Configuración de la cookie segura ─────────────────────────────────────
-export function configurarCookieSesion(token: string, duracionHoras: number = DURACION_SESION_HORAS): object {
+export function configurarCookieSesion(token: string, duracionHoras: number = DURACION_SESION_HORAS) {
   return {
     name:     NOMBRE_COOKIE,
     value:    token,

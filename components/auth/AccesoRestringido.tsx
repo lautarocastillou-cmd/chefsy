@@ -10,7 +10,7 @@ export default function AccesoRestringido() {
 
   const irAPanelHabilitado = () => {
     if (usuarioActivo?.rol === 'cadete') {
-      router.push('/cadeteria')
+      router.push('/repartos')
     } else if (usuarioActivo?.rol === 'jefe') {
       router.push('/auditoria')
     } else {

@@ -1,0 +1,15 @@
+{
+  "type": "object", "additionalProperties": false,
+  "required": ["summary", "findings"],
+  "properties": {
+    "summary": {"type": "string"},
+    "findings": {"type":"array","items":{
+      "type":"object","additionalProperties":false,
+      "required":["priority","file","issue","fix"],
+      "properties":{
+        "priority":{"type":"string","enum":["P0","P1","P2","P3"]},
+        "file":{"type":"string"},"issue":{"type":"string"},"fix":{"type":"string"}
+      }
+    }}
+  }
+}

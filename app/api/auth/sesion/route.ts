@@ -21,5 +21,6 @@ export async function GET() {
     usuario: sesion.usuario,
     nombre:  sesion.nombre,
     rol:     sesion.rol,
+    ...(sesion.rol === 'cadete' && sesion.exp ? { venceEnMs: Math.max(0, sesion.exp * 1000 - Date.now()) } : {}),
   })
 }

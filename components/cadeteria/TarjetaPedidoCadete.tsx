@@ -60,22 +60,17 @@ export default function TarjetaPedidoCadete({
 
   useEffect(() => {
     const key = `original-pago-${pedido.id}`
-    const guardado = localStorage.getItem(key)
-
-    if (guardado) {
-      const esGuardadoInvalido = guardado.toLowerCase().replace(/_/g, ' ') === 'sin especificar'
-      const esNuevoValido = pedido.metodoPago.toLowerCase().replace(/_/g, ' ') !== 'sin especificar'
-
-      if (esGuardadoInvalido && esNuevoValido) {
-        localStorage.setItem(key, pedido.metodoPago)
-        setMetodoOriginal(pedido.metodoPago)
-      } else {
+    const original = pedido.metodoPago
+    try {
+      const guardado = localStorage.getItem(key)
+      const sinEspecificar = (v: string) => v.toLowerCase().replace(/_/g, ' ') === 'sin especificar'
+      if (guardado && (!sinEspecificar(guardado) || sinEspecificar(original))) {
         setMetodoOriginal(guardado)
+        return
       }
-    } else {
-      localStorage.setItem(key, pedido.metodoPago)
-      setMetodoOriginal(pedido.metodoPago)
-    }
+      localStorage.setItem(key, original)
+    } catch { /* El almacenamiento privado puede no estar disponible. */ }
+    setMetodoOriginal(original)
   }, [pedido.id, pedido.metodoPago])
 
   const entregarPedido = async () => {
@@ -84,10 +79,12 @@ export default function TarjetaPedidoCadete({
         navigator.vibrate([200, 100, 200])
       }
 
-      if(pago.revisar && !window.confirm('El pago requiere verificación. ¿Confirmás que ya lo revisaste antes de entregar?'))return
+      if (pago.revisar && !window.confirm('El pago requiere verificación. ¿Confirmás que ya lo revisaste antes de entregar?')) throw new Error('cancelado')
       await cambiarEstado(pedido.id, 'entregado', false)
-      localStorage.removeItem(`original-pago-${pedido.id}`)
+      // Si el navegador bloquea el almacenamiento, la entrega ya se confirmó.
+      try { localStorage.removeItem(`original-pago-${pedido.id}`) } catch {}
     } catch (e) {
+      if (e instanceof Error && e.message === 'cancelado') throw e
       notificarError('Error al intentar marcar como entregado. Reintentá.')
       throw e
     }
@@ -101,7 +98,7 @@ export default function TarjetaPedidoCadete({
       if (typeof navigator !== 'undefined' && navigator.vibrate) {
         navigator.vibrate([100, 50, 100])
       }
-      cambiarEstado(pedido.id, 'listo', false)
+      await cambiarEstado(pedido.id, 'listo', false)
     } catch (e) {
       notificarError('Error al marcar como listo. Reintentá.')
       throw e
@@ -248,7 +245,7 @@ export default function TarjetaPedidoCadete({
                 </span>
               ) : (
                 <span className="inline-flex items-center bg-amber-100 text-amber-700 text-[10px] font-bold px-1.5 py-0.5 rounded animate-pulse">
-                  Pendiente Impactar
+                  Pago sin confirmar
                 </span>
               )}
             </div>
@@ -282,7 +279,7 @@ export default function TarjetaPedidoCadete({
 
       {/* Estado "En Camino" con opción a entregar (cuando está listo para el cadete, ya está en camino hacia el cliente) */}
       {pedido.estado==='listo' && (pedido.cadete_id ?
-        <SwipeToConfirm onConfirm={async()=>{await cambiarEstado(pedido.id,'en_camino',false)}} texto="Deslizá para salir" variante="verde"/> :
+        <SwipeToConfirm onConfirm={async()=>{await cambiarEstado(pedido.id,'en_camino',false)}} texto="Deslizá para salir" variante="azul"/> :
         <p className="font-bold text-amber-600">Listo · Falta asignar cadete</p>)}
       {pedido.estado === 'en_camino' && (
         <div className="pt-2 pb-1 flex flex-col gap-2">

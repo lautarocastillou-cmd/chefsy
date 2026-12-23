@@ -28,6 +28,20 @@ Supabase cobra un mensaje por envío y uno por cada pantalla que lo reciba. Dos 
 
 El reloj de respaldo sigue siendo la única fuente si Realtime está caído o sin cuota: 30 s en la torre con alguien en ruta y la cadencia de `esperaRastreo` en el cliente.
 
+### Línea de base de trayectorias (2026-12-20)
+
+Antes de cualquier ETA hay que medir el terreno. `scripts/medir-trayectorias.mjs` lee el historial ya guardado, reconstruye el itinerario por paradas y reporta agregados sin identificadores:
+
+```bash
+node --env-file=.env.local scripts/medir-trayectorias.mjs --limit=40 --scan=400
+```
+
+Con los últimos 40 repartos entregados analizados: el historial es continuo (mediana de 85 puntos, hueco p95 de 15 s) y el origen es confiable (primer punto a 13 m del local en mediana; 32/40 salen del local). El pin de destino también es confiable: la trayectoria pasa a 11 m en mediana. Lo que no hay que confundir es el cierre: entre la llegada confirmada —entrar a ≤90 m y quedarse en la zona al menos 15–20 s— y `entregado_at` median 4,56 minutos (31/40 pedidos confirman; el centro de esa llegada queda a 36,7 m del pin en mediana), y el último punto suele quedar lejos porque el cadete ya siguió su camino antes de cerrar el reparto. Por eso un ETA comparado contra `entregado_at` sale sistemáticamente optimista. Suavizar con mediana de 3 apenas mueve el error lateral (49,5 m → 48,9 m en mediana): el grueso no es zigzag de GPS, es diferencia entre la ruta de referencia y el recorrido real, que hoy da 1,51 veces el itinerario.
+
+Proyectar con avance monótono acotado no resuelve la diferencia: empeora el error lateral mediano a 99,7 m frente a 49,5 m de la proyección global, porque la referencia y el recorrido real divergen. El progreso útil deberá recalcular por desvío, no sólo restringir el avance. Al simular ese recálculo en la medición (máximo 3 por pedido, cada 60 s), la mediana lateral baja a 13,9 m en una muestra de 20, pero el p95 sigue en 1,3 km y 19/20 agotan los recálculos: recalcular hacia la ruta más rápida de OSRM no alcanza, porque el recorrido real del cadete difiere de esa ruta. Al ajustar la traza real a las calles con el servicio match de OSRM (muestra de 12 pedidos, por trozos), la cobertura fue del 100% y el punto típico quedó a 2,7 m de la calle: el GPS está sobre calles reales; lo que difiere es la elección de ruta.
+
+Puerta de salida de esta etapa: ajuste a calles en servidor propio —el demo público limita a 10 coordenadas por llamada y 40 m de radio—, antes de calibrar cualquier ETA.
+
 Para probar en un turno controlado, usar dos pedidos de distintos cadetes. Abrir el seguimiento de uno y la torre, mover el cadete y verificar que la moto avanza parejo sin saltos, y que el segundo pedido no recibe puntos. Cambiar la asignación, desconectar Realtime y finalizar. Verificar que el mapa no retrocede al volver una muestra vieja.
 
 ## Despliegue y compatibilidad

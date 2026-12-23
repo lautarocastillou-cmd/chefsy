@@ -88,3 +88,4 @@ next-env.d.ts
 backup_*.sql
 backup_*.json
 /scripts/compilar-backup.mjs
+/.orchestrator/

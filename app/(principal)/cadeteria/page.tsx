@@ -14,7 +14,7 @@ import { Bike, Navigation, Radio, ClipboardList, Activity, ChevronDown } from 'l
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { usarAuth } from '@/contexto/AuthContexto'
-import { usarPedidos, usarListaPedidos, usarAccionesTarjeta } from '@/contexto/PedidosContexto'
+import { usarListaPedidos, usarAccionesTarjeta } from '@/contexto/PedidosContexto'
 import { esPedidoDelivery } from '@/lib/entrega'
 import { UBICACION_LOCAL, calcularDistanciaKm } from '@/lib/ubicacion'
 import { ordenarPedidosPorCercaniaOManual } from '@/components/cadeteria/ModalOrganizarRecorridoCadete'
@@ -106,34 +106,7 @@ function SeccionDesplegable({
 export default function CadeteriaPage() {
   const { usuarioActivo } = usarAuth()
   if (!usuarioActivo) return null
-  return usuarioActivo.rol === 'admin' ? <TorreControlPage /> : <VistaRepartos />
-}
-
-function VistaRepartos() {
-  const {usuarioActivo,cerrarSesion}=usarAuth()
-  const [gps,abrirGps]=useState(false)
-  const [gpsUsado,prepararGps]=useState(false)
-  const {pedidos,cambiarEstado,dbEstado,refrescarPedidos}=usarPedidos()
-  if(!usuarioActivo)return null
-  const propio=usuarioActivo.rol==='cadete'
-  const visibles=pedidos.filter(p=>esPedidoDelivery(p)&&!p.archivado&&['listo','en_camino','en_cocina'].includes(p.estado)
-    &&(propio?p.cadete_id?.toLowerCase()===usuarioActivo.usuario.toLowerCase():usuarioActivo.rol==='cajero'))
-  const ruta=ordenarPedidosPorCercaniaOManual(visibles)
-  return <main className="h-dvh overflow-y-auto bg-slate-100 dark:bg-slate-950 pb-12">
-    <div className="sticky top-0 z-20 bg-slate-900 text-white p-4 flex justify-between items-center">
-      <div><h1 className="text-2xl uppercase" style={{fontFamily:'var(--font-anton)'}}>{propio?'Mi recorrido':'Repartos'} · {ruta.length}</h1>
-        <p className="text-sm">{usuarioActivo.nombre} · {dbEstado}</p></div>
-      {propio&&<button className="p-2 rounded-lg bg-emerald-700" onClick={()=>{prepararGps(true);abrirGps(true)}}>GPS</button>}
-      <button className="p-2" aria-label="Actualizar" onClick={refrescarPedidos}><Radio size={18}/></button>
-      {propio&&<button onClick={()=>void cerrarSesion()}>Salir</button>}
-    </div>
-    <div className="max-w-xl mx-auto space-y-4 p-3">
-      {dbEstado==='desconectado'&&<p role="status" className="p-3 bg-amber-100 text-amber-950 rounded-xl">Sin conexión. Revisá los cambios al recuperar la señal.</p>}
-      {!ruta.length&&<p className="text-center py-8">Sin repartos pendientes</p>}
-      <ListaPorVentana datos={ruta} altura={390}>{(p,i)=><TarjetaPedidoCadete key={p.id} pedido={p} cambiarEstado={cambiarEstado} posicionParada={propio?i+1:undefined} totalParadas={propio?ruta.length:undefined}/>}</ListaPorVentana>
-    </div>
-    {propio&&gpsUsado&&<ModalCompartirUbicacion abierto={gps} onClose={()=>abrirGps(false)}/>}
-  </main>
+  return usuarioActivo.rol === 'admin' ? <TorreControlPage /> : null
 }
 
 function TorreControlPage() {

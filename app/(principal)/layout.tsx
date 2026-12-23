@@ -105,7 +105,7 @@ function ContenidoPrincipal({ children }: { children: React.ReactNode }) {
   }
 
   // Si es cadete y está en cadetería, renderizamos su vista directamente sin la barra lateral
-  if (esCadete && pathname === '/cadeteria') {
+  if (esCadete && pathname === '/repartos') {
     return <>{children}</>
   }
 
@@ -129,7 +129,7 @@ function ContenidoPrincipal({ children }: { children: React.ReactNode }) {
     )
   }
 
-  const tienePermiso = !esCadete || pathname === '/cadeteria'
+  const tienePermiso = !esCadete || pathname === '/repartos'
 
   return (
     <div className="flex h-screen overflow-hidden bg-chefsy-50 dark:bg-zinc-950 transition-colors">
@@ -280,6 +280,16 @@ function ContenidoPrincipal({ children }: { children: React.ReactNode }) {
 function AccesoSinSesionExperimental() {
   const pathname = usePathname()
   const searchParams = useSearchParams()
+  if (pathname === '/repartos') return (
+    <main className="min-h-dvh bg-zinc-950 text-white grid place-items-center p-6">
+      <div className="max-w-sm space-y-3">
+        <h1 className="text-3xl font-bold">Mis repartos</h1>
+        <p>Para entrar, abrí tu enlace personal en Safari o escaneá el QR del local.</p>
+        <p className="text-zinc-300">Si el enlace venció, pedile al encargado uno nuevo. Si te quedaste sin señal, reconectate y volvé a cargar.</p>
+        <button className="bg-white rounded-xl text-black px-5 py-3 font-bold" onClick={() => location.reload()}>Volver a intentar</button>
+      </div>
+    </main>
+  )
   const esPruebaMapLibre =
     pathname === '/cadeteria' && searchParams.get('mapa') === 'maplibre'
 

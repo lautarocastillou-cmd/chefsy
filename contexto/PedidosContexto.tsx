@@ -1,4 +1,5 @@
 'use client'
+import { confirmarReparto } from '@/lib/confirmar-reparto'
 // ─────────────────────────────────────────────────────
 // contexto/PedidosContexto.tsx
 // Orquestador principal del dominio de pedidos.
@@ -74,6 +75,7 @@ type AccionPedidos =
   | { tipo: 'EDITAR_PEDIDO'; pedido: Pedido }
   | {
       tipo: 'CAMBIAR_ESTADO'
+      previo?: EstadoPedido
       id: string
       estado: EstadoPedido
       cocina_at: string | null
@@ -144,7 +146,7 @@ function reducerPedidos(estado: EstadoGlobal, accion: AccionPedidos): EstadoGlob
     case 'CAMBIAR_ESTADO':
       return {
         pedidos: estado.pedidos.map((p) =>
-          p.id === accion.id
+          p.id === accion.id && (!accion.previo || p.estado === accion.previo)
             ? {
                 ...p,
                 estado: accion.estado,
@@ -421,6 +423,7 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
         pathname.startsWith('/dashboard') ||
         pathname.startsWith('/pedidos') ||
         pathname.startsWith('/cadeteria') ||
+        pathname === '/repartos' ||
         pathname.startsWith('/caja') ||
         pathname.startsWith('/historial') ||
         pathname.startsWith('/stock') ||
@@ -692,8 +695,23 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
     _mostrarDeshacer: boolean = true
   ) => {
     const pedido = estado.pedidos.find((p) => p.id === id)
+    if (rolActual === 'cadete' && !pedido) throw new Error('Pedido no disponible.')
     if (pedido && pedido.estado !== nuevoEstado) {
       const updates = obtenerCamposDeTiempoParaEstado(nuevoEstado, pedido)
+
+      // El repartidor debe ver la tarjeta hasta que el servidor confirme el cambio.
+      if (rolActual === 'cadete') {
+        try {
+          await confirmarReparto(pedido, updates)
+        } catch (error) {
+          void mutateSWR()
+          agregarNotificacion('No se pudo confirmar el cambio. Revisá el estado del pedido.', 'warning')
+          throw error
+        }
+        despachar({ tipo: 'CAMBIAR_ESTADO', id, previo: pedido.estado, ...updates })
+        void mutateSWR(current => current?.map(p => p.id === id && p.estado === pedido.estado ? { ...p, ...updates } : p), false)
+        return
+      }
 
       cambiosLocalesRef.current[id] = {
         timestamp: Date.now(),
