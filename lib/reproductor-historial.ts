@@ -14,7 +14,9 @@ import { crearReproductorGps, type OpcionesReproductorGps } from './trayecto-gps
 import { crearReproductorGpsLegado } from './trayecto-gps-base'
 
 export type MotorHistorial = 'actual' | 'legado'
-export type ModoReproductorHistorial = 'observado' | 'actual' | 'legado' | 'calibrado' | 'calibrado-calles'
+export type ModoReproductorHistorial =
+  | 'observado' | 'actual' | 'legado' | 'calibrado' | 'calibrado-calles'
+  | 'estrategia-recalculo' | 'calibrado-vigente'
 
 export const PASO_SIMULACION_HISTORIAL_MS = 64
 export const MAX_CUADROS_POR_MOTOR = 50_000
@@ -930,8 +932,14 @@ export function duracionReproduccionHistorial(
   analisis: AnalisisRecorridoHistorial | null,
   modo: ModoReproductorHistorial,
   duracionObservadaMs: number,
+  duracionEstrategiaMs = 0,
 ): number {
-  if (!analisis || modo === 'observado') return Math.max(0, duracionObservadaMs)
+  if (modo === 'observado') return Math.max(0, duracionObservadaMs)
+  if (modo === 'estrategia-recalculo') return Math.max(0, duracionObservadaMs)
+  if (modo === 'calibrado-vigente') {
+    return Math.max(duracionObservadaMs, duracionEstrategiaMs || 0)
+  }
+  if (!analisis) return Math.max(0, duracionObservadaMs)
   if (modo === 'actual' || modo === 'legado') {
     return Math.max(duracionObservadaMs, analisis.duracionTotalVisualMs)
   }

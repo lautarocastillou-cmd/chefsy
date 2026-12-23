@@ -36,6 +36,18 @@ import {
   parsearGeometriasHistorial,
 } from '@/lib/geometrias-historial'
 import {
+  TAMANO_MAXIMO_RECALCULO_BYTES,
+  indexarEstrategiasRecalculo,
+  parsearGeometriasRecalculo,
+  type EstrategiaGeometriaRecalculo,
+} from '@/lib/geometrias-recalculo'
+import {
+  geometriaVigenteEnTiempo,
+  posicionEstrategiaEnTiempo,
+  reproducirEstrategiaHistorial,
+  type ResultadoEstrategiaHistorial,
+} from '@/lib/reproduccion-estrategias-historial'
+import {
   ADVERTENCIAS_IMPORTACION_PRIVADA,
   TAMANO_MAXIMO_IMPORTACION_BYTES,
   parsearDatasetHistorial,
@@ -56,6 +68,12 @@ type CapasHistorial = {
   calibradoCalles: boolean
   geometria: boolean
   ajustes: boolean
+  rutaEstrategia: boolean
+  ajustesEstrategia: boolean
+  gpsConservado: boolean
+  eventosRecalculo: boolean
+  estrategia: boolean
+  calibradoVigente: boolean
   interrupciones: boolean
   resync: boolean
 }
@@ -69,6 +87,12 @@ const CAPAS_DEFECTO: CapasHistorial = {
   calibradoCalles: false,
   geometria: true,
   ajustes: true,
+  rutaEstrategia: false,
+  ajustesEstrategia: true,
+  gpsConservado: true,
+  eventosRecalculo: true,
+  estrategia: false,
+  calibradoVigente: false,
   interrupciones: true,
   resync: false,
 }
@@ -82,6 +106,10 @@ const COLORES_CAPA: { clave: keyof CapasHistorial; texto: string; color: string;
   { clave: 'calibradoCalles', texto: 'Motor calibrado + geometría validada', color: '#f472b6', nota: 'simulado' },
   { clave: 'geometria', texto: 'Geometría privada importada', color: '#60a5fa', nota: 'archivo local' },
   { clave: 'ajustes', texto: 'Puntos ajustados a calle', color: '#fb7185', nota: 'sin ambigüedad' },
+  { clave: 'rutaEstrategia', texto: 'Ruta vigente por estrategia', color: '#22d3ee', nota: 'causal' },
+  { clave: 'ajustesEstrategia', texto: 'Puntos ajustados (estrategia)', color: '#fb7185', nota: 'simulado' },
+  { clave: 'gpsConservado', texto: 'GPS original conservado (estrategia)', color: '#f59e0b', nota: 'sin ajuste' },
+  { clave: 'eventosRecalculo', texto: 'Eventos de recálculo', color: '#a855f7', nota: 'activación simulada' },
   { clave: 'interrupciones', texto: 'Huecos de observación (> 15 s)', color: '#c084fc' },
   { clave: 'resync', texto: 'Resincronizaciones', color: '#f87171', nota: 'simuladas' },
 ]
@@ -130,8 +158,13 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
   const [dataset, setDataset] = useState<DatasetHistorial | null>(null)
   const [geometrias, setGeometrias] = useState<Record<string, readonly (readonly [number, number])[]> | null>(null)
   const [nombreGeometrias, setNombreGeometrias] = useState('')
+  const [estrategiasDataset, setEstrategiasDataset] = useState<Record<string, EstrategiaGeometriaRecalculo[]> | null>(null)
+  const [nombreEstrategias, setNombreEstrategias] = useState('')
+  const [errorEstrategias, setErrorEstrategias] = useState('')
+  const [estrategiaSeleccionada, setEstrategiaSeleccionada] = useState<'fija' | 'uno' | 'tres' | 'cinco'>('tres')
   const lecturaHistorial = useRef(0)
   const lecturaGeometrias = useRef(0)
+  const lecturaEstrategias = useRef(0)
   const [errorGeometrias, setErrorGeometrias] = useState('')
   const [nombreArchivo, setNombreArchivo] = useState('')
   const [error, setError] = useState('')
@@ -151,6 +184,7 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
   const contenedorMapaRef = useRef<HTMLDivElement>(null)
   const inputArchivoRef = useRef<HTMLInputElement>(null)
   const inputGeometriasRef = useRef<HTMLInputElement>(null)
+  const inputEstrategiasRef = useRef<HTMLInputElement>(null)
   const mapaRef = useRef<any>(null)
   const capaTilesRef = useRef<any>(null)
   const capaRutaRef = useRef<any>(null)
@@ -159,11 +193,20 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
   const capaResyncRef = useRef<any>(null)
   const capaGeometriaRef = useRef<any>(null)
   const capaAjustesRef = useRef<any>(null)
+  const capaRutaEstrategiaRef = useRef<any>(null)
+  const capaAjustesEstrategiaRef = useRef<any>(null)
+  const capaGpsConservadoRef = useRef<any>(null)
+  const capaEventosRecalculoRef = useRef<any>(null)
   const marcaObservadaRef = useRef<any>(null)
   const marcaActualRef = useRef<any>(null)
   const marcaLegadoRef = useRef<any>(null)
   const marcaCalibradoRef = useRef<any>(null)
   const marcaCalibradoCallesRef = useRef<any>(null)
+  const marcaEstrategiaRef = useRef<any>(null)
+  const marcaCalibradoVigenteRef = useRef<any>(null)
+  const firmaRutaEstrategiaRef = useRef('')
+  const estrategiaSeleccionadaRef = useRef<'fija' | 'uno' | 'tres' | 'cinco'>('tres')
+  const estrategiasReplayRef = useRef<{ id: string; replay: ResultadoEstrategiaHistorial }[]>([])
   const sliderRef = useRef<HTMLInputElement>(null)
   const tiempoTextoRef = useRef<HTMLSpanElement>(null)
   const tiempoTotalRef = useRef<HTMLSpanElement>(null)
@@ -185,6 +228,24 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
     () => recorridoActual && geometrias ? geometrias[recorridoActual.id] ?? null : null,
     [recorridoActual, geometrias],
   )
+  const estrategiasReplay = useMemo(() => {
+    if (!recorridoActual || !estrategiasDataset) return []
+    const definiciones = estrategiasDataset[recorridoActual.id] ?? []
+    const salida: { id: string; replay: ResultadoEstrategiaHistorial }[] = []
+    for (const definicion of definiciones) {
+      try {
+        salida.push({ id: definicion.id, replay: reproducirEstrategiaHistorial(recorridoActual.muestras, definicion) })
+      } catch {
+        // Una estrategia inválida se omite sin romper el resto de la comparación.
+      }
+    }
+    return salida
+  }, [recorridoActual, estrategiasDataset])
+  const estrategiaActiva = useMemo(
+    () => estrategiasReplay.find(e => e.id === estrategiaSeleccionada) ??
+      estrategiasReplay.find(e => e.id === 'tres') ?? estrategiasReplay[0] ?? null,
+    [estrategiasReplay, estrategiaSeleccionada],
+  )
   const resumenInmediato = useMemo(
     () => recorridoActual ? resumirRecorrido(recorridoActual.muestras) : null,
     [recorridoActual],
@@ -193,6 +254,7 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
     analisis,
     modo,
     resumenInmediato?.duracionMs ?? 0,
+    estrategiaActiva?.replay.motorCalibrado.duracionTotalVisualMs ?? 0,
   )
   const marcasTiempo = useMemo(() => {
     if (!recorridoActual || !resumenInmediato || duracionVisible <= 0) return []
@@ -211,7 +273,9 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
       }
     }
     if (analisis && modo !== 'observado' && capas.resync) {
-      const lista = metricasMotorPorModo(analisis, modo)?.marcasResync ?? []
+      const lista = modo === 'calibrado-vigente'
+        ? estrategiaActiva?.replay.motorCalibrado.marcasResync ?? []
+        : metricasMotorPorModo(analisis, modo)?.marcasResync ?? []
       for (const marca of lista.slice(0, 300)) {
         marcas.push({
           pct: marca.tRelMs / duracionVisible * 100,
@@ -221,12 +285,14 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
       }
     }
     return marcas.slice(0, 500)
-  }, [recorridoActual, resumenInmediato, analisis, modo, capas.resync, duracionVisible])
+  }, [recorridoActual, resumenInmediato, analisis, modo, capas.resync, duracionVisible, estrategiaActiva])
 
   useEffect(() => { velocidadRef.current = velocidad }, [velocidad])
   useEffect(() => { seguirRef.current = seguir }, [seguir])
   useEffect(() => { modoRef.current = modo }, [modo])
   useEffect(() => { capasRef.current = capas }, [capas])
+  useEffect(() => { estrategiaSeleccionadaRef.current = estrategiaSeleccionada }, [estrategiaSeleccionada])
+  useEffect(() => { estrategiasReplayRef.current = estrategiasReplay }, [estrategiasReplay])
   useEffect(() => {
     if (perfilInicial === 'calibrado') setModo('calibrado')
   }, [perfilInicial])
@@ -235,6 +301,7 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
     for (const marcador of [
       marcaObservadaRef.current, marcaActualRef.current, marcaLegadoRef.current,
       marcaCalibradoRef.current, marcaCalibradoCallesRef.current,
+      marcaEstrategiaRef.current, marcaCalibradoVigenteRef.current,
     ]) {
       if (marcador) cancelarResincronizacion(marcador)
     }
@@ -283,10 +350,53 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
         } else {
           marcaCalibradoCallesRef.current?.setLatLng([pCalibrado.lat, pCalibrado.lng])
         }
+        const replSeleccionada = estrategiasReplayRef.current.find(
+          e => e.id === estrategiaSeleccionadaRef.current,
+        ) ?? estrategiasReplayRef.current.find(e => e.id === 'tres') ?? estrategiasReplayRef.current[0] ?? null
+        const puntoEstrategia = replSeleccionada
+          ? posicionEstrategiaEnTiempo(replSeleccionada.replay, t)
+          : null
+        if (marcaEstrategiaRef.current) {
+          const destinoEstrategia = puntoEstrategia?.ajustado ?? [observada.lat, observada.lng]
+          marcaEstrategiaRef.current.setLatLng(destinoEstrategia)
+        }
+        const pCalibradoVigente = replSeleccionada
+          ? posicionMotorEnTiempo(replSeleccionada.replay.motorCalibrado.cuadros, t)
+          : pCalibrado
+        if (replSeleccionada) {
+          aplicarMotor(
+            marcaCalibradoVigenteRef.current,
+            pCalibradoVigente,
+            replSeleccionada.replay.motorCalibrado.cuadros,
+          )
+        } else {
+          marcaCalibradoVigenteRef.current?.setLatLng([pCalibrado.lat, pCalibrado.lng])
+        }
+        if (capaRutaEstrategiaRef.current) {
+          const evGeom = replSeleccionada
+            ? geometriaVigenteEnTiempo(replSeleccionada.replay.eventos, t)
+            : null
+          const firma = ruta.id + ':' + (replSeleccionada?.id ?? '') + ':' +
+            (evGeom ? String(evGeom.tActivacionRelMs) : 'sin-ruta')
+          if (firma !== firmaRutaEstrategiaRef.current) {
+            firmaRutaEstrategiaRef.current = firma
+            const grupo = capaRutaEstrategiaRef.current
+            grupo.clearLayers()
+            if (evGeom && evGeom.puntos.length >= 2) {
+              const L: typeof import('leaflet') = require('leaflet')
+              L.polyline(evGeom.puntos, {
+                color: '#22d3ee', weight: 3, opacity: 0.78, interactive: false,
+              }).addTo(grupo)
+            }
+          }
+        }
         if (modoRef.current === 'actual') posicionSeguir = pActual
         else if (modoRef.current === 'legado') posicionSeguir = pLegado
         else if (modoRef.current === 'calibrado') posicionSeguir = pCalibrado
         else if (modoRef.current === 'calibrado-calles') posicionSeguir = pCalibradoCalles
+        else if (modoRef.current === 'estrategia-recalculo' && puntoEstrategia) {
+          posicionSeguir = { lat: puntoEstrategia.ajustado[0], lng: puntoEstrategia.ajustado[1] }
+        } else if (modoRef.current === 'calibrado-vigente') posicionSeguir = pCalibradoVigente
       } else if (!permitirTransicion) {
         cancelarTransicionesHistorial()
       }
@@ -327,6 +437,10 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
       [capaGpsRef.current, c.gps],
       [capaGeometriaRef.current, c.geometria],
       [capaAjustesRef.current, c.ajustes],
+      [capaRutaEstrategiaRef.current, c.rutaEstrategia],
+      [capaAjustesEstrategiaRef.current, c.ajustesEstrategia],
+      [capaGpsConservadoRef.current, c.gpsConservado],
+      [capaEventosRecalculoRef.current, c.eventosRecalculo],
       [capaInterrupcionesRef.current, c.interrupciones],
       [capaResyncRef.current, c.resync && modoRef.current !== 'observado'],
     ]
@@ -341,6 +455,8 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
       [marcaLegadoRef.current, c.legado],
       [marcaCalibradoRef.current, c.calibrado],
       [marcaCalibradoCallesRef.current, c.calibradoCalles],
+      [marcaEstrategiaRef.current, c.estrategia && modoRef.current === 'estrategia-recalculo'],
+      [marcaCalibradoVigenteRef.current, c.calibradoVigente && modoRef.current === 'calibrado-vigente'],
     ]
     for (const [marca, visible] of marcas) {
       if (!marca) continue
@@ -371,10 +487,16 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
     marcaLegadoRef.current = L.circleMarker([LAT_INICIAL, LNG_INICIAL], estiloMarcador('#e5e7eb', 7))
     marcaCalibradoRef.current = L.circleMarker([LAT_INICIAL, LNG_INICIAL], estiloMarcador('#38bdf8', 7))
     marcaCalibradoCallesRef.current = L.circleMarker([LAT_INICIAL, LNG_INICIAL], estiloMarcador('#f472b6', 7))
+    marcaEstrategiaRef.current = L.circleMarker([LAT_INICIAL, LNG_INICIAL], estiloMarcador('#22d3ee', 7))
+    marcaCalibradoVigenteRef.current = L.circleMarker([LAT_INICIAL, LNG_INICIAL], estiloMarcador('#e879f9', 7))
     capaRutaRef.current = L.layerGroup()
     capaGpsRef.current = L.layerGroup()
     capaGeometriaRef.current = L.layerGroup()
     capaAjustesRef.current = L.layerGroup()
+    capaRutaEstrategiaRef.current = L.layerGroup()
+    capaAjustesEstrategiaRef.current = L.layerGroup()
+    capaGpsConservadoRef.current = L.layerGroup()
+    capaEventosRecalculoRef.current = L.layerGroup()
     capaInterrupcionesRef.current = L.layerGroup()
     capaResyncRef.current = L.layerGroup()
     setMapoListo(true)
@@ -386,6 +508,7 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
       for (const marcador of [
         marcaObservadaRef.current, marcaActualRef.current, marcaLegadoRef.current,
         marcaCalibradoRef.current, marcaCalibradoCallesRef.current,
+        marcaEstrategiaRef.current, marcaCalibradoVigenteRef.current,
       ]) {
         if (marcador) cancelarResincronizacion(marcador)
       }
@@ -396,6 +519,10 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
       capaGpsRef.current = null
       capaGeometriaRef.current = null
       capaAjustesRef.current = null
+      capaRutaEstrategiaRef.current = null
+      capaAjustesEstrategiaRef.current = null
+      capaGpsConservadoRef.current = null
+      capaEventosRecalculoRef.current = null
       capaInterrupcionesRef.current = null
       capaResyncRef.current = null
       marcaObservadaRef.current = null
@@ -403,6 +530,9 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
       marcaLegadoRef.current = null
       marcaCalibradoRef.current = null
       marcaCalibradoCallesRef.current = null
+      marcaEstrategiaRef.current = null
+      marcaCalibradoVigenteRef.current = null
+      firmaRutaEstrategiaRef.current = ''
       setMapoListo(false)
     }
   }, [])
@@ -469,13 +599,16 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
   // Ajusta la línea de tiempo a la duración total visual del modo elegido.
   useEffect(() => {
     if (!recorridoActual || !resumenInmediato) return
-    const duracion = duracionReproduccionHistorial(analisis, modo, resumenInmediato.duracionMs)
+    const duracion = duracionReproduccionHistorial(
+      analisis, modo, resumenInmediato.duracionMs,
+      estrategiaActiva?.replay.motorCalibrado.duracionTotalVisualMs ?? 0,
+    )
     duracionRef.current = duracion
     if (tiempoRef.current > duracion) tiempoRef.current = duracion
     if (sliderRef.current) sliderRef.current.max = String(Math.round(duracion))
     if (tiempoTotalRef.current) tiempoTotalRef.current.textContent = formatearTiempoRel(duracion)
     actualizarVistaTiempo(tiempoRef.current)
-  }, [analisis, modo, recorridoActual, resumenInmediato, actualizarVistaTiempo])
+  }, [analisis, modo, recorridoActual, resumenInmediato, actualizarVistaTiempo, estrategiaActiva])
 
   // Dibujo base de la ruta observada y capas estáticas.
   useEffect(() => {
@@ -584,6 +717,47 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
     sincronizarCapas()
   }, [geometriaActual, analisis, mapoListo, sincronizarCapas])
 
+  // Capas de estrategias de recálculo: puntos ajustados, GPS conservado y eventos.
+  useEffect(() => {
+    const grupoAjustes = capaAjustesEstrategiaRef.current
+    const grupoGps = capaGpsConservadoRef.current
+    const grupoEventos = capaEventosRecalculoRef.current
+    if (!grupoAjustes || !grupoGps || !grupoEventos) return
+    const L: typeof import('leaflet') = require('leaflet')
+    grupoAjustes.clearLayers()
+    grupoGps.clearLayers()
+    grupoEventos.clearLayers()
+    if (estrategiaActiva) {
+      const replay = estrategiaActiva.replay
+      for (const punto of replay.puntos) {
+        if (punto.motivo === 'ajustado') {
+          L.circleMarker([punto.ajustado[0], punto.ajustado[1]], {
+            radius: 2.8, color: '#ffffff', weight: 1, fillColor: '#fb7185',
+            fillOpacity: 0.9, opacity: 0.95, interactive: false,
+          }).addTo(grupoAjustes)
+        } else if (punto.motivo !== 'sin-geometria') {
+          L.circleMarker([punto.original[0], punto.original[1]], {
+            radius: 2, color: '#f59e0b', weight: 0, fillColor: '#f59e0b',
+            fillOpacity: 0.75, opacity: 0.8, interactive: false,
+          }).addTo(grupoGps)
+        }
+      }
+      for (const evento of replay.eventos) {
+        if (evento.tipo !== 'recalculo') continue
+        const orientativo = evento.puntos[0] ??
+          replay.puntos.find(p => p.tRelMs >= evento.tActivacionRelMs)?.ajustado ??
+          replay.puntos[replay.puntos.length - 1]?.ajustado
+        if (!orientativo) continue
+        L.circleMarker([orientativo[0], orientativo[1]], {
+          radius: 6, color: '#a855f7', weight: 2, fillColor: '#a855f7',
+          fillOpacity: 0.35, opacity: 0.95, interactive: false,
+        }).addTo(grupoEventos)
+      }
+    }
+    sincronizarCapas()
+    actualizarVistaTiempo(tiempoRef.current)
+  }, [estrategiaActiva, mapoListo, sincronizarCapas, actualizarVistaTiempo])
+
   useEffect(() => {
     sincronizarCapas()
   }, [capas, modo, analisis, mapoListo, sincronizarCapas])
@@ -656,9 +830,14 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
       setMapaExterno(false)
       cancelarTransicionesHistorial()
       ++lecturaGeometrias.current
+      ++lecturaEstrategias.current
       setGeometrias(null)
       setNombreGeometrias('')
       setErrorGeometrias('')
+      setEstrategiasDataset(null)
+      setNombreEstrategias('')
+      setErrorEstrategias('')
+      setEstrategiaSeleccionada('tres')
       setDataset(nuevoDataset)
       setNombreArchivo(archivo.name)
       setError('')
@@ -693,6 +872,29 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
       setErrorGeometrias('')
     } catch (err: any) {
       if (lectura === lecturaGeometrias.current) setErrorGeometrias(String(err?.message || err))
+    }
+  }
+
+  const alElegirEstrategias = async (evento: ChangeEvent<HTMLInputElement>) => {
+    const archivo = evento.target.files?.[0]
+    evento.target.value = ''
+    if (!archivo) return
+    const lectura = ++lecturaEstrategias.current
+    try {
+      if (!dataset) throw new Error('Primero seleccioná el historial.')
+      if (archivo.size > TAMANO_MAXIMO_RECALCULO_BYTES) {
+        throw new Error('El archivo de recálculo supera el tamaño máximo permitido')
+      }
+      const texto = await archivo.text()
+      if (lectura !== lecturaEstrategias.current) return
+      const documento = parsearGeometriasRecalculo(texto)
+      setEstrategiasDataset(indexarEstrategiasRecalculo(documento, dataset))
+      setNombreEstrategias(archivo.name)
+      setErrorEstrategias('')
+    } catch (err: any) {
+      if (lectura === lecturaEstrategias.current) {
+        setErrorEstrategias(String(err?.message || err))
+      }
     }
   }
 
@@ -745,6 +947,12 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
       calibradoCalles: nuevo === 'calibrado-calles' ? true : prev.calibradoCalles,
       geometria: nuevo === 'calibrado-calles' ? true : prev.geometria,
       ajustes: nuevo === 'calibrado-calles' ? true : prev.ajustes,
+      rutaEstrategia: nuevo === 'estrategia-recalculo' || nuevo === 'calibrado-vigente' ? true : prev.rutaEstrategia,
+      ajustesEstrategia: nuevo === 'estrategia-recalculo' ? true : prev.ajustesEstrategia,
+      gpsConservado: nuevo === 'estrategia-recalculo' ? true : prev.gpsConservado,
+      eventosRecalculo: nuevo === 'estrategia-recalculo' ? true : prev.eventosRecalculo,
+      estrategia: nuevo === 'estrategia-recalculo' ? true : prev.estrategia,
+      calibradoVigente: nuevo === 'calibrado-vigente' ? true : prev.calibradoVigente,
       resync: nuevo === 'observado' ? false : true,
     }))
   }
@@ -787,6 +995,8 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
             { valor: 'actual', texto: 'Motor actual · simulado' },
             { valor: 'calibrado', texto: 'Motor calibrado · simulado' },
             { valor: 'calibrado-calles', texto: 'Motor calibrado con geometría validada' },
+            { valor: 'estrategia-recalculo', texto: 'Estrategia de recálculo · simulada' },
+            { valor: 'calibrado-vigente', texto: 'Motor calibrado con geometría vigente' },
             { valor: 'legado', texto: 'Motor legado · simulado' },
           ]}
           onChange={v => cambiarModo(v as ModoReproductorHistorial)}
@@ -811,9 +1021,48 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
             Archivo local preparado con OSRM en loopback; el navegador no consulta OSRM ni servidores externos.
           </p>
         </div>
+        <div className="space-y-1.5 rounded-lg border border-fuchsia-400/20 bg-fuchsia-500/5 p-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-fuchsia-300">Estrategias de recálculo</span>
+            <button
+              type="button"
+              onClick={() => inputEstrategiasRef.current?.click()}
+              className="flex items-center gap-1 rounded-lg border border-fuchsia-400/30 bg-fuchsia-500/10 px-2 py-1 text-[10px] font-bold text-fuchsia-200 hover:bg-fuchsia-500/20"
+            >
+              <Upload size={12} /> Importar estrategias
+            </button>
+          </div>
+          <p className="text-[10px] text-slate-400 truncate">{nombreEstrategias || 'Sin archivo de estrategias cargado'}</p>
+          <p className="text-[10px] text-slate-400">
+            {estrategiasReplay.length
+              ? estrategiasReplay.length + ' estrategias disponibles para este recorrido'
+              : 'Sin estrategias para este recorrido'}
+          </p>
+          <Selector
+            etiqueta="Estrategia vigente"
+            valor={estrategiaSeleccionada}
+            opciones={[
+              { valor: 'fija', texto: 'Ruta inicial fija (0 recálculos)' },
+              { valor: 'uno', texto: 'Hasta 1 recálculo' },
+              { valor: 'tres', texto: 'Hasta 3 recálculos' },
+              { valor: 'cinco', texto: 'Hasta 5 recálculos' },
+            ]}
+            onChange={v => setEstrategiaSeleccionada(v as 'fija' | 'uno' | 'tres' | 'cinco')}
+          />
+          {errorEstrategias && <p className="text-[10px] text-rose-300">{errorEstrategias}</p>}
+          <p className="text-[10px] leading-relaxed text-slate-500">
+            Archivo privado preparado por CLI contra OSRM en loopback. Cada geometría se aplica desde su solicitud y activación simulada; sin red en el navegador.
+          </p>
+        </div>
+        {(modo === 'estrategia-recalculo' || modo === 'calibrado-vigente') && !estrategiaActiva && (
+          <div className="rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-1.5 text-[10px] text-amber-200">
+            Importá estrategias privadas preparadas por CLI para comparar ruta fija, 1, 3 y 5 recálculos y el motor calibrado con geometría vigente.
+          </div>
+        )}
         {modo === 'calibrado-calles' && !geometriaActual && (
           <div className="rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-1.5 text-[10px] text-amber-200">
             Importá geometrías privadas para comparar el motor calibrado con ajuste a calles; sin geometría se muestra el motor calibrado.
+            Validación visual del perfil actual vs calibrado 0.80 disponible en los modos simulados.
           </div>
         )}
         {modo !== 'observado' && (
@@ -1080,6 +1329,83 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
             </p>
           </section>
 
+          {estrategiasReplay.length > 0 && (
+            <section className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
+              <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-fuchsia-300">
+                <Activity size={12} /> Estrategias de recálculo · simulado
+              </div>
+              {(() => {
+                const orden = ['fija', 'uno', 'tres', 'cinco']
+                const porId = new Map(estrategiasReplay.map(e => [e.id, e.replay]))
+                return (
+                  <div className="space-y-2">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-[10px]">
+                        <thead className="text-slate-400">
+                          <tr>
+                            <th className="py-1 text-left font-bold">Estrategia</th>
+                            <th className="py-1 text-right font-bold">Puntos ajustados</th>
+                            <th className="py-1 text-right font-bold">GPS original conservado</th>
+                            <th className="py-1 text-right font-bold">Cobertura</th>
+                            <th className="py-1 text-right font-bold">Error lateral med. / P95 / máx.</th>
+                            <th className="py-1 text-right font-bold">Eventos recálculo</th>
+                            <th className="py-1 text-right font-bold">Solicitudes acumuladas</th>
+                            <th className="py-1 text-right font-bold">Presupuesto restante</th>
+                            <th className="py-1 text-right font-bold">Estado fallback</th>
+                            <th className="py-1 text-right font-bold">Tiempo cálculo</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {orden.map(id => {
+                            const rep = porId.get(id)
+                            if (!rep) return (
+                              <tr key={id} className="border-t border-white/5 text-slate-600">
+                                <td className="py-1">{id}</td>
+                                <td className="py-1 text-right" colSpan={9}>sin datos para este recorrido</td>
+                              </tr>
+                            )
+                            const m = rep.metricas
+                            return (
+                              <tr key={id} className={id === estrategiaActiva?.id ? 'border-t border-white/5 bg-fuchsia-500/10' : 'border-t border-white/5'}>
+                                <td className="py-1 font-bold text-fuchsia-200">{id === 'fija' ? 'Fija' : id === 'uno' ? 'Hasta 1' : id === 'tres' ? 'Hasta 3' : 'Hasta 5'}</td>
+                                <td className="py-1 text-right font-mono text-emerald-200">{m.puntosAjustados}/{m.puntosEvaluados}</td>
+                                <td className="py-1 text-right font-mono text-amber-200">{m.puntosConservadosGps}</td>
+                                <td className="py-1 text-right font-mono">{m.coberturaPct.toFixed(1)}%</td>
+                                <td className="py-1 text-right font-mono">{formatearMetros(m.lateralMedianaM)} / {formatearMetros(m.lateralP95M)} / {formatearMetros(m.lateralMaxM)}</td>
+                                <td className="py-1 text-right font-mono">{m.eventosRecalculo}</td>
+                                <td className="py-1 text-right font-mono">{m.solicitudesAcumuladas}</td>
+                                <td className="py-1 text-right font-mono">{m.presupuestoRestante}</td>
+                                <td className={'py-1 text-right font-mono ' + (m.estadoFallback ? 'text-rose-300' : 'text-emerald-300')}>{m.estadoFallback ? 'sí (' + m.fallbacks + ')' : 'no'}</td>
+                                <td className="py-1 text-right font-mono">{m.tiempoCalculoMs.toFixed(2)} ms</td>
+                              </tr>
+                            )
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                    {estrategiaActiva && (
+                      <div className="space-y-1 border-t border-white/5 pt-2 text-[10px] text-slate-400">
+                        <Dato etiqueta="Estrategia activa" valor={estrategiaActiva.id + ' · presupuesto ' + estrategiaActiva.replay.maxRecalculos + ' · usado ' + estrategiaActiva.replay.metricas.eventosRecalculo} />
+                        <Dato etiqueta="Ruta vigente" valor={estrategiaActiva.replay.eventos.filter(e => e.estado === 'ok').length + ' geometrías válidas; la activa se muestra en el mapa según el tiempo'} />
+                        <Dato etiqueta="Motor calibrado con geometría vigente (resyncs · latencia · atraso)" valor={
+                          String(estrategiaActiva.replay.motorCalibrado.resincronizaciones) + ' · ' +
+                          formatearDuracion(estrategiaActiva.replay.motorCalibrado.latenciaEstimadaMs) + ' · ' +
+                          formatearMetros(estrategiaActiva.replay.motorCalibrado.atrasoPromedioUltimaObservadaM)
+                        } />
+                        <Dato etiqueta="Motivos de ajuste (estrategia activa)" valor={Object.entries(estrategiaActiva.replay.metricas.motivos).map(([k, v]) => k + ': ' + v).join(' · ') || '—'} />
+                        <Dato etiqueta="Fallback / presupuesto restante" valor={(estrategiaActiva.replay.metricas.estadoFallback ? 'fallback activo' : 'sin fallback') + ' · restante ' + estrategiaActiva.replay.metricas.presupuestoRestante} />
+                      </div>
+                    )}
+                    <p className="text-[10px] leading-relaxed text-slate-500">
+                      Reproducción causal: cada geometría se aplica sólo desde su activación simulada; no se interpolan posiciones entre recálculos ni huecos.
+                      El archivo de estrategias es privado y no se sube a ningún servidor. Validación visual responsive del perfil actual vs calibrado 0.80 disponible con los modos simulados.
+                    </p>
+                  </div>
+                )
+              })()}
+            </section>
+          )}
+
           <section className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
             <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
               <FileText size={12} /> Privacidad y límites
@@ -1128,6 +1454,13 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
         accept=".json,application/json"
         className="hidden"
         onChange={alElegirGeometrias}
+      />
+      <input
+        ref={inputEstrategiasRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        onChange={alElegirEstrategias}
       />
 
       <header className="absolute top-3 left-3 right-3 z-40 flex flex-wrap items-center justify-between gap-2 pointer-events-none">

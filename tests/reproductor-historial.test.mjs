@@ -575,3 +575,38 @@ test('8B.2: la UI histórica permite modos calibrados, geometrías privadas y ca
   assert.doesNotMatch(ui, /\bfetch\s*\(/)
   assert.doesNotMatch(ui, /\/route\/v1\/|\/match\/v1\/|127\.0\.0\.1:5000/)
 })
+
+
+test('8B cierre: el historial permite importar estrategias de recálculo y compararlas causalmente', async () => {
+  const ui = await fs.readFile(new URL('../components/maptest/ReproductorHistorial.tsx', import.meta.url), 'utf8')
+  for (const patron of [
+    /parsearGeometriasRecalculo/,
+    /indexarEstrategiasRecalculo/,
+    /reproducirEstrategiaHistorial/,
+    /posicionEstrategiaEnTiempo/,
+    /geometriaVigenteEnTiempo/,
+    /Importar estrategias/,
+    /Estrategia de recálculo/,
+    /Motor calibrado con geometría vigente/,
+    /Ruta inicial fija \(0 recálculos\)/,
+    /Hasta 1 recálculo/,
+    /Hasta 3 recálculos/,
+    /Hasta 5 recálculos/,
+    /Ruta vigente/,
+    /Puntos ajustados/,
+    /GPS original conservado/,
+    /Eventos recálculo/,
+    /Solicitudes acumuladas/,
+    /Presupuesto restante/,
+    /Estado fallback/,
+    /Tiempo cálculo/,
+    /Validación visual del perfil actual vs calibrado 0.80/,
+    /setEstrategiasDataset\(null\)/,
+    /lecturaEstrategias/,
+  ]) {
+    assert.match(ui, patron)
+  }
+  assert.doesNotMatch(ui, /\bfetch\s*\(/)
+  assert.doesNotMatch(ui, /\/route\/v1\/|\/match\/v1\/|127\.0\.0\.1:5000/)
+  assert.match(ui, /md:/, 'layout responsive con panel lateral/móvil')
+})
