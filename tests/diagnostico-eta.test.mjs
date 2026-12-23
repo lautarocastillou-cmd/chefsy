@@ -18,6 +18,12 @@ const val = await import('../lib/validacion-terreno.ts')
 const diag = await import('../lib/diagnostico-eta.ts')
 const { LAT, T0, muestra, puntoNorte, escenarioNormal, datasetSintetico } = await import('./ayudas-terreno.mjs')
 
+test('9D.2: último movimiento expira aunque cada intervalo sea menor a 20 s', () => {
+  const puntos = [muestra(0, 0), muestra(5000, 50), muestra(10000, 50), muestra(20000, 50), muestra(20001, 50)]
+  assert.ok(diag.velocidadUltimoMovimiento20s(puntos, 3) > 9)
+  assert.equal(diag.velocidadUltimoMovimiento20s(puntos, 4), diag.VELOCIDAD_REFERENCIA_ALTERNATIVA_MS)
+})
+
 test('9D.2: alternativas causales comparan contra el estimador actual sin cambiar la línea base', () => {
   const normal = escenarioNormal()
   const ev = val.evaluarRecorridoValidacion(normal)

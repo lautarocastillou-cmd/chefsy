@@ -33,6 +33,20 @@ export const PROLONGACION_DETENCION_DIAGNOSTICO_MS = 60_000
 export const PASO_AVANCE_DIAGNOSTICO_M = 30
 export const REDUCCION_DISTANCIA_AVANCE_DIAGNOSTICO_M = 25
 
+// Medir desde el último avance confirmado para acumular pasos pequeños sin sumar jitter.
+export function crearRelojSinAvance() {
+  let ancla: MuestraLlegada | undefined
+  let distanciaAncla = 0
+  return (muestra: MuestraLlegada, distancia: number) => {
+    if (!ancla || distanciaEntrePuntosM(ancla, muestra) >= PASO_AVANCE_DIAGNOSTICO_M ||
+      distanciaAncla - distancia >= REDUCCION_DISTANCIA_AVANCE_DIAGNOSTICO_M) {
+      ancla = muestra
+      distanciaAncla = distancia
+    }
+    return Math.max(0, muestra.t - ancla.t)
+  }
+}
+
 export type IdAlternativaEta =
   | 'actual'
   | 'directa_6mps'
@@ -134,11 +148,12 @@ const cadenciaMedianaMuestras = (muestras: MuestraLlegada[]): number | null => {
   return medianaSimple(intervalos)
 }
 
-function velocidadUltimoMovimiento20s(
+export function velocidadUltimoMovimiento20s(
   muestras: MuestraLlegada[],
   indice: number,
 ): number {
   for (let j = indice; j > 0; j--) {
+    if (muestras[j - 1].t < muestras[indice].t - 20_000) break
     const dt = muestras[j].t - muestras[j - 1].t
     if (dt <= 0) continue
     if (dt > 20_000) break
@@ -300,8 +315,7 @@ export function evaluarAlternativasEtaRecorrido(
   let sinProgresoCausalMs = 0
   let sinProgresoMaximoPrevio = 0
   let muestrasAntesEntrada = 0
-  let ultimoAvanceT = inicioMs
-  let ultimaDistancia: number | null = null
+  const sinAvance = crearRelojSinAvance()
 
   for (let i = 0; i < muestras.length; i++) {
     const muestra = muestras[i]
@@ -309,15 +323,7 @@ export function evaluarAlternativasEtaRecorrido(
     const anterior = i > 0 ? muestras[i - 1] : null
     const huecoPrevio = anterior && muestra.t > anterior.t ? muestra.t - anterior.t : null
     const distanciaActual = distanciaEntrePuntosM(muestra, destino)
-    if (anterior) {
-      const distanciaPaso = distanciaEntrePuntosM(anterior, muestra)
-      const reduccion = ultimaDistancia !== null ? ultimaDistancia - distanciaActual : 0
-      if (distanciaPaso >= PASO_AVANCE_DIAGNOSTICO_M || reduccion >= REDUCCION_DISTANCIA_AVANCE_DIAGNOSTICO_M) {
-        ultimoAvanceT = muestra.t
-      }
-    }
-    sinProgresoCausalMs = Math.max(0, muestra.t - ultimoAvanceT)
-    ultimaDistancia = distanciaActual
+    sinProgresoCausalMs = sinAvance(muestra, distanciaActual)
     if (entradaReferenciaMs !== null && muestra.t < entradaReferenciaMs) {
       muestrasAntesEntrada++
       if (huecoPrevio !== null && huecoPrevio > 15_000) {

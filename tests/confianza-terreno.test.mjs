@@ -58,6 +58,7 @@ test('9D.3: políticas de confianza informan error y disponibilidad conjuntament
     assert.ok(p.nDisponible + p.ocultas === p.nBase)
     assert.ok(p.coberturaRangoUsadoPct !== null)
     assert.ok(p.amplitudRangoUsadaMedianaMs !== null)
+    assert.ok(p.amplitudRangoUsadaP90Ms >= p.amplitudRangoUsadaMedianaMs)
   }
   const base = result.llegada.politicas.find(p => p.politica.id === 'base')
   const combinada = result.llegada.politicas.find(p => p.politica.id === 'nd_combinada')
@@ -94,13 +95,23 @@ test('9D.3: señal dispersa, detención prolongada y orden incierto activan sus 
   const simultaneo = escenarioNormal()
   simultaneo.etiquetas = ['mediano', 'simultaneo']
   const soloSim = conf.evaluarConfianzaRecorrido(simultaneo, val.evaluarRecorridoValidacion(simultaneo))
-  assert.ok(soloSim.observaciones.every(o => o.banderaOrden))
+  assert.ok(soloSim.observaciones.every(o => !o.banderaOrden))
+  const segundo = { ...simultaneo, id: 'local-otro', enCaminoMs: T0 + 30_000, entregadoMs: T0 + 60_000 }
   const resSim = conf.evaluarConfianzaDataset({
-    formato: 'chefsy.historial-recorridos', version: 1, generadoEn: '2026-12-23T12:00:00.000Z',
-    origen: 'fixture-sintetico', advertencias: ['Privado'], recorridos: [simultaneo],
+    formato: 'chefsy.historial-recorridos', version: 2, generadoEn: '2026-12-23T12:00:00.000Z',
+    origen: 'fixture-sintetico', advertencias: ['Privado'], recorridos: [simultaneo, segundo],
   })
+  const observadas = resSim.recorridos[0].observaciones
+  assert.ok(observadas.some(o => o.banderaOrden))
+  for (const o of observadas) assert.equal(o.banderaOrden, o.tRelMs >= 30_000 && o.tRelMs < 60_000)
   const ndOrden = resSim.llegada.politicas.find(p => p.politica.id === 'nd_orden')
-  assert.equal(ndOrden.disponibilidadPct, 0)
-  assert.equal(ndOrden.nDisponible, 0)
-  assert.equal(ndOrden.maeMs, null)
+  assert.ok(ndOrden.disponibilidadPct > 0 && ndOrden.disponibilidadPct < 100)
+})
+
+test('9D.3: pasos cortos continuos no son una detención de 60 segundos', () => {
+  const r = escenarioNormal()
+  r.muestras = Array.from({ length: 65 }, (_, i) => muestra(i * 5000, Math.min(i * 10, 600)))
+  const obs = conf.evaluarConfianzaRecorrido(r).observaciones
+  assert.ok(obs.some(o => o.tRelMs > 120_000))
+  assert.ok(obs.every(o => !o.banderaDetencion))
 })

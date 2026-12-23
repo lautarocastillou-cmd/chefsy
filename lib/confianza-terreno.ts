@@ -22,14 +22,17 @@ import {
   type ObservacionEta,
 } from './validacion-terreno'
 import type { DatasetHistorial, RecorridoHistorial } from './historial-recorridos'
+import { crearRelojSinAvance } from './diagnostico-eta'
 import { evaluarDatasetValidacion, RADIO_ZONA_AMPLIADA_TERRENO_M, type ResultadoValidacionTerreno } from './validacion-terreno'
 
 export const BLOQUE_CONFIANZA_TERRENO = '9D.3 politicas de confianza y disponibilidad'
 export const UMBRAL_HUECO_SENAL_CAUSAL_MS = 20_000
 export const UMBRAL_DETENCION_PROLONGADA_CAUSAL_MS = 60_000
 export const VIGENCIA_HUECO_SENAL_CAUSAL_MS = 60_000
-export const PASO_AVANCE_CONFIANZA_M = 30
-export const REDUCCION_DISTANCIA_CONFIANZA_M = 25
+export {
+  PASO_AVANCE_DIAGNOSTICO_M as PASO_AVANCE_CONFIANZA_M,
+  REDUCCION_DISTANCIA_AVANCE_DIAGNOSTICO_M as REDUCCION_DISTANCIA_CONFIANZA_M,
+} from './diagnostico-eta'
 
 export type IdPoliticaConfianza =
   | 'base'
@@ -60,8 +63,8 @@ export const POLITICAS_CONFIANZA: readonly PoliticaConfianza[] = [
     descripcion: 'Devuelve N/D cuando una racha causal de baja movilidad alcanza 60 s.',
   },
   {
-    id: 'nd_orden', nombre: 'N/D si orden incierto', accion: 'ocultar',
-    descripcion: 'Devuelve N/D en pedidos simultáneos con orden de entrega incierto.',
+    id: 'nd_orden', nombre: 'N/D con otro pedido activo', accion: 'ocultar',
+    descripcion: 'Oculta mientras haya otro pedido activo observado del mismo cadete. El orden histórico final no demuestra qué orden se conocía en vivo.',
   },
   {
     id: 'nd_combinada', nombre: 'N/D combinada', accion: 'ocultar',
@@ -100,6 +103,7 @@ export type MetricasPolitica = MetricasEta & {
   amplitudRangoBaseMedianaMs: number | null
   amplitudRangoAmplioMedianaMs: number | null
   amplitudRangoUsadaMedianaMs: number | null
+  amplitudRangoUsadaP90Ms: number | null
 }
 
 export type ResultadoPoliticasPorTipo = {
@@ -217,6 +221,10 @@ function resumirPolitica(
     amplitudRangoBaseMedianaMs: amplitudBase,
     amplitudRangoAmplioMedianaMs: amplitudAmplia,
     amplitudRangoUsadaMedianaMs: usarAmplio ? amplitudAmplia : amplitudBase,
+    amplitudRangoUsadaP90Ms: redondear(cuantilPonderado(disponibles.flatMap(o => {
+      const valor = usarAmplio ? o.rangoAmplioAmplitudMs : o.rangoBaseAmplitudMs
+      return valor === null ? [] : [{ valor, peso: o.peso }]
+    }), 0.9)),
   }
 }
 
@@ -262,6 +270,7 @@ function rangoBase(
 export function evaluarConfianzaRecorrido(
   recorrido: RecorridoHistorial,
   evaluacionOpcional?: EvaluacionRecorridoValidacion,
+  itinerarios: readonly RecorridoHistorial[] = [],
 ): ResultadoConfianzaTerreno['recorridos'][number] {
   const evaluacion = evaluacionOpcional ?? evaluarRecorridoValidacion(recorrido)
   const peso = evaluacion.peso
@@ -298,8 +307,9 @@ export function evaluarConfianzaRecorrido(
   const estimador = crearEstimadorEtaReparto({ destino, ruta: null })
   const candidatosHorizonte = new Map<string, ObservacionPolitica>()
   let anterior: MuestraLlegada | null = null
-  let ultimoAvanceT = inicioMs
-  let ultimaDistancia: number | null = null
+  const sinAvance = crearRelojSinAvance()
+  const otros = itinerarios.filter(r => r.id !== recorrido.id && recorrido.grupoTrayectoria &&
+    r.grupoTrayectoria === recorrido.grupoTrayectoria && r.enCaminoMs !== undefined)
   let ultimoHuecoMayorFinT: number | null = null
 
   for (const muestra of muestras) {
@@ -309,14 +319,6 @@ export function evaluarConfianzaRecorrido(
       ultimoHuecoMayorFinT = muestra.t
     }
     const distanciaActual = distanciaEntrePuntosM(muestra, destino)
-    if (anterior) {
-      const distanciaPaso = distanciaEntrePuntosM(anterior, muestra)
-      const reduccion = ultimaDistancia !== null ? ultimaDistancia - distanciaActual : 0
-      if (distanciaPaso >= PASO_AVANCE_CONFIANZA_M || reduccion >= REDUCCION_DISTANCIA_CONFIANZA_M) {
-        ultimoAvanceT = muestra.t
-      }
-    }
-    ultimaDistancia = distanciaActual
     anterior = muestra
     if (evaluacion.senalInsuficiente || !estimacion.aceptada) continue
 
@@ -326,10 +328,12 @@ export function evaluarConfianzaRecorrido(
       muestra.t - ultimoHuecoMayorFinT <= VIGENCIA_HUECO_SENAL_CAUSAL_MS
     const banderaSenal = (huecoPrevio !== null && huecoPrevio > UMBRAL_HUECO_SENAL_CAUSAL_MS) ||
       huecoReciente || precisionBaja
-    const sinProgresoCausalMs = Math.max(0, muestra.t - ultimoAvanceT)
+    const sinProgresoCausalMs = sinAvance(muestra, distanciaActual)
     const banderaDetencion = sinProgresoCausalMs >= UMBRAL_DETENCION_PROLONGADA_CAUSAL_MS &&
       distanciaActual > RADIO_ZONA_AMPLIADA_TERRENO_M
-    const banderaOrden = recorrido.etiquetas.includes('simultaneo')
+    // La etiqueta retrospectiva puede incluir pedidos que aún no salieron.
+    const banderaOrden = otros.some(r => r.enCaminoMs! <= muestra.t &&
+      (r.entregadoMs === undefined || muestra.t < r.entregadoMs))
 
     const objetivos: { tipo: 'llegada' | 'confirmacion'; ms: number | null; eta: number | null }[] = [
       { tipo: 'llegada', ms: evaluacion.referencia.entradaRadioMs, eta: estimacion.etaLlegadaMs },
@@ -392,12 +396,12 @@ export function evaluarConfianzaDataset(
   const resultado = evaluacion ?? evaluarDatasetValidacion(dataset)
   const evaluacionesPorId = new Map(resultado.recorridos.map(r => [r.id, r]))
   const recorridos = dataset.recorridos.map(rec =>
-    evaluarConfianzaRecorrido(rec, evaluacionesPorId.get(rec.id)),
+    evaluarConfianzaRecorrido(rec, evaluacionesPorId.get(rec.id), dataset.recorridos),
   )
   const todas = recorridos.flatMap(r => r.observaciones)
   return {
     bloque: BLOQUE_CONFIANZA_TERRENO,
-    nota: 'Comparación conjunta de error y disponibilidad. Las políticas devuelven N/D o amplían rangos en forma experimental; no son producción. La disponibilidad se pondera igual que las métricas y se expresa respecto de las predicciones base del estimador.',
+    nota: 'Disponibilidad ponderada respecto de predicciones evaluables. Para entrada se ensaya un margen de ±35 % (mínimo ±60 s, piso cero). Para confirmación se usa el rango del estimador. La variante amplia usa de 0 a dos veces la ETA, con máximo de al menos 5 min, en casos marcados.',
     totalRecorridos: recorridos.length,
     recorridosSenalInsuficiente: resultado.senalInsuficiente,
     politicas: POLITICAS_CONFIANZA,

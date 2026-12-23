@@ -119,20 +119,20 @@ Observado en el piloto: 1 permanencia compatible, 12 casos con evidencia física
 | Último movimiento 20 s | 449 | 99,2 s | 35,4 s | 263,1 s | 477,0 s | +23,4 s |
 | Mediana ventana 45 s | 449 | 79,6 s | 28,4 s | 183,1 s | 362,0 s | +5,8 s |
 
-Caso crítico `local-0012` (simultáneo): a 5 minutos de la entrada, el error actual fue de 1.785.061 ms (~29 min 45 s). El contexto muestra 110,98 s sin progreso causal, velocidad estimada 1,5 m/s y una ventana de 45 s con sólo 3 muestras tras huecos previos; la predicción directa a 6 m/s reduce el error a ~208,5 s. Se reporta como caso para revisión, sin recalibrar todavía el estimador.
+En `local-0012` el error en el horizonte de 5 minutos fue de 1.785.061 ms (29 min 45 s). Al medir desde la última posición con avance acumulado, la muestra evaluada registra avance y el contador se reinicia a cero. La velocidad estimada es 1,5 m/s con solo tres muestras en 45 s. La alternativa directa a 6 m/s reduce el error a 208,5 s en este caso puntual. La alternativa de último movimiento exige que ambos extremos del intervalo estén dentro de los últimos 20 s.
 
 ### 9D.3 — Políticas experimentales de confianza
 
-`lib/confianza-terreno.ts` evalúa políticas que devuelven N/D o amplían rangos ante señal insuficiente, detención prolongada (sin progreso causal) u orden incierto (simultáneo). Sobre 449 predicciones base de entrada:
+`lib/confianza-terreno.ts` considera otro pedido activo del mismo cadete desde su salida hasta el cierre administrativo. Es una aproximación con los pedidos disponibles en el piloto. La etiqueta de solape retrospectiva y el orden final no intervienen en la decisión. Para entrada se ensaya un margen del 35 % con mínimo de 60 s por lado y piso cero. La variante amplia usa desde cero hasta el mayor entre 5 minutos y el doble de la ETA en casos marcados. Para confirmación se usa el rango de 9A.1 como base.
 
-| Política | Disponibilidad | n | MAE | Cobertura de rango | Amplitud mediana |
-|---|---|---|---|---|---|
-| Estimador actual | 100,0 % | 449 | 80,8 s | 81,0 % | 120,0 s |
-| N/D si señal insuficiente | 88,1 % | 389 | 63,6 s | 84,6 % | 120,0 s |
-| N/D si detención prolongada | 99,1 % | 442 | 75,1 s | 81,3 % | 120,0 s |
-| N/D si orden incierto | 72,7 % | 229 | 59,6 s | 87,3 % | 120,0 s |
-| N/D combinada | 65,0 % | 205 | 46,8 s | 91,2 % | 120,0 s |
-| Rangos amplios en marcados | 100,0 % | 449 | 80,8 s | 91,9 % | 195,1 s |
+| Política de entrada | Disponibilidad ponderada | n | MAE | Cobertura de rango | Amplitud mediana | Amplitud P90 |
+|---|---|---|---|---|---|---|
+| Estimador actual | 100 % | 449 | 80,8 s | 81,0 % | 120 s | 342,7 s |
+| N/D si señal insuficiente | 88,05 % | 389 | 63,6 s | 84,6 % | 120 s | 308,6 s |
+| N/D si detención prolongada | 99,47 % | 445 | 77,8 s | 81,2 % | 120 s | 340,7 s |
+| N/D con otro pedido activo | 83,24 % | 317 | 65,2 s | 84,75 % | 120 s | 312,0 s |
+| N/D combinada | 73,24 % | 274 | 50,3 s | 89,39 % | 120 s | 287,0 s |
+| Rangos amplios en marcados | 100 % | 449 | 80,8 s | 90,22 % | 156,2 s | 831,9 s |
 
 La disponibilidad se informa junto al error para no presentar mejoras que sólo oculten casos difíciles. Las políticas son exploratorias y no se activaron en producción. La ETA de confirmación tiene sólo 29 observaciones sobre un recorrido con referencia de permanencia; no permite conclusiones firmes.
 

@@ -172,7 +172,7 @@ function renderizarInforme(reporte) {
         c.id, c.etiquetaHorizonte, fmtMs(c.errorActualMs), ...alt,
         fmtMs(c.tRelMuestraMs), fmtM(c.contexto.distanciaDestinoM),
         c.contexto.huecoPrevioMs === null ? 'N/D' : fmtMs(c.contexto.huecoPrevioMs),
-        fmtMs(c.contexto.detencionCausalMs), c.contexto.velocidadActualMs === null ? 'N/D' : fmtNum(c.contexto.velocidadActualMs, 2) + ' m/s',
+        fmtMs(c.contexto.sinProgresoCausalMs), c.contexto.velocidadActualMs === null ? 'N/D' : fmtNum(c.contexto.velocidadActualMs, 2) + ' m/s',
         c.contexto.muestrasEnVentana45s,
       ].join(' | ') + ' |')
     }
@@ -214,13 +214,14 @@ function renderizarInforme(reporte) {
     lineas.push('')
     lineas.push('### ' + titulo + ' (base n=' + bloque.totalObservacionesBase + ', peso=' + fmtNum(bloque.pesoBase, 2) + ')')
     lineas.push('')
-    lineas.push('| Política | Disponibilidad | n disponible | Peso disponible | MAE | Mediana | P90 | P95 | Cobertura rango usado | Amplitud rango usado |')
-    lineas.push('|---|---|---|---|---|---|---|---|---|---|')
+    lineas.push('| Política | Disponibilidad | n disponible | Peso disponible | MAE | Mediana | P90 | P95 | Cobertura rango usado | Amplitud mediana | Amplitud P90 |')
+    lineas.push('|---|---|---|---|---|---|---|---|---|---|---|')
     for (const p of bloque.politicas) {
       lineas.push('| ' + [
         p.politica.nombre, fmtPct(p.disponibilidadPct), p.nDisponible, fmtNum(p.pesoDisponible, 2),
         fmtMs(p.maeMs), fmtMs(p.medianaMs), fmtMs(p.p90Ms), fmtMs(p.p95Ms),
         fmtPct(p.coberturaRangoUsadoPct), fmtMs(p.amplitudRangoUsadaMedianaMs),
+        fmtMs(p.amplitudRangoUsadaP90Ms),
       ].join(' | ') + ' |')
     }
   }
