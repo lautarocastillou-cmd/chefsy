@@ -67,6 +67,8 @@ const ESCENARIOS = [
   { id: 'lento_2_5s', velocidadMs: 4, intervaloMs: 2500, distanciaM: 1200, ruidoM: 4, precisionM: 10, paradaMs: 40000, lateralDestinoM: 0, esperaConfirmacion: true, semillaBase: 37 },
   { id: 'rapido_8s', velocidadMs: 8, intervaloMs: 8000, distanciaM: 2200, ruidoM: 5, precisionM: 12, paradaMs: 0, lateralDestinoM: 0, esperaConfirmacion: true, semillaBase: 41 },
   { id: 'paso_sin_parar', velocidadMs: 10, intervaloMs: 2500, distanciaM: 1200, ruidoM: 2, precisionM: 8, paradaMs: 0, lateralDestinoM: 80, esPaso: true, esperaConfirmacion: false, semillaBase: 53 },
+  { id: 'paso_lento', velocidadMs: 4, intervaloMs: 5000, distanciaM: 1200, ruidoM: 2, precisionM: 8, paradaMs: 0, lateralDestinoM: 0, esPaso: true, esperaConfirmacion: false, semillaBase: 71 },
+  { id: 'semaforo_80m', velocidadMs: 6, intervaloMs: 5000, distanciaM: 1200, ruidoM: 2, precisionM: 8, paradaMs: 30000, lateralDestinoM: 0, esPaso: true, esperaConfirmacion: false, semillaBase: 73 },
   { id: 'precision_deficiente', velocidadMs: 6, intervaloMs: 5000, distanciaM: 1000, ruidoM: 15, precisionM: 90, paradaMs: 0, lateralDestinoM: 0, esperaConfirmacion: false, semillaBase: 67 },
 ]
 
@@ -78,19 +80,18 @@ function trayectoriaSintetica(esc, semilla) {
   const rng = rngDe(esc.semillaBase * 1000 + semilla)
   const v = esc.velocidadMs
   const D = esc.distanciaM
-  const mitad = D / 2
+  const mitad = esc.esPaso ? D - 80 : D / 2
   const t1 = (mitad / v) * 1000
   const tDestino = (D / v) * 1000 + esc.paradaMs
   const tEntrada = esc.esPaso ? null : esc.paradaMs + Math.max(0, (D - RADIO_ENTRADA) / v * 1000)
-  const tConfirmacion = tEntrada === null ? null : tEntrada + PERMANENCIA
+  const tConfirmacion = tEntrada === null ? null : tDestino + PERMANENCIA
   const norteEn = t => {
-    if (esc.esPaso) return v * t / 1000
     if (t <= t1) return v * t / 1000
     if (t <= t1 + esc.paradaMs) return mitad
-    if (t <= tDestino) return mitad + v * (t - t1 - esc.paradaMs) / 1000
+    if (esc.esPaso || t <= tDestino) return mitad + v * (t - t1 - esc.paradaMs) / 1000
     return D
   }
-  const duracionMs = esc.esPaso ? (D + 500) / v * 1000 : tDestino + PERMANENCIA + 25000
+  const duracionMs = esc.esPaso ? (D + 500) / v * 1000 + esc.paradaMs : tDestino + PERMANENCIA + 25000
   const muestras = []
   for (let t = 0; t <= duracionMs + 1e-6; t += esc.intervaloMs) {
     const norte = norteEn(t)
@@ -145,7 +146,7 @@ function evaluarSemilla(esc, semilla) {
           sinDatos++
         }
       }
-      if (muestra.t < tray.tConfirmacion - 500 && !est.llegada.confirmada) {
+      if (esc.esperaConfirmacion && muestra.t < tray.tConfirmacion - 500) {
         if (est.etaConfirmacionMs !== null && est.rangoMinMs !== null && est.rangoMaxMs !== null) {
           const real = tray.tConfirmacion - muestra.t
           erroresConfirmacion.push(est.etaConfirmacionMs - real)
@@ -157,6 +158,7 @@ function evaluarSemilla(esc, semilla) {
     }
   }
   return {
+    tray,
     confirmadaEnMs,
     ultima,
     actualizaciones,
@@ -170,10 +172,10 @@ function evaluarSemilla(esc, semilla) {
   }
 }
 
-function resumirEscenario(esc, semillas) {
-  const filas = []
-  for (let s = 1; s <= semillas; s++) filas.push({ ...evaluarSemilla(esc, s), tray: trayectoriaSintetica(esc, s) })
-  const confirmadas = filas.filter(f => f.confirmadaEnMs !== null)
+function resumirEscenario(esc, filas) {
+  const semillas = filas.length
+  const detectadas = filas.filter(f => f.confirmadaEnMs !== null)
+  const confirmadas = detectadas.filter(f => esc.esperaConfirmacion && f.confirmadaEnMs >= f.tray.tDestino)
   const retrasosConfirmacion = confirmadas
     .filter(f => f.tray.tConfirmacion !== null)
     .map(f => f.confirmadaEnMs - f.tray.tConfirmacion)
@@ -199,7 +201,8 @@ function resumirEscenario(esc, semillas) {
     },
     confirmacionesEsperadas: esc.esperaConfirmacion ? semillas : 0,
     confirmaciones,
-    falsosPositivos: esc.esperaConfirmacion ? 0 : confirmaciones,
+    falsosPositivos: detectadas.length - confirmaciones,
+    anticipadas: confirmadas.filter(f => f.confirmadaEnMs < f.tray.tConfirmacion).length,
     confirmacionesPerdidas: esc.esperaConfirmacion ? semillas - confirmaciones : 0,
     retrasoConfirmacionMedianoMs: red(med(retrasosConfirmacion), 0),
     retrasoConfirmacionP90Ms: red(q(retrasosConfirmacion, 0.9), 0),
@@ -261,7 +264,7 @@ async function perfilLocal() {
 async function main() {
   const inicio = performance.now()
   const semillas = RAPIDO ? 4 : 10
-  const escenarios = ESCENARIOS.map(esc => resumirEscenario(esc, semillas))
+  const escenarios = []
   const perfil = await perfilLocal()
   const todas = escenarios
   const erroresLlegadaTotales = []
@@ -270,6 +273,7 @@ async function main() {
   for (const esc of ESCENARIOS) {
     const filas = []
     for (let s = 1; s <= semillas; s++) filas.push(evaluarSemilla(esc, s))
+    escenarios.push(resumirEscenario(esc, filas))
     const esArrival = !esc.esPaso
     for (const f of filas) {
       if (esArrival) {
@@ -293,6 +297,7 @@ async function main() {
     semillas,
     escenarios,
     sintesis: {
+      anticipadas: todas.reduce((n, e) => n + e.anticipadas, 0),
       confirmacionesEsperadas,
       confirmaciones,
       falsosPositivos,
@@ -329,6 +334,8 @@ async function main() {
   lineas.push('- Perfil local: ' + (perfil.disponible ? JSON.stringify(perfil) : 'no disponible (' + (perfil.motivo || 'sin datos') + ')'))
   lineas.push('')
   lineas.push('## Deteccion de llegada')
+  lineas.push('Entrada al radio de 90 m y parada en destino se miden por separado. Referencia de confirmacion = parada + 15 s. Una deteccion antes de parar cuenta como falso positivo.')
+  lineas.push('Confirmaciones despues de parar pero antes de 15 s de reposo: ' + reporte.sintesis.anticipadas)
   lineas.push('')
   lineas.push('| Escenario | Esperadas | Confirmadas | Falsos positivos | Perdidas | Retraso confirmacion med. / P90 (ms) |')
   lineas.push('|' + '---|'.repeat(6))

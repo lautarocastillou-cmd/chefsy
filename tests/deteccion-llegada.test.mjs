@@ -115,6 +115,28 @@ test('9A llegada: huecos largos y dispersión excesiva reinician la permanencia'
   assert.equal(r.confirmada, false)
 })
 
+test('9A llegada: paso lento, ida y vuelta y semáforo a 80 m no confirman', () => {
+  for (const posiciones of [
+    [920, 940, 960, 980, 1000, 1020, 1040, 1060, 1080, 1100, 1120],
+    [930, 1080, 930, 930],
+    Array(16).fill(920),
+  ]) {
+    const d = crearDetectorLlegada(destino)
+    posiciones.forEach((norte, i) => assert.equal(d.procesar(m(i * 5000, norte)).confirmada, false))
+  }
+})
+
+test('9A llegada: acepta tres latidos cada 45 s y congela la permanencia al confirmar', () => {
+  const d = crearDetectorLlegada(destino)
+  d.procesar(m(0, 1000))
+  assert.equal(d.procesar(m(45000, 1000)).confirmada, false)
+  assert.equal(d.procesar(m(90000, 1000)).confirmada, true)
+  assert.equal(d.procesar(m(120000, 1400)).tiempoEnZonaMs, 90000)
+  const previo = d.estado()
+  d.procesar(m(1000, 990))
+  assert.deepEqual(d.estado(), previo)
+})
+
 test('9A llegada: procesamiento estrictamente causal y reinicio limpio', () => {
   const muestras = []
   let t = 0

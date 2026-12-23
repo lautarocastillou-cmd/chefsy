@@ -22,12 +22,14 @@ test('9A: evaluación CLI offline entrega JSON/markdown sintéticos sin red ni c
   assert.equal(json.bloque, '9A experimental')
   assert.equal(json.semillas, 4)
   assert.deepEqual(json.escenarios.map(e => e.id), [
-    'base_5s', 'ruido_5s', 'lento_2_5s', 'rapido_8s', 'paso_sin_parar', 'precision_deficiente',
+    'base_5s', 'ruido_5s', 'lento_2_5s', 'rapido_8s', 'paso_sin_parar', 'paso_lento', 'semaforo_80m', 'precision_deficiente',
   ])
   assert.equal(json.sintesis.confirmacionesEsperadas, 16)
   assert.equal(json.sintesis.confirmaciones, 16)
   assert.equal(json.sintesis.falsosPositivos, 0)
   assert.equal(json.sintesis.confirmacionesPerdidas, 0)
+  assert.equal(json.escenarios[0].retrasoConfirmacionMedianoMs, 0)
+  assert.equal(json.escenarios.at(-1).etaConfirmacionMaeMs, null)
   assert.ok(json.sintesis.actualizaciones > 1000)
   assert.ok(json.sintesis.cpuPromedioMsMuestra > 0)
   assert.ok(json.sintesis.coberturaRangoPct > 50)

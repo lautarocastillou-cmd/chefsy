@@ -150,8 +150,7 @@ export function crearEstimadorEtaReparto(opciones: {
     const llegada = detectorLlegada.procesar(m)
     if (!llegada.aceptada) {
       if (ultimaEstimacion) {
-        ultimaEstimacion = { ...ultimaEstimacion, aceptada: false, motivo: llegada.motivo, llegada }
-        return ultimaEstimacion
+        return { ...ultimaEstimacion, aceptada: false, motivo: llegada.motivo, llegada }
       }
       return sinDatos(false, llegada.motivo, llegada)
     }
@@ -160,7 +159,13 @@ export function crearEstimadorEtaReparto(opciones: {
       return ultimaEstimacion
     }
 
-    historial.push({ lat: m.lat, lng: m.lng, t: m.t, precision: m.precision })
+    const precisa = llegada.motivo !== 'precision-insuficiente'
+    const previa = historial[historial.length - 1]
+    if (!precisa || (previa && m.t - previa.t > ventanaVelocidadMs)) {
+      historial = []
+      velocidadEma = null
+    }
+    if (precisa) historial.push({ lat: m.lat, lng: m.lng, t: m.t, precision: m.precision })
     historial = historial
       .filter(pt => pt.t >= m.t - ventanaVelocidadMs && pt.t <= m.t)
       .slice(-maxMuestras)
@@ -198,7 +203,7 @@ export function crearEstimadorEtaReparto(opciones: {
     const precisionM = typeof m.precision === 'number' && Number.isFinite(m.precision) && m.precision >= 0
       ? m.precision
       : null
-    const precisionBaja = precisionM !== null && precisionM > precisionBajaM
+    const precisionBaja = !precisa || (precisionM !== null && precisionM > precisionBajaM)
       || (m.precision !== null && m.precision !== undefined &&
           (typeof m.precision !== 'number' || !Number.isFinite(m.precision) || m.precision < 0))
 
@@ -209,7 +214,7 @@ export function crearEstimadorEtaReparto(opciones: {
       fuenteDistancia = 'llegada'
     } else if (ruta && ruta.length >= 2 && totalRutaM > 0) {
       const avanceM = avanceEnRuta(m)
-      if (avanceM !== null) {
+      if (avanceM !== null && totalRutaM - avanceM + 1 >= (llegada.distanciaM ?? 0)) {
         distanciaRestanteM = Math.max(0, totalRutaM - avanceM)
         fuenteDistancia = 'ruta'
       }
@@ -240,7 +245,8 @@ export function crearEstimadorEtaReparto(opciones: {
       estado = 'llegada-confirmada'
       motivo = 'llegada-confirmada'
     } else {
-      const distanciaHastaZonaM = Math.max(0, distanciaRestanteM - radioEntradaM)
+      const distanciaHastaZonaM = Math.max(0, distanciaRestanteM -
+        radioEntradaM * (fuenteDistancia === 'directa' ? factorDesvioDirecto : 1))
       const tiempoViajeMs = Math.round((distanciaHastaZonaM / Math.max(0.1, velocidadEstimadaMs)) * 1000)
       etaLlegadaMs = llegada.dentroRadioEntrada ? 0 : Math.max(0, tiempoViajeMs)
       const permanenciaRestanteMs = llegada.dentroRadioEntrada && llegada.entradaEnMs !== null
@@ -248,16 +254,19 @@ export function crearEstimadorEtaReparto(opciones: {
         : permanenciaMinMs
       etaConfirmacionMs = llegada.dentroRadioEntrada
         ? permanenciaRestanteMs
-        : Math.max(0, etaLlegadaMs + permanenciaMinMs)
+        : Math.round(distanciaRestanteM / velocidadEstimadaMs * 1000) + permanenciaMinMs
+      // Cero es exclusivo de una confirmación efectiva. Pueden faltar
+      // lecturas independientes aunque el mínimo temporal ya se cumplió.
+      if (etaConfirmacionMs === 0) etaConfirmacionMs = null
       const margen = confianza === 'alta'
         ? margenIncertidumbre
         : confianza === 'media'
           ? Math.min(0.65, margenIncertidumbre * 1.35)
           : Math.min(0.9, margenIncertidumbre * 1.8)
-      const incertidumbre = Math.round(etaConfirmacionMs * margen) +
+      const incertidumbre = Math.round((etaConfirmacionMs ?? 0) * margen) +
         (confianza === 'alta' ? 5000 : confianza === 'media' ? 10_000 : 20_000)
-      rangoMinMs = Math.max(0, etaConfirmacionMs - incertidumbre)
-      rangoMaxMs = etaConfirmacionMs + incertidumbre
+      rangoMinMs = etaConfirmacionMs === null ? null : Math.max(0, etaConfirmacionMs - incertidumbre)
+      rangoMaxMs = etaConfirmacionMs === null ? null : etaConfirmacionMs + incertidumbre
       if (llegada.dentroRadioEntrada || distanciaRestanteM <= Math.max(radioEntradaM * 2, 250)) {
         estado = 'llegando'
       }

@@ -54,7 +54,7 @@ test('9A ETA: usa ruta y velocidad derivada de posiciones de forma causal', () =
   assert.equal(r0.estado, 'en-camino')
   assert.ok(r0.etaLlegadaMs > 0)
   assert.ok(Math.abs((r0.etaLlegadaMs ?? 0) - Math.round((1000 - 90) / 5.2 * 1000)) <= 1)
-  assert.equal(r0.etaConfirmacionMs, (r0.etaLlegadaMs ?? 0) + 15_000)
+  assert.equal(r0.etaConfirmacionMs, Math.round(1000 / 5.2 * 1000) + 15_000)
   assert.ok(r0.rangoMinMs !== null && r0.rangoMaxMs !== null)
   assert.ok(r0.rangoMinMs <= r0.etaConfirmacionMs && r0.etaConfirmacionMs <= r0.rangoMaxMs)
 
@@ -64,12 +64,13 @@ test('9A ETA: usa ruta y velocidad derivada de posiciones de forma causal', () =
   assert.equal(r1.confianza, 'alta')
   assert.ok(Math.abs((r1.distanciaRestanteM ?? 0) - 975) < 0.5)
   assert.ok(Math.abs((r1.etaLlegadaMs ?? 0) - 177_000) <= 1)
-  assert.equal(r1.etaConfirmacionMs, 177_000 + 15_000)
+  assert.equal(r1.etaConfirmacionMs, 195_000 + 15_000)
   assert.ok(r1.rangoMinMs <= r1.etaConfirmacionMs && r1.etaConfirmacionMs <= r1.rangoMaxMs)
 
   // Un duplicado no altera la última estimación ni avanza el estado.
   const dup = estimador.actualizar(m(5000, 25))
   assert.equal(dup.aceptada, false)
+  assert.deepEqual(estimador.estado(), r1)
   assert.equal(dup.etaConfirmacionMs, r1.etaConfirmacionMs)
   assert.equal(estimador.estado().etaConfirmacionMs, r1.etaConfirmacionMs)
 
@@ -126,6 +127,27 @@ test('9A ETA: al confirmar llegada el tiempo restante y la confirmación quedan 
   assert.equal(r.rangoMaxMs, 0)
   assert.equal(r.distanciaRestanteM, 0)
   assert.equal(r.fuenteDistancia, 'llegada')
+})
+
+test('9A ETA: un hueco o un punto impreciso no arrastran velocidad ni confianza', () => {
+  const e = crearEstimadorEtaReparto({ destino, ruta })
+  e.actualizar(m(0, 0))
+  assert.equal(e.actualizar(m(5000, 50)).velocidadEstimadaMs, 10)
+  assert.equal(e.actualizar(m(80000, 100)).fuenteVelocidad, 'referencia')
+  assert.equal(e.actualizar(m(85000, 500, 0, { precision: 65 })).confianza, 'baja')
+  assert.equal(e.actualizar(m(90000, 150)).fuenteVelocidad, 'referencia')
+})
+
+test('9A ETA: ruta truncada no anticipa llegada y dos latidos no confirman', () => {
+  const e = crearEstimadorEtaReparto({ destino, ruta: [p(0), p(100)] })
+  const inicial = e.actualizar(m(0, 100))
+  assert.equal(inicial.fuenteDistancia, 'directa')
+  assert.ok(inicial.etaLlegadaMs > 0)
+  e.actualizar(m(100000, 1000))
+  const pendiente = e.actualizar(m(145000, 1000))
+  assert.equal(pendiente.etaConfirmacionMs, null)
+  assert.equal(pendiente.rangoMaxMs, null)
+  assert.equal(e.actualizar(m(190000, 1000)).estado, 'llegada-confirmada')
 })
 
 test('9A ETA: reinicio limpio y estado actual accesible', () => {

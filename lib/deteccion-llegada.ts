@@ -45,6 +45,8 @@ export type OpcionesDetectorLlegada = {
   permanenciaMinMs?: number
   muestrasMinimas?: number
   dispersionMaximaM?: number
+  radioConfirmacionM?: number
+  desplazamientoMaximoM?: number
   huecoMaximoMs?: number
   precisionMaximaM?: number
 }
@@ -85,7 +87,9 @@ export function crearDetectorLlegada(
   const radioSalidaM = Math.max(radioZonaM, opciones.radioSalidaM ?? 180)
   const permanenciaMinMs = Math.max(0, opciones.permanenciaMinMs ?? 15_000)
   const muestrasMinimas = Math.max(1, Math.floor(opciones.muestrasMinimas ?? 3))
-  const dispersionMaximaM = Math.max(0, opciones.dispersionMaximaM ?? 120)
+  const dispersionMaximaM = Math.max(0, opciones.dispersionMaximaM ?? 40)
+  const radioConfirmacionM = Math.min(radioEntradaM, Math.max(1, opciones.radioConfirmacionM ?? 60))
+  const desplazamientoMaximoM = Math.max(0, opciones.desplazamientoMaximoM ?? 20)
   const huecoMaximoMs = Math.max(1, opciones.huecoMaximoMs ?? 60_000)
   const precisionMaximaM = Math.max(0, opciones.precisionMaximaM ?? 60)
 
@@ -95,7 +99,6 @@ export function crearDetectorLlegada(
   let estadoActual: EstadoLlegada = 'sin-datos'
   let confirmada = false
   let entradaMs: number | null = null
-  let entradaPunto: PuntoCluster | null = null
   let confirmadaEnMs: number | null = null
   let centroZona: PuntoLlegada | null = null
   let cluster: PuntoCluster[] = []
@@ -115,7 +118,7 @@ export function crearDetectorLlegada(
     distanciaM,
     dentroRadioEntrada: distanciaM !== null && distanciaM <= radioEntradaM,
     dentroZonaAmpliada: distanciaM !== null && distanciaM <= radioZonaM,
-    tiempoEnZonaMs: entradaMs !== null && anteriorT >= entradaMs ? Math.max(0, anteriorT - entradaMs) : 0,
+    tiempoEnZonaMs: entradaMs !== null && anteriorT >= entradaMs ? Math.max(0, (confirmadaEnMs ?? anteriorT) - entradaMs) : 0,
     muestrasEnZona: cluster.length,
     entradaEnMs: entradaMs,
     confirmadaEnMs,
@@ -127,7 +130,6 @@ export function crearDetectorLlegada(
   const limpiarCluster = () => {
     cluster = []
     entradaMs = null
-    entradaPunto = null
     centroZona = null
   }
 
@@ -137,7 +139,7 @@ export function crearDetectorLlegada(
     ultimoMotivo,
     ultimaDistanciaM,
     {
-      tiempoEnZonaMs: entradaMs !== null && anteriorT >= entradaMs ? Math.max(0, anteriorT - entradaMs) : 0,
+      tiempoEnZonaMs: entradaMs !== null && anteriorT >= entradaMs ? Math.max(0, (confirmadaEnMs ?? anteriorT) - entradaMs) : 0,
       muestrasEnZona: cluster.length,
       entradaEnMs: entradaMs,
       confirmadaEnMs,
@@ -148,11 +150,9 @@ export function crearDetectorLlegada(
   const procesar = (m: MuestraLlegada): ResultadoLlegada => {
     if (!m || !Number.isFinite(m.lat) || !Number.isFinite(m.lng) || !Number.isFinite(m.t) ||
         Math.abs(m.lat) > 90 || Math.abs(m.lng) > 180) {
-      ultimoMotivo = 'muestra-invalida'
       return construir(false, estadoActual, 'muestra-invalida', ultimaDistanciaM)
     }
     if (m.t <= anteriorT) {
-      ultimoMotivo = 'tiempo-repetido'
       return construir(false, estadoActual, 'tiempo-repetido', ultimaDistanciaM)
     }
     anteriorT = m.t
@@ -196,48 +196,41 @@ export function crearDetectorLlegada(
       return construir(true, estadoActual, ultimoMotivo, distanciaM)
     }
 
-    if (distanciaM > radioEntradaM) {
-      // Fuera de entrada: se conserva una recolección iniciada dentro de 90 m
-      // mientras siga cerca (<= zonal). Si no había entrada, sólo aproxima.
-      if (entradaMs === null) {
-        estadoActual = 'aproximando'
-        ultimoMotivo = 'aproximando'
-        return construir(true, estadoActual, ultimoMotivo, distanciaM)
+    // Conservar sólo la secuencia reciente compatible con una parada.
+    // Al agregar un punto basta contrastarlo con los anteriores del grupo.
+    const punto = { lat: m.lat, lng: m.lng, t: m.t }
+    cluster.push(punto)
+    let inicio = Math.max(0, cluster.length - 256)
+    for (let i = cluster.length - 2; i >= inicio; i--) {
+      if (distanciaEntrePuntosM(cluster[i], punto) > dispersionMaximaM) {
+        inicio = i + 1
+        break
       }
     }
-
-    const muestraCluster: PuntoCluster = { lat: m.lat, lng: m.lng, t: m.t }
-    if (entradaMs === null || !entradaPunto) {
-      entradaMs = m.t
-      entradaPunto = muestraCluster
-      cluster = [muestraCluster]
-      estadoActual = 'en-zona'
-      ultimoMotivo = 'recolectando'
+    // La permanencia no tiene duración máxima. El hueco se mide entre lecturas.
+    while (inicio < cluster.length && (
+      distanciaEntrePuntosM(cluster[inicio], destinoValido) > radioEntradaM ||
+      (m.t - cluster[inicio].t >= permanenciaMinMs &&
+        distanciaEntrePuntosM(cluster[inicio], punto) > desplazamientoMaximoM)
+    )) inicio++
+    if (inicio) cluster = cluster.slice(inicio)
+    entradaMs = cluster[0]?.t ?? null
+    if (entradaMs === null) {
+      estadoActual = 'aproximando'
+      ultimoMotivo = 'aproximando'
       return construir(true, estadoActual, ultimoMotivo, distanciaM)
     }
-
-    cluster.push(muestraCluster)
-    if (cluster.length > 256) cluster = cluster.slice(-256)
     estadoActual = 'en-zona'
-
-    const dispersion = distanciaEntrePuntosM(entradaPunto, muestraCluster)
-    const tiempoEnZona = m.t - entradaMs
-    if (tiempoEnZona > huecoMaximoMs) {
-      limpiarCluster()
-      cluster = [muestraCluster]
-      entradaMs = m.t
-      entradaPunto = muestraCluster
-      estadoActual = 'en-zona'
-      ultimoMotivo = 'recolectando'
-      return construir(true, estadoActual, ultimoMotivo, distanciaM)
-    }
-
-    if (cluster.length >= muestrasMinimas && tiempoEnZona >= permanenciaMinMs &&
-        dispersion <= dispersionMaximaM) {
-      const cercanos = cluster.filter(pt => pt.t >= entradaMs! && pt.t <= m.t && pt.t <= entradaMs! + 60_000)
-      const latCentro = medianaLlegada(cercanos.map(pt => pt.lat))
-      const lngCentro = medianaLlegada(cercanos.map(pt => pt.lng))
-      centroZona = latCentro !== null && lngCentro !== null ? { lat: latCentro, lng: lngCentro } : null
+    if (cluster.length >= muestrasMinimas && m.t - entradaMs >= permanenciaMinMs) {
+      const centro = {
+        lat: medianaLlegada(cluster.map(pt => pt.lat))!,
+        lng: medianaLlegada(cluster.map(pt => pt.lng))!,
+      }
+      if (distanciaEntrePuntosM(centro, destinoValido) > radioConfirmacionM || distanciaM > radioEntradaM) {
+        ultimoMotivo = 'recolectando'
+        return construir(true, estadoActual, ultimoMotivo, distanciaM)
+      }
+      centroZona = centro
       confirmada = true
       confirmadaEnMs = m.t
       estadoActual = 'confirmada'
@@ -255,7 +248,6 @@ export function crearDetectorLlegada(
     estadoActual = 'sin-datos'
     confirmada = false
     entradaMs = null
-    entradaPunto = null
     confirmadaEnMs = null
     centroZona = null
     cluster = []
