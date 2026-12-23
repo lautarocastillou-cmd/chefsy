@@ -60,6 +60,13 @@ import {
   evaluarRecorridoValidacion,
   type EvaluacionRecorridoValidacion,
 } from '@/lib/validacion-terreno'
+import {
+  UMBRAL_SENAL_ATRASADA_BASE_MS,
+  UMBRAL_SENAL_PERDIDA_BASE_MS,
+  type SalidaPresentadorEta,
+} from '@/lib/presentador-eta'
+import { presentarRecorridoHistorial } from '@/lib/presentador-secuencia'
+import TarjetasSeguimientoCliente, { actualizarTarjetaSeguimiento } from '@/components/maptest/TarjetasSeguimientoCliente'
 
 const LAT_INICIAL = -28.462809031658047
 const LNG_INICIAL = -65.77850065400358
@@ -218,6 +225,7 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
   const tiempoTextoRef = useRef<HTMLSpanElement>(null)
   const tiempoTotalRef = useRef<HTMLSpanElement>(null)
   const tiempoRef = useRef(0)
+  const tarjetasHistorialRef = useRef<HTMLDivElement>(null)
   const duracionRef = useRef(0)
   const velocidadRef = useRef(1)
   const seguirRef = useRef(true)
@@ -270,6 +278,13 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
     return validacionTerreno?.recorridos.find(r => r.id === recorridoActual.id) ??
       evaluarRecorridoValidacion(recorridoActual)
   }, [validacionTerreno, recorridoActual])
+  const presentacionHistorial = useMemo(() => {
+    if (!recorridoActual) return null
+    return presentarRecorridoHistorial(recorridoActual, {
+      evaluacion: validacionActual ?? undefined,
+      itinerarios: dataset?.recorridos ?? [],
+    })
+  }, [recorridoActual, validacionActual, dataset])
   const duracionVisible = duracionReproduccionHistorial(
     analisis,
     modo,
@@ -340,6 +355,51 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
       if (marcador) cancelarResincronizacion(marcador)
     }
   }, [])
+
+  const actualizarTarjetasHistorial = useCallback((tRelMs: number) => {
+    const pasos = presentacionHistorial?.pasos ?? []
+    if (!presentacionHistorial?.destinoVerificable || !pasos.length) {
+      const sinDestino: SalidaPresentadorEta = {
+        estado: 'sin-informacion',
+        mensaje: 'Historial sin destino verificable · ETA N/D',
+        rangoMinutos: null,
+        mostrarEta: false,
+        etaVencida: false,
+        confianza: 'sin-datos',
+        motivos: ['sin-destino'],
+      }
+      actualizarTarjetaSeguimiento(tarjetasHistorialRef.current, 'actual', sinDestino)
+      actualizarTarjetaSeguimiento(tarjetasHistorialRef.current, 'combinada', sinDestino)
+      actualizarTarjetaSeguimiento(tarjetasHistorialRef.current, 'conservadora', sinDestino)
+      return
+    }
+    let paso = pasos[0]
+    for (let i = pasos.length - 1; i >= 0; i--) {
+      if (pasos[i].tRelMs <= tRelMs) { paso = pasos[i]; break }
+    }
+    const intervalo = validacionActual?.cadenciaMedianaMs ?? 10_000
+    const retraso = Math.max(0, tRelMs - paso.tRelMs)
+    const atrasada = Math.max(UMBRAL_SENAL_ATRASADA_BASE_MS, intervalo * 2)
+    const perdida = Math.max(UMBRAL_SENAL_PERDIDA_BASE_MS, intervalo * 4)
+    const estadoSenal = retraso > perdida ? 'senal-perdida' : retraso > atrasada ? 'senal-atrasada' : null
+    const ajustar = (salida: SalidaPresentadorEta): SalidaPresentadorEta => {
+      if (!estadoSenal) return salida
+      if (salida.estado === 'cercania-confirmada' || salida.estado === 'entregado-administrativamente') return salida
+      return {
+        ...salida,
+        estado: estadoSenal,
+        mensaje: estadoSenal === 'senal-perdida'
+          ? 'Sin señal reciente. Tu pedido sigue en camino.'
+          : 'Actualizando ubicación…',
+        rangoMinutos: null,
+        mostrarEta: false,
+        motivos: [...new Set([...salida.motivos, estadoSenal])],
+      }
+    }
+    actualizarTarjetaSeguimiento(tarjetasHistorialRef.current, 'actual', ajustar(paso.actual))
+    actualizarTarjetaSeguimiento(tarjetasHistorialRef.current, 'combinada', ajustar(paso.combinada))
+    actualizarTarjetaSeguimiento(tarjetasHistorialRef.current, 'conservadora', ajustar(paso.conservadora))
+  }, [presentacionHistorial, validacionActual])
 
   const actualizarVistaTiempo = useCallback((tRelMs: number, permitirTransicion = false) => {
     const ruta = recorridoRef.current
@@ -438,6 +498,7 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
       const slider = sliderRef.current
       if (slider) slider.value = String(Math.round(t))
       if (tiempoTextoRef.current) tiempoTextoRef.current.textContent = formatearTiempoRel(t)
+      actualizarTarjetasHistorial(t)
       const mapa = mapaRef.current
       if (mapa && seguirRef.current) {
         const centro = mapa.getCenter()
@@ -449,7 +510,7 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
     } catch {
       // Si el análisis o el mapa todavía no están listos, el próximo efecto redibuja.
     }
-  }, [cancelarTransicionesHistorial])
+  }, [cancelarTransicionesHistorial, actualizarTarjetasHistorial])
 
   const ajustarVista = useCallback(() => {
     const mapa = mapaRef.current
@@ -849,6 +910,10 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
     }, 220)
     return () => clearTimeout(timer)
   }, [panelesVisibles, hojaMovilAbierta, mapoListo])
+
+  useEffect(() => {
+    actualizarTarjetasHistorial(tiempoRef.current)
+  }, [actualizarTarjetasHistorial, panelesVisibles, hojaMovilAbierta])
 
   // Reproducción con requestAnimationFrame: actualiza Leaflet y controles del DOM
   // sin provocar renders de React en cada cuadro.
@@ -1271,6 +1336,12 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
         </p>
       ) : (
         <>
+          <TarjetasSeguimientoCliente
+            ref={tarjetasHistorialRef}
+            titulo="Vista previa al cliente sobre el recorrido seleccionado"
+            descripcion="Comparación entre estimador actual, política combinada causal y presentación conservadora. Sin destino verificable se mantiene ETA N/D."
+          />
+
           <section className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
             <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
               <Clock size={12} /> Datos observados

@@ -14,8 +14,11 @@ import {
   type EscenarioLlegadaGenerado,
   type EscenarioLlegadaId,
 } from '@/lib/escenarios-llegada'
-import type { PuntoLlegada } from '@/lib/deteccion-llegada'
+import { distanciaEntrePuntosM, type PuntoLlegada } from '@/lib/deteccion-llegada'
 import type { EstimacionEtaReparto } from '@/lib/eta-reparto'
+import { crearRelojSinAvance } from '@/lib/diagnostico-eta'
+import { actualizarPresentadorEta, type EstadoPresentadorEta } from '@/lib/presentador-eta'
+import TarjetasSeguimientoCliente, { actualizarTarjetaSeguimiento } from '@/components/maptest/TarjetasSeguimientoCliente'
 
 const VELOCIDADES = [1, 2, 4, 8] as const
 const RADIOS = [
@@ -67,6 +70,7 @@ export default function EscenarioLlegadaEta() {
   const cabeceraRef = useRef<HTMLElement>(null)
   const limitesRef = useRef<import('leaflet').LatLngBounds | null>(null)
   const metricasRef = useRef<HTMLDivElement>(null)
+  const tarjetasRef = useRef<HTMLDivElement>(null)
   const sliderRef = useRef<HTMLInputElement>(null)
   const tiempoRef = useRef<HTMLSpanElement>(null)
   const mapaRef = useRef<any>(null)
@@ -88,6 +92,16 @@ export default function EscenarioLlegadaEta() {
   const confirmadaEnMsRef = useRef<number | null>(null)
   const velocidadRef = useRef(velocidad)
   const rafRef = useRef(0)
+  const presentadoresRef = useRef<{
+    actual: EstadoPresentadorEta | null
+    combinada: EstadoPresentadorEta | null
+    conservadora: EstadoPresentadorEta | null
+  }>({ actual: null, combinada: null, conservadora: null })
+  const relojSinAvanceRef = useRef<ReturnType<typeof crearRelojSinAvance> | null>(null)
+  const anteriorMuestraPresentadorRef = useRef<{ t: number } | null>(null)
+  const ultimoHuecoMayorPresentadorRef = useRef<number | null>(null)
+  const ultimosEventosPresentadorRef = useRef(0)
+  const banderasPresentadorRef = useRef({ senal: false, detencion: false, otroPedidoActivo: false })
 
   useEffect(() => { velocidadRef.current = velocidad }, [velocidad])
 
@@ -145,9 +159,47 @@ export default function EscenarioLlegadaEta() {
     encuadrar()
   }, [encuadrar])
 
+  const actualizarTarjetasPresentador = useCallback((ahoraMs: number) => {
+    const esc = escenarioRef.current
+    const estimacion = ultimaEstimacionRef.current
+    const banderas = banderasPresentadorRef.current
+    const base = {
+      ahoraMs,
+      ultimaMuestraMs: ultimaMuestraRef.current,
+      intervaloEsperadoMs: esc.intervaloMs,
+      entregadoAdministrativamente: false,
+      estimacion: estimacion ? {
+        estado: estimacion.estado,
+        etaLlegadaMs: estimacion.etaLlegadaMs,
+        distanciaRestanteM: estimacion.distanciaRestanteM,
+        confianza: estimacion.confianza,
+        motivo: estimacion.motivo,
+        llegada: estimacion.llegada,
+      } : null,
+    }
+    const previos = presentadoresRef.current
+    const actual = actualizarPresentadorEta(base, previos.actual)
+    const combinada = actualizarPresentadorEta({
+      ...base,
+      forzarSinEta: banderas.senal || banderas.detencion || banderas.otroPedidoActivo,
+    }, previos.combinada)
+    const conservadora = actualizarPresentadorEta({
+      ...base,
+      forzarSinEta: banderas.senal || banderas.detencion || banderas.otroPedidoActivo,
+      exigirConfianzaAlta: true,
+    }, previos.conservadora)
+    presentadoresRef.current = {
+      actual: actual.estado, combinada: combinada.estado, conservadora: conservadora.estado,
+    }
+    actualizarTarjetaSeguimiento(tarjetasRef.current, 'actual', actual.salida)
+    actualizarTarjetaSeguimiento(tarjetasRef.current, 'combinada', combinada.salida)
+    actualizarTarjetaSeguimiento(tarjetasRef.current, 'conservadora', conservadora.salida)
+  }, [])
+
   const actualizarPanel = useCallback(() => {
     const esc = escenarioRef.current
     const est = ultimaEstimacionRef.current
+    actualizarTarjetasPresentador(tiempoSimRef.current)
     if (!est || (sinSenalRef.current && !est.llegada.confirmada)) {
       actualizarMetrica('estadoAproximacion', sinSenalRef.current ? 'Sin señal · última posición conocida' : 'Esperando GPS')
       actualizarMetrica('etaEntrada', 'N/D')
@@ -194,7 +246,7 @@ export default function EscenarioLlegadaEta() {
     }
     actualizarMetrica('evento', ultimoEventoRef.current)
     if (tiempoRef.current) tiempoRef.current.textContent = formatMs(tiempoSimRef.current)
-  }, [actualizarMetrica])
+  }, [actualizarMetrica, actualizarTarjetasPresentador])
 
   const inicializarEstado = useCallback((esc: EscenarioLlegadaGenerado) => {
     const destino = esc.destinoInicial
@@ -202,6 +254,12 @@ export default function EscenarioLlegadaEta() {
     avanzarRef.current = crearReproduccionLlegada(esc)
     sinSenalRef.current = false
     ultimaMuestraRef.current = null
+    presentadoresRef.current = { actual: null, combinada: null, conservadora: null }
+    relojSinAvanceRef.current = crearRelojSinAvance()
+    anteriorMuestraPresentadorRef.current = null
+    ultimoHuecoMayorPresentadorRef.current = null
+    ultimosEventosPresentadorRef.current = 0
+    banderasPresentadorRef.current = { senal: false, detencion: false, otroPedidoActivo: false }
     tiempoSimRef.current = 0
     eventosAplicadosRef.current = 0
     muestrasValidasRef.current = 0
@@ -219,17 +277,47 @@ export default function EscenarioLlegadaEta() {
       sliderRef.current.value = '0'
     }
     actualizarPanel()
-  }, [dibujarRutaYRadios, actualizarPanel])
+  }, [dibujarRutaYRadios, actualizarPanel, actualizarTarjetasPresentador])
 
   const procesarHastaTiempo = useCallback((tMs: number) => {
     const esc = escenarioRef.current
     const avanzar = avanzarRef.current
     if (!avanzar) return
-    const estado = avanzar(tMs)
+    const estado = avanzar(tMs, paso => {
+      const escenarioActual = escenarioRef.current
+      if (!escenarioActual) return
+      if (paso.eventosAplicados !== ultimosEventosPresentadorRef.current) {
+        ultimosEventosPresentadorRef.current = paso.eventosAplicados
+        anteriorMuestraPresentadorRef.current = null
+        ultimoHuecoMayorPresentadorRef.current = null
+        relojSinAvanceRef.current = crearRelojSinAvance()
+        presentadoresRef.current = { actual: null, combinada: null, conservadora: null }
+      }
+      let destino = escenarioActual.destinoInicial
+      for (let i = 0; i < paso.eventosAplicados; i++) destino = escenarioActual.eventos[i].nuevoDestino
+      const muestra = paso.muestra
+      const anterior = anteriorMuestraPresentadorRef.current
+      const hueco = anterior ? muestra.t - anterior.t : null
+      if (hueco !== null && hueco > 20_000) ultimoHuecoMayorPresentadorRef.current = muestra.t
+      anteriorMuestraPresentadorRef.current = muestra
+      const distancia = distanciaEntrePuntosM(muestra, destino)
+      const reloj = relojSinAvanceRef.current ?? (relojSinAvanceRef.current = crearRelojSinAvance())
+      const sinProgreso = reloj(muestra, distancia)
+      const ultimoHueco = ultimoHuecoMayorPresentadorRef.current
+      const precisionBaja = typeof muestra.precision === 'number' && Number.isFinite(muestra.precision) &&
+        muestra.precision > 60
+      const senal = (hueco !== null && hueco > 20_000) ||
+        (ultimoHueco !== null && muestra.t - ultimoHueco <= 60_000) || precisionBaja
+      const detencion = sinProgreso >= 60_000 && distancia > 150
+      banderasPresentadorRef.current = { senal, detencion, otroPedidoActivo: false }
+    })
     const cambio = eventosAplicadosRef.current !== estado.eventosAplicados
     if (!cambio && sinSenalRef.current === estado.sinSenal &&
         muestrasValidasRef.current === estado.muestrasValidas &&
-        muestrasDescartadasRef.current === estado.muestrasDescartadas) return
+        muestrasDescartadasRef.current === estado.muestrasDescartadas) {
+      actualizarTarjetasPresentador(tMs)
+      return
+    }
     if (cambio) {
       eventosAplicadosRef.current = estado.eventosAplicados
       const evento = esc.eventos[estado.eventosAplicados - 1]
@@ -502,6 +590,12 @@ export default function EscenarioLlegadaEta() {
               Reproducción imperativa con Leaflet; las métricas se actualizan por DOM, sin renders React por cuadro.
             </p>
           </section>
+
+          <TarjetasSeguimientoCliente
+            ref={tarjetasRef}
+            titulo="Comparación experimental sobre el escenario sintético seleccionado"
+            descripcion="Actual, política combinada causal y presentación conservadora. La tarjeta no confirma entregas por GPS."
+          />
 
           <section ref={metricasRef} className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
             <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
