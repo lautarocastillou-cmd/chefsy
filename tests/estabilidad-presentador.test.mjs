@@ -73,11 +73,24 @@ test('10C: recuperación después de perder señal se mide y no hay falsa entreg
   assert.ok((actual.tiempoRecuperacionSenalMedianaMs ?? 0) >= 30_000 && actual.tiempoRecuperacionSenalMedianaMs <= 40_000)
   assert.equal(actual.falsasConfirmacionesEntrega, 0)
   assert.ok(actual.tiempoEtaVencidaMs > 0, 'la ETA vencida se contabiliza sin mostrarse como vigente')
+  assert.equal(actual.tiempoEtaVencidaVisibleMs, 0)
   // Salto de pestaña oculta: una sola actualización al volver, sin ráfaga de cambios.
   const antes = pres.actualizarPresentadorEta({ ahoraMs: 0, ultimaMuestraMs: 0, intervaloEsperadoMs: 5000, estimacion: estimacion() })
   const despues = pres.actualizarPresentadorEta({ ahoraMs: 120_000, ultimaMuestraMs: 0, intervaloEsperadoMs: 5000, estimacion: estimacion() }, antes.estado)
   assert.equal(despues.salida.estado, 'senal-perdida')
   assert.equal(despues.salida.mostrarEta, false)
+})
+
+test('10C: un semáforo, un cruce lento o GPS impreciso no anuncian llegada', () => {
+  for (const caso of ['semaforo_cercano', 'paso_lento', 'gps_impreciso']) {
+    for (const intervaloMs of [2500, 5000, 8000, 15000]) {
+      const r = estab.evaluarEstabilidadEscenarioLlegada(esc.generarEscenarioLlegada(caso, { intervaloMs }))
+      for (const m of Object.values(r.variantes)) {
+        assert.equal(m.transicionesIncorrectasLlegada, 0, caso + ' ' + intervaloMs)
+        assert.equal(m.tiempoEtaVencidaVisibleMs, 0)
+      }
+    }
+  }
 })
 
 test('10C: detención prolongada, señal y otro pedido activo afectan la política combinada', () => {

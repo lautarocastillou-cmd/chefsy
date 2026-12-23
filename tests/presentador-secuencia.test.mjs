@@ -19,6 +19,22 @@ const val = await import('../lib/validacion-terreno.ts')
 const seq = await import('../lib/presentador-secuencia.ts')
 const { LAT, T0, escenarioNormal, datasetSintetico } = await import('./ayudas-terreno.mjs')
 
+test('10B: el reloj del historial respeta vencimiento, pérdida, entrega y retroceso sin inventar GPS', () => {
+  const evento = {
+    tRelMs: 0, tMs: T0, intervaloEsperadoMs: 45_000, entregadoAdministrativamente: false,
+    estimacion: {etaLlegadaMs: 5000, distanciaRestanteM: 400, confianza: 'alta', estado: 'en-camino'},
+    banderas: {senal: false, detencion: false, otroPedidoActivo: false},
+  }
+  const pasos = seq.presentarSecuenciaEventos({ eventos: [evento] })
+  const ver = t => seq.tarjetasEnTiempo(pasos, t, T0 + 200_000).actual
+  assert.equal(ver(0).mostrarEta, true)
+  assert.equal(ver(40000).etaVencida, true)
+  assert.equal(ver(40000).mostrarEta, false)
+  assert.equal(ver(190000).estado, 'senal-perdida')
+  assert.equal(ver(200000).estado, 'entregado-administrativamente')
+  assert.equal(ver(1000).mostrarEta, true)
+})
+
 test('10B: secuencia del presentador genera tres variantes deterministas y sin coordenadas', () => {
   const normal = escenarioNormal()
   const ev = val.evaluarRecorridoValidacion(normal)
@@ -78,7 +94,7 @@ test('10B: laboratorio de llegada e historial integran tarjeta cliente y compara
   assert.match(historial, /presentarRecorridoHistorial/)
   assert.match(historial, /TarjetasSeguimientoCliente/)
   assert.match(historial, /actualizarTarjetasHistorial/)
-  assert.match(historial, /UMBRAL_SENAL_ATRASADA_BASE_MS/)
+  assert.match(historial, /tarjetasEnTiempo\(pasos, tRelMs/)
   for (const patron of [/data-tarjeta/, /data-campo="mensaje"/, /data-campo="estado"/, /data-campo="rango"/, /actualizarTarjetaSeguimiento/]) {
     assert.match(tarjetas, patron)
   }

@@ -44,6 +44,7 @@ export type MetricasEstabilidad = {
   tiempoEtaVisibleMs: number
   tiempoEtaVisiblePct: number | null
   tiempoEtaVencidaMs: number
+  tiempoEtaVencidaVisibleMs: number
   tiempoEtaVencidaPct: number | null
   transicionesIncorrectasLlegada: number
   falsasConfirmacionesEntrega: number
@@ -136,6 +137,7 @@ export function evaluarEstabilidadSecuencia(
     let mayorIncrementoMinutos = 0
     let tiempoVisibleMs = 0
     let tiempoVencidaMs = 0
+    let tiempoVencidaVisibleMs = 0
     let transicionesIncorrectas = 0
     let falsasConfirmaciones = 0
     let eventosSenalPerdida = 0
@@ -150,6 +152,12 @@ export function evaluarEstabilidadSecuencia(
       while (indiceEvento + 1 < eventos.length && eventos[indiceEvento + 1].tRelMs <= t) {
         indiceEvento++
         ultimoEvento = eventos[indiceEvento]
+        if (ultimoEvento.reiniciar) {
+          estadoPresentador = null
+          prevRango = null
+          prevRangoClave = null
+          inicioRecuperacion = null
+        }
       }
       const intervaloEsperado = ultimoEvento?.intervaloEsperadoMs ?? secuencia.intervaloEsperadoMs
       const ultimaMuestraMs = ultimoEvento ? inicioMs + ultimoEvento.tRelMs : null
@@ -175,16 +183,12 @@ export function evaluarEstabilidadSecuencia(
       const salida = actualizado.salida
       ultimaSalida = salida
 
-      if (prevEstado !== null && salida.estado !== prevEstado) {
-        cambiosEstado++
+      if (salida.estado !== prevEstado) {
+        if (prevEstado !== null) cambiosEstado++
         if (salida.estado === 'cercania-confirmada' && !verdad.permitirCercaniaConfirmada) {
           transicionesIncorrectas++
         }
         if (salida.estado === 'llegando' && !verdad.permitirLlegando) {
-          transicionesIncorrectas++
-        }
-        if (prevEstado === 'cercania-confirmada' && salida.estado !== 'cercania-confirmada' &&
-            salida.estado !== 'entregado-administrativamente') {
           transicionesIncorrectas++
         }
         if (salida.estado === 'entregado-administrativamente' && !admin) {
@@ -198,10 +202,6 @@ export function evaluarEstabilidadSecuencia(
       }
       if (salida.estado === 'senal-perdida' && prevEstado !== 'senal-perdida') {
         inicioRecuperacion = t
-      }
-      if (prevEstado === null && salida.estado === 'senal-perdida') {
-        inicioRecuperacion = t
-        eventosSenalPerdida++
       }
 
       const clave = claveRango(salida.rangoMinutos)
@@ -226,6 +226,7 @@ export function evaluarEstabilidadSecuencia(
       const dt = Math.max(0, Math.min(duracionMs, siguiente) - t)
       if (salida.mostrarEta) tiempoVisibleMs += dt
       if (salida.etaVencida) tiempoVencidaMs += dt
+      if (salida.etaVencida && salida.mostrarEta) tiempoVencidaVisibleMs += dt
       if (i === tiempos.length - 1) break
     }
 
@@ -242,6 +243,7 @@ export function evaluarEstabilidadSecuencia(
       tiempoEtaVisibleMs: Math.round(tiempoVisibleMs),
       tiempoEtaVisiblePct: duracionMs > 0 ? redondear((tiempoVisibleMs / duracionMs) * 100, 2) : null,
       tiempoEtaVencidaMs: Math.round(tiempoVencidaMs),
+      tiempoEtaVencidaVisibleMs: Math.round(tiempoVencidaVisibleMs),
       tiempoEtaVencidaPct: duracionMs > 0 ? redondear((tiempoVencidaMs / duracionMs) * 100, 2) : null,
       transicionesIncorrectasLlegada: transicionesIncorrectas,
       falsasConfirmacionesEntrega: falsasConfirmaciones,
@@ -298,6 +300,7 @@ export type MetricasEstabilidadAgregadas = {
   tiempoEtaVisibleMs: number
   tiempoEtaVisiblePct: number | null
   tiempoEtaVencidaMs: number
+  tiempoEtaVencidaVisibleMs: number
   tiempoEtaVencidaPct: number | null
   transicionesIncorrectasLlegada: number
   falsasConfirmacionesEntrega: number
@@ -332,6 +335,7 @@ export function agregarMetricasEstabilidad(
       tiempoEtaVisibleMs,
       tiempoEtaVisiblePct: duracionMs > 0 ? redondear((tiempoEtaVisibleMs / duracionMs) * 100, 2) : null,
       tiempoEtaVencidaMs,
+      tiempoEtaVencidaVisibleMs: lista.reduce((n, m) => n + m.tiempoEtaVencidaVisibleMs, 0),
       tiempoEtaVencidaPct: duracionMs > 0 ? redondear((tiempoEtaVencidaMs / duracionMs) * 100, 2) : null,
       transicionesIncorrectasLlegada: lista.reduce((n, m) => n + m.transicionesIncorrectasLlegada, 0),
       falsasConfirmacionesEntrega: lista.reduce((n, m) => n + m.falsasConfirmacionesEntrega, 0),

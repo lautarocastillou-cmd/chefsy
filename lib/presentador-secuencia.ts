@@ -32,6 +32,7 @@ export type BanderasPresentador = {
 }
 
 export type EventoPresentador = {
+  reiniciar?: boolean
   tRelMs: number
   tMs: number
   intervaloEsperadoMs: number
@@ -49,6 +50,8 @@ export type SecuenciaEventosPresentador = {
 }
 
 export type PasoPresentacionRecorrido = {
+  evento: EventoPresentador
+  estados: Record<VariantePresentador, EstadoPresentadorEta>
   tRelMs: number
   tMs: number
   actual: SalidaPresentadorEta
@@ -76,6 +79,9 @@ export function comoEstimacionPresentador(estimacion: EstimacionEtaReparto): Est
       dentroRadioEntrada: estimacion.llegada.dentroRadioEntrada,
       estado: estimacion.llegada.estado,
       confirmadaEnMs: estimacion.llegada.confirmadaEnMs,
+      distanciaM: estimacion.llegada.distanciaM,
+      muestrasEnZona: estimacion.llegada.muestrasEnZona,
+      tiempoEnZonaMs: estimacion.llegada.tiempoEnZonaMs,
     },
   }
 }
@@ -173,7 +179,8 @@ export function construirEventosEscenarioLlegada(
   const eventos: EventoPresentador[] = []
 
   for (const paso of pasos) {
-    if (paso.eventosAplicados !== ultimoEventoAplicado) {
+    const reiniciar = paso.eventosAplicados !== ultimoEventoAplicado
+    if (reiniciar) {
       ultimoEventoAplicado = paso.eventosAplicados
       anterior = null
       ultimoHuecoMayorFinT = null
@@ -200,6 +207,7 @@ export function construirEventosEscenarioLlegada(
       tMs: muestra.t,
       intervaloEsperadoMs: intervalo,
       estimacion: comoEstimacionPresentador(paso.estimacion),
+      reiniciar,
       banderas: { senal, detencion, otroPedidoActivo: false },
       entregadoAdministrativamente: false,
     })
@@ -224,6 +232,7 @@ export function presentarSecuenciaEventos(
   let estadoConservadora: EstadoPresentadorEta | null = null
   const pasos: PasoPresentacionRecorrido[] = []
   for (const evento of secuencia.eventos) {
+    if (evento.reiniciar) estadoActual = estadoCombinada = estadoConservadora = null
     const base = {
       ahoraMs: evento.tMs,
       ultimaMuestraMs: evento.tMs,
@@ -241,6 +250,8 @@ export function presentarSecuenciaEventos(
     }, estadoConservadora)
     estadoConservadora = pasoConservadora.estado
     pasos.push({
+      evento,
+      estados: { actual: estadoActual, combinada: estadoCombinada, conservadora: estadoConservadora },
       tRelMs: evento.tRelMs,
       tMs: evento.tMs,
       actual: pasoActual.salida,
@@ -250,6 +261,29 @@ export function presentarSecuenciaEventos(
     })
   }
   return pasos
+}
+
+// Buscar desde el reloj del reproductor. Nunca avanzar el último sello GPS al hacer seek.
+export function tarjetasEnTiempo(pasos: PasoPresentacionRecorrido[], tRelMs: number, entregaMs?: number) {
+  let inicio = 0, fin = pasos.length
+  while (inicio < fin) {
+    const medio = Math.floor((inicio + fin) / 2)
+    if (pasos[medio].tRelMs <= tRelMs) inicio = medio + 1
+    else fin = medio
+  }
+  const paso = pasos[inicio - 1]
+  if (!paso) return null
+  const { evento, banderas } = paso
+  const ahoraMs = evento.tMs + (tRelMs - evento.tRelMs)
+  const forzar = banderas.senal || banderas.detencion || banderas.otroPedidoActivo
+  const salida = (variante: VariantePresentador) => actualizarPresentadorEta({
+    ahoraMs, ultimaMuestraMs: evento.tMs, intervaloEsperadoMs: evento.intervaloEsperadoMs,
+    estimacion: evento.estimacion,
+    entregadoAdministrativamente: evento.entregadoAdministrativamente || (entregaMs !== undefined && ahoraMs >= entregaMs),
+    forzarSinEta: variante !== 'actual' && forzar,
+    exigirConfianzaAlta: variante === 'conservadora',
+  }, paso.estados[variante]).salida
+  return { actual: salida('actual'), combinada: salida('combinada'), conservadora: salida('conservadora') }
 }
 
 export function presentarRecorridoHistorial(

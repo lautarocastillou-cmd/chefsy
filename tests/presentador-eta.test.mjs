@@ -25,6 +25,18 @@ const entrada = (ahoraMs, extra = {}) => ({
   ahoraMs, ultimaMuestraMs: ahoraMs, intervaloEsperadoMs: 5000, estimacion: estimacionBase(), ...extra,
 })
 
+test('10A: solo muestras distintas y cercanas sostienen el aviso de llegada', () => {
+  const leer = (t, d, previo, ahora = t) => pres.actualizarPresentadorEta(entrada(ahora, {
+    ultimaMuestraMs: t,
+    estimacion: estimacionBase({llegada: {estado: 'en-zona', distanciaM: d, tiempoEnZonaMs: t, muestrasEnZona: 3}}),
+  }), previo)
+  const semaforo = leer(0, 80)
+  const cerca = leer(20000, 50, semaforo.estado)
+  assert.equal(cerca.salida.estado, 'proximo-al-destino')
+  assert.equal(leer(20000, 50, cerca.estado, 35000).salida.estado, 'proximo-al-destino')
+  assert.equal(leer(35000, 45, cerca.estado).salida.estado, 'llegando')
+})
+
 test('10A: rangos de minutos enteros, sin segundos visibles y deterministas', () => {
   const rangoAlta = pres.calcularRangoMinutos(420_000, 'alta')
   assert.deepEqual(rangoAlta, { min: 6, max: 8 })
@@ -125,7 +137,7 @@ test('10A: política forzada y presentación conservadora ocultan ETA cuando cor
     estimacion: estimacionBase({ distanciaRestanteM: 250 }),
   }))
   assert.equal(forzadaCerca.salida.mostrarEta, false)
-  assert.equal(forzadaCerca.salida.estado, 'proximo-al-destino')
+  assert.equal(forzadaCerca.salida.estado, 'en-camino-sin-confianza')
 
   const conservadoraMedia = pres.actualizarPresentadorEta(entrada(0, {
     exigirConfianzaAlta: true,
@@ -144,8 +156,8 @@ test('10A: muy cerca y sin información usan mensajes sin segundos ni datos ajen
   const cerca = pres.actualizarPresentadorEta(entrada(0, {
     estimacion: estimacionBase({ distanciaRestanteM: 80 }),
   }))
-  assert.equal(cerca.salida.estado, 'llegando')
-  assert.equal(cerca.salida.mensaje, 'Tu pedido está llegando.')
+  assert.equal(cerca.salida.estado, 'proximo-al-destino')
+  assert.equal(cerca.salida.mensaje, 'Tu pedido está cerca.')
   assert.equal(cerca.salida.mostrarEta, false)
   const sinInfo = pres.actualizarPresentadorEta({ ahoraMs: 1000, ultimaMuestraMs: null, estimacion: null })
   assert.equal(sinInfo.salida.estado, 'sin-informacion')

@@ -92,15 +92,15 @@ function filaMetricas(nombre, m) {
     nombre,
     fmtNum(m.cambiosEtaPorMinuto), fmtNum(m.cambiosEstadoPorMinuto),
     m.incrementosBruscos, m.mayorIncrementoMinutos,
-    fmtPct(m.tiempoEtaVisiblePct), fmtMs(m.tiempoEtaVencidaMs),
+    fmtPct(m.tiempoEtaVisiblePct), fmtMs(m.tiempoEtaVencidaMs), fmtMs(m.tiempoEtaVencidaVisibleMs),
     m.transicionesIncorrectasLlegada, m.falsasConfirmacionesEntrega,
     m.eventosSenalPerdida + ' / ' + m.recuperacionesSenal,
     fmtMs(m.tiempoRecuperacionSenalMedianaMs),
   ].join(' | ') + ' |'
 }
 
-const CABECERA = '| Caso / variante | Cambios ETA/min | Cambios estado/min | Bruscos >2 min | Mayor incr. | ETA visible | Tiempo vencida | Llegada incorrecta | Falsa entrega | Pérdidas / recup. | Recup. mediana |'
-const SEPARADOR = '|---|---|---|---|---|---|---|---|---|---|---|'
+const CABECERA = '| Caso / variante | Cambios ETA/min | Cambios estado/min | Bruscos >2 min | Mayor incr. | ETA visible | Referencia vencida | Vencida visible | Llegada sin respaldo | Falsa entrega | Pérdidas / recup. | Recup. mediana |'
+const SEPARADOR = '|---|---|---|---|---|---|---|---|---|---|---|---|'
 
 function renderizarInforme(reporte) {
   const lineas = []
@@ -160,7 +160,7 @@ function renderizarInforme(reporte) {
   lineas.push('- Cambios ETA/min cuenta cambios entre rangos visibles consecutivos; cambios de estado/min cuenta cambios de estado del cliente.')
   lineas.push('- Los incrementos bruscos miden aumentos mayores a 2 minutos entre rangos visibles consecutivos; la histéresis exige evidencia sostenida.')
   lineas.push('- Tiempo con ETA vencida mide intervalos donde la referencia temporal ya pasó y el presentador no debe mostrar ETA vigente.')
-  lineas.push('- Una transición de llegada incorrecta incluye confirmar cercanía sin referencia válida, mostrar llegando en un escenario sin llegada esperada o abandonar la cercanía confirmada sin entrega administrativa.')
+  lineas.push('- Vencida visible cuenta solo el tiempo en que se muestra una ETA ya vencida. Llegada sin respaldo cuenta los avisos sin referencia compatible y requiere revisión manual.')
   lineas.push('- Falsa confirmación de entrega sólo ocurriría si el presentador muestra entregado sin marca administrativa; el presentador nunca marca entregado por GPS.')
   lineas.push('')
   return lineas.join('\n')

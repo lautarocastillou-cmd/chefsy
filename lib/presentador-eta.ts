@@ -36,6 +36,9 @@ export type EstimacionParaPresentador = {
     dentroRadioEntrada?: boolean
     estado?: string
     confirmadaEnMs?: number | null
+    distanciaM?: number | null
+    muestrasEnZona?: number
+    tiempoEnZonaMs?: number
   } | null
 }
 
@@ -52,6 +55,7 @@ export type EntradaPresentadorEta = {
 }
 
 export type EstadoPresentadorEta = {
+  cercaDesdeMs?: number | null
   estado: EstadoCliente
   rangoVisible: RangoMinutos | null
   pendienteRango: { rango: RangoMinutos; desdeMs: number } | null
@@ -120,7 +124,7 @@ export function mostrarRangoEnEstado(estado: EstadoCliente): boolean {
   return estado === 'en-camino-confiable' || estado === 'proximo-al-destino'
 }
 
-function calcularDeseo(entrada: EntradaPresentadorEta): {
+function calcularDeseo(entrada: EntradaPresentadorEta, permanenciaCercaMs: number): {
   estado: EstadoCliente
   rango: RangoMinutos | null
   etaVencida: boolean
@@ -148,10 +152,6 @@ function calcularDeseo(entrada: EntradaPresentadorEta): {
     motivos.push('entrega-administrativa')
     return { estado: 'entregado-administrativamente', rango: null, etaVencida: false, urgente: true, confianza, motivos }
   }
-  if (estimacion?.llegada?.confirmada === true || estimacion?.estado === 'llegada-confirmada') {
-    motivos.push('cercania-confirmada')
-    return { estado: 'cercania-confirmada', rango: null, etaVencida, urgente: true, confianza, motivos }
-  }
   if (entrada.ultimaMuestraMs === null || retrasoMs === null) {
     motivos.push('sin-muestras')
     return { estado: 'sin-informacion', rango: null, etaVencida: false, urgente: true, confianza, motivos }
@@ -165,19 +165,30 @@ function calcularDeseo(entrada: EntradaPresentadorEta): {
     return { estado: 'senal-atrasada', rango: null, etaVencida, urgente: true, confianza, motivos }
   }
 
-  const distancia = estimacion?.distanciaRestanteM ?? null
+  const llegada = estimacion?.llegada
+  const distancia = llegada?.distanciaM ?? estimacion?.distanciaRestanteM ?? null
+  if (estimacion?.motivo === 'precision-baja' || entrada.forzarSinEta) {
+    motivos.push(entrada.forzarSinEta ? 'forzado-sin-eta' : 'confianza-insuficiente')
+    return { estado: 'en-camino-sin-confianza', rango: null, etaVencida, urgente: true, confianza, motivos }
+  }
+  if (llegada?.confirmada === true || estimacion?.estado === 'llegada-confirmada') {
+    // El detector conserva la confirmación histórica aunque el cadete se aleje.
+    if (llegada?.distanciaM != null && llegada.distanciaM > 150) {
+      motivos.push('fuera-de-zona')
+      return { estado: 'en-camino-sin-confianza', rango: null, etaVencida, urgente: true, confianza, motivos }
+    }
+    motivos.push('cercania-confirmada')
+    return { estado: 'cercania-confirmada', rango: null, etaVencida, urgente: true, confianza, motivos }
+  }
   const muyCerca = (distancia !== null && distancia <= 120) ||
     estimacion?.llegada?.dentroRadioEntrada === true ||
     estimacion?.llegada?.estado === 'en-zona'
   if (muyCerca) {
     motivos.push('muy-cerca')
-    return { estado: 'llegando', rango: null, etaVencida, urgente: false, confianza, motivos }
-  }
-
-  if (entrada.forzarSinEta) {
-    motivos.push('forzado-sin-eta')
-    const estado = !etaVencida && distancia !== null && distancia <= 300 ? 'proximo-al-destino' : 'en-camino-sin-confianza'
-    return { estado, rango: null, etaVencida, urgente: true, confianza, motivos }
+    // La proximidad por sí sola también ocurre en semáforos y cruces de paso.
+    const evidencia = permanenciaCercaMs >= 15_000 && llegada?.estado === 'en-zona' &&
+      (llegada.muestrasEnZona ?? 0) >= 2 && (llegada.tiempoEnZonaMs ?? 0) >= 15_000
+    return { estado: evidencia ? 'llegando' : 'proximo-al-destino', rango: null, etaVencida, urgente: true, confianza, motivos }
   }
 
   const confiable = estimacion !== null && !etaVencida && etaValida &&
@@ -226,7 +237,13 @@ export function actualizarPresentadorEta(
   estadoPrevio?: EstadoPresentadorEta | null,
 ): { estado: EstadoPresentadorEta; salida: SalidaPresentadorEta } {
   const prev = estadoPrevio ?? ESTADO_PRESENTADOR_INICIAL
-  const deseo = calcularDeseo(entrada)
+  const zona = entrada.estimacion?.llegada
+  const sello = entrada.ultimaMuestraMs
+  // Solo las muestras GPS pueden acreditar permanencia, nunca los cuadros de animación.
+  const cercaDesdeMs = sello !== null && zona?.estado === 'en-zona' && zona.distanciaM != null &&
+    zona.distanciaM <= 60 && !entrada.forzarSinEta && entrada.estimacion?.motivo !== 'precision-baja'
+    ? Math.max(prev.cercaDesdeMs ?? sello, sello - (zona.tiempoEnZonaMs ?? 0)) : null
+  const deseo = calcularDeseo(entrada, cercaDesdeMs !== null && sello !== null ? sello - cercaDesdeMs : 0)
   const ahora = Number.isFinite(entrada.ahoraMs) ? entrada.ahoraMs : 0
 
   let estadoFinal = prev.estado
@@ -291,6 +308,7 @@ export function actualizarPresentadorEta(
   return {
     estado: {
       estado: estadoFinal,
+      cercaDesdeMs,
       rangoVisible: salida.rangoMinutos,
       pendienteRango,
       pendienteEstado,

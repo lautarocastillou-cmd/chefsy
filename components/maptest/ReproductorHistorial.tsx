@@ -61,11 +61,9 @@ import {
   type EvaluacionRecorridoValidacion,
 } from '@/lib/validacion-terreno'
 import {
-  UMBRAL_SENAL_ATRASADA_BASE_MS,
-  UMBRAL_SENAL_PERDIDA_BASE_MS,
   type SalidaPresentadorEta,
 } from '@/lib/presentador-eta'
-import { presentarRecorridoHistorial } from '@/lib/presentador-secuencia'
+import { presentarRecorridoHistorial, tarjetasEnTiempo } from '@/lib/presentador-secuencia'
 import TarjetasSeguimientoCliente, { actualizarTarjetaSeguimiento } from '@/components/maptest/TarjetasSeguimientoCliente'
 
 const LAT_INICIAL = -28.462809031658047
@@ -373,33 +371,12 @@ export default function ReproductorHistorial({ perfilInicial = 'actual' }: { per
       actualizarTarjetaSeguimiento(tarjetasHistorialRef.current, 'conservadora', sinDestino)
       return
     }
-    let paso = pasos[0]
-    for (let i = pasos.length - 1; i >= 0; i--) {
-      if (pasos[i].tRelMs <= tRelMs) { paso = pasos[i]; break }
-    }
-    const intervalo = validacionActual?.cadenciaMedianaMs ?? 10_000
-    const retraso = Math.max(0, tRelMs - paso.tRelMs)
-    const atrasada = Math.max(UMBRAL_SENAL_ATRASADA_BASE_MS, intervalo * 2)
-    const perdida = Math.max(UMBRAL_SENAL_PERDIDA_BASE_MS, intervalo * 4)
-    const estadoSenal = retraso > perdida ? 'senal-perdida' : retraso > atrasada ? 'senal-atrasada' : null
-    const ajustar = (salida: SalidaPresentadorEta): SalidaPresentadorEta => {
-      if (!estadoSenal) return salida
-      if (salida.estado === 'cercania-confirmada' || salida.estado === 'entregado-administrativamente') return salida
-      return {
-        ...salida,
-        estado: estadoSenal,
-        mensaje: estadoSenal === 'senal-perdida'
-          ? 'Sin señal reciente. Tu pedido sigue en camino.'
-          : 'Actualizando ubicación…',
-        rangoMinutos: null,
-        mostrarEta: false,
-        motivos: [...new Set([...salida.motivos, estadoSenal])],
-      }
-    }
-    actualizarTarjetaSeguimiento(tarjetasHistorialRef.current, 'actual', ajustar(paso.actual))
-    actualizarTarjetaSeguimiento(tarjetasHistorialRef.current, 'combinada', ajustar(paso.combinada))
-    actualizarTarjetaSeguimiento(tarjetasHistorialRef.current, 'conservadora', ajustar(paso.conservadora))
-  }, [presentacionHistorial, validacionActual])
+    const tarjetas = tarjetasEnTiempo(pasos, tRelMs, recorridoActual?.entregadoMs)
+    if (!tarjetas) return
+    actualizarTarjetaSeguimiento(tarjetasHistorialRef.current, 'actual', tarjetas.actual)
+    actualizarTarjetaSeguimiento(tarjetasHistorialRef.current, 'combinada', tarjetas.combinada)
+    actualizarTarjetaSeguimiento(tarjetasHistorialRef.current, 'conservadora', tarjetas.conservadora)
+  }, [presentacionHistorial, recorridoActual])
 
   const actualizarVistaTiempo = useCallback((tRelMs: number, permitirTransicion = false) => {
     const ruta = recorridoRef.current

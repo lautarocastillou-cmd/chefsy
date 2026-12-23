@@ -24,7 +24,7 @@ Reglas implementadas:
 - Histéresis de rango: 15 s para cambios normales y 30 s para saltos mayores a 2 minutos; histéresis de estado de 8 s para estados no urgentes.
 - La ETA vencida deja de mostrarse de inmediato y no se conserva como vigente.
 - Señal atrasada: «Actualizando ubicación…»; señal perdida: sin señal reciente, sin ETA.
-- Una llegada confirmada por el detector muestra cercanía confirmada; nunca afirma entrega por GPS.
+- El aviso de llegada requiere al menos dos muestras en zona que sostengan 15 s dentro de 60 m. La cercanía confirmada por el detector se muestra con señal vigente y se retira al alejarse más de 150 m. El GPS nunca confirma la entrega.
 - `entregado-administrativamente` sólo existe si la entrega administrativa fue informada explícitamente; el mensaje es «¡Pedido entregado!».
 - El presentador no consulta servicios, no escribe, no hace polling ni conoce otros clientes, pedidos o coordenadas.
 
@@ -54,13 +54,15 @@ Se miden: cambios de ETA/minuto, cambios de estado/minuto, incrementos bruscos m
 
 Resultados sobre el dataset real local (18 recorridos evaluables, 165,1 min de línea de tiempo):
 
-| Variante | Cambios ETA/min | Cambios estado/min | Bruscos >2 min | ETA visible | Tiempo vencida | Llegada incorrecta | Falsa entrega | Pérdidas / recup. | Recup. mediana |
+| Variante | Cambios ETA/min | Cambios estado/min | Bruscos >2 min | ETA visible | Vencida visible | Llegada sin respaldo | Falsa entrega | Pérdidas / recup. | Recup. mediana |
 |---|---|---|---|---|---|---|---|---|---|
-| Actual | 0,56 | 0,95 | 1 | 65,0 % | 8,14 % | 1 | 0 | 14 / 14 | 10,8 s |
-| Combinada | 0,35 | 1,04 | 0 | 37,9 % | 8,14 % | 1 | 0 | 14 / 14 | 10,8 s |
-| Conservadora | 0,00 | 0,87 | 0 | 0,0 % | 8,14 % | 1 | 0 | 14 / 14 | 10,8 s |
+| Actual | 0,56 | 0,88 | 1 | 64,5 % | 0 s | 1 | 0 | 15 / 15 | 9,3 s |
+| Combinada | 0,35 | 0,85 | 0 | 37,3 % | 0 s | 0 | 0 | 15 / 15 | 9,3 s |
+| Conservadora | 0,00 | 0,69 | 0 | 0,0 % | 0 s | 0 | 0 | 15 / 15 | 9,3 s |
 
-Resumen de escenarios sintéticos (49,9 min evaluados): 0 incrementos bruscos, 0 falsas entregas, ETA visible 63,0 % actual / 60,8 % combinada / 53,2 % conservadora; cambios de ETA 0,62 / 0,58 / 0,48 por minuto. La transición incorrecta observada corresponde a escenarios sin llegada esperada donde el texto «Tu pedido está llegando» puede aparecer al pasar cerca; queda como punto de revisión de UX antes de producción.
+La estimación interna estuvo vencida durante 13 min 26 s (8,14 %) en las tres variantes. El contador de exposición al cliente midió 0 s en los tres casos. Estas mediciones corresponden al reloj simulado, con paso de 1 s y eventos GPS. Una llegada sin respaldo indica falta de referencia compatible y requiere revisión.
+
+En 49,9 min sintéticos se observaron cero incrementos bruscos, falsas entregas y avisos de llegada sin respaldo. La ETA fue visible el 63,0 % del tiempo en la variante actual, el 60,5 % en la combinada y el 52,7 % en la conservadora. Los cambios de ETA por minuto fueron 0,62, 0,58 y 0,48 respectivamente.
 
 ### Interpretación y límites
 
