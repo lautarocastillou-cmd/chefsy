@@ -86,7 +86,19 @@ test('8B.4: agrupa polilíneas idénticas para evitar superposición', () => {
   assert.ok(compartida)
   assert.deepEqual([...compartida.cadetes].sort(), ['cad-1', 'cad-2'])
   assert.equal(compartida.polilineaUnica, true)
+  assert.deepEqual(compartida.origen, p(0))
   assert.equal(capas.reduce((n, c) => n + c.geometria.length, 0), 4, 'no duplica la polilínea compartida')
+  // Mismos puntos con IDs de pedidos distintos también comparten una sola línea.
+  const conOtrosIds = [
+    construirGeometriaComunCadete({ id: 'cad-x', origen: p(0) }, pedidos),
+    construirGeometriaComunCadete({ id: 'cad-y', origen: p(0) }, [
+      { pedidoId: 'otro-pedido-1', punto: p(200) }, { pedidoId: 'otro-pedido-2', punto: p(100) },
+    ]),
+  ]
+  const capasConOtrosIds = agruparPolilineasUnicas(conOtrosIds)
+  assert.equal(capasConOtrosIds.length, 1)
+  assert.deepEqual(capasConOtrosIds[0].cadetes, ['cad-x', 'cad-y'])
+  assert.equal(JSON.stringify(capasConOtrosIds[0]).includes('otro-pedido'), false)
 })
 
 test('8B.4: mapa público sólo recibe la parada del pedido consultado', () => {

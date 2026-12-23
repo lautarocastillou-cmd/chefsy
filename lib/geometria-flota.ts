@@ -39,6 +39,7 @@ export type ProyeccionPublicaPedido = {
 
 export type CapaRutaComun = {
   firmaTrazado: string
+  origen: PuntoFlota | null
   geometria: readonly ParadaOrdenadaFlota[]
   cadetes: string[]
   polilineaUnica: true
@@ -157,7 +158,9 @@ export function firmaTrazadoComun(
   origen: PuntoFlota | null,
   paradas: readonly ParadaOrdenadaFlota[],
 ): string {
-  const partes = paradas.map(p => p.pedidoId + '@' + normalizarPunto(p.punto).join(','))
+  // La firma de trazado agrupa geometrías idénticas aunque los IDs de pedido
+  // pertenezcan a clientes distintos; no expone IDs ni datos personales.
+  const partes = paradas.map(p => normalizarPunto(p.punto).join(','))
   return JSON.stringify([
     origen && puntoValido(origen) ? normalizarPunto(origen) : null,
     partes,
@@ -182,6 +185,7 @@ export function agruparPolilineasUnicas(
     }
     porTrazado.set(clave, {
       firmaTrazado: clave,
+      origen: geometria.origen,
       geometria: geometria.paradas,
       cadetes: [geometria.cadeteId],
       polilineaUnica: true,

@@ -29,6 +29,18 @@ const LaboratorioSimulacion = dynamic(
   }
 )
 
+const EscenarioFlotaExperimental = dynamic(
+  () => import('@/components/maptest/EscenarioFlotaExperimental'),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="w-full h-full flex items-center justify-center bg-slate-950 text-white">
+        <div className="w-8 h-8 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin" />
+      </div>
+    ),
+  }
+)
+
 const ReproductorHistorial = dynamic(
   () => import('@/components/maptest/ReproductorHistorial'),
   {
@@ -47,6 +59,7 @@ function MapTestSelector() {
   const perfilInicial = normalizarPerfilMotorGps(searchParams.get('perfil'), perfilMotorGpsActivo())
   if (modo === 'simulacion') return <LaboratorioSimulacion perfilInicial={perfilInicial} />
   if (modo === 'historial') return <ReproductorHistorial perfilInicial={perfilInicial} />
+  if (modo === 'flota') return <EscenarioFlotaExperimental />
   return <MapTestEnVivo />
 }
 
