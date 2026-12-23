@@ -13,6 +13,7 @@ export type ModoPresupuestoLab = 'normal' | 'ahorro' | 'emergencia'
 export type MotorLaboratorio = 'nuevo' | 'legado'
 
 export type ConfiguracionLaboratorio = {
+  rutasDemo?: PuntoLaboratorio[][]
   velocidadKmh: number
   intervaloGpsMs: number
   jitterRedMs: number
@@ -674,7 +675,8 @@ export function crearSimuladorLaboratorio(
     cadetes = []
     for (let i = 0; i < config.cadetes; i++) {
       const rng = mulberry32((config.semilla + i * 7919) >>> 0)
-      const rutaPlan = generarRutaSintetica(config.semilla, i)
+      const demo = config.rutasDemo?.[i]
+      const rutaPlan = demo && demo.length > 1 ? demo : generarRutaSintetica(config.semilla, i)
       const ruta = prepararRuta(rutaPlan)
       const plan = crearPlanTrayecto(ruta, config, i, rng)
       const id = 'cadete-' + (i + 1)

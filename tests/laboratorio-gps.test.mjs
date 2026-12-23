@@ -20,6 +20,7 @@ if (!globalThis.__chefsyResolverPruebas) {
 }
 
 const { crearMedidorCuadros } = await import('../lib/metricas-cuadros.ts')
+const { avanzarCuadroDemo, prepararInicioDemo, rutaDemoGps } = await import('../lib/circuito-demo-gps.ts')
 
 const {
   calendariosLaboratorioIguales,
@@ -32,6 +33,33 @@ const {
   normalizarConfiguracionLaboratorio,
   CONSTANTES_LABORATORIO,
 } = await import('../lib/laboratorio-gps.ts')
+
+test('demo de calles: primer movimiento, mismo recorrido al reiniciar y salida distinta por cadete', () => {
+  const rutasDemo = Array.from({length:20}, (_, i) => rutaDemoGps(i))
+  assert.equal(new Set(rutasDemo.map(r => r[0].join(','))).size, 20)
+  const sim = crearSimuladorLaboratorio({ rutasDemo, intervaloGpsMs: 5000, velocidadKmh: 40 })
+  const origen = sim.estado().cadetes[0].visible
+  assert.deepEqual(origen, rutasDemo[0][0])
+  prepararInicioDemo(sim)
+  for(let i=0;i<12;i++) sim.avanzarSimulacion(250)
+  const tiempo = sim.estado().metricas.tiempoSimuladoMs
+  prepararInicioDemo(sim)
+  assert.equal(sim.estado().metricas.tiempoSimuladoMs, tiempo)
+  assert.equal(sim.estado().metricas.muestrasRecibidas, 1)
+  assert.notDeepEqual(sim.estado().cadetes[0].visible, origen)
+  sim.reiniciar()
+  assert.deepEqual(sim.estado().cadetes[0].visible, origen)
+  assert.deepEqual(sim.rutas()[0].puntos, rutasDemo[0])
+})
+
+test('demo: cuadros de un segundo conservan el reloj y los bloqueos largos tienen límite', () => {
+  const sim = crearSimuladorLaboratorio({ rutasDemo: [rutaDemoGps(0)] })
+  avanzarCuadroDemo(sim, 1000, 1)
+  avanzarCuadroDemo(sim, 1000, 2)
+  assert.ok(Math.abs(sim.estado().metricas.tiempoSimuladoMs - 3000) < 16)
+  avanzarCuadroDemo(sim, 60_000, 1)
+  assert.ok(Math.abs(sim.estado().metricas.tiempoSimuladoMs - 4250) < 16)
+})
 
 test('6C: rutas sintéticas deterministas y ubicadas en SFVC', () => {
   const r1 = generarRutaSintetica(1234, 0)

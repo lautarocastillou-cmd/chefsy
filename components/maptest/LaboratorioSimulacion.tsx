@@ -32,6 +32,9 @@ import {
 } from '@/lib/perfil-motor-gps'
 import { actualizarDestinoResincronizacion, cancelarResincronizacion, resincronizarMarcador } from '@/lib/movimiento-mapa'
 import { crearMedidorCuadros, type ResumenCuadros } from '@/lib/metricas-cuadros'
+import { avanzarCuadroDemo, prepararInicioDemo, rutaDemoGps } from '@/lib/circuito-demo-gps'
+
+const RUTAS_DEMO = Array.from({ length: 20 }, (_, i) => rutaDemoGps(i))
 
 const COLORES_CADETE = [
   '#10b981', '#38bdf8', '#f59e0b', '#f472b6', '#a78bfa',
@@ -161,7 +164,9 @@ function resumenCuadrosVacio(): ResumenCuadros {
 }
 
 export default function LaboratorioSimulacion({ perfilInicial = 'actual' }: { perfilInicial?: PerfilMotorGps } = {}) {
-  const [config, setConfig] = useState<ConfiguracionLaboratorio>(CONFIGURACION_LABORATORIO_DEFECTO)
+  const [config, setConfig] = useState<ConfiguracionLaboratorio>({
+    ...CONFIGURACION_LABORATORIO_DEFECTO, rutasDemo: RUTAS_DEMO,
+  })
   const [perfil, setPerfil] = useState<PerfilMotorGps>(() => normalizarPerfilMotorGps(perfilInicial, 'actual'))
   const configRef = useRef(config)
   const [corriendo, setCorriendo] = useState(false)
@@ -219,7 +224,7 @@ export default function LaboratorioSimulacion({ perfilInicial = 'actual' }: { pe
     mapa.fitBounds(limites, {
       paddingTopLeft: topLeft,
       paddingBottomRight: bottomRight,
-      maxZoom: 16,
+      maxZoom: 18,
       animate: false,
     })
   }, [])
@@ -229,6 +234,7 @@ export default function LaboratorioSimulacion({ perfilInicial = 'actual' }: { pe
     const L: typeof import('leaflet') = require('leaflet')
     const mapa = L.map(contenedorMapaRef.current, {
       preferCanvas: true,
+      zoomSnap: 0.25,
       center: [CONSTANTES_LABORATORIO.LAT_LOCAL, CONSTANTES_LABORATORIO.LNG_LOCAL],
       zoom: 15,
       zoomControl: false,
@@ -243,6 +249,7 @@ export default function LaboratorioSimulacion({ perfilInicial = 'actual' }: { pe
       updateWhenZooming: false,
     }).addTo(mapa)
     L.control.zoom({ position: 'bottomright' }).addTo(mapa)
+    mapa.attributionControl.addAttribution('Ruta © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>')
     capaRutasRef.current = L.layerGroup().addTo(mapa)
     capaMarcadoresRef.current = L.layerGroup().addTo(mapa)
     mapaRef.current = mapa
@@ -293,15 +300,28 @@ export default function LaboratorioSimulacion({ perfilInicial = 'actual' }: { pe
     const rutas = simulador.rutas()
     rutas.forEach((ruta, indice) => {
       const color = COLORES_CADETE[indice % COLORES_CADETE.length]
-      L.polyline(ruta.puntos, {
-        color, weight: 3, opacity: 0.48, interactive: false,
+      const solo = rutas.length === 1
+      if (solo) L.polyline(ruta.puntos, { color: '#fff', weight: 9, opacity: 0.95, interactive: false }).addTo(capaRutas)
+      if (indice === 0 || !configRef.current.rutasDemo) L.polyline(!solo && configRef.current.rutasDemo ? rutaDemoGps(0, true) : ruta.puntos, {
+        color: solo ? '#047857' : color, weight: solo ? 5 : 3, opacity: 0.9, interactive: false,
         lineCap: 'round', lineJoin: 'round',
       }).addTo(capaRutas)
       ruta.puntos.forEach(p => limites.extend(p))
-      const marcador = L.circleMarker(ruta.puntos[0], {
-        radius: 6, color: '#ffffff', weight: 2, fillColor: color, fillOpacity: 1,
+      if (solo) {
+        L.circleMarker(ruta.puntos[ruta.puntos.length - 1], {
+          radius: 8, color: '#fff', weight: 3, fillColor: '#be123c', fillOpacity: 1,
+        }).addTo(capaRutas).bindTooltip('Destino', { permanent: true, direction: 'top', offset: [0, -9] })
+      }
+      const marcador = solo ? L.marker(ruta.puntos[0], {
+        title: 'Cadete simulado',
+        icon: L.divIcon({
+          className: 'chefsy-cadete-demo', iconSize: [40, 40], iconAnchor: [20, 20],
+          html: '<svg viewBox="0 0 40 40" style="filter:drop-shadow(0 2px 4px #0f172a66)"><circle cx="20" cy="20" r="18" fill="#0f172a" stroke="white" stroke-width="3"/><path d="M20 7L30 30L20 25L10 30Z" fill="#34d399" stroke="white" stroke-linejoin="round"/></svg>',
+        }),
+      }).addTo(capaMarcadores) : L.circleMarker(ruta.puntos[0], {
+        radius: 8, color: '#ffffff', weight: 2, fillColor: color, fillOpacity: 1,
       }).addTo(capaMarcadores)
-      marcador.bindTooltip(ruta.id, { permanent: false, direction: 'top' })
+      marcador.bindTooltip(solo ? 'Cadete' : ruta.id, { permanent: solo, direction: 'top', offset: [0, solo ? -20 : -8] })
       marcadoresRef.current[ruta.id] = marcador
       ultimaVisibleRef.current[ruta.id] = [ruta.puntos[0][0], ruta.puntos[0][1]]
     })
@@ -385,6 +405,7 @@ export default function LaboratorioSimulacion({ perfilInicial = 'actual' }: { pe
 
   useEffect(() => {
     if (!corriendo || !mapoListo) return
+    if (simuladorRef.current) prepararInicioDemo(simuladorRef.current)
     let raf = 0
     let ultimo = performance.now()
     let ultimoReporte = performance.now()
@@ -407,16 +428,19 @@ export default function LaboratorioSimulacion({ perfilInicial = 'actual' }: { pe
       }
       const deltaReal = Math.max(0, ahora - ultimo)
       ultimo = ahora
-      const deltaSimulacion = Math.min(50, deltaReal)
       const multiplicador = configRef.current.multiplicadorTiempo
       const simulador = simuladorRef.current
       if (simulador) {
         medidorCuadrosRef.current.registrar(deltaReal, ahora)
-        simulador.avanzarSimulacion(deltaSimulacion * multiplicador)
+        avanzarCuadroDemo(simulador, deltaReal, multiplicador)
         const estado = simulador.estado()
         let huboResync = false
         for (const cadete of estado.cadetes) {
           const marcador = marcadoresRef.current[cadete.id]
+          if (estado.cadetes.length === 1) {
+            const flecha = marcador?.getElement()?.firstElementChild
+            if (flecha) flecha.style.transform = 'rotate(' + cadete.rumbo + 'deg)'
+          }
           const destino: [number, number] = [cadete.visible[0], cadete.visible[1]]
           const anterior = ultimaVisibleRef.current[cadete.id]
           const cambioPosicion = !anterior ||
@@ -823,7 +847,11 @@ export default function LaboratorioSimulacion({ perfilInicial = 'actual' }: { pe
                 </span>
               )}
             </div>
-            <p className="text-[11px] text-slate-400">Datos sintéticos · Sin Supabase ni producción</p>
+            <p className="text-[11px] text-slate-300">
+              {!corriendo ? 'Recorrido simulado por calles de Catamarca'
+                : !m.muestrasRecibidas ? 'Esperando la primera señal GPS…'
+                : 'GPS simulado · ' + formatearDuracion(m.tiempoSimuladoMs)}
+            </p>
           </div>
         </div>
         <div className="pointer-events-auto flex items-center gap-2">
