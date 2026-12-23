@@ -1,9 +1,13 @@
-// Bloque 10B experimental: secuencia de presentación al cliente para un
-// recorrido histórico observado. Sólo laboratorio; no producción.
+// Bloque 10B/10C experimental: eventos causales y secuencia de presentación al
+// cliente para recorridos históricos y escenarios sintéticos. Sólo laboratorio.
 
 import { crearEstimadorEtaReparto, type EstimacionEtaReparto } from './eta-reparto'
-import { distanciaEntrePuntosM } from './deteccion-llegada'
+import { distanciaEntrePuntosM, type PuntoLlegada } from './deteccion-llegada'
 import { crearRelojSinAvance } from './diagnostico-eta'
+import {
+  simularEscenarioLlegadaCompleto,
+  type EscenarioLlegadaGenerado,
+} from './escenarios-llegada'
 import { evaluarRecorridoValidacion, type EvaluacionRecorridoValidacion } from './validacion-terreno'
 import {
   actualizarPresentadorEta,
@@ -27,6 +31,23 @@ export type BanderasPresentador = {
   otroPedidoActivo: boolean
 }
 
+export type EventoPresentador = {
+  tRelMs: number
+  tMs: number
+  intervaloEsperadoMs: number
+  estimacion: EstimacionParaPresentador | null
+  banderas: BanderasPresentador
+  entregadoAdministrativamente: boolean
+}
+
+export type SecuenciaEventosPresentador = {
+  destinoVerificable: boolean
+  inicioMs: number | null
+  duracionMs: number
+  intervaloEsperadoMs: number
+  eventos: EventoPresentador[]
+}
+
 export type PasoPresentacionRecorrido = {
   tRelMs: number
   tMs: number
@@ -43,7 +64,7 @@ export type PresentacionRecorridoHistorial = {
   pasos: PasoPresentacionRecorrido[]
 }
 
-function comoEstimacionPresentador(estimacion: EstimacionEtaReparto): EstimacionParaPresentador {
+export function comoEstimacionPresentador(estimacion: EstimacionEtaReparto): EstimacionParaPresentador {
   return {
     estado: estimacion.estado,
     etaLlegadaMs: estimacion.etaLlegadaMs,
@@ -59,7 +80,7 @@ function comoEstimacionPresentador(estimacion: EstimacionEtaReparto): Estimacion
   }
 }
 
-function cadenciaMediana(muestras: RecorridoHistorial['muestras']): number {
+function cadenciaMediana(muestras: { t: number }[]): number {
   if (muestras.length < 2) return 10_000
   const intervalos: number[] = []
   for (let i = 1; i < muestras.length; i++) {
@@ -72,17 +93,17 @@ function cadenciaMediana(muestras: RecorridoHistorial['muestras']): number {
   return ordenados.length % 2 === 1 ? ordenados[mitad] : (ordenados[mitad - 1] + ordenados[mitad]) / 2
 }
 
-export function presentarRecorridoHistorial(
+export function construirEventosRecorrido(
   recorrido: RecorridoHistorial,
   opciones: {
     evaluacion?: EvaluacionRecorridoValidacion
     itinerarios?: readonly RecorridoHistorial[]
   } = {},
-): PresentacionRecorridoHistorial {
+): SecuenciaEventosPresentador {
   const inicioMs = recorrido.muestras[0]?.t ?? null
   const destino = recorrido.destino ?? null
   if (!destino || !inicioMs) {
-    return { id: recorrido.id, destinoVerificable: false, inicioMs, pasos: [] }
+    return { destinoVerificable: false, inicioMs, duracionMs: 0, intervaloEsperadoMs: 10_000, eventos: [] }
   }
   const evaluacion = opciones.evaluacion ?? evaluarRecorridoValidacion(recorrido)
   const itinerarios = opciones.itinerarios ?? []
@@ -93,13 +114,10 @@ export function presentarRecorridoHistorial(
     r.enCaminoMs !== undefined)
   const estimador = crearEstimadorEtaReparto({ destino, ruta: null })
   const sinAvance = crearRelojSinAvance()
-  const pasoIntervalo = evaluacion.cadenciaMedianaMs ?? cadenciaMediana(recorrido.muestras)
+  const intervalo = evaluacion.cadenciaMedianaMs ?? cadenciaMediana(recorrido.muestras)
   let anterior = null as RecorridoHistorial['muestras'][number] | null
   let ultimoHuecoMayorFinT: number | null = null
-  let estadoActual: EstadoPresentadorEta | null = null
-  let estadoCombinada: EstadoPresentadorEta | null = null
-  let estadoConservadora: EstadoPresentadorEta | null = null
-  const pasos: PasoPresentacionRecorrido[] = []
+  const eventos: EventoPresentador[] = []
 
   for (const muestra of recorrido.muestras) {
     const estimacion = estimador.actualizar({
@@ -121,17 +139,99 @@ export function presentarRecorridoHistorial(
     const detencion = sinProgresoCausalMs >= UMBRAL_DETENCION_PRESENTADOR_MS && distancia > 150
     const otroPedidoActivo = otros.some(r => r.enCaminoMs! <= muestra.t &&
       (r.entregadoMs === undefined || muestra.t < r.entregadoMs))
-    const banderas: BanderasPresentador = { senal, detencion, otroPedidoActivo }
     const entregadoAdministrativamente = typeof recorrido.entregadoMs === 'number' &&
       muestra.t >= recorrido.entregadoMs
-    const base = {
-      ahoraMs: muestra.t,
-      ultimaMuestraMs: muestra.t,
-      intervaloEsperadoMs: pasoIntervalo,
-      entregadoAdministrativamente,
+    eventos.push({
+      tRelMs: muestra.t - inicioMs,
+      tMs: muestra.t,
+      intervaloEsperadoMs: intervalo,
       estimacion: comoEstimacionPresentador(estimacion),
+      banderas: { senal, detencion, otroPedidoActivo },
+      entregadoAdministrativamente,
+    })
+  }
+  const finMs = recorrido.muestras[recorrido.muestras.length - 1].t
+  return {
+    destinoVerificable: true,
+    inicioMs,
+    duracionMs: Math.max(0, finMs - inicioMs),
+    intervaloEsperadoMs: intervalo,
+    eventos,
+  }
+}
+
+export function construirEventosEscenarioLlegada(
+  escenario: EscenarioLlegadaGenerado,
+): SecuenciaEventosPresentador {
+  const pasos = simularEscenarioLlegadaCompleto(escenario).pasos
+  const inicioMs = escenario.muestras[0]?.t ?? 0
+  const intervalo = escenario.intervaloMs
+  let ultimoEventoAplicado = 0
+  let anterior: { t: number } | null = null
+  let ultimoHuecoMayorFinT: number | null = null
+  let reloj = crearRelojSinAvance()
+  const eventos: EventoPresentador[] = []
+
+  for (const paso of pasos) {
+    if (paso.eventosAplicados !== ultimoEventoAplicado) {
+      ultimoEventoAplicado = paso.eventosAplicados
+      anterior = null
+      ultimoHuecoMayorFinT = null
+      reloj = crearRelojSinAvance()
     }
-    const forzar = senal || detencion || otroPedidoActivo
+    let destino: PuntoLlegada = escenario.destinoInicial
+    for (let i = 0; i < paso.eventosAplicados; i++) destino = escenario.eventos[i].nuevoDestino
+    const muestra = paso.muestra
+    const huecoPrevio = anterior ? muestra.t - anterior.t : null
+    if (huecoPrevio !== null && huecoPrevio > UMBRAL_HUECO_SENAL_PRESENTADOR_MS) {
+      ultimoHuecoMayorFinT = muestra.t
+    }
+    anterior = muestra
+    const distancia = distanciaEntrePuntosM(muestra, destino)
+    const sinProgreso = reloj(muestra, distancia)
+    const precisionBaja = typeof muestra.precision === 'number' && Number.isFinite(muestra.precision) &&
+      muestra.precision > 60
+    const senal = (huecoPrevio !== null && huecoPrevio > UMBRAL_HUECO_SENAL_PRESENTADOR_MS) ||
+      (ultimoHuecoMayorFinT !== null && muestra.t - ultimoHuecoMayorFinT <= VIGENCIA_HUECO_SENAL_PRESENTADOR_MS) ||
+      precisionBaja
+    const detencion = sinProgreso >= UMBRAL_DETENCION_PRESENTADOR_MS && distancia > 150
+    eventos.push({
+      tRelMs: muestra.t - inicioMs,
+      tMs: muestra.t,
+      intervaloEsperadoMs: intervalo,
+      estimacion: comoEstimacionPresentador(paso.estimacion),
+      banderas: { senal, detencion, otroPedidoActivo: false },
+      entregadoAdministrativamente: false,
+    })
+  }
+  const finMuestra = escenario.muestras[escenario.muestras.length - 1]?.t ?? inicioMs
+  const finEvento = escenario.eventos[escenario.eventos.length - 1]?.tRelMs ?? inicioMs
+  const duracionMs = Math.max(0, Math.max(finMuestra, finEvento) - inicioMs)
+  return {
+    destinoVerificable: true,
+    inicioMs,
+    duracionMs,
+    intervaloEsperadoMs: intervalo,
+    eventos,
+  }
+}
+
+export function presentarSecuenciaEventos(
+  secuencia: SecuenciaEventosPresentador,
+): PasoPresentacionRecorrido[] {
+  let estadoActual: EstadoPresentadorEta | null = null
+  let estadoCombinada: EstadoPresentadorEta | null = null
+  let estadoConservadora: EstadoPresentadorEta | null = null
+  const pasos: PasoPresentacionRecorrido[] = []
+  for (const evento of secuencia.eventos) {
+    const base = {
+      ahoraMs: evento.tMs,
+      ultimaMuestraMs: evento.tMs,
+      intervaloEsperadoMs: evento.intervaloEsperadoMs,
+      entregadoAdministrativamente: evento.entregadoAdministrativamente,
+      estimacion: evento.estimacion,
+    }
+    const forzar = evento.banderas.senal || evento.banderas.detencion || evento.banderas.otroPedidoActivo
     const pasoActual = actualizarPresentadorEta(base, estadoActual)
     estadoActual = pasoActual.estado
     const pasoCombinada = actualizarPresentadorEta({ ...base, forzarSinEta: forzar }, estadoCombinada)
@@ -141,13 +241,29 @@ export function presentarRecorridoHistorial(
     }, estadoConservadora)
     estadoConservadora = pasoConservadora.estado
     pasos.push({
-      tRelMs: muestra.t - inicioMs,
-      tMs: muestra.t,
+      tRelMs: evento.tRelMs,
+      tMs: evento.tMs,
       actual: pasoActual.salida,
       combinada: pasoCombinada.salida,
       conservadora: pasoConservadora.salida,
-      banderas,
+      banderas: evento.banderas,
     })
   }
-  return { id: recorrido.id, destinoVerificable: true, inicioMs, pasos }
+  return pasos
+}
+
+export function presentarRecorridoHistorial(
+  recorrido: RecorridoHistorial,
+  opciones: {
+    evaluacion?: EvaluacionRecorridoValidacion
+    itinerarios?: readonly RecorridoHistorial[]
+  } = {},
+): PresentacionRecorridoHistorial {
+  const secuencia = construirEventosRecorrido(recorrido, opciones)
+  return {
+    id: recorrido.id,
+    destinoVerificable: secuencia.destinoVerificable,
+    inicioMs: secuencia.inicioMs,
+    pasos: presentarSecuenciaEventos(secuencia),
+  }
 }
