@@ -127,6 +127,7 @@ export interface Cadete {
   nombre: string
   bateria?: number
   gps_activo?: boolean
+  asignable?: boolean
   online?: boolean
   lat?: number
   lng?: number

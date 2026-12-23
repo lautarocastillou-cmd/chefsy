@@ -117,7 +117,7 @@ export function useGpsReparto(usuario: string, enCamino: boolean) {
         if (resultado === 'sesion') { location.reload(); return false }
         return true
       } catch {
-        if (vivo) finalizar('El GPS local está apagado. Sin confirmación de Chefsy, podés figurar disponible hasta 3 minutos.')
+        if (vivo) finalizar('El GPS local está apagado. Sin confirmación de Chefsy, podés figurar disponible hasta 30 minutos. Avisale al local.')
         return false
       } finally {
         if (vivo) cerrar(false)

@@ -26,9 +26,9 @@ export default function SelectorCadetePedido({
 
   const cadetes = usarCadetesAsignables()
   const cadeteActual = cadetes.find((c) => c.id === cadeteId)
-  // Solo cadetes activos (GPS en vivo) aparecen para asignar; el ya asignado
-  // igual se sigue mostrando en el botón aunque se haya inactivado.
-  const cadetesActivos = abierto ? cadetes.filter((c) => c.gps_activo) : []
+  // Un turno puede seguir disponible mientras Safari pausa la ubicación.
+  const cadetesActivos = abierto ? cadetes.filter(c => c.asignable ?? c.gps_activo)
+    .sort((a, b) => Number(!!b.gps_activo) - Number(!!a.gps_activo)) : []
   const nombreMostrar = cadeteActual?.nombre || cadeteNombre || null
   const tieneGps = Boolean(cadeteActual?.gps_activo)
 
@@ -245,9 +245,9 @@ export default function SelectorCadetePedido({
                         GPS
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-0.5 text-[9px] font-medium text-slate-400 dark:text-slate-500 shrink-0">
+                      <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-400 shrink-0">
                         <MapPinOff size={10} />
-                        Sin GPS
+                        GPS en pausa
                       </span>
                     )}
 

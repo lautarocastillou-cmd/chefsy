@@ -28,9 +28,10 @@ export async function GET(request: Request) {
     if (errUsuarios) throw errUsuarios
 
     // 2. Obtener estado de GPS / turno en vivo desde la tabla cadetes
-    const { data: cadetesGPS } = await supabase
+    const { data: cadetesGPS, error: errorGps } = await supabase
       .from('cadetes')
       .select('id, gps_activo, lat, lng, updated_at, bateria')
+    if (errorGps) throw errorGps
 
     const gpsMap = new Map<string, any>()
     for (const c of (cadetesGPS || []) as any[]) {
@@ -41,6 +42,9 @@ export async function GET(request: Request) {
     // Debe coincidir con el criterio de /api/admin/torre-control (180 s) para que el
     // selector de cadetes de pedidos y la pantalla /cadeteria muestren el mismo estado.
     const UMBRAL_ONLINE_SEG = 180
+    // Safari suspende el GPS en segundo plano. Mismo margen que la
+    // reanudación de useGpsReparto, sin prolongar la vigencia del punto.
+    const MARGEN_ASIGNACION_SEG = 30 * 60
     const ahora = Date.now()
 
     // 3. Mapear con información de turno / GPS
@@ -55,12 +59,14 @@ export async function GET(request: Request) {
       // Online si reportó en los últimos 3 minutos, gps_activo es true y tiene coordenadas válidas.
       // Solo leer el booleano de la BD (como se hacía antes) muestra online a cadetes que
       // dejaron de emitir posición hace rato, lo que desincronizaba el selector con /cadeteria.
-      const gpsActivo = Boolean(infoGps?.gps_activo && haceSegundos < UMBRAL_ONLINE_SEG && tieneCoordsValidas)
+      const turnoAbierto = infoGps?.gps_activo === true && tieneCoordsValidas && haceSegundos >= 0
+      const gpsActivo = turnoAbierto && haceSegundos < UMBRAL_ONLINE_SEG
 
       return {
         id: u.usuario,
         nombre: u.nombre,
         gps_activo: gpsActivo,
+        asignable: turnoAbierto && haceSegundos < MARGEN_ASIGNACION_SEG,
         online: gpsActivo,
         segundos_offline: updatedAt ? Math.floor(haceSegundos) : null,
         bateria: infoGps?.bateria ?? null,

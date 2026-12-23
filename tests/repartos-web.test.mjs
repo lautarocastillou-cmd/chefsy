@@ -38,6 +38,26 @@ test('reparto solo avanza con confirmación explícita del servidor y conserva l
   })
 })
 
+test('un turno en pausa sigue asignable sin GPS en vivo hasta los 30 minutos o el apagado', async () => {
+  const ahora = Date.now()
+  const filas = [179, 180, 1799, 1800, 60, 300].map((edad, i) => ({
+    id: String(i), gps_activo: i !== 4, lat: i === 5 ? null : -28, lng: -65,
+    updated_at: new Date(ahora - edad * 1000).toISOString(),
+  }))
+  const db = { from: tabla => ({ select: () => tabla === 'cadetes' ? { data: filas } : {
+    eq: () => ({ order: () => ({ data: filas.map(f => ({ usuario: f.id, nombre: f.id })) }) }),
+  } }) }
+  const { GET } = cargar('app/api/admin/cadetes/route.ts', {
+    '@/lib/auth-server': { obtenerSesion: () => ({ rol: 'admin' }) },
+    '@/lib/supabase-admin': { obtenerSupabaseAdmin: () => db },
+    '@/lib/cache-servidor': { obtenerDeCache() {}, guardarEnCache() {} },
+    '@/lib/gps-viaje': {}, '@/lib/tramo-cadete': {}, '@/lib/cadetes-broadcast': {},
+  }, { Date: class extends Date { static now() { return ahora } } })
+  const lista = await (await GET(new Request('https://example.org/api/admin/cadetes'))).json()
+  assert.deepEqual(lista.filter(c => c.asignable).map(c => c.id), ['0', '1', '2'])
+  assert.deepEqual(lista.filter(c => c.gps_activo || c.online).map(c => c.id), ['0'])
+})
+
 test('proxy separa torre, repartos y GPS sin redirigir APIs a HTML', async () => {
   const secreto = 'prueba-local'
   const { proxy } = cargar('proxy.ts', {}, { process: { env: { CHEFSY_JWT_SECRET: secreto } } })

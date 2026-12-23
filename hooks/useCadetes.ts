@@ -36,6 +36,7 @@ function sonCadetesIguales(a: Cadete[], b: Cadete[]): boolean {
       cadA.id !== cadB.id ||
       cadA.nombre !== cadB.nombre ||
       cadA.gps_activo !== cadB.gps_activo ||
+      cadA.asignable !== cadB.asignable ||
       cadA.online !== cadB.online ||
       cadA.bateria !== cadB.bateria ||
       cadA.lat !== cadB.lat ||
