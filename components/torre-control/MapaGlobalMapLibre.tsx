@@ -2,16 +2,18 @@
 import { motoEnFoco, proximaParada } from '@/lib/tramo-visible'
 
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import * as maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { Bike, Compass, Store, Box, Map as MapIcon } from 'lucide-react'
 import {
   UBICACION_LOCAL,
   calcularDistanciaKm,
-  obtenerRutaConduccion,
+  solicitarRutaConduccion,
+  type RutaConGeometria,
   type Coordenadas,
 } from '@/lib/ubicacion'
+import { crearRecuperadorRuta, type RecuperadorRuta } from '@/lib/reintento-rutas'
 import { formatearPrecio } from '@/lib/utils'
 import type { CadeteData, MapaGlobalProps } from './MapaGlobalLeaflet'
 
@@ -226,7 +228,14 @@ export default function MapaGlobalMapLibre({
   const geometriaRutaRef = useRef<Record<string, [number, number][]>>({})
   const featuresRutaRef = useRef<Record<string, GeoJSON.Feature<GeoJSON.LineString>>>({})
   const firmaCapaRutasRef = useRef('')
-  const abortRutasRef = useRef<Record<string, AbortController>>({})
+  const recuperadoresRutaRef = useRef<Record<string, {
+    token: symbol
+    recuperador: RecuperadorRuta
+  }>>({})
+  const solicitudesRutaRef = useRef<Record<string, {
+    origen: Coordenadas
+    destino: Coordenadas
+  }>>({})
   const ultimasSolicitudesRutaRef = useRef<Record<string, { lat: number; lng: number; at: number }>>({})
   const cadetesRef = useRef(cadetes)
   const onFatalErrorRef = useRef(onFatalError)
@@ -239,6 +248,15 @@ export default function MapaGlobalMapLibre({
   const [estiloMapa, setEstiloMapa] = useState<EstiloMapa>('oscuro')
   const [versionEstilo, setVersionEstilo] = useState(0)
   const [vista3D, setVista3D] = useState(false)
+
+  const detenerRecuperadorRuta = useCallback((id: string) => {
+    const entrada = recuperadoresRutaRef.current[id]
+    if (entrada) {
+      entrada.recuperador.detener()
+      delete recuperadoresRutaRef.current[id]
+    }
+    delete solicitudesRutaRef.current[id]
+  }, [])
 
   useEffect(() => {
     cadetesRef.current = cadetes
@@ -349,8 +367,9 @@ export default function MapaGlobalMapLibre({
       cancelado = true
       window.clearTimeout(temporizador)
       observador?.disconnect()
-      Object.values(abortRutasRef.current).forEach((controller) => controller.abort())
-      abortRutasRef.current = {}
+      Object.values(recuperadoresRutaRef.current).forEach(({ recuperador }) => recuperador.detener())
+      recuperadoresRutaRef.current = {}
+      solicitudesRutaRef.current = {}
       ultimasSolicitudesRutaRef.current = {}
       featuresRutaRef.current = {}
       firmaCapaRutasRef.current = ''
@@ -394,8 +413,7 @@ export default function MapaGlobalMapLibre({
       if (!idsValidos.has(id)) {
         marcador.remove()
         delete marcadoresCadeteRef.current[id]
-        abortRutasRef.current[id]?.abort()
-        delete abortRutasRef.current[id]
+        detenerRecuperadorRuta(id)
         delete firmasRutaRef.current[id]
         delete geometriaRutaRef.current[id]
         delete featuresRutaRef.current[id]
@@ -514,9 +532,12 @@ export default function MapaGlobalMapLibre({
       if (proxima?.coordenadas) {
         const destino=proxima.coordenadas
         const firma=[proxima.id,destino.latitud,destino.longitud].join(':')
-        if(firmasRutaRef.current[cadete.id]!==firma){
+        const itinerarioCambio = firmasRutaRef.current[cadete.id] !== firma
+        if (itinerarioCambio) {
+          detenerRecuperadorRuta(cadete.id)
           delete geometriaRutaRef.current[cadete.id]
           delete featuresRutaRef.current[cadete.id]
+          firmasRutaRef.current[cadete.id] = firma
         }
         const geometria=geometriaRutaRef.current[cadete.id]
         if(geometria?.length){
@@ -530,6 +551,8 @@ export default function MapaGlobalMapLibre({
           if(resto.length<2)delete featuresRutaRef.current[cadete.id]
           else featuresRutaRef.current[cadete.id]={type:'Feature',properties:{cadeteId:cadete.id},geometry:{type:'LineString',coordinates:resto}}
         }
+        const origen: Coordenadas = { latitud: cadete.lat, longitud: cadete.lng }
+        solicitudesRutaRef.current[cadete.id] = { origen, destino }
         const solicitudAnterior = ultimasSolicitudesRutaRef.current[cadete.id]
         const distanciaDesdeUltimaSolicitud = solicitudAnterior
           ? calcularDistanciaKm(
@@ -539,45 +562,62 @@ export default function MapaGlobalMapLibre({
           : Infinity
         const puedeRecalcularPorAvance = distanciaDesdeUltimaSolicitud >= 250 &&
           (!solicitudAnterior || performance.now() - solicitudAnterior.at >= 30000)
-        const itinerarioCambio = firmasRutaRef.current[cadete.id] !== firma
-        const haySolicitudEnCurso = Boolean(abortRutasRef.current[cadete.id])
-        const tieneGeometria = Boolean(geometriaRutaRef.current[cadete.id]?.length)
 
-        if (itinerarioCambio || (!tieneGeometria && !haySolicitudEnCurso && (!solicitudAnterior || performance.now()-solicitudAnterior.at>=30000)) || (puedeRecalcularPorAvance && !haySolicitudEnCurso)) {
-          firmasRutaRef.current[cadete.id] = firma
-          if (itinerarioCambio) abortRutasRef.current[cadete.id]?.abort()
-          const controller = new AbortController()
-          abortRutasRef.current[cadete.id] = controller
+        if (itinerarioCambio) {
+          const cadeteId = cadete.id
+          const token = Symbol(cadeteId)
+          const recuperador = crearRecuperadorRuta<RutaConGeometria>({
+            solicitar: async (signal) => {
+              const datosRuta = solicitudesRutaRef.current[cadeteId]
+              if (!datosRuta) return { ok: false, permanente: true }
+              try {
+                const resultado = await solicitarRutaConduccion(datosRuta.origen, datosRuta.destino, signal)
+                if (resultado.ok) return { ok: true, valor: resultado.ruta }
+                return {
+                  ok: false,
+                  permanente: resultado.permanente,
+                  retryAfterMs: resultado.retryAfterMs,
+                }
+              } catch (error) {
+                if ((error as { name?: string })?.name === 'AbortError') throw error
+                return { ok: false }
+              }
+            },
+            alExito: (ruta) => {
+              const actual = recuperadoresRutaRef.current[cadeteId]
+              if (!actual || actual.token !== token) return
+              if (!ruta.puntos?.length || mapaRef.current !== mapa) return
+              geometriaRutaRef.current[cadeteId] = ruta.puntos.map(([lat, lng]) => [lng, lat])
+              featuresRutaRef.current[cadeteId] = {
+                type: 'Feature',
+                properties: { cadeteId },
+                geometry: { type: 'LineString', coordinates: geometriaRutaRef.current[cadeteId] },
+              }
+              firmaCapaRutasRef.current='actualizada'
+              instalarCapaRutas(mapa, featuresRutaRef.current)
+            },
+          })
+          recuperadoresRutaRef.current[cadete.id] = { token, recuperador }
           ultimasSolicitudesRutaRef.current[cadete.id] = {
             lat: cadete.lat,
             lng: cadete.lng,
             at: performance.now(),
           }
-          const origen: Coordenadas = { latitud: cadete.lat, longitud: cadete.lng }
-          const cadeteId = cadete.id
-          const nombre = cadete.nombre
-          const solicitarRuta = obtenerRutaConduccion(origen,destino,controller.signal)
-          void solicitarRuta.then((ruta) => {
-            if (!ruta?.puntos?.length || controller.signal.aborted || mapaRef.current !== mapa) return
-            geometriaRutaRef.current[cadeteId] = ruta.puntos.map(([lat, lng]) => [lng, lat])
-            featuresRutaRef.current[cadeteId] = {
-              type: 'Feature',
-              properties: { cadeteId },
-              geometry: { type: 'LineString', coordinates: geometriaRutaRef.current[cadeteId] },
+          void recuperador.solicitar().catch(() => {})
+        } else {
+          const recuperadorActual = recuperadoresRutaRef.current[cadete.id]?.recuperador
+          const haySolicitudEnCurso = Boolean(recuperadorActual?.diagnostico().enVuelo)
+          if (recuperadorActual && puedeRecalcularPorAvance && !haySolicitudEnCurso) {
+            ultimasSolicitudesRutaRef.current[cadete.id] = {
+              lat: cadete.lat,
+              lng: cadete.lng,
+              at: performance.now(),
             }
-            firmaCapaRutasRef.current='actualizada'
-            instalarCapaRutas(mapa, featuresRutaRef.current)
-          }).catch((error: unknown) => {
-            if (!controller.signal.aborted) console.warn(`[TorreControl] Error al obtener ruta para ${nombre}:`, error)
-          }).finally(() => {
-            if (abortRutasRef.current[cadeteId] === controller) {
-              delete abortRutasRef.current[cadeteId]
-            }
-          })
+            void recuperadorActual.solicitar().catch(() => {})
+          }
         }
       } else {
-        abortRutasRef.current[cadete.id]?.abort()
-        delete abortRutasRef.current[cadete.id]
+        detenerRecuperadorRuta(cadete.id)
         delete firmasRutaRef.current[cadete.id]
         delete geometriaRutaRef.current[cadete.id]
         delete featuresRutaRef.current[cadete.id]

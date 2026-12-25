@@ -12,11 +12,13 @@ import {
   esEnlaceOCoordenadas,
   CARTO_VOYAGER_URL,
   CARTO_ATTRIBUTION,
-  obtenerRutaConduccion,
+  solicitarRutaConduccion,
   encontrarIndiceMasCercano,
   distanciaMinAPolilinea,
+  type RutaConGeometria,
   Coordenadas
 } from '@/lib/ubicacion'
+import { crearRecuperadorRuta, type RecuperadorRuta } from '@/lib/reintento-rutas'
 import { formatearPrecio } from '@/lib/utils'
 import {colorFlota} from '@/lib/despacho'
 import { calcularVelocidadEnVivoKmH } from '@/lib/telemetriaCadetes'
@@ -113,7 +115,14 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
   const ultimasSolicitudesRutaRef = useRef<Record<string, { lat: number; lng: number; at: number }>>({})
   const indicesRutaRef = useRef<Record<string, number>>({})
   const conteoDesviosRef = useRef<Record<string, number>>({})
-  const abortControllersRef = useRef<Record<string, AbortController>>({})
+  const recuperadoresRutaRef = useRef<Record<string, {
+    token: symbol
+    recuperador: RecuperadorRuta
+  }>>({})
+  const solicitudesRutaRef = useRef<Record<string, {
+    origen: Coordenadas
+    destino: Coordenadas
+  }>>({})
   const estaVisibleRef = useRef<boolean>(true)
   const sincronizacionPendiente = useRef(false)
   const [reanudacion, reanudar] = useState(0)
@@ -122,6 +131,15 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
   const [modoCamara, setModoCamara] = useState<'todo' | 'cadete' | 'manual'>('todo')
   const modoCamaraRef = useRef<'todo' | 'cadete' | 'manual'>('todo')
 
+
+  const detenerRecuperadorRuta = useCallback((id: string) => {
+    const entrada = recuperadoresRutaRef.current[id]
+    if (entrada) {
+      entrada.recuperador.detener()
+      delete recuperadoresRutaRef.current[id]
+    }
+    delete solicitudesRutaRef.current[id]
+  }, [])
 
   useEffect(() => {
     focusedIdRef.current = focusedId
@@ -250,8 +268,9 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
         animFrameRef.current = null
       }
       if (resizeObserver) resizeObserver.disconnect()
-      Object.values(abortControllersRef.current).forEach((ctrl) => ctrl.abort())
-      abortControllersRef.current = {}
+      Object.values(recuperadoresRutaRef.current).forEach(({ recuperador }) => recuperador.detener())
+      recuperadoresRutaRef.current = {}
+      solicitudesRutaRef.current = {}
       for (const marker of Object.values(markersRef.current.cadetes)) cancelarResincronizacion(marker)
       if (mapInstanceRef.current) {
         mapInstanceRef.current.remove()
@@ -331,17 +350,13 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
       const visible = !document.hidden
       estaVisibleRef.current = visible
       if (!visible) {
-        // Pausar animación y cancelar pedidos de ruta en vuelo para liberar CPU y red.
+        // Pausar animación. Cada recuperador de ruta escucha visibilitychange:
+        // limpia temporizadores y aborta su vuelo sin perder la geometría válida.
         if (animFrameRef.current) {
           cancelAnimationFrame(animFrameRef.current)
           animFrameRef.current = null
         }
-        for (const [id, controller] of Object.entries(abortControllersRef.current)) {
-          controller.abort()
-          delete rutasFirmaRef.current[id]
-          sincronizacionPendiente.current = true
-        }
-        abortControllersRef.current = {}
+        sincronizacionPendiente.current = true
         for (const marker of Object.values(markersRef.current.cadetes)) cancelarResincronizacion(marker)
         // Al volver, cada moto aparece donde está ahora y sigue desde ahí.
         for (const reproductor of Object.values(reproductoresRef.current)) reproductor.avanzar(performance.now(), true)
@@ -414,10 +429,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
         delete firmasMarcadorCadeteRef.current[id]
         delete firmasPopupCadeteRef.current[id]
 
-        if (abortControllersRef.current[id]) {
-          abortControllersRef.current[id].abort()
-          delete abortControllersRef.current[id]
-        }
+        detenerRecuperadorRuta(id)
         delete rutasGeometriaRef.current[id]
         delete rutasFirmaRef.current[id]
         delete ultimasSolicitudesRutaRef.current[id]
@@ -728,12 +740,12 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
       // Solo se solicita el próximo tramo del cadete enfocado.
       const rutaKey = `ruta_${cadete.id}`
       if (!mostrarDetallesRuta || !proxima) {
-        abortControllersRef.current[cadete.id]?.abort()
-        delete abortControllersRef.current[cadete.id]
+        detenerRecuperadorRuta(cadete.id)
         delete rutasGeometriaRef.current[cadete.id]
         delete rutasFirmaRef.current[cadete.id]
         delete indicesRutaRef.current[cadete.id]
         delete ultimasSolicitudesRutaRef.current[cadete.id]
+        delete conteoDesviosRef.current[cadete.id]
         markersRef.current.rutasBase[rutaKey]?.remove()
         markersRef.current.rutasDash[rutaKey]?.remove()
         delete markersRef.current.rutasBase[rutaKey]
@@ -747,14 +759,64 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
         const firmaNueva = [cadete.id,proxima.id,proxima.coordenadas!.latitud,proxima.coordenadas!.longitud].join(':')
         const mismoTramo = rutasFirmaRef.current[cadete.id] === firmaNueva
         if (!mismoTramo) {
+          detenerRecuperadorRuta(cadete.id)
           delete rutasGeometriaRef.current[cadete.id]
           indicesRutaRef.current[cadete.id]=0
           conteoDesviosRef.current[cadete.id]=0
+          rutasFirmaRef.current[cadete.id] = firmaNueva
         }
+        const puntoActual: Coordenadas = { latitud: targetLat, longitud: targetLng }
+        solicitudesRutaRef.current[cadete.id] = {
+          origen: puntoActual,
+          destino: proxima.coordenadas!,
+        }
+        if (!mismoTramo) {
+          const cadeteId = cadete.id
+          const token = Symbol(cadeteId)
+          const recuperador = crearRecuperadorRuta<RutaConGeometria>({
+            solicitar: async (signal) => {
+              const datosRuta = solicitudesRutaRef.current[cadeteId]
+              if (!datosRuta) return { ok: false, permanente: true }
+              try {
+                const resultado = await solicitarRutaConduccion(datosRuta.origen, datosRuta.destino, signal)
+                if (resultado.ok) return { ok: true, valor: resultado.ruta }
+                return {
+                  ok: false,
+                  permanente: resultado.permanente,
+                  retryAfterMs: resultado.retryAfterMs,
+                }
+              } catch (error) {
+                if ((error as { name?: string })?.name === 'AbortError') throw error
+                return { ok: false }
+              }
+            },
+            alExito: (ruta) => {
+              const actual = recuperadoresRutaRef.current[cadeteId]
+              if (!actual || actual.token !== token) return
+              if (!ruta.puntos || ruta.puntos.length < 2) return
+              rutasGeometriaRef.current[cadeteId] = ruta.puntos
+              indicesRutaRef.current[cadeteId] = 0
+              const rKey = `ruta_${cadeteId}`
+              if (markersRef.current.rutasBase[rKey]) {
+                markersRef.current.rutasBase[rKey].setLatLngs(ruta.puntos)
+              }
+              if (markersRef.current.rutasDash[rKey]) {
+                markersRef.current.rutasDash[rKey].setLatLngs(ruta.puntos)
+              }
+            },
+          })
+          recuperadoresRutaRef.current[cadete.id] = { token, recuperador }
+          ultimasSolicitudesRutaRef.current[cadete.id] = {
+            lat: puntoActual.latitud,
+            lng: puntoActual.longitud,
+            at: ahora,
+          }
+          void recuperador.solicitar().catch(() => {})
+        }
+
         const solicitudAnterior = ultimasSolicitudesRutaRef.current[cadete.id]
         // Un cambio en otro cadete no es una nueva lectura para confirmar un desvío.
         if (mismoTramo && !nuevaLectura && rutasGeometriaRef.current[cadete.id]?.length) return
-        const puntoActual: Coordenadas = { latitud: targetLat, longitud: targetLng }
         // Evaluar desvío real con Map Matching y regla de 2 strikes (evita recalcular al doblar en esquinas)
         const geomActual = rutasGeometriaRef.current[cadete.id]
         let distanciaDesvioM = 0
@@ -781,67 +843,20 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
         const tiempoDesdeUltimaSolicitud = solicitudAnterior ? ahora - solicitudAnterior.at : Infinity
         const puedeRecalcularPorDesvio = desvioConfirmado && tiempoDesdeUltimaSolicitud >= COOLDOWN_DESVIO_MS
         const hayGeometria = Boolean(rutasGeometriaRef.current[cadete.id]?.length)
-        const haySolicitudEnCurso = Boolean(abortControllersRef.current[cadete.id])
+        const recuperadorActual = recuperadoresRutaRef.current[cadete.id]?.recuperador
+        const haySolicitudEnCurso = Boolean(recuperadorActual?.diagnostico().enVuelo)
 
-        // Recalcular solo por:
-        // 1. Cambio de itinerario (paradas añadidas o reordenadas)
-        // 2. Primera carga sin geometría
-        // 3. Desvío real confirmado por 2 lecturas consecutivas fuera de la ruta con enfriamiento
-        if (
-          rutasFirmaRef.current[cadete.id] !== firmaNueva ||
-          (!hayGeometria && !haySolicitudEnCurso && tiempoDesdeUltimaSolicitud>=30000) ||
-          (puedeRecalcularPorDesvio && !haySolicitudEnCurso)
-        ) {
-          if (puedeRecalcularPorDesvio) {
-            conteoDesviosRef.current[cadete.id] = 0
-          }
-          const itinerarioCambio = rutasFirmaRef.current[cadete.id] !== firmaNueva
-          rutasFirmaRef.current[cadete.id] = firmaNueva
+        // Recalcular por desvío confirmado. La primera carga y la recuperación
+        // tras fallos las gestiona el recuperador con backoff acotado; no se
+        // dispara una solicitud nueva por cada muestra GPS.
+        if (mismoTramo && recuperadorActual && puedeRecalcularPorDesvio && !haySolicitudEnCurso) {
+          conteoDesviosRef.current[cadete.id] = 0
           ultimasSolicitudesRutaRef.current[cadete.id] = {
             lat: puntoActual.latitud,
             lng: puntoActual.longitud,
             at: ahora,
           }
-
-          // Cancelar cÃ¡lculo en vuelo previo para este cadete
-          if (itinerarioCambio && abortControllersRef.current[cadete.id]) {
-            abortControllersRef.current[cadete.id].abort()
-          }
-
-          const abortCtrl = new AbortController()
-          abortControllersRef.current[cadete.id] = abortCtrl
-
-           const cadeteCoord = puntoActual
-          const cadeteId = cadete.id
-          const ejecutarCalculoOSRM = async () => {
-            try {
-              const resultado = await obtenerRutaConduccion(cadeteCoord, proxima.coordenadas!, abortCtrl.signal)
-              if (abortCtrl.signal.aborted) return
-
-              if (resultado && resultado.puntos && resultado.puntos.length > 1) {
-                rutasGeometriaRef.current[cadeteId] = resultado.puntos
-                indicesRutaRef.current[cadeteId] = 0
-
-                const rKey = `ruta_${cadeteId}`
-                if (markersRef.current.rutasBase[rKey]) {
-                  markersRef.current.rutasBase[rKey].setLatLngs(resultado.puntos)
-                }
-                if (markersRef.current.rutasDash[rKey]) {
-                  markersRef.current.rutasDash[rKey].setLatLngs(resultado.puntos)
-                }
-              }
-            } catch (err: any) {
-              if (err?.name !== 'AbortError') {
-                console.warn(`[TorreControl] Error al obtener ruta OSRM para ${cadete.nombre}:`, err)
-              }
-            }
-          }
-
-           void ejecutarCalculoOSRM().finally(() => {
-             if (abortControllersRef.current[cadeteId] === abortCtrl) {
-               delete abortControllersRef.current[cadeteId]
-             }
-           })
+          void recuperadorActual.solicitar().catch(() => {})
         }
 
         if (mismoTramo && !cambioDestino && hayGeometria) return
@@ -876,14 +891,12 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
         }
       } else if (todosLosPedidosConCoords.length === 0) {
         // Cadete sin pedidos activos: limpiar polilÃ­neas y geometrÃ­as en memoria
-        if (abortControllersRef.current[cadete.id]) {
-          abortControllersRef.current[cadete.id].abort()
-          delete abortControllersRef.current[cadete.id]
-        }
+        detenerRecuperadorRuta(cadete.id)
         delete rutasGeometriaRef.current[cadete.id]
         delete rutasFirmaRef.current[cadete.id]
         delete indicesRutaRef.current[cadete.id]
         delete ultimasSolicitudesRutaRef.current[cadete.id]
+        delete conteoDesviosRef.current[cadete.id]
 
         if (markersRef.current.rutasBase[rutaKey]) {
           markersRef.current.rutasBase[rutaKey].remove()

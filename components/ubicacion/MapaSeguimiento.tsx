@@ -12,9 +12,11 @@ import {
   MAPA_TILES_URL, 
   MAPA_ATTRIBUTION, 
   MAPA_SUBDOMAINS,
-  obtenerRutaConduccion,
-  distanciaMinAPolilinea, encontrarIndiceMasCercano
+  solicitarRutaConduccion,
+  distanciaMinAPolilinea, encontrarIndiceMasCercano,
+  type RutaConGeometria
 } from '@/lib/ubicacion'
+import { crearRecuperadorRuta, type RecuperadorRuta } from '@/lib/reintento-rutas'
 import { Navigation, Compass, Home, Bike, CheckCircle2, Layers, BellRing, Plus, Minus } from 'lucide-react'
 import 'leaflet/dist/leaflet.css'
 import { detectarDispositivoModesto } from '@/hooks/useAnimacionesSuaves'
@@ -111,16 +113,38 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
   const pedidoRef = useRef(pedido)
   useEffect(() => { pedidoRef.current = pedido })
 
-  // Un único tramo por destino. El mismo controlador invalida tanto la
-  // primera consulta como cualquier recálculo por desvío.
+  // Un único tramo por destino. El recuperador conserva la geometría válida
+  // ante fallos y reintenta con backoff acotado (3/8/20/45-60 s) sin pedir una
+  // ruta nueva por cada muestra GPS. Sólo borra geometría al cambiar de viaje,
+  // cadete o destino.
   const recalcularRutaRef = useRef<(() => Promise<void>) | null>(null)
+  const recuperadorRutaRef = useRef<RecuperadorRuta | null>(null)
+  const identidadRutaRef = useRef<string | null>(null)
   const conGps = !!pedido.cadete_coordenadas
   useEffect(() => {
-    rutaGeometriaRef.current = []
-    indiceRutaRef.current = 0
-    conteoDesviosRef.current = 0
-    limitesRutaRef.current = null
-    polylineRef.current.core?.setLatLngs([])
+    const anterior = recuperadorRutaRef.current
+    anterior?.detener()
+    recuperadorRutaRef.current = null
+    recalcularRutaRef.current = null
+
+    const identidadRuta = [
+      pedido.id,
+      pedido.cadete_id ?? '',
+      pedido.coordenadas?.latitud ?? '',
+      pedido.coordenadas?.longitud ?? '',
+      esAdmin ? 'admin' : 'publico',
+    ].join('|')
+    const cambioIdentidad = identidadRutaRef.current !== identidadRuta
+    identidadRutaRef.current = identidadRuta
+    if (cambioIdentidad || !mostrarRuta) {
+      rutaGeometriaRef.current = []
+      indiceRutaRef.current = 0
+      conteoDesviosRef.current = 0
+      limitesRutaRef.current = null
+      polylineRef.current.core?.setLatLngs([])
+      ultimoRecalculoRef.current = 0
+      recalculandoRef.current = false
+    }
     if (!mapaListo || !mostrarRuta || !pedido.coordenadas || !leafletMapRef.current) return
 
     const L:typeof import('leaflet') = require('leaflet')
@@ -129,31 +153,55 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
       lineJoin:'round', interactive:false, smoothFactor:1.2
     }).addTo(leafletMapRef.current)
     const destino = pedido.coordenadas
-    let solicitud:AbortController|undefined
-    const cargar = async () => {
-      solicitud?.abort()
-      const actual = solicitud = new AbortController()
-      const origen = pedidoRef.current.cadete_coordenadas ?? UBICACION_LOCAL
-      ultimoRecalculoRef.current=Date.now()
-      const ruta = await obtenerRutaConduccion(origen,destino,actual.signal)
-      if (actual.signal.aborted || !ruta || ruta.puntos.length < 2) return
-      const pos = pedidoRef.current.cadete_coordenadas ?? origen
+
+    const aplicarRuta = (ruta: RutaConGeometria) => {
+      if (!leafletMapRef.current || ruta.puntos.length < 2) return
+      const pos = pedidoRef.current.cadete_coordenadas ?? UBICACION_LOCAL
       const inicio:[number,number]=[pos.latitud,pos.longitud]
       const indice = Math.floor(proyectarGps(inicio, ruta.puntos, 0).avance)
-      rutaGeometriaRef.current=ruta.puntos
-      limitesRutaRef.current=L.latLngBounds(ruta.puntos)
-      indiceRutaRef.current=indice
-      linea.setLatLngs([inicio,...ruta.puntos.slice(indice+1)])
-      if (typeof ruta.distanciaKm==='number') actualizarDistanciaRestante(ruta.distanciaKm)
+      rutaGeometriaRef.current = ruta.puntos
+      limitesRutaRef.current = L.latLngBounds(ruta.puntos)
+      indiceRutaRef.current = indice
+      // Reutiliza la capa existente: no reinicia animación GPS ni encuadre.
+      linea.setLatLngs([inicio, ...ruta.puntos.slice(indice + 1)])
+      if (typeof ruta.distanciaKm === 'number') actualizarDistanciaRestante(ruta.distanciaKm)
     }
-    recalcularRutaRef.current = cargar
-    void cargar().catch(()=>{})
+
+    const recuperador = crearRecuperadorRuta<RutaConGeometria>({
+      solicitar: async (signal) => {
+        const origenActual = pedidoRef.current.cadete_coordenadas ?? UBICACION_LOCAL
+        try {
+          const resultado = await solicitarRutaConduccion(origenActual, destino, signal)
+          if (resultado.ok) return { ok: true, valor: resultado.ruta }
+          return {
+            ok: false,
+            permanente: resultado.permanente,
+            retryAfterMs: resultado.retryAfterMs,
+          }
+        } catch (error) {
+          if ((error as { name?: string })?.name === 'AbortError') throw error
+          return { ok: false }
+        }
+      },
+      alExito: (ruta) => {
+        if (recuperadorRutaRef.current !== recuperador) return
+        aplicarRuta(ruta)
+      },
+    })
+    recuperadorRutaRef.current = recuperador
+    recalcularRutaRef.current = async () => {
+      ultimoRecalculoRef.current = Date.now()
+      await recuperador.solicitar()
+    }
+    ultimoRecalculoRef.current = Date.now()
+    void recuperador.solicitar().catch(() => {})
+
     return () => {
-      solicitud?.abort()
-      recalcularRutaRef.current=null
-      linea.setLatLngs([])
+      if (recuperadorRutaRef.current === recuperador) recuperadorRutaRef.current = null
+      if (recalcularRutaRef.current) recalcularRutaRef.current = null
+      recuperador.detener()
     }
-  },[mapaListo,mostrarRuta,conGps,pedido.id,pedido.cadete_id,pedido.coordenadas?.latitud,pedido.coordenadas?.longitud])
+  },[mapaListo,mostrarRuta,conGps,pedido.id,pedido.cadete_id,pedido.coordenadas?.latitud,pedido.coordenadas?.longitud,esAdmin, variant])
 
   // 2. Inicializar el mapa Leaflet SOLO UNA VEZ al montar ───────────────────
   useEffect(() => {
@@ -374,12 +422,6 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
       }
     }
 
-
-    if(mostrarRuta && !rutaActualMatching.length && !recalculandoRef.current &&
-       Date.now()-ultimoRecalculoRef.current>30000 && recalcularRutaRef.current){
-      recalculandoRef.current=true
-      void recalcularRutaRef.current().catch(()=>{}).finally(()=>{recalculandoRef.current=false})
-    }
 
     // Helper para actualizar la rotación en el DOM sin recrear elementos.
     // Los nodos se cachean una sola vez (antes: querySelectorAll a 60 fps).

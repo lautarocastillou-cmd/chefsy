@@ -2,7 +2,7 @@ import {formatearSegundos} from '@/lib/tiempo'
 import React, { useEffect, useRef, useState, useMemo, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { Pedido, PuntoRutaBreadcrumb } from '@/tipos'
-import { UBICACION_LOCAL, calcularDistanciaKm, esEnlaceOCoordenadas, CARTO_VOYAGER_URL, CARTO_ATTRIBUTION, simplificarPolilinea } from '@/lib/ubicacion'
+import { UBICACION_LOCAL, calcularDistanciaKm, esEnlaceOCoordenadas, CARTO_VOYAGER_URL, CARTO_ATTRIBUTION, obtenerRutaConduccion } from '@/lib/ubicacion'
 import { calcularTelemetriaRuta } from '@/lib/telemetriaCadetes'
 import { obtenerRutaHistorialPedido } from '@/servicios/supabase/pedidos'
 import {
@@ -101,6 +101,7 @@ export default function ModalBreadcrumbTrail({ pedido, onCerrar }: ModalBreadcru
   // ── Carga Asíncrona de Ruta (DB real -> OSRM trazado por calles -> Directa) ──
   useEffect(() => {
     let activo = true
+    const controladorRuta = new AbortController()
 
     async function cargar() {
       // 1. Si ya viene con telemetría en el prop pedido
@@ -134,63 +135,40 @@ export default function ModalBreadcrumbTrail({ pedido, onCerrar }: ModalBreadcru
       const destLat = pedido.coordenadas?.latitud
       const destLng = pedido.coordenadas?.longitud
 
-      if (destLat && destLng) {
-        let coordsGeojson: [number, number][] | null = null
-
-        // Intento 1: Proxy interno Next.js
+      if (
+        typeof destLat === 'number' && typeof destLng === 'number' &&
+        Number.isFinite(destLat) && Number.isFinite(destLng)
+      ) {
+        // Todo tráfico OSRM pasa por el proxy interno con presupuesto acotado.
         try {
-          const res = await fetch(
-            `/api/resolve-maps?origenLon=${UBICACION_LOCAL.longitud}&origenLat=${UBICACION_LOCAL.latitud}&destinoLon=${destLng}&destinoLat=${destLat}&geometria=true`
+          const ruta = await obtenerRutaConduccion(
+            { latitud: UBICACION_LOCAL.latitud, longitud: UBICACION_LOCAL.longitud },
+            { latitud: destLat, longitud: destLng },
+            controladorRuta.signal,
           )
-          if (res.ok) {
-            const data = await res.json()
-            if (Array.isArray(data?.coordinates) && data.coordinates.length >= 2) {
-              coordsGeojson = data.coordinates
-            }
+          if (ruta && ruta.puntos.length >= 2 && activo && !controladorRuta.signal.aborted) {
+            const fechaRef = pedido.en_camino_at || pedido.created_at || new Date(Date.now() - 600000).toISOString()
+            const fechaFin = pedido.entregado_at || new Date().toISOString()
+            const tInicio = new Date(fechaRef).getTime()
+            const tFin = new Date(fechaFin).getTime()
+            const deltaT = Math.max(60000, tFin - tInicio)
+
+            const puntosOSRM: PuntoRutaBreadcrumb[] = ruta.puntos.map(([lat, lon], index) => {
+              const frac = index / (ruta.puntos.length - 1)
+              return {
+                lat,
+                lng: lon,
+                t: new Date(tInicio + deltaT * frac).toISOString(),
+                speed: index === 0 || index === ruta.puntos.length - 1 ? 0 : 26 + (index % 3) * 3
+              }
+            })
+
+            setPuntos(puntosOSRM)
+            setOrigenRuta('calle_osrm')
+            setCargandoRuta(false)
+            return
           }
         } catch (e) {}
-
-        // Intento 2: Servidor público OSRM
-        if (!coordsGeojson) {
-          try {
-            const res = await fetch(
-              `https://router.project-osrm.org/route/v1/driving/${UBICACION_LOCAL.longitud},${UBICACION_LOCAL.latitud};${destLng},${destLat}?overview=full&geometries=geojson`
-            )
-            if (res.ok) {
-              const data = await res.json()
-              if (Array.isArray(data?.routes?.[0]?.geometry?.coordinates)) {
-                coordsGeojson = data.routes[0].geometry.coordinates
-              }
-            }
-          } catch (e) {}
-        }
-
-        if (coordsGeojson && coordsGeojson.length >= 2 && activo) {
-          const fechaRef = pedido.en_camino_at || pedido.created_at || new Date(Date.now() - 600000).toISOString()
-          const fechaFin = pedido.entregado_at || new Date().toISOString()
-          const tInicio = new Date(fechaRef).getTime()
-          const tFin = new Date(fechaFin).getTime()
-          const deltaT = Math.max(60000, tFin - tInicio)
-
-          // Simplificar coordenadas para rendimiento óptimo
-          const ptsLatLon = coordsGeojson.map(([lon, lat]: [number, number]) => [lat, lon] as [number, number])
-          const ptsSimplificados = simplificarPolilinea(ptsLatLon, 4.0)
-
-          const puntosOSRM: PuntoRutaBreadcrumb[] = ptsSimplificados.map(([lat, lon], index) => {
-            const frac = index / (ptsSimplificados.length - 1)
-            return {
-              lat,
-              lng: lon,
-              t: new Date(tInicio + deltaT * frac).toISOString(),
-              speed: index === 0 || index === ptsSimplificados.length - 1 ? 0 : 26 + (index % 3) * 3
-            }
-          })
-
-          setPuntos(puntosOSRM)
-          setOrigenRuta('calle_osrm')
-          setCargandoRuta(false)
-          return
-        }
       }
 
       // 4. Último fallback interpolado si no hay coordenadas ni internet
@@ -221,6 +199,7 @@ export default function ModalBreadcrumbTrail({ pedido, onCerrar }: ModalBreadcru
 
     return () => {
       activo = false
+      controladorRuta.abort()
     }
   }, [pedido.id, pedido.ruta_historial, pedido.coordenadas, pedido.en_camino_at, pedido.entregado_at, pedido.created_at])
 
