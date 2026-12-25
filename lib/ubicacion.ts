@@ -5,6 +5,7 @@
 
 import type { Coordenadas } from '@/tipos'
 import { crearColaRutas } from './cola-rutas'
+import { PRESUPUESTO_RUTAS, PRECISION_CLIENTE, parsearRetryAfterMs } from './rutas-comun'
 import { buscarSugerenciasLocales } from '@/lib/geo/matcher'
 export type { Coordenadas }
 
@@ -55,11 +56,11 @@ export async function obtenerDistanciaConduccion(coord1: Coordenadas, coord2: Co
       destinoLat: coord2.latitud.toString()
     })
     
-    const fetchSignal = conPlazo(3000, signal)
+    const fetchSignal = conPlazo(PRESUPUESTO_RUTAS.clienteDistanciaMs, signal)
     const res = await fetch(`/api/resolve-maps?${params}`, { signal: fetchSignal })
     if (res.ok) {
       const data = await res.json()
-      if (data && typeof data.distance === 'number') {
+      if (data && typeof data.distance === 'number' && Number.isFinite(data.distance) && data.distance >= 0) {
         return data.distance
       }
     }
@@ -154,43 +155,142 @@ export function simplificarPolilinea(
 
 // Caché y coordinador en memoria para evitar llamadas duplicadas al proxy de mapas.
 // La caché se comparte entre Leaflet y MapLibre durante la vida de la pestaña.
-const cacheRutasOSRM = new Map<string, RutaConGeometria>()
+// Clave: coordenadas a 4 decimales (~11 m de resolución espacial), separando
+// rutas individuales y multiparada. No cachea errores ni respuestas inválidas.
+const TTL_RUTA_CLIENTE_MS = 300_000
 const MAX_RUTAS_CACHEADAS = 50
+type EntradaRutaCache = { ruta: RutaConGeometria; timestamp: number }
+const cacheRutasOSRM = new Map<string, EntradaRutaCache>()
 
 function leerRutaCacheada(cacheKey: string) {
-  const ruta = cacheRutasOSRM.get(cacheKey)
-  if (ruta) {
-    // LRU simple: una ruta usada recientemente se mueve al final del Map.
+  const entrada = cacheRutasOSRM.get(cacheKey)
+  if (!entrada) return null
+  if (Date.now() - entrada.timestamp > TTL_RUTA_CLIENTE_MS) {
     cacheRutasOSRM.delete(cacheKey)
-    cacheRutasOSRM.set(cacheKey, ruta)
+    return null
   }
-  return ruta
+  // LRU simple: una ruta usada recientemente se mueve al final del Map.
+  cacheRutasOSRM.delete(cacheKey)
+  cacheRutasOSRM.set(cacheKey, entrada)
+  return entrada.ruta
 }
 
 function guardarRutaCacheada(cacheKey: string, ruta: RutaConGeometria) {
   cacheRutasOSRM.delete(cacheKey)
-  cacheRutasOSRM.set(cacheKey, ruta)
+  cacheRutasOSRM.set(cacheKey, { ruta, timestamp: Date.now() })
   while (cacheRutasOSRM.size > MAX_RUTAS_CACHEADAS) {
     const primeraClave = cacheRutasOSRM.keys().next().value
-    if (!primeraClave) break
+    if (primeraClave === undefined) break
     cacheRutasOSRM.delete(primeraClave)
   }
 }
 
-const coordinarRuta = crearColaRutas<RutaConGeometria>(2)
+export type ResultadoRutaConduccion =
+  | { ok: true; ruta: RutaConGeometria }
+  | { ok: false; permanente?: boolean; retryAfterMs?: number }
+
+const coordinarRuta = crearColaRutas<ResultadoRutaConduccion>(2)
+
+async function leerRespuestaHttpRuta(res: Response): Promise<ResultadoRutaConduccion> {
+  if (!res.ok) {
+    let retryAfterMs: number | undefined
+    try {
+      const valor = res.headers?.get?.('Retry-After')
+      const parseado = parsearRetryAfterMs(valor)
+      if (parseado !== null && parseado > 0) retryAfterMs = parseado
+    } catch {}
+    const permanente = res.status === 400 || res.status === 422 ||
+      res.headers?.get?.('X-Chefsy-Ruta-Permanente') === '1'
+    return {
+      ok: false,
+      permanente,
+      ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+    }
+  }
+  let data: any
+  try {
+    data = await res.json()
+  } catch {
+    return { ok: false }
+  }
+  if (!data || typeof data !== 'object') return { ok: false }
+  const distance = data.distance
+  if (typeof distance !== 'number' || !Number.isFinite(distance) || distance < 0) return { ok: false }
+  const coordinates = data.coordinates
+  if (!Array.isArray(coordinates) || coordinates.length < 2) return { ok: false }
+  const puntosCrudos: [number, number][] = []
+  for (const par of coordinates) {
+    if (!Array.isArray(par) || par.length < 2) return { ok: false }
+    const lon = Number(par[0])
+    const lat = Number(par[1])
+    if (
+      !Number.isFinite(lon) || !Number.isFinite(lat) ||
+      lon < -180 || lon > 180 || lat < -90 || lat > 90
+    ) {
+      return { ok: false }
+    }
+    puntosCrudos.push([lat, lon])
+  }
+  const puntos = simplificarPolilinea(puntosCrudos, 4.5)
+  if (!Array.isArray(puntos) || puntos.length < 2) return { ok: false }
+  return { ok: true, ruta: { distanciaKm: distance, puntos } }
+}
 
 async function obtenerRutaCoordinada(
-  cacheKey: string, signal: AbortSignal | undefined, timeoutMs: number,
-  ejecutar: (signal: AbortSignal) => Promise<RutaConGeometria | null>
-) {
+  cacheKey: string,
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
+  ejecutar: (signal: AbortSignal) => Promise<ResultadoRutaConduccion>,
+): Promise<ResultadoRutaConduccion> {
   if (signal?.aborted) throw new DOMException('Ruta cancelada', 'AbortError')
   const cacheada = leerRutaCacheada(cacheKey)
-  if (cacheada) return cacheada
+  if (cacheada) return { ok: true, ruta: cacheada }
   return coordinarRuta(cacheKey, signal, timeoutMs, async activa => {
-    const ruta = await ejecutar(activa)
-    if (ruta && !activa.aborted) guardarRutaCacheada(cacheKey, ruta)
-    return ruta
-  })
+    const resultado = await ejecutar(activa)
+    if (resultado.ok && !activa.aborted) guardarRutaCacheada(cacheKey, resultado.ruta)
+    return resultado
+  }).then(resultado => resultado ?? { ok: false })
+}
+
+async function ejecutarRutaIndividual(
+  coord1: Coordenadas,
+  coord2: Coordenadas,
+  fetchSignal: AbortSignal,
+): Promise<ResultadoRutaConduccion> {
+  try {
+    const params = new URLSearchParams({
+      origenLon: coord1.longitud.toString(),
+      origenLat: coord1.latitud.toString(),
+      destinoLon: coord2.longitud.toString(),
+      destinoLat: coord2.latitud.toString(),
+      geometria: 'true',
+    })
+    const res = await fetch(`/api/resolve-maps?${params}`, { signal: fetchSignal })
+    return await leerRespuestaHttpRuta(res)
+  } catch (err: any) {
+    if (err?.name !== 'AbortError') console.warn('Proxy OSRM falló al obtener una ruta.')
+    return { ok: false }
+  }
+}
+
+/**
+ * Solicita una ruta individual con diagnóstico mínimo para el recuperador:
+ * distingue permanentes, Retry-After y fallos reintentables sin cambiar el
+ * contrato de obtenerRutaConduccion.
+ */
+export async function solicitarRutaConduccion(
+  coord1: Coordenadas,
+  coord2: Coordenadas,
+  signal?: AbortSignal
+): Promise<ResultadoRutaConduccion> {
+  // Clave de caché a 4 decimales (~11m de resolución espacial)
+  const cacheKey = `individual:${coord1.latitud.toFixed(PRECISION_CLIENTE)},${coord1.longitud.toFixed(PRECISION_CLIENTE)}->${coord2.latitud.toFixed(PRECISION_CLIENTE)},${coord2.longitud.toFixed(PRECISION_CLIENTE)}`
+  return obtenerRutaCoordinada(
+    cacheKey,
+    signal,
+    PRESUPUESTO_RUTAS.clienteIndividualMs,
+    fetchSignal => ejecutarRutaIndividual(coord1, coord2, fetchSignal),
+  )
 }
 
 /**
@@ -203,36 +303,13 @@ export async function obtenerRutaConduccion(
   coord2: Coordenadas,
   signal?: AbortSignal
 ): Promise<RutaConGeometria | null> {
-  // Clave de caché a 4 decimales (~11m de resolución espacial)
-  const cacheKey = `${coord1.latitud.toFixed(4)},${coord1.longitud.toFixed(4)}->${coord2.latitud.toFixed(4)},${coord2.longitud.toFixed(4)}`
-  return obtenerRutaCoordinada(cacheKey, signal, 5000, async (fetchSignal) => {
-    try {
-      const params = new URLSearchParams({
-        origenLon: coord1.longitud.toString(),
-        origenLat: coord1.latitud.toString(),
-        destinoLon: coord2.longitud.toString(),
-        destinoLat: coord2.latitud.toString(),
-        geometria: 'true'
-      })
-      const res = await fetch(`/api/resolve-maps?${params}`, { signal: fetchSignal })
-      if (res.ok) {
-        const data = await res.json()
-        if (data && Array.isArray(data.coordinates) && data.coordinates.length > 0) {
-          const puntosCrudos: [number, number][] = data.coordinates.map(
-            ([lon, lat]: [number, number]) => [lat, lon]
-          )
-          const puntos = simplificarPolilinea(puntosCrudos, 4.5)
-          return {
-            distanciaKm: typeof data.distance === 'number' ? data.distance : calcularDistanciaKm(coord1, coord2),
-            puntos,
-          }
-        }
-      }
-    } catch (err: any) {
-      if (err?.name !== 'AbortError') console.warn('Proxy OSRM falló al obtener una ruta.')
-    }
+  try {
+    const resultado = await solicitarRutaConduccion(coord1, coord2, signal)
+    return resultado.ok ? resultado.ruta : null
+  } catch (err: any) {
+    if (err?.name === 'AbortError') throw err
     return null
-  })
+  }
 }
 
 /**
@@ -248,8 +325,8 @@ export async function obtenerRutaMultiParada(
       w &&
       typeof w.latitud === 'number' &&
       typeof w.longitud === 'number' &&
-      !isNaN(w.latitud) &&
-      !isNaN(w.longitud)
+      Number.isFinite(w.latitud) &&
+      Number.isFinite(w.longitud)
   )
 
   if (filtrados.length < 2) return null
@@ -257,39 +334,34 @@ export async function obtenerRutaMultiParada(
     return obtenerRutaConduccion(filtrados[0], filtrados[1], signal)
   }
 
-  const cacheKey = filtrados
-    .map((w) => `${w.latitud.toFixed(4)},${w.longitud.toFixed(4)}`)
+  const cacheKey = 'multiparada:' + filtrados
+    .map((w) => `${w.latitud.toFixed(PRECISION_CLIENTE)},${w.longitud.toFixed(PRECISION_CLIENTE)}`)
     .join('->')
 
-  return obtenerRutaCoordinada(cacheKey, signal, 6000, async (fetchSignal) => {
-    try {
-      const cadenaPuntos = filtrados
-        .map((w) => `${w.longitud},${w.latitud}`)
-        .join(';')
-      const params = new URLSearchParams({ puntos: cadenaPuntos, geometria: 'true' })
-      const res = await fetch(`/api/resolve-maps?${params}`, { signal: fetchSignal })
-      if (res.ok) {
-        const data = await res.json()
-        if (data && Array.isArray(data.coordinates) && data.coordinates.length > 0) {
-          const puntosCrudos: [number, number][] = data.coordinates.map(
-            ([lon, lat]: [number, number]) => [lat, lon]
-          )
-          const puntos = simplificarPolilinea(puntosCrudos, 4.5)
-          let distanciaFallback = 0
-          for (let i = 0; i < filtrados.length - 1; i++) {
-            distanciaFallback += calcularDistanciaKm(filtrados[i], filtrados[i + 1])
-          }
-          return {
-            distanciaKm: typeof data.distance === 'number' ? data.distance : distanciaFallback,
-            puntos,
-          }
+  try {
+    const resultado = await obtenerRutaCoordinada(
+      cacheKey,
+      signal,
+      PRESUPUESTO_RUTAS.clienteMultiparadaMs,
+      async (fetchSignal) => {
+        try {
+          const cadenaPuntos = filtrados
+            .map((w) => `${w.longitud},${w.latitud}`)
+            .join(';')
+          const params = new URLSearchParams({ puntos: cadenaPuntos, geometria: 'true' })
+          const res = await fetch(`/api/resolve-maps?${params}`, { signal: fetchSignal })
+          return await leerRespuestaHttpRuta(res)
+        } catch (err: any) {
+          if (err?.name !== 'AbortError') console.warn('Proxy OSRM falló al obtener una ruta multi-parada.')
+          return { ok: false }
         }
-      }
-    } catch (err: any) {
-      if (err?.name !== 'AbortError') console.warn('Proxy OSRM falló al obtener una ruta multi-parada.')
-    }
+      },
+    )
+    return resultado.ok ? resultado.ruta : null
+  } catch (err: any) {
+    if (err?.name === 'AbortError') throw err
     return null
-  })
+  }
 }
 
 export function encontrarIndiceMasCercano(

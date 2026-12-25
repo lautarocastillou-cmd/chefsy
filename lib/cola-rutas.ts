@@ -1,11 +1,15 @@
 // Una consulta por tramo. Cada mapa puede dejar de esperar sin interrumpir
-// a otro que todavía usa la misma ruta.
+// a otro que todavía usa la misma ruta. Si el último interesado cancela, se
+// aborta la solicitud compartida; si todavía queda alguno, sigue en curso.
 export function crearColaRutas<T>(limite: number) {
+  const cupo = Math.max(1, Math.floor(limite))
   type Tarea = {
     iniciar: () => void
     controlador: AbortController
     promesa: Promise<T | null>
     consumidores: number
+    iniciada: boolean
+    cancelada: boolean
   }
   const porClave = new Map<string, Tarea>()
   const pendientes = new Set<Tarea>()
@@ -13,8 +17,10 @@ export function crearColaRutas<T>(limite: number) {
 
   function procesar() {
     for (const tarea of pendientes) {
-      if (activas >= limite) break
+      if (activas >= cupo) break
       pendientes.delete(tarea)
+      if (tarea.cancelada) continue
+      tarea.iniciada = true
       activas++
       tarea.iniciar()
     }
@@ -22,20 +28,30 @@ export function crearColaRutas<T>(limite: number) {
 
   function crear(clave: string, ms: number, ejecutar: (signal: AbortSignal) => Promise<T | null>) {
     const controlador = new AbortController()
-    let iniciar!: () => void
-    const turno = new Promise<void>(resolver => { iniciar = resolver })
-    const promesa = turno.then(async () => {
-      const timeout = setTimeout(() => controlador.abort(), ms)
+    let resolverTurno!: () => void
+    const turno = new Promise<void>(resolver => { resolverTurno = resolver })
+    const tarea = {
+      iniciar: resolverTurno,
+      controlador,
+      consumidores: 0,
+      iniciada: false,
+      cancelada: false,
+      promesa: Promise.resolve(null) as Promise<T | null>,
+    }
+    tarea.promesa = turno.then(async () => {
+      let timeout: ReturnType<typeof setTimeout> | null = null
       try {
+        if (tarea.cancelada && !tarea.iniciada) return null
+        if (controlador.signal.aborted) return null
+        timeout = setTimeout(() => controlador.abort(), ms)
         return controlador.signal.aborted ? null : await ejecutar(controlador.signal)
       } finally {
-        clearTimeout(timeout)
+        if (timeout) clearTimeout(timeout)
         if (porClave.get(clave) === tarea) porClave.delete(clave)
-        activas--
+        if (tarea.iniciada) activas--
         procesar()
       }
     })
-    const tarea: Tarea = { iniciar, controlador, promesa, consumidores: 0 }
     porClave.set(clave, tarea)
     pendientes.add(tarea)
     procesar()
@@ -52,8 +68,13 @@ export function crearColaRutas<T>(limite: number) {
       const cancelar = () => {
         if (--tarea.consumidores === 0 && porClave.get(clave) === tarea) {
           porClave.delete(clave)
-          pendientes.delete(tarea)
-          tarea.controlador.abort()
+          if (!tarea.iniciada) {
+            tarea.cancelada = true
+            pendientes.delete(tarea)
+            tarea.iniciar()
+          } else {
+            tarea.controlador.abort()
+          }
         }
         rechazar(new DOMException('Ruta cancelada', 'AbortError'))
       }
