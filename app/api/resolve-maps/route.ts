@@ -1,14 +1,15 @@
 import { NextResponse } from 'next/server'
-import { obtenerSesion } from '@/lib/auth-server'
 import { buscarDireccionPorCoordenadas } from '@/lib/ubicacion'
 import { obtenerIpCliente, verificarRateLimit } from '@/lib/rate-limit'
+import { crearProxyOsrm, type ResultadoProxyOsrm } from '@/lib/osrm-servidor'
+import { normalizarCoordenadasRuta } from '@/lib/rutas-comun'
 
 function extraerCoordenadasDeUrl(rawUrl: string) {
   if (!rawUrl) return null
   let url = rawUrl
   try {
     url = decodeURIComponent(rawUrl)
-  } catch (e) {}
+  } catch {}
 
   // 1. Intentar extraer coordenadas específicas del pin (formato data de Google Maps !3d...!4d)
   const match3d4d = url.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/)
@@ -48,14 +49,6 @@ function extraerCoordenadasDeUrl(rawUrl: string) {
 
   return null
 }
-
-// Cache en memoria en el servidor para evitar llamadas repetidas a OSRM (0ms de latencia)
-interface ServerCacheEntry {
-  distance: number
-  coordinates?: [number, number][]
-  timestamp: number
-}
-const serverRouteCache = new Map<string, ServerCacheEntry>()
 
 // Simplificación de coordenadas GeoJSON [lon, lat] antes de enviar por red
 function simplificarGeoJSON(coordinates: [number, number][], toleranciaMetros = 4.0): [number, number][] {
@@ -107,6 +100,74 @@ function simplificarGeoJSON(coordinates: [number, number][], toleranciaMetros = 
   return rdp(coordinates)
 }
 
+// Instancia única por proceso/instancia de Vercel. El caché y los circuitos
+// son locales a esta instancia; no se comparten entre regiones ni regiones frías.
+const proxyOsrm = crearProxyOsrm({ simplificarGeometria: simplificarGeoJSON })
+
+function cabecerasDiagnostico(resultado: ResultadoProxyOsrm): Record<string, string> {
+  const headers: Record<string, string> = {
+    'X-Chefsy-Ruta-Estado': resultado.estado,
+    'X-Chefsy-Ruta-Proveedor': resultado.proveedor,
+    'X-Chefsy-Cache': resultado.cache,
+    'X-Chefsy-Ruta-Intentos': String(resultado.intentos),
+    'Server-Timing': `chefsy-ruta;dur=${Math.round(resultado.duracionMs)}`,
+  }
+  if (resultado.permanente) headers['X-Chefsy-Ruta-Permanente'] = '1'
+  if (resultado.falloPrincipal) headers['X-Chefsy-Ruta-Fallo-Principal'] = resultado.falloPrincipal
+  if (resultado.estado === 'circuito' && resultado.retryAfterMs && resultado.retryAfterMs > 0) {
+    headers['Retry-After'] = String(Math.max(1, Math.ceil(resultado.retryAfterMs / 1000)))
+  }
+  return headers
+}
+
+function leerCoordenadasRuta(searchParams: URLSearchParams): { coordenadas?: [number, number][]; error?: NextResponse } {
+  const waypointsParam = searchParams.get('puntos') || searchParams.get('waypoints')
+  if (waypointsParam) {
+    const partes = waypointsParam.split(';').map(p => p.trim()).filter(Boolean)
+    if (partes.length > 25) {
+      return { error: NextResponse.json({ error: 'Excedido el límite máximo de 25 puntos de ruta.' }, { status: 400 }) }
+    }
+    if (partes.length < 2) {
+      return { error: NextResponse.json({ error: 'Se requieren al menos dos puntos de ruta.' }, { status: 400 }) }
+    }
+    const crudas: [number, number][] = []
+    for (const parte of partes) {
+      const campos = parte.split(',')
+      if (campos.length !== 2) {
+        return { error: NextResponse.json({ error: 'Coordenadas inválidas.' }, { status: 400 }) }
+      }
+      const lon = Number(campos[0])
+      const lat = Number(campos[1])
+      if (!Number.isFinite(lon) || !Number.isFinite(lat)) {
+        return { error: NextResponse.json({ error: 'Coordenadas inválidas.' }, { status: 400 }) }
+      }
+      crudas.push([lon, lat])
+    }
+    const coordenadas = normalizarCoordenadasRuta(crudas)
+    if (!coordenadas) {
+      return { error: NextResponse.json({ error: 'Coordenadas inválidas.' }, { status: 400 }) }
+    }
+    return { coordenadas }
+  }
+
+  const origenLon = searchParams.get('origenLon')
+  const origenLat = searchParams.get('origenLat')
+  const destinoLon = searchParams.get('destinoLon')
+  const destinoLat = searchParams.get('destinoLat')
+  if (origenLon !== null && origenLat !== null && destinoLon !== null && destinoLat !== null) {
+    const crudas: [number, number][] = [
+      [Number(origenLon), Number(origenLat)],
+      [Number(destinoLon), Number(destinoLat)],
+    ]
+    const coordenadas = normalizarCoordenadasRuta(crudas)
+    if (!coordenadas) {
+      return { error: NextResponse.json({ error: 'Coordenadas inválidas.' }, { status: 400 }) }
+    }
+    return { coordenadas }
+  }
+  return {}
+}
+
 export async function GET(request: Request) {
   // Rate limiting por IP: máx 60 solicitudes por minuto para proteger OSRM y CPU
   const ip = obtenerIpCliente(request)
@@ -122,113 +183,43 @@ export async function GET(request: Request) {
   const urlParam = searchParams.get('url')
 
   // -- PROXY OSRM (Soporta origen/destino individual y multi-paradas con puntos) --
-  const waypointsParam = searchParams.get('puntos') || searchParams.get('waypoints')
-  const origenLon = searchParams.get('origenLon')
-  const origenLat = searchParams.get('origenLat')
-  const destinoLon = searchParams.get('destinoLon')
-  const destinoLat = searchParams.get('destinoLat')
-
-  let coordsCadena: string | null = null
-  if (waypointsParam) {
-    const partes = waypointsParam.split(';').map(p => p.trim()).filter(Boolean)
-    if (partes.length > 25) {
-      return NextResponse.json({ error: 'Excedido el límite máximo de 25 puntos de ruta.' }, { status: 400 })
-    }
-    if (partes.length >= 2) {
-      const esValido = partes.every(p => {
-        const [lon, lat] = p.split(',').map(Number)
-        return !isNaN(lon) && !isNaN(lat) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180
-      })
-      if (esValido) {
-        coordsCadena = partes.join(';')
-      }
-    }
-  } else if (origenLon && origenLat && destinoLon && destinoLat) {
-    coordsCadena = `${origenLon},${origenLat};${destinoLon},${destinoLat}`
-  }
-
-  if (coordsCadena) {
+  const lectura = leerCoordenadasRuta(searchParams)
+  if (lectura.error) return lectura.error
+  if (lectura.coordenadas) {
     const conGeometria = searchParams.get('geometria') === 'true' || searchParams.get('overview') === 'full'
-    const cacheKey = `${coordsCadena}?geom=${conGeometria}`
-    const ttlMs = conGeometria ? 300_000 : 86_400_000 // 5 min para geometría, 24h para distancias
+    const resultado = await proxyOsrm.resolverRuta({
+      coordenadas: lectura.coordenadas,
+      conGeometria,
+      signal: request.signal,
+    })
+    const cabeceras = cabecerasDiagnostico(resultado)
 
-    // 1. Revisar caché server-side
-    const enCache = serverRouteCache.get(cacheKey)
-    if (enCache && Date.now() - enCache.timestamp < ttlMs) {
-      return NextResponse.json(
-        { distance: enCache.distance, ...(conGeometria && enCache.coordinates ? { coordinates: enCache.coordinates } : {}) },
-        { headers: { 'Cache-Control': conGeometria ? 'public, s-maxage=300' : 'public, s-maxage=86400', 'X-Chefsy-Cache': 'HIT' } }
-      )
+    if (resultado.estado === 'ok' && typeof resultado.distance === 'number') {
+      const payload: { distance: number; coordinates?: [number, number][] } = {
+        distance: resultado.distance,
+      }
+      if (conGeometria && resultado.coordinates) payload.coordinates = resultado.coordinates
+      return NextResponse.json(payload, {
+        status: 200,
+        headers: {
+          ...cabeceras,
+          // Privado: la URL contiene coordenadas sensibles del cliente. La
+          // reutilización se mantiene en la caché en memoria del servidor y
+          // en la caché del navegador, sin exponerla a cachés compartidas.
+          'Cache-Control': `private, max-age=${conGeometria ? 300 : 86400}`,
+        },
+      })
     }
 
-    const queryParams = conGeometria ? 'overview=full&geometries=geojson' : 'overview=false'
-
-    try {
-      const url1 = `https://routing.openstreetmap.de/routed-car/route/v1/driving/${coordsCadena}?${queryParams}`
-      const res1 = await fetch(url1, { 
-        headers: { 'User-Agent': 'ChefsyApp/1.0' },
-        signal: AbortSignal.timeout(5000)
-      })
-      if (res1.ok) {
-        const data1 = await res1.json()
-        if (data1?.routes?.[0]?.distance !== undefined) {
-          const distance = data1.routes[0].distance / 1000
-          let coordinates: [number, number][] | undefined
-
-          if (conGeometria && data1.routes[0].geometry?.coordinates) {
-            // Simplificación RDP directa en el servidor: reduce 85% el payload móvil
-            coordinates = simplificarGeoJSON(data1.routes[0].geometry.coordinates, 4.0)
-          }
-
-          // Guardar en caché server-side
-          if (serverRouteCache.size > 200) {
-            const primerClave = serverRouteCache.keys().next().value
-            if (primerClave) serverRouteCache.delete(primerClave)
-          }
-          serverRouteCache.set(cacheKey, { distance, coordinates, timestamp: Date.now() })
-
-          const payload: any = { distance }
-          if (coordinates) payload.coordinates = coordinates
-
-          const cacheHeader = conGeometria
-            ? 'public, s-maxage=300, stale-while-revalidate=60'
-            : 'public, s-maxage=86400, stale-while-revalidate=604800'
-          return NextResponse.json(payload, { headers: { 'Cache-Control': cacheHeader, 'X-Chefsy-Cache': 'MISS' } })
-        }
-      }
-    } catch (err) {}
-
-    try {
-      const url2 = `https://router.project-osrm.org/route/v1/driving/${coordsCadena}?${queryParams}`
-      const res2 = await fetch(url2, { signal: AbortSignal.timeout(5000) })
-      if (res2.ok) {
-        const data2 = await res2.json()
-        if (data2?.routes?.[0]?.distance !== undefined) {
-          const distance = data2.routes[0].distance / 1000
-          let coordinates: [number, number][] | undefined
-
-          if (conGeometria && data2.routes[0].geometry?.coordinates) {
-            coordinates = simplificarGeoJSON(data2.routes[0].geometry.coordinates, 4.0)
-          }
-
-          if (serverRouteCache.size > 200) {
-            const primerClave = serverRouteCache.keys().next().value
-            if (primerClave) serverRouteCache.delete(primerClave)
-          }
-          serverRouteCache.set(cacheKey, { distance, coordinates, timestamp: Date.now() })
-
-          const payload: any = { distance }
-          if (coordinates) payload.coordinates = coordinates
-
-          const cacheHeader = conGeometria
-            ? 'public, s-maxage=300, stale-while-revalidate=60'
-            : 'public, s-maxage=86400, stale-while-revalidate=604800'
-          return NextResponse.json(payload, { headers: { 'Cache-Control': cacheHeader, 'X-Chefsy-Cache': 'MISS' } })
-        }
-      }
-    } catch (err) {}
-
-    return NextResponse.json({ error: 'No se pudo calcular la ruta' }, { status: 502 })
+    const status = resultado.estado === 'circuito'
+      ? 503
+      : resultado.estado === 'cancelada'
+        ? 499
+        : 502
+    return NextResponse.json(
+      { error: 'No se pudo calcular la ruta' },
+      { status, headers: { ...cabeceras, 'Cache-Control': 'no-store' } },
+    )
   }
   // -- FIN PROXY OSRM --
 
