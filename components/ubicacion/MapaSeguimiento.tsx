@@ -13,22 +13,51 @@ import {
   MAPA_ATTRIBUTION, 
   MAPA_SUBDOMAINS,
   solicitarRutaConduccionMovil,
-  distanciaMinAPolilinea, encontrarIndiceMasCercano,
   type RutaConGeometria
 } from '@/lib/ubicacion'
 import { crearRecuperadorRuta, type RecuperadorRuta } from '@/lib/reintento-rutas'
+import { crearControlDesvio, type ControlDesvio, type ResultadoControlDesvio } from '@/lib/control-desvio'
+import type { EstadoDeteccionDesvio } from '@/lib/deteccion-desvio'
 import { Navigation, Compass, Home, Bike, CheckCircle2, Layers, BellRing, Plus, Minus } from 'lucide-react'
 import 'leaflet/dist/leaflet.css'
 import { detectarDispositivoModesto } from '@/hooks/useAnimacionesSuaves'
 
+type PedidoSeguimiento = Pedido & {
+  gps_t?: number
+  gps_rumbo?: number | null
+  gps_velocidad?: number | null
+  gps_precision?: number | null
+  gps_intervalo?: number | null
+}
+
 interface Props {
-  pedido: Pedido & { gps_t?: number }
+  pedido: PedidoSeguimiento
   /** 'publico': página de seguimiento del cliente. 'admin': modal interno,
    *  sin banners dirigidos al cliente ni offsets de header público. */
   variant?: 'publico' | 'admin'
 }
 
 type ModoCamara = 'cadete' | 'todo' | 'cliente' | 'manual'
+
+function puntosPolilinea(
+  punto: [number, number],
+  ruta: [number, number][],
+  indice: number,
+  estado: EstadoDeteccionDesvio,
+): [number, number][] {
+  const resto = ruta.slice(indice + 1)
+  if (estado === 'posible-desvio' || estado === 'desvio-confirmado' || estado === 'senal-insuficiente') {
+    // Sin conector recto desde el GPS hacia la ruta anterior.
+    return resto
+  }
+  return [punto, ...resto]
+}
+
+function opacidadPolilinea(estado: EstadoDeteccionDesvio) {
+  if (estado === 'desvio-confirmado') return 0.35
+  if (estado === 'posible-desvio' || estado === 'senal-insuficiente') return 0.6
+  return 0.92
+}
 
 function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
   const esAdmin = variant === 'admin'
@@ -42,9 +71,7 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
   const limitesRutaRef = useRef<import('leaflet').LatLngBounds | null>(null)
 
   // ── Detección de Desvío y Re-cálculo Adaptativo ────────────────────────────
-  const ultimoRecalculoRef = useRef<number>(0)       // timestamp del último recálculo
-  const recalculandoRef = useRef<boolean>(false)     // evita llamadas paralelas
-  const conteoDesviosRef = useRef<number>(0)         // contador de lecturas consecutivas fuera de ruta (regla de los 2 strikes)
+  const estadoDesvioRef = useRef<EstadoDeteccionDesvio>('sin-ruta')
 
   const reproductorRef = useRef<ReturnType<typeof crearReproductorGps> | null>(null)
   const posicionAnimadaRef = useRef<{ latitud: number; longitud: number; rumbo: number } | null>(null)
@@ -117,15 +144,16 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
   // ante fallos y reintenta con backoff acotado (3/8/20/45-60 s) sin pedir una
   // ruta nueva por cada muestra GPS. Sólo borra geometría al cambiar de viaje,
   // cadete o destino.
-  const recalcularRutaRef = useRef<(() => Promise<void>) | null>(null)
   const recuperadorRutaRef = useRef<RecuperadorRuta | null>(null)
+  const controlDesvioRef = useRef<ControlDesvio | null>(null)
   const identidadRutaRef = useRef<string | null>(null)
   const conGps = !!pedido.cadete_coordenadas
   useEffect(() => {
     const anterior = recuperadorRutaRef.current
     anterior?.detener()
+    controlDesvioRef.current?.detener()
     recuperadorRutaRef.current = null
-    recalcularRutaRef.current = null
+    controlDesvioRef.current = null
 
     const identidadRuta = [
       pedido.id,
@@ -134,16 +162,16 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
       pedido.coordenadas?.longitud ?? '',
       esAdmin ? 'admin' : 'publico',
     ].join('|')
+    const teniaIdentidad = identidadRutaRef.current !== null
     const cambioIdentidad = identidadRutaRef.current !== identidadRuta
     identidadRutaRef.current = identidadRuta
     if (cambioIdentidad || !mostrarRuta) {
       rutaGeometriaRef.current = []
       indiceRutaRef.current = 0
-      conteoDesviosRef.current = 0
+      estadoDesvioRef.current = 'sin-ruta'
       limitesRutaRef.current = null
       polylineRef.current.core?.setLatLngs([])
-      ultimoRecalculoRef.current = 0
-      recalculandoRef.current = false
+      polylineRef.current.core?.setStyle({ opacity: 0.92 })
     }
     if (!mapaListo || !mostrarRuta || !pedido.coordenadas || !leafletMapRef.current) return
 
@@ -162,8 +190,10 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
       rutaGeometriaRef.current = ruta.puntos
       limitesRutaRef.current = L.latLngBounds(ruta.puntos)
       indiceRutaRef.current = indice
+      estadoDesvioRef.current = 'sobre-ruta'
+      linea.setStyle({ opacity: 0.92 })
       // Reutiliza la capa existente: no reinicia animación GPS ni encuadre.
-      linea.setLatLngs([inicio, ...ruta.puntos.slice(indice + 1)])
+      linea.setLatLngs(puntosPolilinea(inicio, ruta.puntos, indice, 'sobre-ruta'))
       if (typeof ruta.distanciaKm === 'number') actualizarDistanciaRestante(ruta.distanciaKm)
     }
 
@@ -174,17 +204,22 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
         aplicarRuta(ruta)
       },
     })
+    const control = crearControlDesvio({
+      recuperador,
+      identidad: identidadRuta,
+      ahora: () => performance.now(),
+    })
     recuperadorRutaRef.current = recuperador
-    recalcularRutaRef.current = async () => {
-      ultimoRecalculoRef.current = Date.now()
-      await recuperador.solicitar()
-    }
-    ultimoRecalculoRef.current = Date.now()
-    void recuperador.solicitar().catch(() => {})
+    controlDesvioRef.current = control
+    const solicitudInicio = teniaIdentidad && cambioIdentidad
+      ? control.solicitarCambioDestino()
+      : control.solicitarInicial()
+    void solicitudInicio.catch(() => {})
 
     return () => {
       if (recuperadorRutaRef.current === recuperador) recuperadorRutaRef.current = null
-      if (recalcularRutaRef.current) recalcularRutaRef.current = null
+      if (controlDesvioRef.current === control) controlDesvioRef.current = null
+      control.detener()
       recuperador.detener()
     }
   },[mapaListo,mostrarRuta,conGps,pedido.id,pedido.cadete_id,pedido.coordenadas?.latitud,pedido.coordenadas?.longitud,esAdmin, variant])
@@ -377,35 +412,43 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
         mostrarRuta ? rutaGeometriaRef.current : [], indiceRutaRef.current,
         extraGpsDesdePedido(pedido))) return
 
-    recuperadorRutaRef.current?.revisarOrigen()
+    const controlDesvio = controlDesvioRef.current
     const rutaActualMatching = rutaGeometriaRef.current
-    if (rutaActualMatching && rutaActualMatching.length >= 2) {
-      const posGps: [number, number] = [targetLat, targetLng]
-      const idxGps = encontrarIndiceMasCercano(posGps, rutaActualMatching, indiceRutaRef.current)
-      const distanciaDesvioM = distanciaMinAPolilinea(posGps, rutaActualMatching, idxGps)
-
-      const THRESHOLD_DESVIO_M = 55 // 55 metros fuera de la calle → posible desvío
-      const COOLDOWN_MS = 10_000    // 10s mínimo entre recálculos
-
-      if (distanciaDesvioM > THRESHOLD_DESVIO_M) {
-        conteoDesviosRef.current += 1
-      } else {
-        conteoDesviosRef.current = 0
-      }
-
-      // Solo se dispara recálculo si 2 pings consecutivos confirman que el cadete abandonó la ruta (evita falsos desvíos al doblar)
-      if (
-        conteoDesviosRef.current >= 2 &&
-        !recalculandoRef.current &&
-        Date.now() - ultimoRecalculoRef.current > COOLDOWN_MS &&
-        recalcularRutaRef.current
-      ) {
-        conteoDesviosRef.current = 0
-        recalculandoRef.current = true
-        ultimoRecalculoRef.current = Date.now()
-        recalcularRutaRef.current()
-          .catch(() => {})
-          .finally(() => { recalculandoRef.current = false })
+    if (controlDesvio) {
+      const geometriaDeteccion = rutaActualMatching && rutaActualMatching.length >= 2
+        ? rutaActualMatching
+        : null
+      const salidaDesvio: ResultadoControlDesvio = controlDesvio.procesarMuestra({
+        posicion: [targetLat, targetLng],
+        timestamp: pedido.gps_t ?? null,
+        recibidoEn: ahora,
+        precisionM: pedido.gps_precision ?? null,
+        velocidadMps: pedido.gps_velocidad ?? null,
+        rumboGrados: pedido.gps_rumbo ?? null,
+        intervaloEsperadoMs: pedido.gps_intervalo ?? null,
+        geometria: geometriaDeteccion,
+      })
+      const estadoAnterior = estadoDesvioRef.current
+      estadoDesvioRef.current = salidaDesvio.estado
+      if (estadoAnterior !== salidaDesvio.estado && rutaActualMatching.length >= 2) {
+        const linea = polylineRef.current.core
+        if (linea) {
+          linea.setStyle({ opacity: opacidadPolilinea(salidaDesvio.estado) })
+          if (salidaDesvio.estado === 'posible-desvio' || salidaDesvio.estado === 'desvio-confirmado' || salidaDesvio.estado === 'reincorporado') {
+            const indice = Math.max(0, Math.min(
+              rutaActualMatching.length - 1,
+              salidaDesvio.indiceSegmento ?? indiceRutaRef.current,
+            ))
+            if (salidaDesvio.estado === 'reincorporado') {
+              const posGps: [number, number] = [targetLat, targetLng]
+              const idx = Math.floor(proyectarGps(posGps, rutaActualMatching, indice).avance)
+              indiceRutaRef.current = idx
+              linea.setLatLngs(puntosPolilinea(posGps, rutaActualMatching, idx, 'reincorporado'))
+            } else {
+              linea.setLatLngs(puntosPolilinea([targetLat, targetLng], rutaActualMatching, indice, salidaDesvio.estado))
+            }
+          }
+        }
       }
     }
 
@@ -531,7 +574,7 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
           const punto: [number, number] = [latActual, lngActual]
           const indice = Math.floor(proyectarGps(punto, ruta, indiceRutaRef.current).avance)
           indiceRutaRef.current = indice
-          polylineRef.current.core?.setLatLngs([punto, ...ruta.slice(indice + 1)])
+          polylineRef.current.core?.setLatLngs(puntosPolilinea(punto, ruta, indice, estadoDesvioRef.current))
         }
       }
       if (resincronizado) {
