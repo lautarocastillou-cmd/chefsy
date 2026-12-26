@@ -18,7 +18,7 @@ import {
   Coordenadas
 } from '@/lib/ubicacion'
 import { crearRecuperadorRuta, type RecuperadorRuta } from '@/lib/reintento-rutas'
-import { crearControlDesvio, type ControlDesvio } from '@/lib/control-desvio'
+import { actualizarOrigenRuta, type OrigenRutaGps, crearControlDesvio, type ControlDesvio } from '@/lib/control-desvio'
 import type { EstadoDeteccionDesvio } from '@/lib/deteccion-desvio'
 import { formatearPrecio } from '@/lib/utils'
 import {colorFlota} from '@/lib/despacho'
@@ -105,6 +105,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
   // Última posición y rumbo dibujados por cadete.
   const visiblesRef = useRef<Record<string, { lat: number; lng: number; rumbo: number }>>({})
   // Marca de tiempo del servidor de la última muestra aceptada por cadete.
+  const origenesRef = useRef<Record<string, OrigenRutaGps>>({})
   const marcasRef = useRef<Record<string, number>>({})
   const intervalosRef = useRef<Record<string, number | null>>({})
   // Los reproductores corren en un solo bucle compartido (ver más abajo).
@@ -159,7 +160,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
   ): [number, number][] => {
     const estado = estadosDesvioRef.current[id] ?? 'sobre-ruta'
     const resto = geom.slice(indice + 1)
-    if (estado === 'posible-desvio' || estado === 'desvio-confirmado') return resto
+    if (estado === 'posible-desvio' || estado === 'desvio-confirmado' || estado === 'senal-insuficiente') return resto
     return [punto, ...resto]
   }
 
@@ -309,6 +310,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
       indicesRutaRef.current = {}
       reproductoresRef.current = {}
       visiblesRef.current = {}
+      origenesRef.current = {}
       marcasRef.current = {}
       intervalosRef.current = {}
       ultimoRenderCadetesRef.current = {}
@@ -416,6 +418,9 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
       if (!punto || !id || !reproductor || !marker) continue
       if (punto.t <= (marcasRef.current[id] ?? 0)) continue
       const ahoraLive = performance.now()
+      const origen = actualizarOrigenRuta(origenesRef.current, id, punto.latitud, punto.longitud, punto.t)
+      const tramo = solicitudesRutaRef.current[id]
+      if (tramo) tramo.origen = origen
       const entradaRuta = recuperadoresRutaRef.current[id]
       if (entradaRuta) {
         const geom = rutasGeometriaRef.current[id]
@@ -480,6 +485,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
         reproductoresRef.current[id]?.detener()
         delete reproductoresRef.current[id]
         delete visiblesRef.current[id]
+        delete origenesRef.current[id]
         delete marcasRef.current[id]
         delete intervalosRef.current[id]
         delete ultimoRenderCadetesRef.current[id]
@@ -526,6 +532,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
       // Entregar la posición al reproductor de este cadete.
       const idCadete = cadete.id
       const marca = cadete.updated_at ? Date.parse(cadete.updated_at) || 0 : 0
+      const origenActual = actualizarOrigenRuta(origenesRef.current, idCadete, targetLat, targetLng, marca)
       const marcaAnterior = marcasRef.current[idCadete] ?? 0
       let reproductor = reproductoresRef.current[idCadete]
       if (!reproductor) {
@@ -818,7 +825,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
           indicesRutaRef.current[cadete.id]=0
           rutasFirmaRef.current[cadete.id] = firmaNueva
         }
-        const puntoActual: Coordenadas = { latitud: targetLat, longitud: targetLng }
+        const puntoActual: Coordenadas = origenActual
         solicitudesRutaRef.current[cadete.id] = {
           origen: puntoActual,
           destino: proxima.coordenadas!,
@@ -859,7 +866,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
         // Un cambio en otro cadete no es una nueva lectura para confirmar un desvío.
         if (mismoTramo && !nuevaLectura && hayGeometria) return
         const controlActual = recuperadoresRutaRef.current[cadete.id]?.control
-        if (controlActual) {
+        if (controlActual && marca === origenActual.t) {
           const geom = hayGeometria ? rutasGeometriaRef.current[cadete.id] : null
           const salida = controlActual.procesarMuestra({
             posicion: [puntoActual.latitud, puntoActual.longitud],
@@ -903,7 +910,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
           indicesRutaRef.current[cadete.id] = nuevoIdx
 
           const resto = geometriaGuardada.slice(nuevoIdx + 1)
-          if (estadoActualDesvio === 'posible-desvio' || estadoActualDesvio === 'desvio-confirmado') {
+          if (estadoActualDesvio === 'posible-desvio' || estadoActualDesvio === 'desvio-confirmado' || estadoActualDesvio === 'senal-insuficiente') {
             rutaCoords = resto
           } else {
             rutaCoords = resto.length > 0 ? [startPoint, ...resto] : [startPoint, geometriaGuardada[geometriaGuardada.length - 1]]

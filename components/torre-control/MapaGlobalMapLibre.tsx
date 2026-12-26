@@ -13,7 +13,7 @@ import {
   type Coordenadas,
 } from '@/lib/ubicacion'
 import { crearRecuperadorRuta, type RecuperadorRuta } from '@/lib/reintento-rutas'
-import { crearControlDesvio, type ControlDesvio } from '@/lib/control-desvio'
+import { actualizarOrigenRuta, type OrigenRutaGps, crearControlDesvio, type ControlDesvio } from '@/lib/control-desvio'
 import type { EstadoDeteccionDesvio } from '@/lib/deteccion-desvio'
 import { formatearPrecio } from '@/lib/utils'
 import type { CadeteData, MapaGlobalProps } from './MapaGlobalLeaflet'
@@ -231,6 +231,7 @@ export default function MapaGlobalMapLibre({
   const featuresRutaRef = useRef<Record<string, GeoJSON.Feature<GeoJSON.LineString>>>({})
   const firmaCapaRutasRef = useRef('')
   const estadosDesvioRef = useRef<Record<string, EstadoDeteccionDesvio>>({})
+  const origenesRef = useRef<Record<string, OrigenRutaGps>>({})
   const ultimaMuestraCadeteRef = useRef<Record<string, string>>({})
   const recuperadoresRutaRef = useRef<Record<string, {
     token: symbol
@@ -412,6 +413,7 @@ export default function MapaGlobalMapLibre({
       firmasPopupCadeteRef.current = {}
       marcadoresClienteRef.current = {}
       firmasMarcadorClienteRef.current = {}
+      origenesRef.current = {}
       posicionesCadeteRef.current = {}
       modoBajoConsumoRef.current = bajoConsumo
     }
@@ -432,6 +434,7 @@ export default function MapaGlobalMapLibre({
         delete featuresRutaRef.current[id]
         delete firmasMarcadorCadeteRef.current[id]
         delete firmasPopupCadeteRef.current[id]
+        delete origenesRef.current[id]
         delete posicionesCadeteRef.current[id]
       }
     }
@@ -440,6 +443,8 @@ export default function MapaGlobalMapLibre({
     const focoRuta=motoEnFoco(cadetes,focusedId)
     cadetes.forEach((cadete) => {
       if (!cadete.gps_activo || cadete.lat == null || cadete.lng == null) return
+      const marca = Date.parse(cadete.updated_at ?? '') || 0
+      const origen = actualizarOrigenRuta(origenesRef.current, cadete.id, cadete.lat, cadete.lng, marca)
       const pedidos = obtenerPedidos(cadete)
       let marcador = marcadoresCadeteRef.current[cadete.id]
 
@@ -552,7 +557,6 @@ export default function MapaGlobalMapLibre({
           delete featuresRutaRef.current[cadete.id]
           firmasRutaRef.current[cadete.id] = firma
         }
-        const origen: Coordenadas = { latitud: cadete.lat, longitud: cadete.lng }
         solicitudesRutaRef.current[cadete.id] = { origen, destino }
         if (itinerarioCambio) {
           const cadeteId = cadete.id
@@ -587,7 +591,7 @@ export default function MapaGlobalMapLibre({
 
         const controlActual = recuperadoresRutaRef.current[cadete.id]?.control
         const muestraClave = [cadete.updated_at ?? '', cadete.lat, cadete.lng].join('|')
-        if (controlActual && ultimaMuestraCadeteRef.current[cadete.id] !== muestraClave) {
+        if (controlActual && marca === origen.t && ultimaMuestraCadeteRef.current[cadete.id] !== muestraClave) {
           ultimaMuestraCadeteRef.current[cadete.id] = muestraClave
           const timestamp = cadete.updated_at ? Date.parse(cadete.updated_at) : NaN
           const salida = controlActual.procesarMuestra({
@@ -605,7 +609,7 @@ export default function MapaGlobalMapLibre({
         const estadoDesvio = estadosDesvioRef.current[cadete.id] ?? 'sobre-ruta'
         const geometria=geometriaRutaRef.current[cadete.id]
         if(geometria?.length){
-          const inicio:[number,number]=[cadete.lng,cadete.lat]
+          const inicio:[number,number]=[origen.longitud,origen.latitud]
           let cerca=0
           for(let i=1;i<geometria.length;i++){
             if(Math.hypot(geometria[i][0]-inicio[0],geometria[i][1]-inicio[1])<Math.hypot(geometria[cerca][0]-inicio[0],geometria[cerca][1]-inicio[1]))cerca=i

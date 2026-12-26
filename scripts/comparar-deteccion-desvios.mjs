@@ -143,7 +143,7 @@ function crearRecuperadorVirtual({ escenario, cola, reloj, metricas, alAplicarRu
         intentosFallidos = 0
         bloqueadoHasta = 0
         metricas.tiempoGeometriaMs ??= eventAt
-        alAplicarRuta(eventAt)
+        alAplicarRuta(t)
       })
     } else {
       enVuelo = false
@@ -176,13 +176,13 @@ function crearRecuperadorVirtual({ escenario, cola, reloj, metricas, alAplicarRu
       return Promise.resolve()
     },
     revisarOrigen() {},
-    invalidar() {
+    invalidar(conservarBloqueo = false) {
       generacion++
       enVuelo = false
       programado = false
       necesitaRuta = false
       intentosFallidos = 0
-      bloqueadoHasta = 0
+      if (!conservarBloqueo) bloqueadoHasta = 0
       permanente = false
       metricas.descartes++
     },
@@ -225,22 +225,11 @@ function crearMetricas() {
   }
 }
 
-function crearRutaFutura(escenario, eventRel) {
-  const futuras = escenario.muestras
-    .filter(m => m.rel >= eventRel - 1 && !m.duplicada)
-    .sort((a, b) => a.rel - b.rel)
-    .map(m => m.posicion)
-  const puntos = []
-  const agregar = p => {
-    if (!Array.isArray(p)) return
-    const ultimo = puntos[puntos.length - 1]
-    if (!ultimo || distanciaMetrosRuta(ultimo, p) > 0.5) puntos.push(p)
-  }
-  agregar(escenario.posicionEn ? escenario.posicionEn(Math.max(0, eventRel)) : futuras[0])
-  for (const p of futuras) agregar(p)
-  if (puntos.length < 2) agregar(escenario.destino ?? escenario.rutaInicial[escenario.rutaInicial.length - 1])
-  if (puntos.length < 2) agregar(escenario.rutaInicial[0])
-  return puntos
+// Proveedor sintetico causal: la ruta de respaldo solo conoce el origen
+// recibido al solicitarla y el destino previsto. No ve muestras futuras.
+function rutaSimulada(escenario, instante) {
+  const origen = escenario.muestras.filter(m => m.rel <= instante && !m.duplicada).at(-1)?.posicion
+  return [origen ?? escenario.rutaInicial[0], escenario.destino]
 }
 
 function distanciaRecorridaHasta(escenario, hastaRel) {
@@ -251,14 +240,17 @@ function distanciaRecorridaHasta(escenario, hastaRel) {
     .sort((a, b) => a.rel - b.rel)
   let total = 0
   let anterior = null
+  let previoRel = null
   for (const m of base) {
-    if (m.rel < escenario.desvioInicioMs) continue
+    if (m.rel > hastaRel) break
+    if (m.rel < escenario.desvioInicioMs) { anterior = m.posicion; previoRel = m.rel; continue }
     if (anterior && (escenario.posicionEn || !m.duplicada)) {
       // Ignora saltos de muestras repetidas por HTTP/Realtime.
       const salto = distanciaMetrosRuta(anterior, m.posicion)
-      if (salto <= 500) total += salto
+      if (salto <= 500) total += salto * (previoRel !== null && previoRel < escenario.desvioInicioMs ? (m.rel - escenario.desvioInicioMs) / (m.rel - previoRel) : 1)
     }
     anterior = m.posicion
+    previoRel = m.rel
     if (m.rel >= hastaRel) break
   }
   return total
@@ -284,14 +276,14 @@ function ejecutarPoliticaA(escenario) {
     metricas,
     rng,
     alAplicarRuta: (eventRel) => {
-      ruta = crearRutaFutura(escenario, eventRel)
+      ruta = rutaSimulada(escenario, eventRel)
       metricas.recalculado = true
     },
   })
 
   for (const muestra of escenario.muestras) {
-    reloj.ahora = muestra.rel
     cola.avanzarHasta(muestra.rel)
+    reloj.ahora = muestra.rel
     if (!Number.isFinite(muestra.rel) || (ultimaMarca !== null && muestra.rel <= ultimaMarca)) continue
     if (muestra.posicion[0] === ultimaPos?.[0] && muestra.posicion[1] === ultimaPos?.[1] && muestra.rel - (ultimaMarca ?? 0) <= 1000) {
       ultimaMarca = Math.max(ultimaMarca ?? 0, muestra.rel)
@@ -303,16 +295,16 @@ function ejecutarPoliticaA(escenario) {
     if (lateral === null) continue
     if (lateral > 55) fuera++
     else fuera = 0
-    const enVuelo = recuperador.diagnostico().enVuelo
-    if (fuera >= 2 && !enVuelo && muestra.rel - ultimoIntentoRel >= 10_000) {
+    if (fuera >= 2 && detectadoRel === null) detectadoRel = muestra.rel
+    const {enVuelo, programado} = recuperador.diagnostico()
+    if (fuera >= 2 && !enVuelo && !programado && muestra.rel - ultimoIntentoRel >= 10_000) {
       metricas.solicitudesLogicas++
       if (metricas.tiempoPrimeraSolicitudMs === null) metricas.tiempoPrimeraSolicitudMs = muestra.rel
       ultimoIntentoRel = muestra.rel
       fuera = 0
-      if (detectadoRel === null) detectadoRel = muestra.rel
       void recuperador.solicitar()
     }
-    if (escenario.reincorporacion && detectadoRel === null && lateral <= 25 && fuera === 0) {
+    if (escenario.reincorporacion && detectadoRel === null && lateral > 25) {
       reincorporadoPendiente = true
     }
     if (escenario.reincorporacion && detectadoRel === null && reincorporadoPendiente && lateral <= 15) {
@@ -338,7 +330,7 @@ function ejecutarPoliticaA(escenario) {
     metricas.tiempoGeometriaMs -= escenario.desvioInicioMs
   }
   metricas.falsoPositivo = Boolean(escenario.limpio && (metricas.solicitudesLogicas > 0 || metricas.solicitudesRed > 0 || metricas.detectado))
-  metricas.reincorporacionesSinConsulta = escenario.reincorporacion ? metricas.solicitudesRed === 0 && !metricas.detectado : null
+  metricas.reincorporacionesSinConsulta = escenario.reincorporacion ? metricas.reincorporado && metricas.solicitudesRed === 0 && !metricas.detectado : null
   recuperador.detener()
   return metricas
 }
@@ -356,7 +348,7 @@ function ejecutarPoliticaB(escenario) {
     metricas,
     rng,
     alAplicarRuta: (eventRel) => {
-      ruta = crearRutaFutura(escenario, eventRel)
+      ruta = rutaSimulada(escenario, eventRel)
       metricas.recalculado = true
     },
   })
@@ -367,13 +359,14 @@ function ejecutarPoliticaB(escenario) {
   })
 
   for (const muestra of escenario.muestras) {
-    reloj.ahora = muestra.rel
     cola.avanzarHasta(muestra.rel)
+    reloj.ahora = muestra.rel
+    const redAntes = metricas.solicitudesRed
     const resultado = control.procesarMuestra({
       posicion: muestra.posicion,
       timestamp: T0 + muestra.rel,
       recibidoEn: muestra.rel,
-      precisionM: muestra.precisionM ?? 5,
+      precisionM: muestra.precisionM ?? null,
       velocidadMps: muestra.velocidadMps ?? null,
       rumboGrados: muestra.rumboGrados ?? null,
       intervaloEsperadoMs: muestra.intervaloMs ?? escenario.cadenciaMs,
@@ -384,7 +377,7 @@ function ejecutarPoliticaB(escenario) {
       metricas.tiempoDeteccionMs = escenario.desvioInicioMs === null ? 0 : muestra.rel - escenario.desvioInicioMs
       metricas.distanciaFueraM = distanciaRecorridaHasta(escenario, muestra.rel)
     }
-    if (resultado.solicitudIniciada) {
+    if (resultado.solicitudIniciada || metricas.solicitudesRed > redAntes) {
       metricas.solicitudesLogicas++
       if (metricas.tiempoPrimeraSolicitudMs === null) {
         metricas.tiempoPrimeraSolicitudMs = escenario.desvioInicioMs === null ? 0 : muestra.rel - escenario.desvioInicioMs
@@ -402,7 +395,7 @@ function ejecutarPoliticaB(escenario) {
     metricas.tiempoGeometriaMs -= escenario.desvioInicioMs
   }
   metricas.falsoPositivo = Boolean(escenario.limpio && (metricas.solicitudesLogicas > 0 || metricas.solicitudesRed > 0 || metricas.detectado))
-  metricas.reincorporacionesSinConsulta = escenario.reincorporacion ? metricas.solicitudesRed === 0 && !metricas.detectado : null
+  metricas.reincorporacionesSinConsulta = escenario.reincorporacion ? metricas.reincorporado && metricas.solicitudesRed === 0 && !metricas.detectado : null
   control.detener()
   recuperador.detener()
   return metricas

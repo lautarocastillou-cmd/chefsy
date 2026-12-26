@@ -38,7 +38,7 @@ export type DiagnosticoRecuperadorRuta = {
 export type RecuperadorRuta = {
   solicitar: () => Promise<void>
   revisarOrigen: () => void
-  invalidar: () => void
+  invalidar: (conservarBloqueo?: boolean) => void
   detener: () => void
   diagnostico: () => DiagnosticoRecuperadorRuta
 }
@@ -65,7 +65,7 @@ export function esperaReintentoRuta(
 
 function entornoPorDefecto(): Required<Omit<EntornoSchedulerRuta, 'suscribirEventos'>> {
   return {
-    ahora: () => Date.now(),
+    ahora: () => performance.now(),
     esVisible: () => typeof document === 'undefined' || document.visibilityState !== 'hidden',
     estaEnLinea: () => typeof navigator === 'undefined' || navigator.onLine !== false,
     setTimeout: (fn, ms) => setTimeout(fn, ms),
@@ -283,7 +283,7 @@ export function crearRecuperadorRuta<T>(
     return iniciarIntento()
   }
 
-  const invalidar = () => {
+  const invalidar = (conservarBloqueo = false) => {
     generacion++
     limpiarTemporizador()
     const vuelo = controlador
@@ -292,7 +292,7 @@ export function crearRecuperadorRuta<T>(
     if (vuelo) vuelo.abort()
     necesitaRuta = false
     intentosFallidos = 0
-    bloqueadoHasta = 0
+    if (!conservarBloqueo) bloqueadoHasta = 0
     bloqueoPermanente = false
     cambioOrigen = undefined
   }

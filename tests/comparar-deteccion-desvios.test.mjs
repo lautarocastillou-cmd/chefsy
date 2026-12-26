@@ -69,6 +69,13 @@ test('11B.10: comparación A/B offline, determinista y con métricas completas',
   assert.ok(retry.B.tiempoGeometriaValidaMs !== null)
   assert.ok(retry.B.tiempoGeometriaValidaMs >= retry.B.tiempoDeteccionMs + 15_000)
   assert.ok(retry.B.solicitudesRed >= 2)
+  assert.equal(retry.B.tiempoPrimeraSolicitudMs, retry.B.tiempoDeteccionMs)
+  assert.ok(retry.B.solicitudesLogicas >= 1)
+  const sinPrecision = json.escenarios.find(e => e.id === 'sin-precision-giro')
+  assert.equal(sinPrecision.B.tiempoDeteccionMs, sinPrecision.A.tiempoDeteccionMs)
+  const giro5 = json.escenarios.find(e => e.id === 'giro-incorrecto-5000')
+  assert.ok(Math.abs(giro5.B.distanciaFueraM - 60) < 1)
+  assert.ok(giro5.B.solicitudesRed > 1, 'una ruta que no sigue al GPS exige nuevos calculos')
 
   const caido = json.escenarios.find(e => e.id === 'proveedor-caido')
   assert.ok(caido.B.detectado)

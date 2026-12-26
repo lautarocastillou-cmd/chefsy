@@ -63,7 +63,7 @@ Reglas adicionales:
 - **MapaGlobalMapLibre**: evalúa sobre el refresco de estado disponible, conserva una geometría en memoria durante el desvío para posible reincorporación, oculta la policlínea incompatible confirmada y evita el conector recto en desvío posible. No se le agregó Realtime para no alterar su diferencia funcional experimental.
 - **MapaSeguimientoCadetePublico**: no consume geometría OSRM; no se modifica su motor de movimiento.
 - **Control de recálculo**: una sola solicitud lógica vigente por tramo vía `RecuperadorRuta`. Cooldown adaptativo: 9 s con señal confiable en movimiento, 13 s con precisión media, 18 s con señal incierta; se incrementa hasta 30 s ante reintentos fallidos. Presupuesto deslizante: máximo 5 solicitudes de desvío por ventana móvil de 60 s. Inicial y cambio de destino quedan fuera del presupuesto de desvíos. `Retry-After`, backoff 3/8/20/45–60 s, cancelación y pestaña oculta siguen en `RecuperadorRuta`.
-- **Reincorporación**: en `reincorporado` el control llama a `recuperador.invalidar()`, abortando una solicitud en vuelo y descartando respuestas tardías; no se genera consulta nueva.
+- **Reincorporación**: en `reincorporado` el control llama a `recuperador.invalidar(true)`, abortando una solicitud en vuelo y descartando respuestas tardías; se mantiene el plazo de Retry-After y no se genera consulta nueva.
 
 ## 5. Comparación A/B (semilla 20261225, sin red)
 
@@ -72,16 +72,16 @@ Resultados reproducibles con `node scripts/comparar-deteccion-desvios.mjs`:
 | Escenario | A: detección / distancia / red | B: detección / distancia / red |
 | --- | --- | --- |
 | Giro incorrecto 2,5 s (GPS confiable) | 10 000 ms / 80 m / 1 | 5 000 ms / 40 m / 1 |
-| Giro incorrecto 5 s | 12 500 ms / 80 m / 1 | 7 500 ms / 40 m / 1 |
-| Giro incorrecto 8 s | 19 500 ms / 128 m / 1 | 11 500 ms / 64 m / 1 |
-| Giro incorrecto 15 s | 32 500 ms / 240 m / 1 | 17 500 ms / 120 m / 1 |
+| Giro incorrecto 5 s | 12 500 ms / 100 m / 2 | 7 500 ms / 59,9 m / 4 |
+| Giro incorrecto 8 s | 19 500 ms / 156 m / 4 | 11 500 ms / 92 m / 4 |
+| Giro incorrecto 15 s | 32 500 ms / 260 m / 4 | 17 500 ms / 140 m / 5 |
 | Calle paralela 38 m | No detecta / — / 0 | 5 000 ms / 40 m / 1 |
-| Sentido contrario | 15 000 ms / 120 m / 1 | 7 500 ms / 60 m / 1 |
+| Sentido contrario | 15 000 ms / 120 m / 1 | 7 500 ms / 60 m / 2 |
 | Reincorporación antes de confirmar | Sin consulta | Sin consulta |
 | Ruido 5/15/30/60 m | Sin recálculo | Sin recálculo |
 | Pico aislado 300 m | Sin recálculo | Sin recálculo |
 | Duplicado HTTP/Realtime | Sin recálculo | Sin recálculo |
-| Proveedor con Retry-After 15 s | Detecta 10 000 ms; geometría 25 800 ms; 2 red | Detecta 5 000 ms; geometría 20 800 ms; 2 red |
+| Proveedor con Retry-After 15 s | Detecta 10 000 ms; geometría 25 800 ms; 2 red | Detecta 5 000 ms; geometría 20 800 ms; 3 red |
 | Proveedor caído | Detecta 10 000 ms; 5 red | Detecta 5 000 ms; 5 red |
 
 Agregados:
@@ -89,28 +89,30 @@ Agregados:
 | Métrica | A | B |
 | --- | ---: | ---: |
 | Detecciones | 10 | 11 |
-| Mediana tiempo detección | 11 250 ms | 5 000 ms |
+| Mediana tiempo detección | 11 250 ms | 7 500 ms |
 | P95 tiempo detección | 36 625 ms | 26 250 ms |
 | Mediana distancia fuera | 80 m | 40,1 m |
-| Mediana tiempo geometría válida | 15 800 ms | 8 300 ms |
+| Mediana tiempo geometría válida | 15 800 ms | 9 550 ms |
 | Falsos positivos | 0 | 0 |
 | Desvíos no detectados | 1 (calle paralela) | 0 |
 | Recálculos innecesarios | 0 | 0 |
-| Solicitudes lógicas | 12 | 9 |
-| Solicitudes de red simuladas | 15 | 16 |
+| Solicitudes lógicas | 17 | 23 |
+| Solicitudes de red simuladas | 22 | 28 |
 | Máximo solicitudes/minuto | 4 | 4 |
 | Reincorporaciones sin consulta | 1/1 | 1/1 |
 
-Mejora en giros incorrectos con GPS confiable (cadencia 2,5 s): **50 % menos tiempo** y **49,9 % menos distancia** hasta detección. El ligero aumento de solicitudes de red de B en el agregado se debe a que detecta la calle paralela que A no detecta, no a reintentos adicionales; en los escenarios con la misma detección las solicitudes son iguales. No se aumentó la tasa para conseguir la mejora.
+Mejora en giros incorrectos con GPS confiable (cadencia 2,5 s): **50 % menos tiempo** y **49,9 % menos distancia** hasta detección.
+
+El proveedor virtual devuelve el segmento entre origen y destino conocido al solicitar la ruta. No usa muestras futuras. Es una prueba de desacuerdo con la ruta propuesta y no reproduce la red vial de OSRM. Se observan 28 solicitudes simuladas frente a 22 (+27,3 %). La diferencia incluye nuevos intentos al continuar fuera de la geometria recibida. No extrapolar ese porcentaje al consumo real. Los tiempos se calculan sobre los casos detectados por cada politica y el ensayo comienza con una ruta disponible.
 
 ## 6. Detección por cadencia
 
 | Cadencia | A detección | B detección | A distancia | B distancia |
 | --- | ---: | ---: | ---: | ---: |
 | 2,5 s | 10 000 ms | 5 000 ms | 80 m | 40,1 m |
-| 5 s | 12 500 ms | 7 500 ms | 80 m | 40 m |
-| 8 s | 19 500 ms | 11 500 ms | 128 m | 64 m |
-| 15 s | 32 500 ms | 17 500 ms | 240 m | 120 m |
+| 5 s | 12 500 ms | 7 500 ms | 100 m | 59,9 m |
+| 8 s | 19 500 ms | 11 500 ms | 156 m | 92 m |
+| 15 s | 32 500 ms | 17 500 ms | 260 m | 140 m |
 
 Latidos quietos de 45 s: se clasifican como detención y no disparan recálculo.
 
@@ -128,7 +130,7 @@ Latidos quietos de 45 s: se clasifican como detención y no disparan recálculo.
 - Verificación completa ejecutada antes del commit: typecheck, suite completa, ESLint, build y `git diff --check`.
 - Supabase: 0 consultas/escrituras/mensajes nuevos.
 - Vercel: sin infraestructura nueva ni cambios de rutas API.
-- Proveedores: mismas consultas OSRM de 11A, sin OSRM propio ni consultas por GPS.
+- Proveedores: mismos proveedores de 11A, frecuencia variable, sin OSRM propio ni consultas por GPS.
 - Motor GPS: intacto; movimiento del marcador y `crearReproductorGps` sin cambios.
 
 ## 9. Límites y riesgos

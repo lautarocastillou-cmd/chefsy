@@ -13,6 +13,17 @@ import {
 } from './deteccion-desvio'
 import type { RecuperadorRuta } from './reintento-rutas'
 
+// El calculo de ruta y sus reintentos deben leer el mismo GPS que el detector.
+// Una instantanea administrativa nunca reemplaza al punto vivo mas reciente.
+export type OrigenRutaGps = { latitud: number; longitud: number; t: number }
+export function actualizarOrigenRuta(
+  origenes: Record<string, OrigenRutaGps>, id: string, latitud: number, longitud: number, t: number,
+): OrigenRutaGps {
+  const previo = origenes[id]
+  if (previo && previo.t > 0 && !(t > previo.t)) return previo
+  return (origenes[id] = { latitud, longitud, t })
+}
+
 export const CONFIG_CONTROL_DESVIO = {
   cooldownConfiableMs: 9000,
   cooldownMedioMs: 13000,
@@ -23,7 +34,7 @@ export const CONFIG_CONTROL_DESVIO = {
   maxSolicitudesDesvioPorVentana: 5,
 } as const
 
-export type ParametrosControlDesvio = Partial<typeof CONFIG_CONTROL_DESVIO>
+export type ParametrosControlDesvio = Partial<Record<keyof typeof CONFIG_CONTROL_DESVIO, number>>
 
 export type MotivoBloqueoControl =
   | MotivoBloqueoDesvio
@@ -55,12 +66,14 @@ function fusionarControl(parametros?: ParametrosControlDesvio) {
 
 export function crearControlDesvio(configuracion: ConfiguracionControlDesvio) {
   const config = fusionarControl(configuracion.parametrosControl)
-  const ahoraDefecto = configuracion.ahora ?? (() => Date.now())
+  const ahoraDefecto = configuracion.ahora ?? (() => performance.now())
   const detector: DetectorDesvio = crearDetectorDesvio({
     parametros: configuracion.parametrosDetector,
   })
 
+  detector.reiniciar(configuracion.identidad)
   let activo = true
+  let geometriaDesviada: EntradaDeteccionDesvio['geometria'] = null
   let ultimaSolicitudMs: number | null = null
   let ultimaSolicitudMotivo: 'inicial' | 'cambio-destino' | 'desvio' | null = null
   let ultimasSolicitudesDesvio: number[] = []
@@ -119,20 +132,31 @@ export function crearControlDesvio(configuracion: ConfiguracionControlDesvio) {
       ? entrada.recibidoEn
       : ahoraDefecto()
 
-    // Mantiene vivo el comportamiento de 11A.1: un NoRoute sólo bloquea el
-    // origen hasta que el cadete se desplace >55 m y cumplan 10 s.
-    configuracion.recuperador.revisarOrigen()
-
     const detectorSalida = detector.evaluar(entrada)
+    const descartada = detectorSalida.motivo === 'muestra-duplicada' || detectorSalida.motivo === 'muestra-atrasada'
+    if (descartada && ultimaSalida) {
+      return { ...ultimaSalida, debeRecalcular: false, solicitudIniciada: false,
+        motivo: detectorSalida.motivo, motivoBloqueo: detectorSalida.motivoBloqueo }
+    }
+    if (geometriaDesviada !== entrada.geometria) geometriaDesviada = null
+    if (detectorSalida.estado === 'desvio-confirmado') geometriaDesviada = entrada.geometria
+    // Una pausa o una lectura imprecisa puede interponerse antes del regreso.
+    if (geometriaDesviada && detectorSalida.estado === 'sobre-ruta' && detectorSalida.distanciaLateralM !== null) {
+      detectorSalida.estado = 'reincorporado'
+      detectorSalida.motivo = 'reincorporado'
+    }
     let motivoBloqueo: MotivoBloqueoControl = detectorSalida.motivoBloqueo
     let solicitudIniciada = false
     let cooldownMs: number | null = null
     let proximoPermitidoMs: number | null = null
 
+    // Al volver a la ruta no disparar primero una recuperacion por NoRoute.
+    if (!descartada && detectorSalida.estado !== 'reincorporado') configuracion.recuperador.revisarOrigen()
     if (detectorSalida.estado === 'reincorporado') {
       // Si había un recálculo en vuelo o un reintento programado, la vuelta a
       // la ruta válida lo descarta para que una respuesta tardía no la pise.
-      configuracion.recuperador.invalidar()
+      geometriaDesviada = null
+      configuracion.recuperador.invalidar(true)
       motivoBloqueo = 'reincorporado'
     } else if (detectorSalida.debeRecalcular) {
       const diagnostico = configuracion.recuperador.diagnostico()
@@ -181,6 +205,7 @@ export function crearControlDesvio(configuracion: ConfiguracionControlDesvio) {
   }
 
   function reiniciarTramo(identidad?: IdentidadDeteccion) {
+    geometriaDesviada = null
     detector.reiniciar(identidad)
     ultimasSolicitudesDesvio = []
     ultimaSolicitudMs = null

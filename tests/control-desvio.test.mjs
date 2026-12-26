@@ -19,7 +19,7 @@ if (!globalThis.__chefsyResolverPruebas) {
 }
 
 const { crearRecuperadorRuta } = await import('../lib/reintento-rutas.ts')
-const { crearControlDesvio, CONFIG_CONTROL_DESVIO } = await import('../lib/control-desvio.ts')
+const { actualizarOrigenRuta, crearControlDesvio, CONFIG_CONTROL_DESVIO } = await import('../lib/control-desvio.ts')
 
 const LAT = -28.4628
 const LNG = -65.7785
@@ -413,4 +413,54 @@ test('11B.9 23/40: mil muestras sobre ruta no generan red ni trabajo de cuadro',
   assert.equal(reloj.pendientes(), 0)
   inst.recuperador.detener()
   inst.control.detener()
+})
+
+test('11B.1: se recalcula desde Realtime aunque el listado vuelva atras', async () => {
+  const reloj = crearReloj()
+  const origenes = {}
+  const pedidos = []
+  const inst = crearIntegracion({ reloj, transport: async () => {
+    pedidos.push(origenes.a)
+    return { ok: true, valor: 'ok' }
+  } })
+  const gps = (id, pos, t) => actualizarOrigenRuta(origenes, id, ...pos, t)
+  gps('a', punto(0), T0)
+  inst.muestra(punto(0))
+  await reloj.avanzar(2500)
+  gps('a', punto(20,45), T0+2500)
+  const sospecha = inst.muestra(punto(20,45))
+  assert.equal(inst.muestra(punto(20,45)).estado, sospecha.estado)
+  await reloj.avanzar(2500)
+  const actual = gps('a', punto(40,45), T0+5000)
+  inst.muestra(punto(40,45))
+  gps('b', punto(500), T0+8000)
+  gps('a', punto(0), T0)
+  gps('a', punto(0), T0+5000)
+  gps('a', punto(0), 0)
+  assert.equal(origenes.a, actual)
+  assert.deepEqual(pedidos,[actual])
+  inst.recuperador.detener()
+})
+
+test('11B.1: volver a la ruta cancela el reintento sin perder Retry-After', async () => {
+  const reloj = crearReloj()
+  const inst = crearIntegracion({reloj, transport: async () => ({ok:false, retryAfterMs:60_000})})
+  inst.muestra(punto(0))
+  await reloj.avanzar(2500)
+  inst.muestra(punto(20,45))
+  await reloj.avanzar(2500)
+  inst.muestra(punto(40,45))
+  await asentar()
+  const hasta = inst.recuperador.diagnostico().bloqueadoHasta
+  assert.ok(hasta > reloj.ahora)
+  await reloj.avanzar(2500)
+  assert.equal(inst.muestra(punto(60)).estado, 'reincorporado')
+  assert.equal(inst.recuperador.diagnostico().programado, false)
+  assert.equal(inst.recuperador.diagnostico().bloqueadoHasta, hasta)
+  await reloj.avanzar(5000)
+  inst.muestra(punto(100,45))
+  await reloj.avanzar(5000)
+  assert.equal(inst.muestra(punto(140,45)).motivoBloqueo, 'retry-after')
+  assert.equal(inst.eventos.solicitudes, 1)
+  inst.recuperador.detener()
 })
