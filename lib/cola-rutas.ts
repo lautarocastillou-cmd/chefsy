@@ -44,7 +44,8 @@ export function crearColaRutas<T>(limite: number) {
         if (tarea.cancelada && !tarea.iniciada) return null
         if (controlador.signal.aborted) return null
         timeout = setTimeout(() => controlador.abort(), ms)
-        return controlador.signal.aborted ? null : await ejecutar(controlador.signal)
+        const resultado = await ejecutar(controlador.signal)
+        return controlador.signal.aborted ? null : resultado
       } finally {
         if (timeout) clearTimeout(timeout)
         if (porClave.get(clave) === tarea) porClave.delete(clave)

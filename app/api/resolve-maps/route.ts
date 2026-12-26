@@ -114,7 +114,7 @@ function cabecerasDiagnostico(resultado: ResultadoProxyOsrm): Record<string, str
   }
   if (resultado.permanente) headers['X-Chefsy-Ruta-Permanente'] = '1'
   if (resultado.falloPrincipal) headers['X-Chefsy-Ruta-Fallo-Principal'] = resultado.falloPrincipal
-  if (resultado.estado === 'circuito' && resultado.retryAfterMs && resultado.retryAfterMs > 0) {
+  if (resultado.retryAfterMs && resultado.retryAfterMs > 0) {
     headers['Retry-After'] = String(Math.max(1, Math.ceil(resultado.retryAfterMs / 1000)))
   }
   return headers
@@ -133,7 +133,7 @@ function leerCoordenadasRuta(searchParams: URLSearchParams): { coordenadas?: [nu
     const crudas: [number, number][] = []
     for (const parte of partes) {
       const campos = parte.split(',')
-      if (campos.length !== 2) {
+      if (campos.length !== 2 || campos.some(c => !c.trim())) {
         return { error: NextResponse.json({ error: 'Coordenadas inválidas.' }, { status: 400 }) }
       }
       const lon = Number(campos[0])
@@ -156,8 +156,8 @@ function leerCoordenadasRuta(searchParams: URLSearchParams): { coordenadas?: [nu
   const destinoLat = searchParams.get('destinoLat')
   if (origenLon !== null && origenLat !== null && destinoLon !== null && destinoLat !== null) {
     const crudas: [number, number][] = [
-      [Number(origenLon), Number(origenLat)],
-      [Number(destinoLon), Number(destinoLat)],
+      [Number(origenLon.trim() || NaN), Number(origenLat.trim() || NaN)],
+      [Number(destinoLon.trim() || NaN), Number(destinoLat.trim() || NaN)],
     ]
     const coordenadas = normalizarCoordenadasRuta(crudas)
     if (!coordenadas) {

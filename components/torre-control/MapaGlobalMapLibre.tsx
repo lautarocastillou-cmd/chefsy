@@ -9,7 +9,7 @@ import { Bike, Compass, Store, Box, Map as MapIcon } from 'lucide-react'
 import {
   UBICACION_LOCAL,
   calcularDistanciaKm,
-  solicitarRutaConduccion,
+  solicitarRutaConduccionMovil,
   type RutaConGeometria,
   type Coordenadas,
 } from '@/lib/ubicacion'
@@ -567,22 +567,7 @@ export default function MapaGlobalMapLibre({
           const cadeteId = cadete.id
           const token = Symbol(cadeteId)
           const recuperador = crearRecuperadorRuta<RutaConGeometria>({
-            solicitar: async (signal) => {
-              const datosRuta = solicitudesRutaRef.current[cadeteId]
-              if (!datosRuta) return { ok: false, permanente: true }
-              try {
-                const resultado = await solicitarRutaConduccion(datosRuta.origen, datosRuta.destino, signal)
-                if (resultado.ok) return { ok: true, valor: resultado.ruta }
-                return {
-                  ok: false,
-                  permanente: resultado.permanente,
-                  retryAfterMs: resultado.retryAfterMs,
-                }
-              } catch (error) {
-                if ((error as { name?: string })?.name === 'AbortError') throw error
-                return { ok: false }
-              }
-            },
+            solicitar: signal => solicitarRutaConduccionMovil(() => solicitudesRutaRef.current[cadeteId], signal),
             alExito: (ruta) => {
               const actual = recuperadoresRutaRef.current[cadeteId]
               if (!actual || actual.token !== token) return
@@ -606,6 +591,7 @@ export default function MapaGlobalMapLibre({
           void recuperador.solicitar().catch(() => {})
         } else {
           const recuperadorActual = recuperadoresRutaRef.current[cadete.id]?.recuperador
+          recuperadorActual?.revisarOrigen()
           const haySolicitudEnCurso = Boolean(recuperadorActual?.diagnostico().enVuelo)
           if (recuperadorActual && puedeRecalcularPorAvance && !haySolicitudEnCurso) {
             ultimasSolicitudesRutaRef.current[cadete.id] = {

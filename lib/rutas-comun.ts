@@ -49,8 +49,8 @@ export function normalizarCoordenadasRuta(
   const resultado: [number, number][] = []
   for (const item of valor) {
     if (!Array.isArray(item) || item.length < 2) return null
-    const lon = Number(item[0])
-    const lat = Number(item[1])
+    const [lon, lat] = item
+    if (typeof lon !== 'number' || typeof lat !== 'number') return null
     if (
       !Number.isFinite(lon) || !Number.isFinite(lat) ||
       lon < -180 || lon > 180 || lat < -90 || lat > 90
@@ -85,7 +85,8 @@ export function parsearRetryAfterMs(
   if (/^\d+(?:\.\d+)?$/.test(limpio)) {
     const segundos = Number(limpio)
     if (!Number.isFinite(segundos) || segundos < 0) return null
-    return Math.round(segundos * 1000)
+    const ms = Math.round(segundos * 1000)
+    return Number.isSafeInteger(ms) ? ms : null
   }
   const fecha = Date.parse(limpio)
   if (!Number.isFinite(fecha)) return null

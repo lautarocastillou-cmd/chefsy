@@ -12,7 +12,7 @@ import {
   esEnlaceOCoordenadas,
   CARTO_VOYAGER_URL,
   CARTO_ATTRIBUTION,
-  solicitarRutaConduccion,
+  solicitarRutaConduccionMovil,
   encontrarIndiceMasCercano,
   distanciaMinAPolilinea,
   type RutaConGeometria,
@@ -774,22 +774,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
           const cadeteId = cadete.id
           const token = Symbol(cadeteId)
           const recuperador = crearRecuperadorRuta<RutaConGeometria>({
-            solicitar: async (signal) => {
-              const datosRuta = solicitudesRutaRef.current[cadeteId]
-              if (!datosRuta) return { ok: false, permanente: true }
-              try {
-                const resultado = await solicitarRutaConduccion(datosRuta.origen, datosRuta.destino, signal)
-                if (resultado.ok) return { ok: true, valor: resultado.ruta }
-                return {
-                  ok: false,
-                  permanente: resultado.permanente,
-                  retryAfterMs: resultado.retryAfterMs,
-                }
-              } catch (error) {
-                if ((error as { name?: string })?.name === 'AbortError') throw error
-                return { ok: false }
-              }
-            },
+            solicitar: signal => solicitarRutaConduccionMovil(() => solicitudesRutaRef.current[cadeteId], signal),
             alExito: (ruta) => {
               const actual = recuperadoresRutaRef.current[cadeteId]
               if (!actual || actual.token !== token) return
@@ -844,6 +829,7 @@ export default function MapaGlobal({ cadetes, preview, focusedId, onSelectCadete
         const puedeRecalcularPorDesvio = desvioConfirmado && tiempoDesdeUltimaSolicitud >= COOLDOWN_DESVIO_MS
         const hayGeometria = Boolean(rutasGeometriaRef.current[cadete.id]?.length)
         const recuperadorActual = recuperadoresRutaRef.current[cadete.id]?.recuperador
+        recuperadorActual?.revisarOrigen()
         const haySolicitudEnCurso = Boolean(recuperadorActual?.diagnostico().enVuelo)
 
         // Recalcular por desvío confirmado. La primera carga y la recuperación

@@ -144,8 +144,8 @@ function normalizarGeometriaProveedor(raw: unknown): [number, number][] | null {
   const resultado: [number, number][] = []
   for (const punto of raw) {
     if (!Array.isArray(punto) || punto.length < 2) return null
-    const lon = Number(punto[0])
-    const lat = Number(punto[1])
+    const [lon, lat] = punto
+    if (typeof lon !== 'number' || typeof lat !== 'number') return null
     if (
       !Number.isFinite(lon) || !Number.isFinite(lat) ||
       lon < -180 || lon > 180 || lat < -90 || lat > 90
@@ -239,7 +239,9 @@ export function crearProxyOsrm(configuracion: ConfiguracionProxyOsrm = {}) {
     return { usar: true, sonda: true, esperaMs: 0 }
   }
 
-  function cerrarCircuito(proveedor: ProveedorOsrm) {
+  function cerrarCircuito(proveedor: ProveedorOsrm, sonda: boolean) {
+    // Un exito anterior al bloqueo no puede anular un Retry-After concurrente.
+    if (!sonda && circuitos[proveedor].abiertoHasta !== 0) return
     circuitos[proveedor] = { fallos: 0, abiertoHasta: 0, nivel: 0, sondaEnCurso: false }
   }
 
@@ -252,6 +254,10 @@ export function crearProxyOsrm(configuracion: ConfiguracionProxyOsrm = {}) {
     opciones: { sonda: boolean; retryAfterMs?: number; ahoraMs: number },
   ) {
     const estado = circuitos[proveedor]
+    if (!opciones.sonda && estado.abiertoHasta !== 0) {
+      if (opciones.retryAfterMs) estado.abiertoHasta = Math.max(estado.abiertoHasta, opciones.ahoraMs + opciones.retryAfterMs)
+      return
+    }
     estado.sondaEnCurso = false
     estado.fallos += 1
     if (opciones.sonda) {
@@ -264,10 +270,7 @@ export function crearProxyOsrm(configuracion: ConfiguracionProxyOsrm = {}) {
       circuitoConfig.aperturaInicialMs * (2 ** estado.nivel),
     )
     if (opciones.retryAfterMs !== undefined && opciones.retryAfterMs > 0) {
-      const espera = Math.min(
-        circuitoConfig.maximoMs,
-        Math.max(cooldownBase, opciones.retryAfterMs),
-      )
+      const espera = Math.max(cooldownBase, opciones.retryAfterMs)
       estado.abiertoHasta = opciones.ahoraMs + espera
       estado.fallos = 0
       return
@@ -281,8 +284,7 @@ export function crearProxyOsrm(configuracion: ConfiguracionProxyOsrm = {}) {
   function esperaMinimaCircuitos(ahoraMs: number): number | undefined {
     const esperas = (Object.keys(circuitos) as ProveedorOsrm[])
       .map((id) => circuitos[id].abiertoHasta - ahoraMs)
-      .filter((ms) => ms > 0)
-    if (!esperas.length) return undefined
+    if (esperas.some(ms => ms <= 0)) return undefined
     return Math.min(...esperas)
   }
 
@@ -361,6 +363,12 @@ export function crearProxyOsrm(configuracion: ConfiguracionProxyOsrm = {}) {
       if (!respuesta.ok) {
         const retryAfterMs = leerRetryAfter(respuesta, reloj.ahora())
         if (respuesta.status === 400 || respuesta.status === 422) {
+          // OSRM tambien devuelve NoSegment y NoRoute con HTTP 400.
+          const error = await respuesta.json().catch(() => null) as { code?: string } | null
+          if (control.signal.aborted) return { tipo: signalExterna?.aborted ? 'cancelada' : 'timeout', duracionMs: duracion() }
+          if (error?.code === 'NoSegment' || error?.code === 'NoRoute') {
+            return { tipo: 'sin-ruta', codigo: error.code, duracionMs: duracion() }
+          }
           return { tipo: 'entrada', motivo: `http-${respuesta.status}`, duracionMs: duracion() }
         }
         return {
@@ -442,6 +450,7 @@ export function crearProxyOsrm(configuracion: ConfiguracionProxyOsrm = {}) {
         coordinates = preparadas
       }
 
+      if (duracion() >= presupuestoMs) return { tipo: 'timeout', duracionMs: duracion() }
       return {
         tipo: 'ok',
         distance: ruta.distance / 1000,
@@ -525,7 +534,7 @@ export function crearProxyOsrm(configuracion: ConfiguracionProxyOsrm = {}) {
       )
       intentos++
       if (respuesta.tipo === 'ok') {
-        cerrarCircuito('principal')
+        cerrarCircuito('principal', dispPrincipal.sonda)
         metricas.principalOk++
         guardarCache(clave, respuesta.distance, respuesta.coordinates, conGeometria, reloj.ahora())
         return resultadoBase('ok', {
@@ -541,14 +550,14 @@ export function crearProxyOsrm(configuracion: ConfiguracionProxyOsrm = {}) {
         return resultadoBase('cancelada', { permanente: true, motivo: 'cancelada', intentos })
       }
       if (respuesta.tipo === 'sin-ruta') {
-        cerrarCircuito('principal')
+        cerrarCircuito('principal', dispPrincipal.sonda)
         metricas.sinRuta++
         return resultadoBase('sin-ruta', {
           permanente: true, motivo: respuesta.codigo, intentos, falloPrincipal: 'sin-ruta',
         })
       }
       if (respuesta.tipo === 'entrada') {
-        cerrarCircuito('principal')
+        cerrarCircuito('principal', dispPrincipal.sonda)
         metricas.entrada++
         return resultadoBase('entrada', {
           permanente: true, motivo: respuesta.motivo, intentos, falloPrincipal: 'entrada',
@@ -591,7 +600,7 @@ export function crearProxyOsrm(configuracion: ConfiguracionProxyOsrm = {}) {
       )
       intentos++
       if (respuesta.tipo === 'ok') {
-        cerrarCircuito('respaldo')
+        cerrarCircuito('respaldo', dispRespaldo.sonda)
         metricas.respaldoOk++
         guardarCache(clave, respuesta.distance, respuesta.coordinates, conGeometria, reloj.ahora())
         return resultadoBase('ok', {
@@ -608,14 +617,14 @@ export function crearProxyOsrm(configuracion: ConfiguracionProxyOsrm = {}) {
         return resultadoBase('cancelada', { permanente: true, motivo: 'cancelada', intentos, falloPrincipal })
       }
       if (respuesta.tipo === 'sin-ruta') {
-        cerrarCircuito('respaldo')
+        cerrarCircuito('respaldo', dispRespaldo.sonda)
         metricas.sinRuta++
         return resultadoBase('sin-ruta', {
           permanente: true, motivo: respuesta.codigo, intentos, falloPrincipal,
         })
       }
       if (respuesta.tipo === 'entrada') {
-        cerrarCircuito('respaldo')
+        cerrarCircuito('respaldo', dispRespaldo.sonda)
         metricas.entrada++
         return resultadoBase('entrada', {
           permanente: true, motivo: respuesta.motivo, intentos, falloPrincipal,
@@ -635,6 +644,7 @@ export function crearProxyOsrm(configuracion: ConfiguracionProxyOsrm = {}) {
       })
       const estado: EstadoProxyOsrm = respuesta.tipo === 'timeout' ? 'timeout' : 'error'
       return resultadoBase(estado, {
+        retryAfterMs: esperaMinimaCircuitos(reloj.ahora()),
         motivo: respuesta.tipo === 'timeout' ? 'timeout' : respuesta.motivo,
         intentos,
         falloPrincipal,
@@ -655,7 +665,7 @@ export function crearProxyOsrm(configuracion: ConfiguracionProxyOsrm = {}) {
       motivo: 'circuito-respaldo',
       intentos,
       falloPrincipal,
-      retryAfterMs: dispRespaldo.esperaMs > 0 ? dispRespaldo.esperaMs : esperaMinimaCircuitos(reloj.ahora()),
+      retryAfterMs: esperaMinimaCircuitos(reloj.ahora()),
     })
   }
 

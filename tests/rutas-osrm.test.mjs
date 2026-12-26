@@ -30,7 +30,7 @@ if (!globalThis.__chefsyResolverPruebas) {
 const { crearProxyOsrm, PROVEEDORES_OSRM } = await import('../lib/osrm-servidor.ts')
 const { crearRecuperadorRuta, esperaReintentoRuta } = await import('../lib/reintento-rutas.ts')
 const { PRESUPUESTO_RUTAS, CIRCUITO_RUTAS, parsearRetryAfterMs, normalizarCoordenadasRuta } = await import('../lib/rutas-comun.ts')
-const { obtenerRutaConduccion, obtenerRutaMultiParada, calcularCostoEnvio } = await import('../lib/ubicacion.ts')
+const { calcularDistanciaKm, obtenerDistanciaConduccion, solicitarRutaConduccionMovil, obtenerRutaConduccion, obtenerRutaMultiParada, calcularCostoEnvio } = await import('../lib/ubicacion.ts')
 
 const asentar = async () => {
   for (let i = 0; i < 16; i++) await Promise.resolve()
@@ -1087,4 +1087,126 @@ test('11A.4/11A.7: mapas reales integran recuperador, invalidación y sin OSRM d
   assert.match(servidor, /routing\.openstreetmap\.de/)
   assert.match(servidor, /router\.project-osrm\.org/)
   assert.doesNotMatch(servidor, /127\.0\.0\.1:5000/)
+})
+
+test('11A: una respuesta previa no anula Retry-After ni se recorta a 120 s', async () => {
+  const reloj = crearReloj()
+  const tardia = diferido()
+  let n = 0
+  const proxy = crearProxy(async url => {
+    if (!esPrincipal(url)) return respuestaJson(cuerpoRuta())
+    n++
+    if (n === 1) return tardia.promesa
+    return respuestaJson({}, { status: 429, headers: { 'Retry-After': '300' } })
+  }, reloj)
+  const pedir = i => proxy.resolverRuta({ coordenadas: coordsEn(i), conGeometria: false })
+  const primera = pedir(1)
+  await pedir(2)
+  tardia.resolver(respuestaJson(cuerpoRuta()))
+  await primera
+  await reloj.avanzar(121_000)
+  assert.equal((await pedir(3)).proveedor, 'respaldo')
+  assert.equal(n, 2)
+})
+
+test('11A: dos 429 informan la primera reapertura desde la primera falla', async () => {
+  const reloj = crearReloj()
+  const proxy = crearProxy(async url => respuestaJson({}, {
+    status: 429, headers: { 'Retry-After': esPrincipal(url) ? '240' : '180' },
+  }), reloj)
+  const resultado = await proxy.resolverRuta({ coordenadas: coordsBase, conGeometria: true })
+  assert.equal(resultado.retryAfterMs, 180_000)
+})
+
+test('11A: NoSegment HTTP 400 bloquea el origen hasta que se aleje el cadete', async t => {
+  const reloj = crearReloj()
+  const proxy = crearProxy(async () => respuestaJson({code:'NoSegment'}, {status:400}), reloj)
+  const fallo = await proxy.resolverRuta({ coordenadas: coordsBase, conGeometria: true })
+  assert.equal(fallo.estado, 'sin-ruta')
+  let n = 0
+  t.mock.method(globalThis, 'fetch', async () => ++n === 1
+    ? respuestaJson({}, {status:502, headers:{'X-Chefsy-Ruta-Estado':fallo.estado,'X-Chefsy-Ruta-Permanente':'1'}})
+    : respuestaJson(cuerpoProxy()))
+  let origen = { latitud:-28.432, longitud:-65.721 }
+  const destino = { latitud:-28.44, longitud:-65.73 }
+  let exitos = 0
+  const rec = crearRecuperadorRuta({
+    entorno: crearEntorno(reloj).entorno,
+    solicitar: signal => solicitarRutaConduccionMovil(() => ({ origen, destino }), signal),
+    alExito: () => { exitos++ },
+  })
+  await rec.solicitar()
+  origen = {...origen, latitud:-28.4321}
+  for (let i=0;i<20;i++) rec.revisarOrigen()
+  assert.equal(reloj.pendientes(),0)
+  origen = {...origen, latitud:-28.433}
+  rec.revisarOrigen()
+  await reloj.avanzar(9999)
+  assert.equal(n,1)
+  await reloj.avanzar(1)
+  await asentar()
+  assert.equal(n,2)
+  assert.equal(exitos,1)
+  rec.detener()
+})
+
+test('11A: coordenadas nulas no se convierten en un punto de longitud cero', async () => {
+  assert.equal(normalizarCoordenadasRuta([[null,1],[1,2]]),null)
+  const proxy = crearProxy(async url => respuestaJson(cuerpoRuta({
+    coordinates: esPrincipal(url) ? [[null,1],[1,2]] : coordsBase,
+  })),crearReloj())
+  const resultado = await proxy.resolverRuta({ coordenadas: coordsBase, conGeometria:true })
+  assert.equal(resultado.proveedor,'respaldo')
+})
+
+test('11A: un AbortError de transporte sin cancelar el consumidor se recupera', async () => {
+  const reloj = crearReloj()
+  let n = 0
+  const rec = crearRecuperadorRuta({
+    entorno: crearEntorno(reloj).entorno,
+    solicitar: async () => {
+      if (!n++) throw new DOMException('timeout','AbortError')
+      return {ok:true,valor:1}
+    },
+    alExito: () => {},
+  })
+  await rec.solicitar()
+  await reloj.avanzar(3000)
+  assert.equal(n,2)
+  rec.detener()
+})
+
+test('11A: el plazo de distancia rige aun con una senal externa y conserva el fallback', async t => {
+  const origen = { latitud:-28.432, longitud:-65.721 }
+  const destino = { latitud:-28.44, longitud:-65.73 }
+  const control = new AbortController()
+  let interna
+  t.mock.timers.enable({apis:['setTimeout']})
+  t.mock.method(globalThis, 'fetch', (_, {signal}) => {
+    interna = signal
+    return colgarHastaAbort(signal)
+  })
+  const distancia = obtenerDistanciaConduccion(origen, destino, control.signal)
+  t.mock.timers.tick(PRESUPUESTO_RUTAS.clienteDistanciaMs)
+  assert.equal(interna.aborted, true)
+  assert.equal(control.signal.aborted, false)
+  assert.equal(await distancia, calcularDistanciaKm(origen, destino) * 1.25)
+})
+
+test('11A: una excepcion sincrona no deja el recuperador ocupado', async () => {
+  const reloj = crearReloj()
+  let n = 0
+  const rec = crearRecuperadorRuta({
+    entorno: crearEntorno(reloj).entorno,
+    solicitar: () => {
+      if (!n++) throw new Error('transporte')
+      return Promise.resolve({ok:true,valor:1})
+    },
+    alExito: () => {},
+  })
+  await rec.solicitar()
+  assert.equal(rec.diagnostico().enVuelo,false)
+  await reloj.avanzar(3000)
+  assert.equal(n,2)
+  rec.detener()
 })

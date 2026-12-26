@@ -18,8 +18,8 @@ El respaldo sólo se consulta en forma secuencial si el principal falla, vence s
 ## Proxy OSRM (`lib/osrm-servidor.ts`, `app/api/resolve-maps/route.ts`)
 
 - Valida HTTP, JSON/HTML inesperado, código OSRM, distancia finita no negativa y geometría solicitada (coordenadas finitas y en rango).
-- `NoRoute` / `NoSegment` son fallos permanentes de ruta: no penalizan el circuito, no se cachean y no se reintentan en el cliente.
-- Circuito liviano por proveedor: 3 fallos consecutivos atribuibles al proveedor, apertura inicial 30 s, una única sonda al vencer, enfriamiento 30 → 60 → 120 s si la sonda falla, recuperación al responder bien. `Retry-After` válido abre el circuito y se respeta con tope de seguridad de 120 s.
+- `NoRoute` / `NoSegment` son fallos permanentes de ruta: no penalizan el circuito, no se cachean y bloquean ese origen. En seguimiento y torre se permite otra consulta si el GPS se aleja más de 55 m del origen rechazado y pasan al menos 10 s.
+- Circuito liviano por proveedor: 3 fallos consecutivos atribuibles al proveedor, apertura inicial 30 s, una única sonda al vencer, enfriamiento 30 → 60 → 120 s si la sonda falla, recuperación al responder bien. `Retry-After` válido abre el circuito y se respeta aunque supere el enfriamiento interno de 120 s.
 - El estado de circuitos y caché vive en memoria de cada instancia de Vercel. **No es un circuit breaker global** entre instancias, regiones ni procesos fríos.
 - Caché LRU acotada a 200 entradas: geometría 5 min, distancia 24 h. Claves separadas `g:` / `d:`, coordenadas redondeadas a 5 decimales (~1,1 m). No guarda errores ni respuestas inválidas.
 - Diagnóstico por encabezados: `X-Chefsy-Ruta-Estado`, `X-Chefsy-Ruta-Proveedor`, `X-Chefsy-Ruta-Intentos`, `X-Chefsy-Cache`, `X-Chefsy-Ruta-Permanente`, `Server-Timing`. Incluye tiempos y estados, nunca coordenadas, direcciones ni datos personales.
@@ -44,7 +44,7 @@ El respaldo sólo se consulta en forma secuencial si el principal falla, vence s
 
 ## Pruebas
 
-`tests/rutas-osrm.test.mjs` cubre 30 casos deterministas con reloj y transporte simulados: timeouts, respaldo, validaciones, circuit breaker, sonda concurrente, `Retry-After`, cancelación compartida, caché separada, backoff/jitter, visibilidad/conexión, GPS frecuente, cierre de viaje, multiparada y precios de envío. Se incluye en `.github/workflows/chefsitos.yml`.
+`tests/rutas-osrm.test.mjs` cubre los casos deterministas con reloj y transporte simulados: timeouts, respaldo, validaciones, circuit breaker, sonda concurrente, `Retry-After`, cancelación compartida, caché separada, backoff/jitter, visibilidad/conexión, GPS frecuente, cierre de viaje, multiparada y precios de envío. Se incluye en `.github/workflows/chefsitos.yml`.
 
 ## Límites y reversión
 

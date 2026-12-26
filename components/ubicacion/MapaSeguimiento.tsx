@@ -12,7 +12,7 @@ import {
   MAPA_TILES_URL, 
   MAPA_ATTRIBUTION, 
   MAPA_SUBDOMAINS,
-  solicitarRutaConduccion,
+  solicitarRutaConduccionMovil,
   distanciaMinAPolilinea, encontrarIndiceMasCercano,
   type RutaConGeometria
 } from '@/lib/ubicacion'
@@ -168,21 +168,7 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
     }
 
     const recuperador = crearRecuperadorRuta<RutaConGeometria>({
-      solicitar: async (signal) => {
-        const origenActual = pedidoRef.current.cadete_coordenadas ?? UBICACION_LOCAL
-        try {
-          const resultado = await solicitarRutaConduccion(origenActual, destino, signal)
-          if (resultado.ok) return { ok: true, valor: resultado.ruta }
-          return {
-            ok: false,
-            permanente: resultado.permanente,
-            retryAfterMs: resultado.retryAfterMs,
-          }
-        } catch (error) {
-          if ((error as { name?: string })?.name === 'AbortError') throw error
-          return { ok: false }
-        }
-      },
+      solicitar: signal => solicitarRutaConduccionMovil(() => ({ origen: pedidoRef.current.cadete_coordenadas ?? UBICACION_LOCAL, destino }), signal),
       alExito: (ruta) => {
         if (recuperadorRutaRef.current !== recuperador) return
         aplicarRuta(ruta)
@@ -391,6 +377,7 @@ function MapaSeguimiento({ pedido, variant = 'publico' }: Props) {
         mostrarRuta ? rutaGeometriaRef.current : [], indiceRutaRef.current,
         extraGpsDesdePedido(pedido))) return
 
+    recuperadorRutaRef.current?.revisarOrigen()
     const rutaActualMatching = rutaGeometriaRef.current
     if (rutaActualMatching && rutaActualMatching.length >= 2) {
       const posGps: [number, number] = [targetLat, targetLng]

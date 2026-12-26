@@ -48,7 +48,12 @@ function conPlazo(ms: number, signal?: AbortSignal) {
 }
 
 export async function obtenerDistanciaConduccion(coord1: Coordenadas, coord2: Coordenadas, signal?: AbortSignal): Promise<number> {
+  const control = new AbortController()
+  const cancelar = () => control.abort()
+  const plazo = setTimeout(cancelar, PRESUPUESTO_RUTAS.clienteDistanciaMs)
   try {
+    if (signal?.aborted) cancelar()
+    else signal?.addEventListener('abort', cancelar, { once: true })
     const params = new URLSearchParams({
       origenLon: coord1.longitud.toString(),
       origenLat: coord1.latitud.toString(),
@@ -56,11 +61,10 @@ export async function obtenerDistanciaConduccion(coord1: Coordenadas, coord2: Co
       destinoLat: coord2.latitud.toString()
     })
     
-    const fetchSignal = conPlazo(PRESUPUESTO_RUTAS.clienteDistanciaMs, signal)
-    const res = await fetch(`/api/resolve-maps?${params}`, { signal: fetchSignal })
-    if (res.ok) {
+    const res = await fetch(`/api/resolve-maps?${params}`, { signal: control.signal })
+    if (res.ok && !control.signal.aborted) {
       const data = await res.json()
-      if (data && typeof data.distance === 'number' && Number.isFinite(data.distance) && data.distance >= 0) {
+      if (!control.signal.aborted && data && typeof data.distance === 'number' && Number.isFinite(data.distance) && data.distance >= 0) {
         return data.distance
       }
     }
@@ -69,6 +73,9 @@ export async function obtenerDistanciaConduccion(coord1: Coordenadas, coord2: Co
       return calcularDistanciaKm(coord1, coord2) * 1.25
     }
     console.warn("Proxy OSRM falló. Usando fallback matemático.")
+  } finally {
+    clearTimeout(plazo)
+    signal?.removeEventListener('abort', cancelar)
   }
   
   // Fallback final matemático ultra-preciso para tramas urbanas (Manhattan aproximado)
@@ -187,7 +194,7 @@ function guardarRutaCacheada(cacheKey: string, ruta: RutaConGeometria) {
 
 export type ResultadoRutaConduccion =
   | { ok: true; ruta: RutaConGeometria }
-  | { ok: false; permanente?: boolean; retryAfterMs?: number }
+  | { ok: false; permanente?: boolean; sinRuta?: boolean; retryAfterMs?: number }
 
 const coordinarRuta = crearColaRutas<ResultadoRutaConduccion>(2)
 
@@ -204,6 +211,7 @@ async function leerRespuestaHttpRuta(res: Response): Promise<ResultadoRutaConduc
     return {
       ok: false,
       permanente,
+      sinRuta: res.headers?.get?.('X-Chefsy-Ruta-Estado') === 'sin-ruta',
       ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
     }
   }
@@ -221,8 +229,8 @@ async function leerRespuestaHttpRuta(res: Response): Promise<ResultadoRutaConduc
   const puntosCrudos: [number, number][] = []
   for (const par of coordinates) {
     if (!Array.isArray(par) || par.length < 2) return { ok: false }
-    const lon = Number(par[0])
-    const lat = Number(par[1])
+    const [lon, lat] = par
+    if (typeof lon !== 'number' || typeof lat !== 'number') return { ok: false }
     if (
       !Number.isFinite(lon) || !Number.isFinite(lat) ||
       lon < -180 || lon > 180 || lat < -90 || lat > 90
@@ -291,6 +299,27 @@ export async function solicitarRutaConduccion(
     PRESUPUESTO_RUTAS.clienteIndividualMs,
     fetchSignal => ejecutarRutaIndividual(coord1, coord2, fetchSignal),
   )
+}
+
+// Un NoRoute es definitivo para ese origen, no para todo el viaje.
+export async function solicitarRutaConduccionMovil(
+  leerTramo: () => { origen: Coordenadas; destino: Coordenadas } | undefined,
+  signal: AbortSignal,
+) {
+  const tramo = leerTramo()
+  if (!tramo) return { ok: false as const, permanente: true }
+  const { origen, destino } = tramo
+  const resultado = await solicitarRutaConduccion(origen, destino, signal)
+  if (resultado.ok) return { ok: true as const, valor: resultado.ruta }
+  if (!resultado.sinRuta) return resultado
+  return {
+    ok: false as const, permanente: true,
+    retryAfterMs: Math.max(10_000, resultado.retryAfterMs ?? 0),
+    cambioOrigen: () => {
+      const actual = leerTramo()
+      return !!actual && calcularDistanciaKm(origen, actual.origen) > 0.055
+    },
+  }
 }
 
 /**

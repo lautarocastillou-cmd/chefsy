@@ -2,7 +2,7 @@ import { REINTENTOS_RUTA } from './rutas-comun'
 
 export type ResultadoIntentoRuta<T> =
   | { ok: true; valor: T }
-  | { ok: false; permanente?: boolean; retryAfterMs?: number }
+  | { ok: false; permanente?: boolean; retryAfterMs?: number; cambioOrigen?: () => boolean }
 
 export type EntornoSchedulerRuta = {
   ahora?: () => number
@@ -37,6 +37,7 @@ export type DiagnosticoRecuperadorRuta = {
 
 export type RecuperadorRuta = {
   solicitar: () => Promise<void>
+  revisarOrigen: () => void
   invalidar: () => void
   detener: () => void
   diagnostico: () => DiagnosticoRecuperadorRuta
@@ -117,6 +118,7 @@ export function crearRecuperadorRuta<T>(
   let necesitaRuta = false
   let intentosFallidos = 0
   let bloqueadoHasta = 0
+  let cambioOrigen: (() => boolean) | undefined
   let bloqueoPermanente = false
   let temporizador: unknown | null = null
   let controlador: AbortController | null = null
@@ -152,7 +154,7 @@ export function crearRecuperadorRuta<T>(
         return
       }
       void iniciarIntento()
-    }, Math.max(0, Math.round(ms)))
+    }, Math.max(0, Math.min(2_147_483_647, Math.ceil(ms))))
   }
 
   function iniciarIntento(): Promise<void> {
@@ -196,6 +198,7 @@ export function crearRecuperadorRuta<T>(
           bloqueadoHasta = Math.max(bloqueadoHasta, ahora() + retryAfter)
         }
         if (resultado.permanente) {
+          cambioOrigen = resultado.cambioOrigen
           bloqueoPermanente = true
           necesitaRuta = false
           limpiarTemporizador()
@@ -208,10 +211,9 @@ export function crearRecuperadorRuta<T>(
         const proximoMs = Math.max(esperaBase, restante)
         configuracion.alFallar?.(resultado, { intento, proximoMs })
         programar(proximoMs)
-      } catch (error) {
+      } catch {
         if (
-          gen !== generacion || !activo || ctrl.signal.aborted ||
-          (error as { name?: string })?.name === 'AbortError'
+          gen !== generacion || !activo || ctrl.signal.aborted
         ) {
           if (ctrl.signal.aborted && gen === generacion && activo) {
             configuracion.alDescartar?.()
@@ -224,11 +226,11 @@ export function crearRecuperadorRuta<T>(
         const proximoMs = Math.max(esperaBase, restante)
         configuracion.alFallar?.({}, { intento, proximoMs })
         programar(proximoMs)
-      } finally {
-        if (controlador === ctrl) controlador = null
-        if (promesaActual === titular.promesa) promesaActual = null
       }
-    })()
+    })().finally(() => {
+      if (controlador === ctrl) controlador = null
+      if (promesaActual === titular.promesa) promesaActual = null
+    })
 
     promesaActual = titular.promesa
     return titular.promesa
@@ -292,6 +294,7 @@ export function crearRecuperadorRuta<T>(
     intentosFallidos = 0
     bloqueadoHasta = 0
     bloqueoPermanente = false
+    cambioOrigen = undefined
   }
 
   let detenido = false
@@ -305,6 +308,11 @@ export function crearRecuperadorRuta<T>(
 
   return {
     solicitar,
+    revisarOrigen: () => {
+      if (!activo || !bloqueoPermanente || !cambioOrigen?.()) return
+      bloqueoPermanente = false
+      void solicitar()
+    },
     invalidar,
     detener,
     diagnostico: () => ({
