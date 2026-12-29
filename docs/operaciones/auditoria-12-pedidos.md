@@ -1,6 +1,6 @@
 # Bloque 12 · Pedidos y ventas
 
-**29/12/2026 · 12.1 en main con ef7d2ee y a03bd07.** 12.2 en main con b4b0ad8. 12.3 en main con 810ba3e. 12.4 revisado localmente. Pendientes verificación final de Muse y prueba en dispositivo. [Metodología y próximos bloques](../hoja-de-ruta-refuerzo.md).
+**29/12/2026 · 12.1 en main con ef7d2ee y a03bd07.** 12.2 en main con b4b0ad8. 12.3 en main con 810ba3e. 12.4 en main con a0fd97b. 12.5 revisado localmente. Pendientes verificación final de Muse y prueba en dispositivo. [Metodología y próximos bloques](../hoja-de-ruta-refuerzo.md).
 
 La revisión sigue el código de Carta, Tienda, alta del pedido, recepción por el personal y cambio de pago. Los hallazgos describen ramas del código. Falta reproducirlos en integración y conciliar el cierre. Tampoco se comprobó la configuración de disparadores de la base desplegada.
 
@@ -80,7 +80,16 @@ Cada aviso público usa dos temas en una llamada HTTP. El contador de operacione
 
 ## 12.5 · Catálogo y envío
 
-En `app/api/tienda/pedido/route.ts` (429–483) hay una vía heredada para artículos sin registro que toma el precio recibido. El delivery prioriza la distancia informada sobre el cálculo por coordenadas. Inventariar combos legítimos, modificadores y fuentes de distancia antes de cambiar reglas. Probar catálogo desactualizado, extras, precio faltante y cotización de envío inconsistente. Evitar llamadas por producto.
+**29/12/2026 · revisión local sobre a0fd97b.** Muse reprodujo 12 fallos en 20 pruebas contra la versión anterior. Astra reprodujo otros 10 fallos en 10 casos adicionales sobre la implementación de Muse. Se amplió la suite del punto a 36 casos. Pendiente verificación final de Muse.
+
+- **Catálogo.** Se valida el importe, el estado y la cantidad acumulada por producto en el pedido, incluidos renglones separados. Si hay stock numérico se compara con el total solicitado. No se reserva ni descuenta stock. Las compras concurrentes aún pueden agotar las mismas unidades.
+- **Carta.** El visor envía la clave de hoja, zona y opción. El servidor compara producto, nombre y recargo con la configuración activa. Se mantiene el subtotal parcial sólo para zonas sin vínculo publicadas, a precio pendiente ($0), sin tomar el precio OCR como tarifa. La prueba anterior que aceptaba $3.000 sólo por declarar origen Carta se sustituyó por rechazo y prueba de la zona válida. Clientes antiguos sin clave con variantes o platos sin vínculo deben recargar la página. Publicar cliente y servidor juntos.
+- **Tienda.** Se comprueban IDs de adicionales, compatibilidad y nombres de comanda. La bebida sin cargo exige producto elegible y una selección válida. Se reconoce la Promo Flash virtual desde su configuración y se valida la elegibilidad del producto de catálogo. Permanece la regla 12.1 para el precio de promo con personalización antigua sin IDs. Los regalos y las notas de cocina no sustituyen a los adicionales cobrados.
+- **Envío.** Se conserva la tarifa existente. En delivery se exige pin geográficamente válido y se guarda la distancia usada para cobrar, el máximo entre declarada y recta local–pin. Sin declarada se utiliza la recta por 1,25. Retiro cuesta cero. Cambiar el pin en la misma banda, la modalidad, clave de Carta o IDs de adicionales invalida la aceptación anterior. El token identifica el detalle recotizado y el servidor recalcula el precio en cada intento.
+- **Límites.** El pin y la distancia vial siguen viniendo del navegador. El piso geométrico no verifica la ruta real, el domicilio ni la cobertura comercial. Una fila ausente puede seguir en el respaldo histórico de catálogo. Se debe revisar su vigencia antes de retirar esa compatibilidad. El servidor ignora las marcas públicas de prueba, pago confirmado y asignación de cadete. La recuperación idempotente de ventas existentes sigue antes de la cotización.
+- **Consumo simulado.** Tienda con 1, 5 y 20 productos usa 5 lecturas sin adicionales y 6 con adicionales, más una escritura. Si faltan productos o adicionales se consulta el respaldo una sola vez para ambos. Carta reutiliza su configuración con caché de 60 s y puede requerir una lectura adicional en frío. Las pruebas sustituyen sesión, configuración de Carta, cálculo de puntos, geocodificación y avisos. No son mediciones de egreso ni del total de operaciones en producción.
+- **Verificación.** 36/36 específicas y 661/661 en la suite local, tipos y ESLint sin errores, build correcto con 31 tablas y 87 páginas. Pruebas sintéticas sin pedidos reales ni nuevas consultas a producción. Falta el recorrido integrado desde carrito a cierre. Probar en navegador una variante, una zona parcial, una bebida, un extra y un cambio de pin.
+- **Reversión.** Revertir únicamente el futuro commit de 12.5 sobre a0fd97b. No requiere migración. Preservar los pedidos registrados y los cambios separados de OSRM 11C.1.
 
 ## Evidencia y cierre
 
@@ -90,4 +99,4 @@ Línea de base local de la revisión inicial, 26 de 26 pruebas aprobadas.
 node --test tests/confirmacion-compra.test.mjs tests/aviso-pedidos.test.mjs tests/pedidos-reconciliacion.test.mjs tests/borrador-pedido.test.mjs tests/rendimiento-mapas-pedidos.test.mjs
 ```
 
-Estas pruebas cubren componentes del flujo. Quedan pendientes 12.5 y la prueba integrada de extremo a extremo. Registrar por punto el caso reproducido, la corrección, la verificación independiente, los efectos en consumo, la reversión y el commit. Cerrar el bloque tras comprobar una compra completa desde el carrito hasta el cierre con fallos simulados.
+Estas pruebas cubren componentes del flujo. Queda pendiente la prueba integrada de extremo a extremo. Registrar por punto el caso reproducido, la corrección, la verificación independiente, los efectos en consumo, la reversión y el commit. Cerrar el bloque tras comprobar una compra completa desde el carrito hasta el cierre con fallos simulados.

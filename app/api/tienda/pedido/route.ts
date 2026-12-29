@@ -11,9 +11,10 @@ import { traducirErrorPuntos } from '@/lib/puntos-servidor'
 import { after, NextResponse } from 'next/server'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { obtenerEstadoHorarioLocal } from '@/lib/tiempo'
-import { calcularCostoEnvio, resolverDireccionHumana, esEnlaceOCoordenadas, calcularDistanciaKm, UBICACION_LOCAL } from '@/lib/ubicacion'
+import { calcularCostoEnvio, resolverDireccionHumana, esEnlaceOCoordenadas, UBICACION_LOCAL } from '@/lib/ubicacion'
 import { obtenerIpCliente, verificarRateLimit } from '@/lib/rate-limit'
 import {
+  PROMO_FLASH_PRODUCTO_ID, BURGER_CHEESE_CATALOGO_ID,
   contarUnidadesPromoFlashEnItems,
   esItemPromoFlash,
 } from '@/lib/promo-flash'
@@ -27,10 +28,11 @@ import { marcarItemsSinChefsitos } from '@/lib/puntos-combos-servidor'
 import { notificarCambioPedido } from '@/lib/pedidos-broadcast'
 import {
   aceptacionPrecioValida,
-  cotizarPedido,
+  cotizarPedido, construirNombreItemCarta, nombreVarianteCarta,
   crearRecotizacion,
   limpiarBebidaRegaloDeNombre,
   redondearPesos,
+  resolverDistanciaEnvioPedido,
   validarRepeticionPedido,
   type ProductoPrecioCatalogo,
 } from '@/lib/pedido-compra'
@@ -326,37 +328,113 @@ export async function POST(request: Request) {
     }
 
     // ── 6. BLINDAJE DE PRECIOS: Recálculo Forzoso en Backend ─────────────────
-    // Extraer todos los IDs de producto del catálogo
+    // La identidad de una variante procede de la configuración publicada.
+    // El precio detectado por OCR es orientativo y no autoriza una venta.
+    if (body.productos.some((p: any) => typeof p.nombre !== 'string' || !p.nombre.trim() ||
+      (!(p.idCatalogo === undefined && typeof p.claveCarta === 'string' && p.precio === 0) &&
+        (typeof p.idCatalogo !== 'string' || !p.idCatalogo.trim() || p.idCatalogo.length > 160 ||
+        p.idCatalogo.trim() !== p.idCatalogo)) || !Number.isInteger(p.cantidad) || p.cantidad < 1 ||
+      p.cantidad > 50 || (p.modificadoresSeleccionadosIds !== undefined &&
+        (!Array.isArray(p.modificadoresSeleccionadosIds) || p.modificadoresSeleccionadosIds.length > 50 ||
+          p.modificadoresSeleccionadosIds.some((id: unknown) => typeof id !== 'string' || id.length > 160 || id.trim() !== id))))) {
+      return NextResponse.json({ error: 'Hay artículos sin precio verificable o con datos inválidos. Revisá el carrito o pedilos por WhatsApp.' }, { status: 400 })
+    }
+    const pendientesCarta = new Set<string>()
+    const cartaPedido = new Map<string, { id?: string; recargo: number; zona: string; titulo: string; etiqueta?: string }>()
+    if (body.productos.some((p: any) => p.recargoPrecio !== undefined || p.claveCarta !== undefined)) {
+      if (!vieneDeCarta) return NextResponse.json({ error: 'Variante de Carta inválida.' }, { status: 400 })
+      const { obtenerConfiguracionCartaServidor } = await import('@/lib/carta-digital-servidor')
+      const carta = await obtenerConfiguracionCartaServidor()
+      const opciones = cartaPedido
+      if (carta.zonasPedidoHabilitadas) {
+        for (const hoja of carta.hojas) {
+          if (!hoja.activa) continue
+          for (const zona of hoja.zonasPedido ?? []) {
+            const clave = hoja.id + ':' + zona.id
+            if (!zona.opciones?.length) opciones.set(clave, { id: zona.productoId, recargo: 0, zona: zona.nombre, titulo: hoja.titulo })
+            for (const op of zona.opciones ?? []) {
+              opciones.set(clave + ':' + op.id, { id: op.productoId, recargo: op.recargoPrecio ?? 0,
+                zona: op.nombrePedido?.trim() || zona.nombre + ' (' + op.etiqueta + ')', titulo: hoja.titulo, etiqueta: op.etiqueta })
+            }
+          }
+        }
+      }
+      for (const p of body.productos) {
+        const opcion = opciones.get(p.claveCarta)
+        if (!opcion || opcion.id !== p.idCatalogo) {
+          return NextResponse.json({ error: 'La carta cambió. Volvé a seleccionar el plato y su variante.' }, { status: 400 })
+        }
+        if (!opcion.id) pendientesCarta.add(p.claveCarta)
+        p.recargoPrecio = opcion.recargo
+      }
+    }
+    // Una sola consulta batida por el conjunto de IDs declarados (12.5):
+    // el consumo no crece con la cantidad de productos del pedido.
     const idsCatalogo = Array.from(
       new Set(
         body.productos
-          .map((p: any) => p.idCatalogo || p.id)
+          .map((p: any) => p.idCatalogo)
           .filter((id: any) => typeof id === 'string' && id.trim().length > 0)
       )
     ) as string[]
 
     // Consultar precios reales en la base de datos oficial
-    const { data: productosDb, error: errProdDb } = await supabaseAdmin
+    const { data: productosDb, error: errProdDb } = idsCatalogo.length ? await supabaseAdmin
       .from('productos')
-      .select('id, nombre, precio, precio_puntos, activo')
-      .in('id', idsCatalogo)
+      .select('id, nombre, precio, precio_puntos, activo, stock, modificadores_ids, categoria_id, es_combo')
+      .in('id', idsCatalogo) : { data: [], error: null }
 
     if (errProdDb) {
       console.error('[API Pedido] Error consultando productos en DB:', errProdDb.message)
       return NextResponse.json({ error: 'Error al verificar el catálogo de productos.' }, { status: 500 })
     }
 
-    const mapProductosDb = new Map((productosDb || []).map((p) => [p.id, p]))
+    const mapProductosDb = new Map<string, any>(
+      (productosDb || []).map((p: any) => [p.id, {
+        ...p,
+        modificadoresIds: Array.isArray(p.modificadores_ids) ? p.modificadores_ids : p.modificadoresIds,
+      }])
+    )
 
+    const idsModificadores = Array.from(new Set<string>(body.productos.flatMap((p: any) =>
+      (p.modificadoresSeleccionadosIds ?? []).filter((id: string) => !id.startsWith('promo-regalo-')))))
+    const mapaModificadoresDb = new Map<string, any>()
+    if (idsModificadores.length) {
+      const { data, error } = await supabaseAdmin.from('modificadores')
+        .select('id, nombre, precio_extra').in('id', idsModificadores)
+      if (error) return NextResponse.json({ error: 'No pudimos verificar los adicionales.' }, { status: 503 })
+      for (const m of data ?? []) mapaModificadoresDb.set(m.id, { ...m, precioExtra: m.precio_extra })
+    }
 
+    // Una sola lectura del respaldo, incluso si faltan productos y adicionales.
+    const faltanProductos = idsCatalogo.some(id => id !== PROMO_FLASH_PRODUCTO_ID && !mapProductosDb.has(id))
+    const faltanMods = idsModificadores.some(id => !mapaModificadoresDb.has(id))
+    if (faltanProductos || faltanMods) {
+      const { data: blob, error } = await supabaseAdmin.from('catalogo')
+        .select('productos, modificadores').eq('id', 'principal').maybeSingle()
+      if (error) return NextResponse.json({ error: 'No pudimos verificar el catálogo.' }, { status: 503 })
+      for (const p of Array.isArray(blob?.productos) ? blob.productos : []) {
+        if (p?.id && idsCatalogo.includes(p.id) && !mapProductosDb.has(p.id)) {
+          mapProductosDb.set(p.id, { ...p, modificadoresIds: p.modificadoresIds ?? p.modificadores_ids })
+        }
+      }
+      for (const m of Array.isArray(blob?.modificadores) ? blob.modificadores : []) {
+        if (m?.id && idsModificadores.includes(m.id) && !mapaModificadoresDb.has(m.id)) {
+          mapaModificadoresDb.set(m.id, { ...m, precioExtra: m.precioExtra ?? m.precio_extra })
+        }
+      }
+    }
+
+    let regalosActivos = false
     // ── 6A. BLINDAJE PROMO BEBIDA GRATIS: si está desactivada, retirar el regalo ──
     try {
-      const { data: cfgTienda } = await supabaseAdmin
+      const { data: cfgTienda, error: errorPromo } = await supabaseAdmin
         .from('configuracion_tienda')
         .select('promo_popup')
         .eq('id', 1)
         .maybeSingle()
-      if (cfgTienda?.promo_popup?.activo === false) {
+      regalosActivos = !errorPromo && !!cfgTienda && cfgTienda.promo_popup?.activo !== false
+      if (!regalosActivos) {
         body.productos = body.productos.map((item: any) =>
           typeof item?.nombre === 'string'
             ? { ...item, nombre: limpiarBebidaRegaloDeNombre(item.nombre) }
@@ -364,7 +442,7 @@ export async function POST(request: Request) {
         )
       }
     } catch {
-      // Si no se puede leer la config, no se bloquea el pedido (default histórico: promo activa)
+      // Las compras sin regalos siguen disponibles.
     }
 
     // ── 6B. BLINDAJE PROMO FLASH (Burger Cheese $5.000 — límite y vigencia) ──
@@ -378,6 +456,44 @@ export async function POST(request: Request) {
         body.productos,
         estadoPromoFlashActual.config.precioPromo
       )
+    }
+
+    if (estadoPromoFlashActual && idsCatalogo.includes(PROMO_FLASH_PRODUCTO_ID)) {
+      const cfg = estadoPromoFlashActual.config
+      mapProductosDb.set(PROMO_FLASH_PRODUCTO_ID, {
+        id: PROMO_FLASH_PRODUCTO_ID, nombre: cfg.nombreProducto, precio: cfg.precioRegular,
+        activo: true, modificadoresIds: [],
+      })
+    }
+    for (const p of body.productos) {
+      const producto = mapProductosDb.get(p.idCatalogo)
+      const clave = cartaPedido.get(p.claveCarta)
+      if (clave) {
+        const nombre = clave.etiqueta
+          ? nombreVarianteCarta(clave.zona, producto?.nombre, clave.titulo, clave.etiqueta, clave.recargo)
+          : construirNombreItemCarta({ nombreZona: clave.zona, nombreProducto: producto?.nombre, tituloHoja: clave.titulo })
+        if (p.nombre !== nombre || p.modificadoresSeleccionadosIds?.length) {
+          return NextResponse.json({ error: 'El plato cambió. Volvé a seleccionarlo en la carta.' }, { status: 400 })
+        }
+      }
+      if (!producto) continue
+      const ids: string[] = p.modificadoresSeleccionadosIds ?? []
+      const regalos = ids.filter(id => id.startsWith('promo-regalo-'))
+      if (regalos.length) {
+        const { esProductoPromo, MOD_PROMO_FANTA, MOD_PROMO_SPRITE } = await import('@/tipos/promo')
+        const regalo = [MOD_PROMO_FANTA, MOD_PROMO_SPRITE].find(m => m.id === regalos[0])
+        if (!regalo || regalos.length !== 1 || !esProductoPromo(producto.id, producto.nombre,
+          regalosActivos, producto.es_combo ?? producto.esCombo, producto.categoria_id ?? producto.categoriaId)) {
+          return NextResponse.json({ error: 'El regalo cambió. Revisá los adicionales del producto.' }, { status: 400 })
+        }
+        mapaModificadoresDb.set(regalo.id, regalo)
+      }
+      // El nombre libre de la comanda no acredita el beneficio.
+      if (estadoPromoFlashActual && esItemPromoFlash(p, estadoPromoFlashActual.config.precioPromo) &&
+          p.idCatalogo !== PROMO_FLASH_PRODUCTO_ID && p.idCatalogo !== BURGER_CHEESE_CATALOGO_ID &&
+          !esItemPromoFlash({ nombre: producto.nombre })) {
+        return NextResponse.json({ error: 'La promoción no corresponde al producto elegido.' }, { status: 400 })
+      }
     }
 
     // Los límites de la promo solo aplican a unidades vendidas a precio promo.
@@ -409,28 +525,31 @@ export async function POST(request: Request) {
       }
     }
 
-    // ── 7. Validación del Costo de Envío ─────────────────────────────────────
+    // ── 7. Validación del Costo de Envío (12.5) ─────────────────────────────
+    // El servidor exige el pin de entrega y acota la distancia vial
+    // declarada con la recta local→pin (ningún camino es más corto que la
+    // recta). Sin pin no hay distancia verificable: no se acepta la
+    // distancia informada por el cliente por sí sola. No se llama a OSRM
+    // en la compra; sin distancia declarada se usa el factor histórico 1,25.
     let costoEnvioCalculado = 0
     if (body.tipoEntrega === 'delivery') {
-      if (body.distanciaKm && typeof body.distanciaKm === 'number' && body.distanciaKm > 0) {
-        costoEnvioCalculado = calcularCostoEnvio(body.distanciaKm)
-      } else if (body.coordenadas && typeof body.coordenadas.latitud === 'number' && typeof body.coordenadas.longitud === 'number') {
-        const dist = calcularDistanciaKm(UBICACION_LOCAL, body.coordenadas) * 1.25
-        costoEnvioCalculado = calcularCostoEnvio(dist)
-      } else {
-        return NextResponse.json(
-          { error: 'Para pedidos con delivery es obligatorio contar con la ubicación exacta en el mapa para calcular el costo de envío.' },
-          { status: 400 }
-        )
+      const distanciaEnvio = resolverDistanciaEnvioPedido({
+        tipoEntrega: 'delivery',
+        coordenadas: body.coordenadas,
+        distanciaKm: body.distanciaKm,
+        ubicacionLocal: UBICACION_LOCAL,
+      })
+      if (!distanciaEnvio.ok) {
+        return NextResponse.json({ error: distanciaEnvio.error }, { status: 400 })
       }
       // Garantizar que ningún delivery cobre menos del piso operativo ($1.500)
-      costoEnvioCalculado = Math.max(redondearPesos(costoEnvioCalculado), 1500)
-    } else {
-      costoEnvioCalculado = 0
+      body.distanciaKm = distanciaEnvio.distanciaKm
+      costoEnvioCalculado = Math.max(redondearPesos(calcularCostoEnvio(distanciaEnvio.distanciaKm)), 1500)
     }
 
     // ── 8. Cotización única: redondeo entero y reglas de precio del servidor ──
     const cotizacion = cotizarPedido({
+      pendientesCarta,
       productos: body.productos,
       mapaProductos: mapProductosDb as Map<string, ProductoPrecioCatalogo>,
       promoFlash: estadoPromoFlashActual,
@@ -438,6 +557,7 @@ export async function POST(request: Request) {
       tipoEntrega: body.tipoEntrega,
       costoEnvio: costoEnvioCalculado,
       costoEnvioDeclarado: body.costoEnvio,
+      mapaModificadores: mapaModificadoresDb,
     })
     if (!cotizacion.ok) {
       return NextResponse.json({ error: cotizacion.error }, { status: cotizacion.status })
@@ -454,6 +574,8 @@ export async function POST(request: Request) {
     // ── 9. Confirmación explícita del importe antes de insertar o canjear ────
     if (requiereRecotizacion) {
       const recotizacion = crearRecotizacion({
+        contextoEntrega: JSON.stringify([body.tipoEntrega, body.coordenadas?.latitud, body.coordenadas?.longitud,
+          body.productos.map((p: any) => [p.claveCarta, p.modificadoresSeleccionadosIds])]),
         id: pedidoId,
         totalAnterior: totalCliente,
         subtotal: subtotalCalculado,
@@ -522,17 +644,20 @@ export async function POST(request: Request) {
       })
     }
 
-    // Un pedido de PRUEBA no acredita puntos reales: el turno de prueba está
-    // para probar el sistema, no para regalar Chefsitos. El turno se lee de
-    // la tabla turnos (el mismo dato que usa el POS) y el body puede marcar
-    // el pedido como prueba por su cuenta.
-    //
-    // Antes esto no se tenía en cuenta: un pedido hecho desde la tienda
-    // durante un turno de prueba acreditaba puntos de verdad.
-    const esPedidoPrueba =
-      Boolean(body?.es_prueba) ||
-      String(body?.turno_tipo ?? '') === 'prueba' ||
-      String(turnoData?.tipo_turno ?? '') === 'prueba'
+    // La comanda debe coincidir con la selección cobrada. Las notas libres
+    // se separan de los adicionales mediante las comillas de Tienda.
+    for (const p of body.productos) {
+      if (p.claveCarta || (!p.modificadoresSeleccionadosIds && estadoPromoFlashActual &&
+          esItemPromoFlash(p, estadoPromoFlashActual.config.precioPromo))) continue
+      const nombres = (p.modificadoresSeleccionadosIds ?? []).map((id: string) => mapaModificadoresDb.get(id)?.nombre)
+      const base = mapProductosDb.get(p.idCatalogo)?.nombre
+      const detalle = nombres.join(', ')
+      const prefijo = base + ' (+ ' + (detalle ? detalle + ' | ' : '') + '"'
+      if (p.nombre !== (detalle ? base + ' (+ ' + detalle + ')' : base) &&
+          !(p.nombre.startsWith(prefijo) && p.nombre.endsWith('")'))) {
+        return NextResponse.json({ error: 'El nombre o los adicionales cambiaron. Volvé a elegir el producto.' }, { status: 400 })
+      }
+    }
 
     // ── 11. Inserción Autorizada del Pedido con Valores Auditados ────────────
     let direccionAuditada = body.direccion || ''
@@ -542,8 +667,15 @@ export async function POST(request: Request) {
       } catch (_) {}
     }
 
+    // La tienda pública no puede establecer campos de caja, prueba o despacho.
     const payload = {
-      ...body,
+      cliente: body.cliente, telefono: body.telefono, tipoEntrega: body.tipoEntrega,
+      metodoPago: body.metodoPago, observaciones: body.observaciones,
+      hora: body.hora, fecha: body.fecha, created_at: body.created_at,
+      coordenadas: body.tipoEntrega === 'delivery' ? body.coordenadas : null,
+      distanciaKm: body.tipoEntrega === 'delivery' ? body.distanciaKm : 0,
+      turno_tipo: String(turnoData?.tipo_turno ?? 'noche'), es_prueba: false,
+      cliente_id: clienteId, pago_confirmado: false,
       id: pedidoId,
       direccion: direccionAuditada,
       total: totalCalculado, // Total verificado por el servidor
@@ -554,23 +686,6 @@ export async function POST(request: Request) {
       puntos_ganados: 0, // La base acredita al entregar, nunca al enviar el carrito.
       archivado: false,
     }
-    delete payload.envioManual
-    delete payload.access_token
-    delete payload.aceptacionPrecio
-    // `turno_tipo` es columna real de `pedidos`. Antes se borraba del body y
-    // el pedido quedaba siempre como 'noche', aunque fuera un turno de
-    // prueba: la auditoría no tenía forma de saber que ese pedido no era
-    // real. Ahora se escribe el turno REAL de la base, no el que manda el
-    // cliente.
-    payload.turno_tipo = String(turnoData?.tipo_turno ?? 'noche')
-    payload.es_prueba = esPedidoPrueba
-    // El id de la cuenta no se acepta del cliente: o sale del token, o no hay.
-    payload.cliente_id = clienteId
-    // `origen` es una marca de origen que viaja en el body (ej. "carta") para
-    // el candado de arriba. No es columna de `pedidos`: insertarla daba
-    // "Could not find the 'origen' column of 'pedidos' in the schema cache"
-    // y ningún pedido de la carta entraba.
-    delete payload.origen
     // Los combos/promos se cobran, pero no generan Chefsitos: la base mira
     // esta marca al entregar (migración 035).
     payload.productos = await marcarItemsSinChefsitos(payload.productos)
@@ -633,7 +748,7 @@ export async function POST(request: Request) {
       await aviso
     }
 
-    const referencia = alta && telClub && !esPedidoPrueba ? await prepararAlta(pedidoId, telClub) : null
+    const referencia = alta && telClub ? await prepararAlta(pedidoId, telClub) : null
 
     // Si este pedido incluyó Burger Cheese de la Promo Flash, verificamos si se alcanzó
     // el tope configurado para desactivarla automáticamente en la base de datos.

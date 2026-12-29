@@ -85,6 +85,14 @@ export interface ProductoPrecioCatalogo {
   nombre: string
   precio: number
   activo?: boolean | null
+  stock?: number | null
+  modificadoresIds?: string[]
+}
+
+export interface ModificadorPrecioCatalogo {
+  id: string
+  nombre?: string
+  precioExtra: number
 }
 
 export interface EstadoPromoParaCotizar {
@@ -95,7 +103,40 @@ export interface EstadoPromoParaCotizar {
   }
 }
 
+export function construirNombreItemCarta(params: {
+  nombreZona: string
+  nombreProducto?: string
+  tituloHoja?: string
+}): string {
+  const nombreZona = params.nombreZona?.trim() || ''
+  const nombreProducto = params.nombreProducto?.trim() || ''
+  if (nombreProducto && nombreProducto.toLowerCase() !== nombreZona.toLowerCase()) {
+    return nombreProducto
+  }
+  const titulo = params.tituloHoja?.trim() || ''
+  const sinContexto =
+    !nombreZona ||
+    nombreZona.trim().split(/\s+/).filter(Boolean).length < 2 ||
+    /^(hoja|sección|seccion)\b/i.test(nombreZona)
+  if (sinContexto && titulo && !/^hoja\s*\d+$/i.test(titulo)) {
+    return `${titulo} ${nombreZona}`.trim()
+  }
+  return nombreZona || nombreProducto || 'Producto'
+}
+
+export function nombreVarianteCarta(textoElegido: string, nombreProducto: string | undefined, tituloHoja: string, etiqueta: string, recargo: number): string {
+  const nombre = nombreProducto?.trim() ?? ''
+  if (/^\d+\s+\S+.*[+,]/.test(textoElegido) && nombre.toLowerCase() !== textoElegido.toLowerCase()) return textoElegido
+  const base = construirNombreItemCarta({ nombreZona: textoElegido, nombreProducto, tituloHoja })
+  const variante = etiqueta.trim().toLowerCase()
+  if (recargo && (variante === 'doble' || variante === 'triple') && !base.toLowerCase().includes(variante)) {
+    return base + ' ' + etiqueta.trim()
+  }
+  return base
+}
+
 export interface EntradaCotizacionPedido {
+  pendientesCarta?: Set<string>
   productos: any[]
   mapaProductos: Map<string, ProductoPrecioCatalogo>
   promoFlash: EstadoPromoParaCotizar | null
@@ -103,6 +144,9 @@ export interface EntradaCotizacionPedido {
   tipoEntrega: 'delivery' | 'retiro'
   costoEnvio: number
   costoEnvioDeclarado?: unknown
+  /** Adicionales resueltos desde el catálogo del servidor (una sola consulta). */
+  mapaModificadores?: Map<string, ModificadorPrecioCatalogo>
+
 }
 
 export type ResultadoCotizacionPedido =
@@ -119,6 +163,7 @@ export type ResultadoCotizacionPedido =
   | { ok: false; status: number; error: string }
 
 export function cotizarPedido(entrada: EntradaCotizacionPedido): ResultadoCotizacionPedido {
+  const unidades = new Map<string, number>()
   const productosCotizados: any[] = []
   const comprobanteProductos: ItemComprobantePedido[] = []
   const cambios: CambioPrecioPedido[] = []
@@ -127,8 +172,10 @@ export function cotizarPedido(entrada: EntradaCotizacionPedido): ResultadoCotiza
 
   for (let indice = 0; indice < entrada.productos.length; indice++) {
     const item = entrada.productos[indice] || {}
-    const idProducto = item.idCatalogo || item.id
-    const cantidad = Number(item.cantidad)
+    if (!item || typeof item !== 'object' || typeof item.nombre !== 'string' || !item.nombre.trim()) {
+      return { ok: false, status: 400, error: 'Ítem de pedido inválido. Revisá tu pedido e intentá de nuevo.' }
+    }
+    const cantidad = item.cantidad
     if (!Number.isInteger(cantidad) || cantidad <= 0 || cantidad > 50) {
       return {
         ok: false,
@@ -137,49 +184,126 @@ export function cotizarPedido(entrada: EntradaCotizacionPedido): ResultadoCotiza
       }
     }
 
-    const precioCliente = precioUnitarioPedido(item.precio)
+    if (typeof item.precio !== 'number' || !Number.isFinite(item.precio) || item.precio < 0) {
+      return {
+        ok: false,
+        status: 400,
+        error: `Precio inválido para el producto "${String(item.nombre || 'desconocido')}". Revisá tu pedido e intentá de nuevo.`,
+      }
+    }
+    const precioCliente = redondearPesos(item.precio)
+    const idCatalogo = typeof item.idCatalogo === 'string' && item.idCatalogo.trim() ? item.idCatalogo.trim() : ''
     const esPromo = Boolean(
       entrada.promoFlash && entrada.esItemPromoFlash(item, entrada.promoFlash.config.precioPromo)
     )
-    const prodDb = entrada.mapaProductos.get(idProducto)
     const pagoConPuntos = Boolean(item.pago_con_puntos || item.nombre?.includes('[PAGADO CON PUNTOS]'))
     let precioEfectivo = precioCliente
     let motivo = ''
 
-    if (esPromo && entrada.promoFlash) {
-      if (!entrada.promoFlash.disponible) {
-        const precioCatalogo = prodDb ? redondearPesos(prodDb.precio) : 0
-        const precioPromo = redondearPesos(entrada.promoFlash.config.precioPromo)
-        const precioRegular = redondearPesos(entrada.promoFlash.config.precioRegular)
-        precioEfectivo = precioCatalogo > precioPromo
-          ? precioCatalogo
-          : precioRegular > precioPromo
-            ? precioRegular
-            : precioCliente
-        motivo = 'promo-no-disponible'
-        promoConvertidaARegular = true
-      } else {
-        if (pagoConPuntos) {
-          return { ok: false, status: 400, error: 'La Promo Burger Cheese $5.000 no se puede canjear con puntos.' }
+    if (!idCatalogo && entrada.pendientesCarta?.has(item.claveCarta) && item.precio === 0 && !pagoConPuntos) {
+      // La Carta informa el subtotal parcial. Este plato queda a confirmar por el local.
+      precioEfectivo = 0
+    } else if (!idCatalogo) {
+      return { ok: false, status: 400, error: 'No podemos verificar el precio de "' + item.nombre + '". Quitalo del carrito o pedilo directamente por WhatsApp.' }
+    } else {
+      const prodDb = entrada.mapaProductos.get(idCatalogo)
+      if (!prodDb) {
+        return {
+          ok: false,
+          status: 400,
+          error: `El producto "${String(item.nombre || idCatalogo)}" ya no está disponible. Revisá tu pedido: podés quitarlo sin perder el resto.`,
         }
-        // El precio enviado puede incluir adicionales elegidos en la tienda.
-        precioEfectivo = Math.max(precioCliente, redondearPesos(entrada.promoFlash.config.precioPromo))
-        motivo = 'precio-promo'
       }
-    } else if (prodDb) {
       if (prodDb.activo === false) {
         return { ok: false, status: 400, error: `El producto "${prodDb.nombre}" no está disponible en este momento.` }
+      }
+      const acumuladas = (unidades.get(idCatalogo) ?? 0) + cantidad
+      unidades.set(idCatalogo, acumuladas)
+      if (acumuladas > 50) return { ok: false, status: 400, error: 'Máximo 50 unidades por producto.' }
+      if (typeof prodDb.stock === 'number' && prodDb.stock < acumuladas) {
+        if (prodDb.stock > 0) return { ok: false, status: 400, error: 'No hay suficientes unidades de "' + prodDb.nombre + '". Revisá la cantidad.' }
+        return { ok: false, status: 400, error: `El producto "${prodDb.nombre}" está agotado en este momento. Revisá tu pedido: podés quitarlo sin perder el resto.` }
       }
       if (pagoConPuntos) {
         return {
           ok: false,
           status: 400,
-          error: 'El pago con puntos en el carrito ya no esta disponible. Canjea tus Chefsitos desde Chefsitos.',
+          error: esPromo && entrada.promoFlash?.disponible
+            ? 'La Promo Burger Cheese $5.000 no se puede canjear con puntos.'
+            : 'El pago con puntos en el carrito ya no esta disponible. Canjea tus Chefsitos desde Chefsitos.',
         }
       }
-      const precioBaseDb = redondearPesos(prodDb.precio)
-      if (precioCliente < precioBaseDb) {
-        precioEfectivo = precioBaseDb
+      const precioCatalogoRaw = Number(prodDb.precio)
+      if (typeof prodDb.precio !== 'number' || !Number.isFinite(precioCatalogoRaw) || redondearPesos(precioCatalogoRaw) <= 0) {
+        return { ok: false, status: 400, error: `El producto "${prodDb.nombre}" no tiene un precio válido en este momento.` }
+      }
+      const precioBaseDb = redondearPesos(precioCatalogoRaw)
+
+      let recargo = 0
+      let hayRecargo = false
+      if (item.recargoPrecio !== undefined && item.recargoPrecio !== null) {
+        if (typeof item.recargoPrecio !== 'number' || !Number.isFinite(item.recargoPrecio) || item.recargoPrecio < 0) {
+          return { ok: false, status: 400, error: `Recargo inválido para el producto "${prodDb.nombre}". Revisá tu pedido e intentá de nuevo.` }
+        }
+        recargo = redondearPesos(item.recargoPrecio)
+        hayRecargo = true
+      }
+
+      const modsIdsRaw = item.modificadoresSeleccionadosIds
+      const hayMods = Array.isArray(modsIdsRaw)
+      if (modsIdsRaw !== undefined && !hayMods) return { ok: false, status: 400, error: 'Lista de adicionales inválida.' }
+      let sumaMods = 0
+      if (hayMods) {
+        const vistos = new Set<string>()
+        for (const modIdRaw of modsIdsRaw) {
+          if (typeof modIdRaw !== 'string' || !modIdRaw.trim()) {
+            return { ok: false, status: 400, error: `Adicional inválido para el producto "${prodDb.nombre}".` }
+          }
+          const modId = modIdRaw.trim()
+          if (vistos.has(modId)) {
+            return { ok: false, status: 400, error: `Adicional repetido para el producto "${prodDb.nombre}". Revisá tu pedido.` }
+          }
+          vistos.add(modId)
+          // Los regalos de promo ocupan el nombre pero no suman precio.
+          if (modId.startsWith('promo-regalo-')) continue
+          const mod = entrada.mapaModificadores?.get(modId)
+          if (!mod) {
+            return { ok: false, status: 400, error: `El adicional "${modId}" ya no está disponible para "${prodDb.nombre}". Revisá tu pedido sin perder el resto.` }
+          }
+          if (!Array.isArray(prodDb.modificadoresIds) || !prodDb.modificadoresIds.includes(modId)) {
+            return { ok: false, status: 400, error: `El adicional "${mod.nombre || modId}" no corresponde a "${prodDb.nombre}". Revisá tu pedido.` }
+          }
+          const extraMod = Number(mod.precioExtra)
+          if (typeof mod.precioExtra !== 'number' || !Number.isFinite(extraMod) || extraMod < 0) {
+            return { ok: false, status: 400, error: `El adicional "${mod.nombre || modId}" no tiene un precio válido.` }
+          }
+          sumaMods += redondearPesos(extraMod)
+        }
+      }
+
+      if (esPromo && entrada.promoFlash) {
+        const precioPromo = redondearPesos(entrada.promoFlash.config.precioPromo)
+        if (!entrada.promoFlash.disponible) {
+          const precioRegular = redondearPesos(entrada.promoFlash.config.precioRegular)
+          const baseRegular = precioBaseDb > precioPromo
+            ? precioBaseDb
+            : precioRegular > precioPromo
+              ? precioRegular
+              : precioBaseDb
+          precioEfectivo = hayMods || hayRecargo ? baseRegular + sumaMods + recargo : baseRegular
+          motivo = 'promo-no-disponible'
+          promoConvertidaARegular = true
+        } else {
+          // Con adicionales declarados el servidor los suma sobre la promo.
+          // Sin la declaración se conserva la regla 12.1: el precio enviado
+          // ya puede incluirlos y nunca baja del precio promo.
+          precioEfectivo = hayMods || hayRecargo
+            ? precioPromo + sumaMods + recargo
+            : Math.max(precioCliente, precioPromo)
+          motivo = 'precio-promo'
+        }
+      } else {
+        precioEfectivo = precioBaseDb + sumaMods + recargo
         motivo = 'precio-catalogo'
       }
     }
@@ -232,6 +356,61 @@ export function cotizarPedido(entrada: EntradaCotizacionPedido): ResultadoCotiza
   }
 }
 
+// ── Costo de envío decidido en el servidor (12.5) ──────────────────────────
+// La distancia vial la informa el cliente (obtenida por rutas), pero el
+// servidor la acota con la distancia en línea recta entre el local y el pin
+// de entrega: ningún camino real es más corto que la recta. Sin pin no hay
+// distancia verificable y el envío no se cotiza. Sin proveedor de rutas el
+// servidor usa su factor histórico (recta × 1,25); no se llama a OSRM acá.
+
+export interface CoordenadasEnvioPedido {
+  latitud: number
+  longitud: number
+}
+
+export function coordenadasEnvioValidas(c: unknown): c is CoordenadasEnvioPedido {
+  if (!c || typeof c !== 'object') return false
+  const { latitud, longitud } = c as { latitud?: unknown; longitud?: unknown }
+  return typeof latitud === 'number' && typeof longitud === 'number' &&
+    Number.isFinite(latitud) && Number.isFinite(longitud) &&
+    latitud >= -90 && latitud <= 90 && longitud >= -180 && longitud <= 180 &&
+    !(latitud === 0 && longitud === 0)
+}
+
+export function distanciaLineaRectaKm(a: CoordenadasEnvioPedido, b: CoordenadasEnvioPedido): number {
+  const R = 6371
+  const rad = Math.PI / 180
+  const dLat = (b.latitud - a.latitud) * rad
+  const dLon = (b.longitud - a.longitud) * rad
+  const s = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(a.latitud * rad) * Math.cos(b.latitud * rad) * Math.sin(dLon / 2) * Math.sin(dLon / 2)
+  return R * 2 * Math.atan2(Math.sqrt(s), Math.sqrt(Math.max(0, 1 - s)))
+}
+
+export type ResultadoDistanciaEnvioPedido =
+  | { ok: true; distanciaKm: number }
+  | { ok: false; error: string }
+
+export function resolverDistanciaEnvioPedido(entrada: {
+  tipoEntrega: 'delivery' | 'retiro'
+  coordenadas?: unknown
+  distanciaKm?: unknown
+  ubicacionLocal: CoordenadasEnvioPedido
+}): ResultadoDistanciaEnvioPedido {
+  if (entrada.tipoEntrega === 'retiro') return { ok: true, distanciaKm: 0 }
+  if (!coordenadasEnvioValidas(entrada.coordenadas)) {
+    return {
+      ok: false,
+      error: 'Para pedidos con delivery es obligatorio confirmar la ubicación exacta en el mapa para calcular el costo de envío.',
+    }
+  }
+  const rectaKm = distanciaLineaRectaKm(entrada.ubicacionLocal, entrada.coordenadas)
+  const declarada = typeof entrada.distanciaKm === 'number' && Number.isFinite(entrada.distanciaKm) && entrada.distanciaKm > 0
+    ? entrada.distanciaKm
+    : 0
+  return { ok: true, distanciaKm: declarada > 0 ? Math.max(declarada, rectaKm) : rectaKm * 1.25 }
+}
+
 function fnv1a(texto: string): string {
   let hash = 0x811c9dc5
   for (let i = 0; i < texto.length; i++) {
@@ -242,6 +421,7 @@ function fnv1a(texto: string): string {
 }
 
 export function tokenRecotizacion(entrada: {
+  contextoEntrega?: string
   id: string
   subtotal: number
   costoEnvio: number
@@ -255,7 +435,7 @@ export function tokenRecotizacion(entrada: {
     Number(p.precio) || 0,
   ])
   const base = JSON.stringify([
-    'recotizacion-v1',
+    'recotizacion-v2', entrada.contextoEntrega ?? '',
     entrada.id,
     redondearPesos(entrada.subtotal),
     redondearPesos(entrada.costoEnvio),
@@ -277,6 +457,7 @@ export interface RecotizacionPrecio {
 }
 
 export function crearRecotizacion(entrada: {
+  contextoEntrega?: string
   id: string
   totalAnterior: number
   subtotal: number
@@ -288,6 +469,7 @@ export function crearRecotizacion(entrada: {
   const total = redondearPesos(entrada.total)
   return {
     token: tokenRecotizacion({
+      contextoEntrega: entrada.contextoEntrega,
       id: entrada.id,
       subtotal: entrada.subtotal,
       costoEnvio: entrada.costoEnvio,

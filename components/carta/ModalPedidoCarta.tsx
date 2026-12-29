@@ -427,6 +427,7 @@ export default function ModalPedidoCarta({
       productos: itemsSnapshot.map((item, idx) => ({
         id: `${item.productoId || item.zonaId}-${Date.now()}-${idx}`,
         nombre: item.nombre,
+        claveCarta: item.clave,
         cantidad: item.cantidad,
         precio: typeof item.precio === 'number' && item.precio > 0 ? item.precio : 0,
         ...(item.productoId ? { idCatalogo: item.productoId } : {}),

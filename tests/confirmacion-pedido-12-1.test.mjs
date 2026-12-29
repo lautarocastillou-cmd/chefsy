@@ -9,7 +9,7 @@ import * as puntosPin from '../lib/puntos-pin.ts'
 const requireReal = createRequire(import.meta.url)
 
 test('12.1: aceptar sólo envío exige token vigente aunque la UI ya envíe los importes nuevos', async () => {
-  const db = crearDbFake()
+  const db = crearDbFake({ productos: [{ id: 'prod-burger-cheese', nombre: 'Burger Cheese', precio: 6000, activo: true }] })
   const ruta = await cargarRuta({ db, promo: { ...promoVencida, disponible: true, restantes: 8 } })
   const original = pedidoPromo({ extra: { distanciaKm: 3 } })
   const { body: { recotizacion: r } } = await postPedido(ruta, original)
@@ -21,7 +21,7 @@ test('12.1: aceptar sólo envío exige token vigente aunque la UI ya envíe los 
 })
 
 test('12.1: reintento con otro pin de entrega o total diferente no recupera comprobante', async () => {
-  const db = crearDbFake()
+  const db = crearDbFake({ productos: [{ id: 'prod-burger-cheese', nombre: 'Burger Cheese', precio: 6000, activo: true }] })
   const ruta = await cargarRuta({ db, promo: { ...promoVencida, disponible: true, restantes: 8 } })
   const pedido = pedidoPromo({ extra: { coordenadas: { latitud: -28.46, longitud: -65.77 } } })
   assert.equal((await postPedido(ruta, pedido)).status, 200)
@@ -51,7 +51,7 @@ test('12.1: un comprobante con otro plato de igual ID o importes nulos no confir
 })
 
 test('12.1: una promo activa conserva el recargo del plato personalizado', async () => {
-  const db = crearDbFake()
+  const db = crearDbFake({ productos: [{ id: 'prod-burger-cheese', nombre: 'Burger Cheese', precio: 6000, activo: true }] })
   const ruta = await cargarRuta({ db, promo: { ...promoVencida, disponible: true, restantes: 8 } })
   const pedido = pedidoPromo({ total: 6900 })
   pedido.productos[0].precio = 5400
@@ -212,6 +212,7 @@ function pedidoPromo({ total = 6500, extra = {} } = {}) {
     tipoEntrega: 'delivery',
     direccion: 'Av. Belgrano 123',
     distanciaKm: 1,
+    coordenadas: { latitud: -28.46, longitud: -65.77 },
     costoEnvio: 1500,
     productos: [{
       id: 'promo-fila-1',
@@ -728,7 +729,7 @@ test('12.1: la repetición con teléfono corto de tienda recupera el comprobante
 })
 
 test('12.1: el pin estable admite dirección resuelta y teléfono local de Carta', async () => {
-  const db = crearDbFake()
+  const db = crearDbFake({ productos: [{ id: 'prod-burger-cheese', nombre: 'Burger Cheese', precio: 6000, activo: true }] })
   const ruta = await cargarRuta({ db, promo: { ...promoVencida, disponible: true, restantes: 8 } })
   const pedido = pedidoPromo({ extra: { telefono: '541234', coordenadas: { latitud: -28.46, longitud: -65.77 } } })
   assert.equal((await postPedido(ruta, pedido)).status, 200)

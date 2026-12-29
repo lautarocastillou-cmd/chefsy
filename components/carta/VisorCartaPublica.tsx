@@ -1,5 +1,6 @@
 'use client'
 
+import { construirNombreItemCarta, nombreVarianteCarta } from '@/lib/pedido-compra'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { urlHojaPublica } from '@/lib/hojas-publicas'
 import dynamic from 'next/dynamic'
@@ -65,27 +66,6 @@ const CLAVE_MODO_MARCAR_CARTA = 'chefsy_carta_modo_marcar'
 
 // Contexto de la sección para renglones genéricos de la lámina ("Especiales"):
 // la comanda necesita saber de qué sección salió, igual que desde la tienda.
-function construirNombreItemCarta(params: {
-  nombreZona: string
-  nombreProducto?: string
-  tituloHoja?: string
-}): string {
-  const nombreZona = params.nombreZona?.trim() || ''
-  const nombreProducto = params.nombreProducto?.trim() || ''
-  if (nombreProducto && nombreProducto.toLowerCase() !== nombreZona.toLowerCase()) {
-    return nombreProducto
-  }
-  const titulo = params.tituloHoja?.trim() || ''
-  const sinContexto =
-    !nombreZona ||
-    nombreZona.trim().split(/\s+/).filter(Boolean).length < 2 ||
-    /^(hoja|sección|seccion)\b/i.test(nombreZona)
-  if (sinContexto && titulo && !/^hoja\s*\d+$/i.test(titulo)) {
-    return `${titulo} ${nombreZona}`.trim()
-  }
-  return nombreZona || nombreProducto || 'Producto'
-}
-
 function formatearPrecioCarta(valor: number): string {
   return '$' + Math.round(valor).toLocaleString('es-AR')
 }
@@ -989,26 +969,8 @@ export default function VisorCartaPublica({
     const productoExactoElegido = prod?.nombre?.trim().toLowerCase() === textoElegido.toLowerCase()
     if (prod?.sinStock && !(esComboElegido && !productoExactoElegido)) return
     const clave = `${hojaId}:${zona.id}:${opcion.id}`
-    const nombreMostrar = (() => {
-      const nombreProducto = prod?.nombre?.trim() || ''
-      const esCombo = /^\d+\s+\S+.*[+,]/.test(textoElegido)
-      const productoExacto = nombreProducto && nombreProducto.toLowerCase() === textoElegido.toLowerCase()
-      if (esCombo && !productoExacto) return textoElegido
-      const nombreConContexto = construirNombreItemCarta({
-        nombreZona: textoElegido,
-        nombreProducto: prod?.nombre,
-        tituloHoja: hojas.find((h) => h.id === hojaId)?.titulo,
-      })
-      // Doble/Triple sin producto propio: la comanda dice la burger elegida,
-      // no solo la variante ("Burger Cheese Doble", no "Doble").
-      const etiquetaNorm = opcion.etiqueta.trim().toLowerCase()
-      const esDobleTriple = etiquetaNorm === 'doble' || etiquetaNorm === 'triple'
-      if (esDobleTriple && opcion.recargoPrecio) {
-        const yaDiceVariante = nombreConContexto.toLowerCase().includes(etiquetaNorm)
-        return yaDiceVariante ? nombreConContexto : `${nombreConContexto} ${opcion.etiqueta.trim()}`
-      }
-      return nombreConContexto
-    })()
+    const nombreMostrar = nombreVarianteCarta(textoElegido, prod?.nombre,
+      hojas.find(h => h.id === hojaId)?.titulo ?? '', opcion.etiqueta, opcion.recargoPrecio ?? 0)
 
     setSelectorVariante(null)
     enviarEventoAnaliticaCarta({

@@ -630,7 +630,8 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
           cantidad: item.cantidad,
           precio: item.precioUnitario,
           idCatalogo: item.producto.id,
-          categoriaId: item.producto.categoriaId
+          categoriaId: item.producto.categoriaId,
+          modificadoresSeleccionadosIds: modsCompra.map(m => m.id),
         }
       }),
       total: totalEnviado,
