@@ -229,6 +229,7 @@ async function cargarRuta({ db, socio = null } = {}) {
     '@/lib/puntos-pin': puntosPin,
     '@/lib/puntos-servidor': { traducirErrorPuntos: error => ({ mensaje: error?.message || 'No pudimos confirmar el canje.' }) },
     '@/lib/pedido-compra': pedidoCompra,
+    '@/lib/pedidos-broadcast': { notificarCambioPedido: async () => {} },
   }
   return cargar('app/api/tienda/pedido/route.ts', deps)
 }

@@ -46,6 +46,7 @@ import {
 } from './TemaNotificacionContexto'
 import { usarCatalogo, ProveedorCatalogo } from './CatalogoContexto'
 import { desglosarPagoPedido } from '@/lib/pagos-desglose'
+import { detectarAltasPanel, sonarCampanaPedido } from '@/lib/campana-pedidos'
 import configuracionOperativaInicial from '../config/operacion.json'
 import { actualizarConfiguracionLocal } from '../lib/problemas'
 import { detectarTipoTurnoActual, parsearFechaHora, obtenerFechaNegocio } from '@/lib/tiempo'
@@ -295,6 +296,7 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
   const pathname = usePathname()
 
   const prevPedidosRef = useRef<Pedido[]>([])
+  const baseAnteriorRef = useRef<string | null>(null)
   const cambiosLocalesRef = useRef<Record<string, RegistroCambioLocal>>({})
   const eliminadosLocalesRef = useRef<Record<string, number>>({})
 
@@ -307,7 +309,7 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
 
   // ── Hooks especializados ──────────────────────────────
 
-  const { estaListo, dbEstado, setDbEstado, mutate: mutateSWR } = usePedidosRealtime({
+  const { estaListo, dbEstado, setDbEstado, mutate: mutateSWR, basePanel } = usePedidosRealtime({
     despachar,
     prevPedidosRef,
     cambiosLocalesRef,
@@ -416,7 +418,9 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!estaListo) return
 
-    if (prevPedidosRef.current.length > 0) {
+    const anterior = baseAnteriorRef.current === basePanel && basePanel ? prevPedidosRef.current : null
+    baseAnteriorRef.current = basePanel
+    if (anterior !== null) {
       // BAJO NINGÚN CONTEXTO mostrar notificaciones internas del sistema de pedidos al cliente en la tienda.
       // Solo notificar si hay un empleado/admin logueado y está en páginas internas de gestión.
       const esPaginaGestion = pathname && (
@@ -442,12 +446,10 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
 
       const anteriores = new Map(prevPedidosRef.current.map(p => [p.id, p]))
       // Notificar NUEVOS pedidos creados
-      const nuevosPedidos = estado.pedidos.filter(
-        (nuevo) => !anteriores.has(nuevo.id)
-      )
+      const nuevosPedidos = detectarAltasPanel(anterior, estado.pedidos)
       nuevosPedidos.forEach((nuevo) => {
         if (!esCadete && !esVistaCadeteria) {
-          reproducirSonidoCampanaCocina()
+          void sonarCampanaPedido(nuevo.id, reproducirSonidoCampanaCocina)
           const regNuevo = cambiosLocalesRef.current[nuevo.id]
           const ultCambio = typeof regNuevo === 'number' ? regNuevo : regNuevo?.timestamp || 0
           const esCambioReciente = Date.now() - ultCambio < 10000
@@ -529,7 +531,7 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
     }
 
     prevPedidosRef.current = estado.pedidos
-  }, [estado.pedidos, estaListo, usuarioActivo])
+  }, [estado.pedidos, estaListo, usuarioActivo, basePanel, pathname])
 
   // ── Función auxiliar: enviar acciones al servidor (con reintento automático) ─────
 
@@ -652,7 +654,7 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
           ? arr.map((p) => (p.id === pedidoConTurno.id ? pedidoConTurno : p))
           : [pedidoConTurno, ...arr]
       }, false)
-      reproducirSonidoCampanaCocina()
+      void sonarCampanaPedido(pedidoConTurno.id, reproducirSonidoCampanaCocina)
 
       return { ok: true, offline: resultadoEnvio.offline }
     } catch (e: any) {

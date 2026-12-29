@@ -8,7 +8,7 @@ import { randomInt } from 'node:crypto'
 import { nuevoNavegador, socioActual } from '@/lib/chefsitos-acceso'
 import { esPinValido, generarCodigoActivacion, telefonoSocio } from '@/lib/puntos-pin'
 import { traducirErrorPuntos } from '@/lib/puntos-servidor'
-import { NextResponse } from 'next/server'
+import { after, NextResponse } from 'next/server'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
 import { obtenerEstadoHorarioLocal } from '@/lib/tiempo'
 import { calcularCostoEnvio, resolverDireccionHumana, esEnlaceOCoordenadas, calcularDistanciaKm, UBICACION_LOCAL } from '@/lib/ubicacion'
@@ -24,6 +24,7 @@ import {
 import { obtenerCartaPedidosHabilitados } from '@/lib/carta-pedidos-bloqueo'
 import { obtenerSesionCliente } from '@/lib/auth-cliente-server'
 import { marcarItemsSinChefsitos } from '@/lib/puntos-combos-servidor'
+import { notificarCambioPedido } from '@/lib/pedidos-broadcast'
 import {
   aceptacionPrecioValida,
   cotizarPedido,
@@ -616,6 +617,22 @@ export async function POST(request: Request) {
         )
       }
     }
+    // Recepción en el local (12.3): el alta efectiva avisa una sola vez por
+    // el canal de operaciones, con el mismo presupuesto global de Realtime.
+    // Las repeticiones, recuperaciones de carrera y recotizaciones ya
+    // volvieron arriba sin pasar por acá. Si el aviso falla, la venta ya
+    // quedó registrada y el panel la levanta por su respaldo de SWR.
+    // Iniciar ahora y mantener viva la tarea después de responder, sin
+    // trasladar los tiempos de reserva y broadcast a la compra.
+    const aviso = Promise.resolve().then(() => notificarCambioPedido(pedidoId, 'insert'))
+      .catch(() => console.warn('[API Pedido] No se pudo avisar el alta al panel.'))
+    try {
+      after(() => aviso)
+    } catch {
+      // Sin contexto de Next se espera el mismo envío, nunca se repite.
+      await aviso
+    }
+
     const referencia = alta && telClub && !esPedidoPrueba ? await prepararAlta(pedidoId, telClub) : null
 
     // Si este pedido incluyó Burger Cheese de la Promo Flash, verificamos si se alcanzó

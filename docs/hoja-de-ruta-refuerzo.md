@@ -1,15 +1,15 @@
 # Chefsy · Refuerzo del sistema
 
-Inicio el 26/12/2026 sobre `main@6788b9f`. **En curso, bloque 12.** 12.1 ya está en main (`ef7d2ee`, `a03bd07`). El 28/12 Astra auditó y corrigió 12.2. Pendiente verificación final de DeepSeek y commit. Sigue 12.3, recepción en el local.
+Inicio el 26/12/2026 sobre `main@6788b9f`. **En curso, bloque 12.** 12.1 ya está en main (`ef7d2ee`, `a03bd07`). 12.2 quedó en main (b4b0ad8). El 28/12 Astra revisó 12.3. Pendiente verificación final de Muse. Sigue 12.4, cobros y cierre.
 
 El respaldo OSRM propio (11C.1) sigue en pausa por decisión del propietario. Conservar sus cambios locales separados hasta que pida retomarlo. Ver [estado de OSRM](../infra/osrm/README.md). Mantener también apagados ETA experimental, perfil 0.80 y entrega automática.
 
 ## Cómo trabajamos
 
 1. Astra revisa el flujo existente, documenta evidencia, riesgos y pruebas de aceptación.
-2. DeepSeek reproduce cada fallo con datos sintéticos e implementa una corrección acotada al punto asignado. Deja el diff para revisión.
+2. Muse reproduce cada fallo con datos sintéticos e implementa una corrección acotada al punto asignado. Deja el diff para revisión.
 3. Astra revisa ese diff de forma independiente, prueba casos límite y corrige regresiones.
-4. DeepSeek verifica tipos, lint, pruebas, build y diff. Selecciona archivos explícitos y, con autorización de publicación, registra commit y push. Preserva los cambios concurrentes.
+4. Muse verifica tipos, lint, pruebas, build y diff. Selecciona archivos explícitos y, con autorización de publicación, registra commit y push. Preserva los cambios concurrentes.
 5. Cerramos cada punto con evidencia, impacto en consumo, pasos de reversión, pendientes y siguiente punto. Distinguir pruebas locales, despliegue y verificación en turno.
 
 Antes de cada tanda revisar rama, HEAD y cambios locales. Evitar tráfico productivo, datos privados en Git y envíos reales en pruebas. Medir lecturas, escrituras y mensajes por operación frente a la base. Documentar aparte cualquier necesidad de SQL, infraestructura o gasto antes de aplicarla.

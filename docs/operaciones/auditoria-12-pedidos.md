@@ -1,6 +1,6 @@
 # Bloque 12 · Pedidos y ventas
 
-**28/12/2026 · 12.1 en main con ef7d2ee y a03bd07.** 12.2 auditado localmente sobre a03bd07. Pendientes verificación final de DeepSeek, publicación de 12.2 y prueba en dispositivo. [Metodología y próximos bloques](../hoja-de-ruta-refuerzo.md).
+**28/12/2026 · 12.1 en main con ef7d2ee y a03bd07.** 12.2 en main con b4b0ad8. 12.3 revisado localmente. Pendientes verificación final de Muse y prueba en dispositivo. [Metodología y próximos bloques](../hoja-de-ruta-refuerzo.md).
 
 La revisión sigue el código de Carta, Tienda, alta del pedido, recepción por el personal y cambio de pago. Los hallazgos describen ramas del código. Falta reproducirlos en integración y conciliar el cierre. Tampoco se comprobó la configuración de disparadores de la base desplegada.
 
@@ -12,7 +12,7 @@ La revisión sigue el código de Carta, Tienda, alta del pedido, recepción por 
 - En `servicios/supabase/pedidos.ts` (77–98) se comprueban éxito e ID pero se devuelve `void`. En `contexto/CarritoContexto.tsx` (608–646) se usa el objeto local para la pantalla final. En `components/tienda-v2/TiendaV2Shell.tsx` (413–423) el mensaje usa esos importes.
 - En `components/carta/ModalPedidoCarta.tsx` (398–436) se usa el total devuelto si está presente. Revisar también el detalle de productos y envío. `app/api/puntos/pedido/route.ts` delega en el mismo controlador de compra.
 
-### Encargo para DeepSeek
+### Encargo para Muse
 
 Implementar sólo 12.1. Primero crear una prueba que falle con una promo de $5.000 que pasa a $6.000 y envío de $1.500. El cliente vio $6.500. El servidor calculó $7.500. Usar catálogo, sesión, persistencia y mensajería simulados.
 
@@ -44,7 +44,7 @@ Probar en paralelo el mismo intento, el mismo ID con contenido distinto, un conf
 
 ### Resultado de la revisión 12.2 del 28/12
 
-DeepSeek incorporó relectura tras 23505, comparación del pedido, bloqueo inmediato de doble clic y conservación del intento por pestaña. Astra añadió siete pruebas. En la primera ronda tres casos fallaron antes de corregirlos. Dos POST concurrentes de caja seguidos de una repetición generaban tres avisos. El POS admitía datos distintos bajo el mismo ID. La RPC de extras podía marcar una repetición como exitosa sin verificar el detalle de la fila ganadora.
+Muse incorporó relectura tras 23505, comparación del pedido, bloqueo inmediato de doble clic y conservación del intento por pestaña. Astra añadió siete pruebas. En la primera ronda tres casos fallaron antes de corregirlos. Dos POST concurrentes de caja seguidos de una repetición generaban tres avisos. El POS admitía datos distintos bajo el mismo ID. La RPC de extras podía marcar una repetición como exitosa sin verificar el detalle de la fila ganadora.
 
 - Las pruebas lanzan dos POST con una barrera que asegura ambas lecturas antes del primer insert. La base y los débitos son simulados. Se verifican una alta efectiva, un débito por canje y un aviso de caja. La migración 037 permite devolver `repetido: true` sin error SQL. En ese caso también se recupera y contrasta el comprobante guardado.
 - POS compara notas, destino, desglose de pago, tipo de turno y precios por renglón. Admite el teléfono predeterminado «Sin especificar». Reutiliza el ID al reintentar el mismo formulario abierto. Si ya se registró, sincroniza el listado sin volver a despachar el alta ni tocar la campana.
@@ -57,9 +57,13 @@ Verificación local de 17/17 pruebas en 12.2, 19/19 en 12.1 y 586/586 en el árb
 
 ## 12.3 · Recepción en el local
 
-**Riesgo de demora por verificar.** El alta web revisada no llama directamente a `notificarCambioPedido`. La API administrativa sí lo hace en `app/api/admin/pedidos/route.ts` (305). El panel escucha avisos agrupados a 250 ms y revalida cada 45 s con pedidos o 90 s vacío en `hooks/usePedidosRealtime.ts` (73–85, 124–148). Esos intervalos son de respaldo, no mediciones de demora.
+**Revisión local del 28/12 sobre b4b0ad8.** Muse incorporó un aviso por alta pública efectiva, sin repetirlo en recuperaciones. Astra separó la espera del emisor de la respuesta al comprador. El envío comienza al guardar. Next.js mantiene la tarea con `after`. Si falla el registro de la tarea se espera el mismo intento. Si falla el envío, se conserva la venta.
 
-Trazar primero todos los emisores, incluidos disparadores y procesos externos. Simular una compra desde otro navegador con panel vacío y con pedidos, con canal sano y caído. Medir tiempo hasta aparición, avisos y lecturas. Evitar publicar dos veces y mantener el presupuesto existente. Si falla el aviso, conservar el éxito del alta. Comprobar impresión y recuperación tras reconectar.
+El panel ya distingue la primera carga de una lista confirmada vacía. Al abrir no anuncia pedidos anteriores. El primer alta posterior a una respuesta vacía ya entra en las notificaciones. La campana usa Web Locks sobre el registro completo de localStorage. Sin candado o almacenamiento disponible pueden producirse duplicados. El registro conserva hasta 250 IDs por navegador.
+
+Cada aviso público usa dos temas en una llamada HTTP. El contador de operaciones estima tres unidades por tema, seis por aviso. El consumo real depende de los receptores. La reserva puede requerir una RPC al renovar el bloque. El panel agrupa durante 250 ms y conserva el respaldo de 45 s con pedidos y 90 s vacío. Compartir la suscripción no implica compartir las consultas SWR entre pestañas.
+
+12/12 pruebas específicas y 598/598 en el árbol compartido. Tipos, lint y build correctos. Las pruebas usan simulaciones y verifican la configuración del receptor. Falta medir desde la confirmación hasta la recepción, sonido e impresión en un navegador real, con dos pestañas, reconexión y primera compra del turno. Verificar disparadores desplegados y permisos de audio. Para revertir, desplegar la versión de b4b0ad8. No hay migración.
 
 ## 12.4 · Cobros y cierre
 

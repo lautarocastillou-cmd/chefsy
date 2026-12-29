@@ -62,6 +62,7 @@ export function usePedidosRealtime({
   ambito='general',
 }: UsePedidosRealtimeProps) {
   const [estaListo, setEstaListo] = useState(!habilitado)
+  const [ambitoCargado, setAmbitoCargado] = useState<string | null>(null)
   const [dbEstado, setDbEstado] = useState<'conectado' | 'desconectado' | 'cargando'>(
     habilitado ? 'cargando' : 'conectado'
   )
@@ -70,7 +71,7 @@ export function usePedidosRealtime({
   const swrPrevRef = useRef<Pedido[]>([])
 
   // 1) Carga inicial y caché con SWR (solo se ejecuta si es staff)
-  const { data: pedidosSWR, error, mutate } = useSWR(
+  const { data: pedidosSWR = sinPedidos, error, mutate } = useSWR(
     habilitado ? ['pedidosActivos',ambito] : null,
     fetcher,
     {
@@ -81,13 +82,13 @@ export function usePedidosRealtime({
       refreshWhenOffline:false,
       refreshInterval: (datos) => datos?.length ? 45_000 : 90_000,
       dedupingInterval: 2000,
-      fallbackData: sinPedidos,
 
     }
   )
 
   useEffect(() => {
     if (!habilitado) {
+      setAmbitoCargado(null)
       setEstaListo(true)
       setDbEstado('conectado')
       return
@@ -116,10 +117,12 @@ export function usePedidosRealtime({
       // Un filtro parcial aquí descartaba cambios de GPS y productos del mismo largo.
       swrPrevRef.current = pedidosSWRFiltrados
       despachar({ tipo: 'CARGAR_PEDIDOS', pedidos: pedidosSWRFiltrados })
+      // Una respuesta real [] ya establece la base para el primer pedido.
+      if (pedidosSWR !== sinPedidos) setAmbitoCargado(ambito)
       setDbEstado('conectado')
       setEstaListo(true)
     }
-  }, [pedidosSWR, error, despachar, eliminadosLocalesRef, prevPedidosRef, cambiosLocalesRef, habilitado])
+  }, [pedidosSWR, error, despachar, eliminadosLocalesRef, prevPedidosRef, cambiosLocalesRef, habilitado, ambito])
 
   // 2) Señal de cambio en vivo (canal broadcast) + poll de SWR como respaldo
   //
@@ -166,5 +169,5 @@ export function usePedidosRealtime({
     return () => window.removeEventListener('chefsy:forzar-reconexion-realtime', handleReconectar)
   }, [mutate])
 
-  return { estaListo, dbEstado, setDbEstado, mutate }
+  return { estaListo, dbEstado, setDbEstado, mutate, basePanel: habilitado && ambitoCargado === ambito ? ambito : null }
 }

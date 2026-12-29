@@ -200,6 +200,7 @@ async function cargarRuta({ db, promo = null, socio = null } = {}) {
     '@/lib/puntos-servidor': { traducirErrorPuntos: error => ({ mensaje: error?.message || 'No pudimos confirmar el canje.' }) },
   }
   if (pedidoCompra) deps['@/lib/pedido-compra'] = pedidoCompra
+  deps['@/lib/pedidos-broadcast'] = { notificarCambioPedido: async () => {} }
   return cargar('app/api/tienda/pedido/route.ts', deps)
 }
 
