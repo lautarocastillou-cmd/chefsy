@@ -2,6 +2,10 @@
 
 Chefsy es una aplicación web para la operación de un local gastronómico o dark kitchen. Incluye tienda pública, gestión de pedidos, catálogo, cadetería con seguimiento GPS, clientes, cierre de caja e impresión de comandas.
 
+## Continuidad del sistema
+
+[Hoja de ruta de refuerzo, bloques 12 a 18](docs/hoja-de-ruta-refuerzo.md) · [Auditoría de pedidos y ventas](docs/operaciones/auditoria-12-pedidos.md)
+
 ## Stack
 
 - **Next.js 16.3.3** con App Router y `proxy.ts`.
