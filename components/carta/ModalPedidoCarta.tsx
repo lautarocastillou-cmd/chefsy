@@ -1,7 +1,8 @@
 'use client'
 
 import RespaldoWhatsApp from '@/components/tienda/RespaldoWhatsApp'
-import { idPedidoCarta, pedidoConfirmado } from '@/lib/confirmacion-compra'
+import { esRespuestaRecotizacion, idPedidoCarta, validarComprobantePedido, type RecotizacionPrecioCliente } from '@/lib/confirmacion-compra'
+import { redondearPesos, subtotalLineaPedido, totalPedido } from '@/lib/pedido-compra'
 
 import React, { useEffect, useMemo, useState } from 'react'
 import {
@@ -139,11 +140,14 @@ export default function ModalPedidoCarta({
   const [errorUbicacion, setErrorUbicacion] = useState<string | null>(null)
   const [enviando, setEnviando] = useState(false)
   const [errorEnvio, setErrorEnvio] = useState<string | null>(null)
+  const [recotizacion, setRecotizacion] = useState<RecotizacionPrecioCliente | null>(null)
+  const [pinClub, setPinClub] = useState('')
   const [alta, cambiarAlta] = useState(false)
   const [seleccion, elegir] = useState<SeleccionExtra | null>(null)
   const [sugerido, sugerir] = useState('')
   const [editoNombre, editarNombre] = useState(false)
   const intento = React.useRef<{id:string; firma:string} | null>(null)
+  const aceptacionPendiente = React.useRef<{firma:string; aceptacion:RecotizacionPrecioCliente} | null>(null)
   const { resumen:club, error:errorClub, recargar } = useClubCompra(abierto && paso!=='listo',true)
   const socio = club?.cuenta ?? null
   const registro = alta && !socio
@@ -201,6 +205,8 @@ export default function ModalPedidoCarta({
       setErrorEnvio(null)
       setErrorUbicacion(null)
       setResultadoFinal(null)
+      setRecotizacion(null)
+      aceptacionPendiente.current = null
     }
   }, [abierto])
 
@@ -214,12 +220,12 @@ export default function ModalPedidoCarta({
     let sinPrecio = 0
     for (const item of bandeja) {
       if (typeof item.precio === 'number' && item.precio > 0) {
-        subtotal += item.precio * item.cantidad
+        subtotal += subtotalLineaPedido(item.precio, item.cantidad)
       } else {
         sinPrecio += item.cantidad
       }
     }
-    return { subtotal, sinPrecio }
+    return { subtotal: redondearPesos(subtotal), sinPrecio }
   }, [bandeja])
 
   const encabezadoBandeja = useMemo(
@@ -229,10 +235,10 @@ export default function ModalPedidoCarta({
 
   const costoEnvio = useMemo(() => {
     if (tipoEntrega !== 'delivery' || !coordenadas || distanciaKm <= 0) return 0
-    return Math.max(calcularCostoEnvio(distanciaKm), 1500)
+    return Math.max(redondearPesos(calcularCostoEnvio(distanciaKm)), 1500)
   }, [tipoEntrega, coordenadas, distanciaKm])
 
-  const totalActual = resumenPrecios.subtotal + costoEnvio
+  const totalActual = totalPedido(resumenPrecios.subtotal, costoEnvio)
   // Los combos/promos se cobran, pero no suman Chefsitos.
   const totalChefsitos = totalBaseChefsitos(bandeja, costoEnvio)
   const hayPromociones = tienePromociones(bandeja)
@@ -241,6 +247,7 @@ export default function ModalPedidoCarta({
     seleccion.puntos===p.precioPuntos && p.platos.some(i=>i.clave===seleccion.clave))
   const quitar = () => {
     elegir(null); sugerir(''); cambiarAlta(false); intento.current=null
+    setRecotizacion(null); setPinClub(''); aceptacionPendiente.current=null
     try { sessionStorage.removeItem(elegirEnCarta); sessionStorage.removeItem(borradorCarta) } catch { /* sin almacenamiento */ }
     onVaciar()
   }
@@ -279,8 +286,7 @@ export default function ModalPedidoCarta({
     }
   }
 
-  const confirmarYEnviar = async (evento: React.FormEvent<HTMLFormElement>) => {
-    evento.preventDefault()
+  const construirYEnviar = async (aceptacionSolicitada: RecotizacionPrecioCliente | null) => {
     if (enviando || bandeja.length === 0 || (!club && !errorClub)) return
 
     const nombreLimpio = nombreVisible.trim()
@@ -298,8 +304,8 @@ export default function ModalPedidoCarta({
       setErrorEnvio('Volvé al resumen para revisar el extra antes de confirmar.')
       return
     }
-    const pin = new FormData(evento.currentTarget).get('pinClub')
-    if (extra && (typeof pin!=='string' || !/^[0-9]{4}$/.test(pin))) {
+    const pin = pinClub.trim()
+    if (extra && !/^[0-9]{4}$/.test(pin)) {
       setErrorEnvio('Ingresá tu PIN de 4 dígitos para confirmar el extra.')
       return
     }
@@ -354,11 +360,25 @@ export default function ModalPedidoCarta({
 
     const firma = JSON.stringify([itemsSnapshot,nombreLimpio,telefonoLimpio,tipoEntrega,direccionCompleta,coordenadas,metodoPago,notaPedido,envioSnapshot,seleccion,registro])
     try {
-      if (intento.current?.firma!==firma) intento.current = {id:idPedidoCarta(),firma}
+      if (aceptacionSolicitada && intento.current?.firma !== firma) {
+        setRecotizacion(null)
+        aceptacionPendiente.current = null
+        setErrorEnvio('Cambió el pedido. Revisá el resumen y volvé a confirmar.')
+        return
+      }
+      if (intento.current?.firma!==firma) {
+        intento.current = {id:idPedidoCarta(),firma}
+        if (aceptacionPendiente.current?.firma !== firma) aceptacionPendiente.current = null
+      }
     } catch {
       setErrorEnvio('Este navegador no permite preparar el pedido. Abrí la carta en Safari o Chrome.')
       return
     }
+    const aceptacion = aceptacionSolicitada ??
+      (aceptacionPendiente.current?.firma === firma ? aceptacionPendiente.current.aceptacion : null)
+    if (aceptacionSolicitada) aceptacionPendiente.current = { firma, aceptacion: aceptacionSolicitada }
+    const envioEnviado = aceptacion ? aceptacion.costoEnvio : envioSnapshot
+    const totalEnviado = aceptacion ? aceptacion.total : totalPedido(subtotalSnapshot, envioEnviado)
     const nuevoId = intento.current.id
     const observaciones = notaPedido.trim()
 
@@ -370,7 +390,7 @@ export default function ModalPedidoCarta({
       direccion: direccionCompleta,
       coordenadas: tipoEntrega === 'delivery' && coordenadas ? coordenadas : undefined,
       distanciaKm: tipoEntrega === 'delivery' && distanciaKm > 0 ? distanciaKm : undefined,
-      costoEnvio: envioSnapshot,
+      costoEnvio: envioEnviado,
       productos: itemsSnapshot.map((item, idx) => ({
         id: `${item.productoId || item.zonaId}-${Date.now()}-${idx}`,
         nombre: item.nombre,
@@ -379,7 +399,8 @@ export default function ModalPedidoCarta({
         ...(item.productoId ? { idCatalogo: item.productoId } : {}),
         ...(item.recargoPrecio ? { recargoPrecio: item.recargoPrecio } : {}),
       })),
-      total: subtotalSnapshot + envioSnapshot,
+      total: totalEnviado,
+      ...(aceptacion ? { aceptacionPrecio: { token: aceptacion.token, total: aceptacion.total } } : {}),
       origen: 'carta',
       altaClub: registro,
       extraClub: extra && seleccion ? {id:extra.id,puntos:extra.precioPuntos,pin,
@@ -401,9 +422,17 @@ export default function ModalPedidoCarta({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payloadPedido),
       })
-      const data = await res.json().catch(() => ({}))
+      let data: any = null
+      try { data = await res.json() } catch { data = null }
 
-      if (!res.ok || !pedidoConfirmado(data, nuevoId)) {
+      if (!res.ok) {
+        if (res.status === 409 && esRespuestaRecotizacion(data)) {
+          setRecotizacion(data.recotizacion)
+          setErrorEnvio(null)
+          if (aceptacionSolicitada) aceptacionPendiente.current = null
+          setEnviando(false)
+          return
+        }
         const msg =
           typeof data?.error === 'string' && data.error.trim()
             ? data.error.trim()
@@ -418,7 +447,23 @@ export default function ModalPedidoCarta({
         return
       }
 
-      const pedidoIdRegistrado = String(data.id || nuevoId)
+      if (!validarComprobantePedido(data, {
+        id: nuevoId,
+        total: totalEnviado,
+        costoEnvio: envioEnviado,
+        productos: payloadPedido.productos,
+      })) {
+        setErrorEnvio('No pudimos verificar el registro. Revisá tu conexión y reintentá sin cambiar el pedido.')
+        setEnviando(false)
+        return
+      }
+
+      const pedidoIdRegistrado = String(data.id)
+      const itemsMensaje = data.productos.map((item: any) => ({
+        nombre: item.nombre,
+        cantidad: item.cantidad,
+        precio: item.precio,
+      }))
 
       const whatsappUrl = construirEnlaceWhatsAppPedido(
         whatsappTelefono,
@@ -431,15 +476,17 @@ export default function ModalPedidoCarta({
           direccion: direccionCompleta,
           metodoPago,
           observaciones: observaciones || undefined,
-          items: itemsSnapshot,
-          costoEnvio: envioSnapshot,
-          total: data.total ?? subtotalSnapshot + envioSnapshot,
+          items: itemsMensaje,
+          costoEnvio: data.costoEnvio,
+          total: data.total,
           ubicacionUrl:
             tipoEntrega === 'delivery' && coordenadas ? crearEnlaceGoogleMaps(coordenadas) : undefined,
         })
       )
 
       setEnviando(false)
+      setRecotizacion(null)
+      aceptacionPendiente.current = null
       setResultadoFinal({
         pedidoId: pedidoIdRegistrado,
         registradoEnPanel: true,
@@ -459,6 +506,17 @@ export default function ModalPedidoCarta({
       setEnviando(false)
       setErrorEnvio('No pudimos verificar el registro. Revisá tu conexión y reintentá sin cambiar el pedido.')
     }
+  }
+
+  const confirmarYEnviar = (evento: React.FormEvent<HTMLFormElement>) => {
+    evento.preventDefault()
+    if (recotizacion) return
+    void construirYEnviar(null)
+  }
+
+  const aceptarNuevoPrecio = () => {
+    if (!recotizacion || enviando) return
+    void construirYEnviar(recotizacion)
   }
 
   if (!abierto) return null
@@ -853,7 +911,7 @@ export default function ModalPedidoCarta({
                   {costoEnvio > 0 ? 'Total con envío' : 'Subtotal'}
                 </span>
                 <span className="text-base font-black tabular-nums text-[#2A6348]">
-                  {formatearPrecio(resumenPrecios.subtotal + costoEnvio)}
+                  {formatearPrecio(totalActual)}
                 </span>
               </div>
             )}
@@ -867,6 +925,8 @@ export default function ModalPedidoCarta({
                 <span className="block">Para {extra.platos.find(i=>i.clave===seleccion?.clave)?.nombre}</span>
                 <span className="mt-2 block font-bold">Confirmá el extra con tu PIN</span>
                 <input required name="pinClub" inputMode="numeric" type="password" pattern="[0-9]{4}" maxLength={4} autoComplete="off"
+                  value={pinClub}
+                  onChange={(e) => setPinClub(e.target.value.replace(/\D/g, '').slice(0, 4))}
                   placeholder="4 dígitos" className="mt-1 w-full rounded-xl border border-amber-300 bg-white p-3 text-base text-stone-900"/>
               </label>}
             </div>}
@@ -892,6 +952,72 @@ export default function ModalPedidoCarta({
               </p>
             )}
 
+            {recotizacion && (
+              <div
+                role="alertdialog"
+                aria-modal="true"
+                aria-labelledby="carta-recorte-titulo"
+                className="rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 space-y-2.5"
+              >
+                <div>
+                  <p id="carta-recorte-titulo" className="font-extrabold">
+                    El importe del pedido cambió
+                  </p>
+                  <p className="mt-0.5 leading-relaxed text-amber-800">
+                    Tu pedido, dirección y notas se conservan y todavía no fue registrado.
+                  </p>
+                </div>
+                <div className="rounded-xl border border-amber-200 bg-white/70 px-3 py-2 space-y-1">
+                  <div className="flex items-center justify-between text-amber-800">
+                    <span>Total anterior</span>
+                    <span className="line-through">{formatearPrecio(recotizacion.totalAnterior)}</span>
+                  </div>
+                  <div className="flex items-center justify-between font-black text-stone-900">
+                    <span>Total actualizado</span>
+                    <span>{formatearPrecio(recotizacion.total)}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-amber-800">
+                    <span>Envío</span>
+                    <span>{formatearPrecio(recotizacion.costoEnvio)}</span>
+                  </div>
+                  {recotizacion.cambios.length > 0 && (
+                    <ul className="mt-1 space-y-0.5 border-t border-amber-200 pt-1">
+                      {recotizacion.cambios.map((cambio, i) => (
+                        <li key={i} className="flex items-start justify-between gap-2">
+                          <span className="min-w-0 truncate">{cambio.nombre}</span>
+                          <span className="shrink-0 tabular-nums">
+                            {formatearPrecio(cambio.precioAnterior)} → {formatearPrecio(cambio.precioNuevo)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={enviando}
+                  onClick={aceptarNuevoPrecio}
+                  className="w-full rounded-xl bg-[#2A6348] hover:bg-[#22503a] px-3.5 py-2.5 text-xs font-extrabold text-white disabled:opacity-50 cursor-pointer"
+                >
+                  {enviando
+                    ? 'Revalidando precio...'
+                    : `Aceptar nuevo total (${formatearPrecio(recotizacion.total)})`}
+                </button>
+                <button
+                  type="button"
+                  disabled={enviando}
+                  onClick={() => {
+                    setRecotizacion(null)
+                    setErrorEnvio(null)
+                    aceptacionPendiente.current = null
+                  }}
+                  className="w-full rounded-xl border border-amber-300 bg-white px-3.5 py-2 text-xs font-bold text-amber-950 disabled:opacity-50 cursor-pointer"
+                >
+                  No aceptar y revisar el pedido
+                </button>
+              </div>
+            )}
+
             {!turnoAbiertoVivo && (
               <div className="rounded-2xl border border-amber-300 bg-amber-50 px-3.5 py-3 text-xs text-amber-900">
                 <p className="font-extrabold">
@@ -907,7 +1033,7 @@ export default function ModalPedidoCarta({
 
             <button
               type="submit"
-              disabled={enviando || !turnoAbiertoVivo || (!club && !errorClub) || (!!seleccion && !extra)}
+              disabled={enviando || !!recotizacion || !turnoAbiertoVivo || (!club && !errorClub) || (!!seleccion && !extra)}
               className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-[#2A6348] hover:bg-[#22503a] px-4 py-3.5 text-sm font-extrabold text-white shadow-sm transition-colors cursor-pointer disabled:bg-stone-300 disabled:text-stone-500 disabled:cursor-not-allowed"
             >
               {enviando ? (
@@ -918,9 +1044,11 @@ export default function ModalPedidoCarta({
               <span>
                 {!turnoAbiertoVivo
                   ? 'Local cerrado'
-                  : enviando
-                    ? 'Registrando pedido...'
-                    : 'Registrar pedido y continuar'}
+                  : recotizacion
+                    ? 'Confirmá el total actualizado'
+                    : enviando
+                      ? 'Registrando pedido...'
+                      : 'Registrar pedido y continuar'}
               </span>
             </button>
             </fieldset>

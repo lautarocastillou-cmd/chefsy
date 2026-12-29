@@ -1,4 +1,4 @@
-import { pedidoConfirmado } from '@/lib/confirmacion-compra'
+import { esRespuestaRecotizacion, pedidoConfirmado, validarComprobantePedido, type ComprobantePedidoMinimo } from '@/lib/confirmacion-compra'
 import { CANAL_PEDIDOS, crearClienteEscucha, type TipoCambioPedido } from '@/lib/pedidos-broadcast'
 import { Pedido, PuntoRutaBreadcrumb } from '@/tipos'
 import { esAvisoPedidosValido } from '@/lib/aviso-pedidos'
@@ -74,7 +74,7 @@ export async function obtenerPedidosActivos(limite = 100): Promise<Pedido[]> {
  * Nota: Esto se usa para insertar desde el frontend. Para sincronización asíncrona,
  * se utiliza la API `/api/admin/pedidos`.
  */
-export async function insertarPedidoLocal(payload: any): Promise<void> {
+export async function insertarPedidoLocal(payload: any): Promise<ComprobantePedidoMinimo> {
   // Usamos la API server-side en lugar de Supabase directo para bypassear RLS
   const res = await fetch('/api/tienda/pedido', {
     method: 'POST',
@@ -83,18 +83,57 @@ export async function insertarPedidoLocal(payload: any): Promise<void> {
     body: JSON.stringify({ ...payload, archivado: false }),
   })
 
+  let data: any = null
+  try {
+    data = await res.json()
+  } catch {
+    data = null
+  }
+
   if (!res.ok) {
-    let mensaje = `Error HTTP ${res.status}`
-    try {
-      const data = await res.json()
-      if (data?.error) mensaje = data.error
-    } catch {}
+    if (res.status === 409 && esRespuestaRecotizacion(data)) {
+      const error: any = new Error(
+        data.recotizacion.mensaje || data.error || 'El importe del pedido cambió. Confirmá el total actualizado.'
+      )
+      error.codigo = 'RECOTIZACION'
+      error.recotizacion = data.recotizacion
+      error.status = res.status
+      throw error
+    }
+    const mensaje =
+      typeof data?.error === 'string' && data.error.trim()
+        ? data.error
+        : `Error HTTP ${res.status}`
     console.error('[insertarPedidoLocal] Error:', mensaje)
     throw new Error(mensaje)
   }
-  if (!pedidoConfirmado(await res.json().catch(() => null), payload.id)) {
+
+  const esperadoCompleto =
+    payload &&
+    typeof payload.id === 'string' &&
+    Array.isArray(payload.productos) &&
+    payload.productos.length > 0 &&
+    Number.isFinite(Number(payload.total))
+
+  if (esperadoCompleto) {
+    const esperado: { id: string; total: number; costoEnvio?: number; productos: any[] } = {
+      id: payload.id,
+      total: Number(payload.total),
+      productos: payload.productos,
+    }
+    if (payload.costoEnvio !== undefined && payload.costoEnvio !== null && Number.isFinite(Number(payload.costoEnvio))) {
+      esperado.costoEnvio = Number(payload.costoEnvio)
+    }
+    if (!validarComprobantePedido(data, esperado)) {
+      throw new Error('No pudimos verificar el registro. Reintentá sin cambiar el pedido.')
+    }
+    return data
+  }
+
+  if (!pedidoConfirmado(data, payload.id)) {
     throw new Error('No pudimos verificar el registro. Reintentá sin cambiar el pedido.')
   }
+  return data as ComprobantePedidoMinimo
 }
 
 /**

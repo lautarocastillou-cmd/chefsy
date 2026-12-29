@@ -12,6 +12,8 @@ import { UBICACION_LOCAL, obtenerDistanciaConduccion, calcularCostoEnvio, buscar
 import { generarId, generarSlug } from '@/lib/utils'
 import { ContextoCatalogo } from '@/contexto/CatalogoContexto'
 import { insertarPedidoLocal } from '@/servicios/supabase/pedidos'
+import { construirPedidoConfirmado, type RecotizacionPrecioCliente } from '@/lib/confirmacion-compra'
+import { redondearPesos, subtotalLineaPedido, totalPedido } from '@/lib/pedido-compra'
 import { obtenerFechaNegocio } from '@/lib/tiempo'
 import { supabase } from '@/lib/supabase'
 import { guardarPedidoActivo } from '@/lib/pedidoActivo'
@@ -71,7 +73,9 @@ interface ValorContextoCarrito {
 
   pedidoCompletado: Pedido | null
   setPedidoCompletado: (p: Pedido | null) => void
-  procesarCompra: (onError?: (msg: string) => void) => Promise<void>
+  recotizacion: RecotizacionPrecioCliente | null
+  procesarCompra: (onError?: (msg: string) => void, aceptacion?: RecotizacionPrecioCliente) => Promise<void>
+  cancelarRecotizacion: () => void
   turnoActivo: boolean | null
   esDomingoCerrado: boolean
   mensajeCierre: string
@@ -101,7 +105,9 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
     'El local se encuentra cerrado en este momento. Horarios: Lunes a Sábados de 20:30 a 01:00 hs. Domingos cerrado.'
   )
   const [procesandoCompra, setProcesandoCompra] = useState(false)
+  const [recotizacion, setRecotizacion] = useState<RecotizacionPrecioCliente | null>(null)
   const intentoCompra = useRef<{firma: string; id: string} | null>(null)
+  const aceptacionPendiente = useRef<{firma: string; aceptacion: RecotizacionPrecioCliente} | null>(null)
 
   useEffect(() => {
     let consultando = false
@@ -427,8 +433,8 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
   }, [coordenadasCliente, tipoEntrega])
 
   const totalProductosCarrito = carrito.reduce((acc, curr) => acc + curr.cantidad, 0)
-  const subtotalCarrito = carrito.reduce((acc, curr) => acc + (curr.precioUnitario * curr.cantidad), 0)
-  const totalCarrito = subtotalCarrito + (tipoEntrega === 'delivery' ? costoEnvio : 0)
+  const subtotalCarrito = redondearPesos(carrito.reduce((acc, curr) => acc + subtotalLineaPedido(curr.precioUnitario, curr.cantidad), 0))
+  const totalCarrito = totalPedido(subtotalCarrito, tipoEntrega === 'delivery' ? costoEnvio : 0)
 
   useEffect(() => {
     // getCache devuelve null si la clave no existe o superó los 30 días
@@ -444,7 +450,17 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
   const nombreCliente = nombreEscrito ?? socio?.nombre ?? datosPrevios.nombre
   const telefonoCliente = telefonoEscrito ?? socio?.telefono ?? datosPrevios.telefono
 
-  const procesarCompra = useCallback(async (onError?: (msg: string) => void) => {
+  useEffect(() => {
+    setRecotizacion(null)
+    aceptacionPendiente.current = null
+  }, [carrito, tipoEntrega, nombreCliente, telefonoCliente, direccionCliente, metodoPago, observaciones, costoEnvio])
+
+  const cancelarRecotizacion = useCallback(() => {
+    setRecotizacion(null)
+    aceptacionPendiente.current = null
+  }, [])
+
+  const procesarCompra = useCallback(async (onError?: (msg: string) => void, aceptacionSolicitada?: RecotizacionPrecioCliente) => {
     if (procesandoCompra) return
     if (carrito.length === 0) {
       if (onError) onError('Tu carrito está vacío.')
@@ -526,7 +542,7 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
       accessToken = undefined
     }
 
-    const costoEnvioGarantizado = tipoEntrega === 'delivery' ? Math.max(costoFinal || 1500, 1500) : 0
+    const costoEnvioGarantizado = tipoEntrega === 'delivery' ? Math.max(redondearPesos(costoFinal || 1500), 1500) : 0
 
     let direccionFinal = tipoEntrega === 'delivery' ? direccionCliente.trim() : 'Retiro por el local'
     if (tipoEntrega === 'delivery') {
@@ -537,8 +553,22 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
 
     // Conservar la clave ante un corte después de guardar. Excluir tokens y horas de cada intento.
     const firma = JSON.stringify([carrito, nombreCliente.trim(), telefonoCliente.trim(), tipoEntrega,
-      direccionCliente.trim(), coordenadasCliente, metodoPago, observaciones.trim(), subtotalCarrito, costoEnvioGarantizado])
+      direccionCliente.trim(), coordsFinal, metodoPago, observaciones.trim(), subtotalCarrito, costoEnvioGarantizado])
+    if (aceptacionSolicitada && intentoCompra.current?.firma !== firma) {
+      cancelarRecotizacion()
+      const aviso = 'Cambió el pedido. Revisá el resumen y volvé a confirmar.'
+      if (onError) onError(aviso)
+      else notificarAviso(aviso)
+      return
+    }
     if (intentoCompra.current?.firma !== firma) intentoCompra.current = { firma, id: generarId() }
+    const aceptacion = aceptacionSolicitada ??
+      (aceptacionPendiente.current?.firma === firma ? aceptacionPendiente.current.aceptacion : null)
+    if (aceptacionSolicitada) aceptacionPendiente.current = { firma, aceptacion: aceptacionSolicitada }
+    // La geocodificación puede haber cambiado el envío después del clic.
+    // Comparar la tarifa del servidor con lo que mostraba el botón al confirmar.
+    const envioEnviado = aceptacion?.costoEnvio ?? (tipoEntrega === 'delivery' ? redondearPesos(costoEnvio) : 0)
+    const totalEnviado = aceptacion?.total ?? totalCarrito
     const nuevoPedido: Pedido & { cliente_id?: string; access_token?: string; puntos_gastados?: number; puntos_ganados?: number } = {
       id: intentoCompra.current.id,
       cliente: nombreCliente.trim(),
@@ -569,8 +599,8 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
           categoriaId: item.producto.categoriaId
         }
       }),
-      total: subtotalCarrito + costoEnvioGarantizado,
-      costoEnvio: costoEnvioGarantizado,
+      total: totalEnviado,
+      costoEnvio: envioEnviado,
       distanciaKm: distFinal,
       coordenadas: coordsFinal || undefined,
       estado: 'nuevo',
@@ -605,9 +635,46 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
     }
 
     try {
-      await insertarPedidoLocal({ ...nuevoPedido, archivado: false })
+      const comprobante = await insertarPedidoLocal({
+        ...nuevoPedido,
+        archivado: false,
+        ...(aceptacion ? { aceptacionPrecio: { token: aceptacion.token, total: aceptacion.total } } : {}),
+      })
       intentoCompra.current = null
+      aceptacionPendiente.current = null
+      setRecotizacion(null)
+      const pedidoFinal = construirPedidoConfirmado(nuevoPedido, comprobante)
+      if (!socio) {
+        setCache('chefsy_nombre', nombreCliente.trim())
+        setCache('chefsy_telefono', telefonoCliente.trim())
+      }
+      if (tipoEntrega === 'delivery') {
+        setCache('chefsy_direccion', direccionCliente.trim())
+      }
+      // TTL 24h: solo necesario para mostrar el botón de rastreo inmediatamente post-compra
+      setCache('chefsy_ultimo_pedido_id', pedidoFinal.id)
+      // Guardar pedido activo completo para el botón flotante
+      guardarPedidoActivo({
+        id: pedidoFinal.id,
+        clienteNombre: pedidoFinal.cliente,
+        tipoEntrega,
+        estado: 'nuevo',
+      })
+
+      setPedidoCompletado(pedidoFinal)
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('chefsy:promo-flash-actualizada'))
+      }
+      setCarrito([])
+      setMostrarCheckout(false)
+      setCartAbierto(false)
+      setTipoEntrega('retiro')
     } catch (err: any) {
+      if (err?.codigo === 'RECOTIZACION' && err.recotizacion) {
+        aceptacionPendiente.current = null
+        setRecotizacion(err.recotizacion as RecotizacionPrecioCliente)
+        return
+      }
       console.error('Error enviando pedido', err)
       const mensajeError = err?.message || 'Hubo un error al procesar tu pedido. Por favor intentá de nuevo o contactanos por WhatsApp.'
       if (typeof window !== 'undefined' && mensajeError.toLowerCase().includes('burger cheese')) {
@@ -622,36 +689,10 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
       })
       return
     }
-
-    if (!socio) {
-      setCache('chefsy_nombre', nombreCliente.trim())
-      setCache('chefsy_telefono', telefonoCliente.trim())
-    }
-    if (tipoEntrega === 'delivery') {
-      setCache('chefsy_direccion', direccionCliente.trim())
-    }
-    // TTL 24h: solo necesario para mostrar el botón de rastreo inmediatamente post-compra
-    setCache('chefsy_ultimo_pedido_id', nuevoPedido.id)
-    // Guardar pedido activo completo para el botón flotante
-    guardarPedidoActivo({
-      id: nuevoPedido.id,
-      clienteNombre: nuevoPedido.cliente,
-      tipoEntrega,
-      estado: 'nuevo',
-    })
-
-    setPedidoCompletado(nuevoPedido)
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('chefsy:promo-flash-actualizada'))
-    }
-    setCarrito([])
-    setMostrarCheckout(false)
-    setCartAbierto(false)
-    setTipoEntrega('retiro')
     } finally {
       setProcesandoCompra(false)
     }
-  }, [socio, procesandoCompra, nombreCliente, telefonoCliente, tipoEntrega, direccionCliente, carrito, totalCarrito, costoEnvio, metodoPago, observaciones, distanciaClienteKm, coordenadasCliente])
+  }, [cancelarRecotizacion, socio, procesandoCompra, nombreCliente, telefonoCliente, tipoEntrega, direccionCliente, carrito, subtotalCarrito, totalCarrito, costoEnvio, metodoPago, observaciones, distanciaClienteKm, coordenadasCliente])
 
   // Memorizado: sin esto el objeto de valor se crea en cada render y React
   // redibuja a todos los consumidores del carrito aunque no haya cambiado
@@ -677,7 +718,8 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
       distanciaClienteKm, costoEnvio,
       totalProductosCarrito, subtotalCarrito, totalCarrito,
       pedidoCompletado, setPedidoCompletado,
-      procesarCompra, turnoActivo, esDomingoCerrado, mensajeCierre, procesandoCompra
+      recotizacion,
+      procesarCompra, cancelarRecotizacion, turnoActivo, esDomingoCerrado, mensajeCierre, procesandoCompra
     }),
     [
       carrito, cartAbierto,
@@ -696,7 +738,8 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
       distanciaClienteKm, costoEnvio,
       totalProductosCarrito, subtotalCarrito, totalCarrito,
       pedidoCompletado,
-      procesarCompra, turnoActivo, esDomingoCerrado, mensajeCierre, procesandoCompra
+      recotizacion,
+      procesarCompra, cancelarRecotizacion, turnoActivo, esDomingoCerrado, mensajeCierre, procesandoCompra
     ]
   )
 

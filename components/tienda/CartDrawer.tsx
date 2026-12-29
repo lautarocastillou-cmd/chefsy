@@ -109,7 +109,9 @@ export default function CartDrawer() {
     turnoActivo,
     esDomingoCerrado,
     mensajeCierre,
-    procesandoCompra
+    procesandoCompra,
+    recotizacion,
+    cancelarRecotizacion
   } = usarCarrito()
 
   const [estaCerrando, setEstaCerrando] = useState(false)
@@ -1046,6 +1048,80 @@ export default function CartDrawer() {
         <ModalLoginCliente 
           onCerrar={() => setMostrarLogin(false)} 
         />
+      )}
+
+      {/* RECOTIZACIÓN: requiere aceptación explícita antes de registrar el pedido */}
+      {recotizacion && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="recotizacion-titulo"
+          className="fixed inset-0 z-[1001] flex items-center justify-center bg-black/80 p-4"
+        >
+          <div className="w-full max-w-sm rounded-3xl border border-amber-500/40 bg-[#1c1c1c] p-5 text-left text-white shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/20 text-amber-400">
+                <AlertTriangle size={18} />
+              </div>
+              <div>
+                <h3 id="recotizacion-titulo" className="text-sm font-black text-white">
+                  El importe del pedido cambió
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-slate-300">
+                  Tu carrito, dirección y notas se conservan. El pedido todavía no fue registrado.
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-white/10 bg-[#242424] p-3.5 space-y-1.5">
+              <div className="flex items-center justify-between text-xs text-slate-400">
+                <span>Total anterior</span>
+                <span className="line-through">{formatearPrecio(recotizacion.totalAnterior)}</span>
+              </div>
+              <div className="flex items-center justify-between text-sm font-black">
+                <span>Total actualizado</span>
+                <span className="text-amber-400">{formatearPrecio(recotizacion.total)}</span>
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-slate-400">
+                <span>Envío</span>
+                <span>{formatearPrecio(recotizacion.costoEnvio)}</span>
+              </div>
+              {recotizacion.cambios.length > 0 && (
+                <ul className="mt-2 space-y-1 border-t border-white/10 pt-2 text-[11px] text-slate-300">
+                  {recotizacion.cambios.map((cambio, i) => (
+                    <li key={i} className="flex items-start justify-between gap-2">
+                      <span className="min-w-0 truncate">{cambio.nombre}</span>
+                      <span className="shrink-0 tabular-nums">
+                        {formatearPrecio(cambio.precioAnterior)} → {formatearPrecio(cambio.precioNuevo)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                disabled={procesandoCompra}
+                onClick={() => onProcesarCompra((msg) => mostrarAvisoInferior(msg), recotizacion)}
+                className="w-full rounded-2xl bg-[var(--chefsy-cheddar)] px-4 py-3 text-xs font-black text-zinc-950 hover:bg-amber-300 disabled:opacity-50 cursor-pointer"
+              >
+                {procesandoCompra
+                  ? 'Revalidando precio...'
+                  : `Aceptar nuevo total (${formatearPrecio(recotizacion.total)})`}
+              </button>
+              <button
+                type="button"
+                disabled={procesandoCompra}
+                onClick={cancelarRecotizacion}
+                className="w-full rounded-2xl bg-[#2a2a2a] px-4 py-2.5 text-xs font-bold text-slate-300 hover:bg-[#333] disabled:opacity-50 cursor-pointer"
+              >
+                No aceptar y volver al carrito
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* AVISO FLOTANTE DE ADVERTENCIA (TOAST QUE SALE DESDE ABAJO) */}

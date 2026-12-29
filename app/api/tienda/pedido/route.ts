@@ -24,33 +24,17 @@ import {
 import { obtenerCartaPedidosHabilitados } from '@/lib/carta-pedidos-bloqueo'
 import { obtenerSesionCliente } from '@/lib/auth-cliente-server'
 import { marcarItemsSinChefsitos } from '@/lib/puntos-combos-servidor'
+import {
+  aceptacionPrecioValida,
+  cotizarPedido,
+  crearRecotizacion,
+  limpiarBebidaRegaloDeNombre,
+  redondearPesos,
+  validarRepeticionPedido,
+  type ProductoPrecioCatalogo,
+} from '@/lib/pedido-compra'
 
 const MAX_PEDIDOS_POR_SESION = 3 // máximo 3 pedidos activos por teléfono
-
-// Bebida de regalo de la promo del día: llega como anexo en el nombre del ítem
-// ("Producto (+ Bebida de regalo: Fanta 375cc)"). Si la promo está desactivada
-// en la configuración, se retira del pedido antes de validar precios.
-const NOMBRES_BEBIDA_REGALO = [
-  'Bebida de regalo: Fanta 375cc',
-  'Bebida de regalo: Sprite 375cc',
-  'Bebida de regalo: Coca-Cola 375cc',
-]
-
-function limpiarBebidaRegaloDeNombre(nombre: string): string {
-  let limpio = nombre
-  for (const token of NOMBRES_BEBIDA_REGALO) {
-    if (limpio.includes(token)) limpio = limpio.split(token).join('')
-  }
-  return limpio
-    .replace(/\(\+\s*\|\s*/g, '(+ ')
-    .replace(/\s*\|\s*\)/g, ')')
-    .replace(/\(\+\s*,/g, '(+ ')
-    .replace(/,\s*\)/g, ')')
-    .replace(/,\s*,/g, ',')
-    .replace(/\(\+\s*\)/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-}
 const RATE_LIMIT_CHECKOUT_MAX = 15 // máximo 15 intentos por cada 10 minutos
 const RATE_LIMIT_CHECKOUT_SEG = 10 * 60
 
@@ -186,17 +170,59 @@ export async function POST(request: Request) {
     }
 
     // ── 3. IDEMPOTENCIA: Evitar duplicados por doble-clic o reintento de red ──
+    // La misma consulta existente trae los importes persistidos para devolver un
+    // comprobante verificable, sin revelar datos a quien sólo conoce el ID.
     const pedidoId = String(body.id).trim()
-    const { data: pedidoExistente } = await supabaseAdmin
+    const { data: pedidoExistente, error: errorPedidoExistente } = await supabaseAdmin
       .from('pedidos')
-      .select('id')
+      .select('id,total,costoEnvio,productos,cliente,telefono,tipoEntrega,coordenadas,direccion,metodoPago,observaciones,puntos_gastados,estado')
       .eq('id', pedidoId)
       .maybeSingle()
 
-    if (pedidoExistente && !extra) {
-      // El pedido ya fue insertado previamente con éxito: responder OK sin duplicar
+    if (errorPedidoExistente) {
+      console.error('[API Pedido] Error al verificar pedido existente:', errorPedidoExistente.message)
+      return NextResponse.json(
+        { error: 'No pudimos verificar si el pedido ya fue registrado. Reintentá sin cambiar el pedido.' },
+        { status: 503 }
+      )
+    }
+
+    if (pedidoExistente) {
+      const repeticion = validarRepeticionPedido(pedidoExistente, {
+        total: body.total,
+        coordenadas: body.coordenadas,
+        direccion: body.direccion,
+        cliente: String(body.cliente),
+        telefono: String(body.telefono),
+        tipoEntrega: body.tipoEntrega,
+        metodoPago: body.metodoPago,
+        observaciones: body.observaciones ?? '',
+        productos: body.productos,
+        extra: extra ? { id: extra.id, indice: extra.indice, puntos: extra.puntos } : null,
+      })
+      if (!repeticion) {
+        return NextResponse.json(
+          {
+            error: 'No pudimos verificar el registro. Revisá los datos del pedido e intentá de nuevo.',
+            motivo: 'conflicto_pedido',
+          },
+          { status: 409 }
+        )
+      }
+      // El pedido ya fue insertado previamente con éxito: responder el mismo
+      // comprobante persistido sin duplicar ni volver a debitar.
       const referencia = alta && telClub ? await prepararAlta(pedidoId, telClub) : null
-      return NextResponse.json({ ok: true, id: pedidoExistente.id, yaProcesado:true, referencia })
+      return NextResponse.json({
+        ok: true,
+        id: pedidoExistente.id,
+        yaProcesado: true,
+        total: repeticion.total,
+        subtotal: repeticion.subtotal,
+        costoEnvio: repeticion.costoEnvio,
+        productos: repeticion.productos,
+        recompensa: repeticion.recompensa,
+        referencia,
+      })
     }
 
     // ── 4. BLINDAJE DE TURNOS: Verificar en tiempo real que el local esté ABIERTO
@@ -329,7 +355,6 @@ export async function POST(request: Request) {
     const tienePosibleItemPromo = contarUnidadesPromoFlashEnItems(body.productos) > 0
     let estadoPromoFlashActual: Awaited<ReturnType<typeof obtenerEstadoPromoFlashServidor>> | null = null
     let cantidadPromoFlashPedido = 0
-    let promoConvertidaARegular = false
 
     if (tienePosibleItemPromo) {
       estadoPromoFlashActual = await obtenerEstadoPromoFlashServidor()
@@ -368,101 +393,6 @@ export async function POST(request: Request) {
       }
     }
 
-    let subtotalCalculado = 0
-
-    for (const item of body.productos) {
-      const idProducto = item.idCatalogo || item.id
-      const cantidad = Number(item.cantidad)
-
-      if (!Number.isInteger(cantidad) || cantidad <= 0 || cantidad > 50) {
-        return NextResponse.json({ error: `Cantidad inválida para el producto "${item.nombre || 'desconocido'}"` }, { status: 400 })
-      }
-
-      // Ítem de Promo Flash: validar precio exacto en servidor (nunca $0 ni canje por puntos)
-      if (estadoPromoFlashActual && esItemPromoFlash(item, estadoPromoFlashActual.config.precioPromo)) {
-        const precioItemCliente = Number(item.precio) || 0
-        if (!estadoPromoFlashActual.disponible) {
-          // Promo agotada/vencida/pausada: se vende a precio regular, no se bloquea.
-          const prodDbPromo = mapProductosDb.get(item.idCatalogo || item.id)
-          const precioCatalogo = prodDbPromo ? Number(prodDbPromo.precio) || 0 : 0
-          const precioRegular =
-            precioCatalogo > estadoPromoFlashActual.config.precioPromo
-              ? precioCatalogo
-              : estadoPromoFlashActual.config.precioRegular > estadoPromoFlashActual.config.precioPromo
-                ? estadoPromoFlashActual.config.precioRegular
-                : precioItemCliente
-          item.precio = precioRegular
-          subtotalCalculado += precioRegular * cantidad
-          promoConvertidaARegular = true
-          continue
-        }
-        if (Boolean(item.pago_con_puntos || item.nombre?.includes('[PAGADO CON PUNTOS]'))) {
-          return NextResponse.json(
-            { error: 'La Promo Burger Cheese $5.000 no se puede canjear con puntos.' },
-            { status: 400 }
-          )
-        }
-        if (precioItemCliente < estadoPromoFlashActual.config.precioPromo) {
-          console.warn(
-            `[API Pedido Security] Precio adulterado en Promo Flash: Cliente envió $${precioItemCliente}, Promo es $${estadoPromoFlashActual.config.precioPromo}`
-          )
-          return NextResponse.json(
-            { error: 'El precio de la Promo Burger Cheese cambió. Por favor recargá la tienda.' },
-            { status: 400 }
-          )
-        }
-        subtotalCalculado += precioItemCliente * cantidad
-        continue
-      }
-
-      const prodDb = mapProductosDb.get(idProducto)
-
-      if (prodDb) {
-        // Validar que el producto no esté pausado
-        if (prodDb.activo === false) {
-          return NextResponse.json(
-            { error: `El producto "${prodDb.nombre}" no está disponible en este momento.` },
-            { status: 400 }
-          )
-        }
-
-        const precioItemCliente = Number(item.precio) || 0
-
-        // El pago con puntos del carrito se elimino: la economia vieja
-        // (clientes.puntos_actuales) ya no existe, y Chefsitos se canjea
-        // desde /chefsitos, no mezclado en el carrito.
-        //
-        // Si alguien manda un item con precio 0 marcado como pagado con
-        // puntos, se rechaza en vez de dejarlo pasar como gratis.
-        if (Boolean(item.pago_con_puntos || item.nombre?.includes('[PAGADO CON PUNTOS]'))) {
-          return NextResponse.json(
-            { error: 'El pago con puntos en el carrito ya no esta disponible. Canjea tus Chefsitos desde Chefsitos.' },
-            { status: 400 }
-          )
-        }
-
-        {
-          // Pago normal en dinero
-          const precioBaseDb = Number(prodDb.precio) || 0
-
-          // El precio unitario no puede ser inferior al precio base registrado en la base de datos
-          if (precioItemCliente < precioBaseDb) {
-            console.warn(`[API Pedido Security] Intento de precio adulterado para ${prodDb.nombre}: Cliente envió $${precioItemCliente}, DB es $${precioBaseDb}`)
-            return NextResponse.json(
-              { error: `El precio de "${prodDb.nombre}" cambió. Por favor actualizá tu menú.` },
-              { status: 400 }
-            )
-          }
-
-          subtotalCalculado += precioItemCliente * cantidad
-        }
-      } else {
-        // Si no está en la tabla productos (caso legacy/combo no registrado), validamos con el precio enviado
-        const precioUnitario = Math.max(0, Number(item.precio) || 0)
-        subtotalCalculado += precioUnitario * cantidad
-      }
-    }
-
     // ── 7. Validación del Costo de Envío ─────────────────────────────────────
     let costoEnvioCalculado = 0
     if (body.tipoEntrega === 'delivery') {
@@ -478,33 +408,64 @@ export async function POST(request: Request) {
         )
       }
       // Garantizar que ningún delivery cobre menos del piso operativo ($1.500)
-      costoEnvioCalculado = Math.max(costoEnvioCalculado, 1500)
+      costoEnvioCalculado = Math.max(redondearPesos(costoEnvioCalculado), 1500)
     } else {
       costoEnvioCalculado = 0
     }
 
+    // ── 8. Cotización única: redondeo entero y reglas de precio del servidor ──
+    const cotizacion = cotizarPedido({
+      productos: body.productos,
+      mapaProductos: mapProductosDb as Map<string, ProductoPrecioCatalogo>,
+      promoFlash: estadoPromoFlashActual,
+      esItemPromoFlash,
+      tipoEntrega: body.tipoEntrega,
+      costoEnvio: costoEnvioCalculado,
+      costoEnvioDeclarado: body.costoEnvio,
+    })
+    if (!cotizacion.ok) {
+      return NextResponse.json({ error: cotizacion.error }, { status: cotizacion.status })
+    }
+
+    const subtotalCalculado = cotizacion.subtotal
+    costoEnvioCalculado = cotizacion.costoEnvio
+    const totalCalculado = cotizacion.total
+    const totalCliente = redondearPesos(body.total)
+    // La UI reenvía los importes nuevos. Aun si coinciden, validar la aceptación.
+    const requiereRecotizacion = body.aceptacionPrecio !== undefined ||
+      totalCalculado !== totalCliente || cotizacion.cambios.length > 0
+
+    // ── 9. Confirmación explícita del importe antes de insertar o canjear ────
+    if (requiereRecotizacion) {
+      const recotizacion = crearRecotizacion({
+        id: pedidoId,
+        totalAnterior: totalCliente,
+        subtotal: subtotalCalculado,
+        costoEnvio: costoEnvioCalculado,
+        total: totalCalculado,
+        cambios: cotizacion.cambios,
+        productos: cotizacion.comprobanteProductos,
+      })
+      if (!aceptacionPrecioValida(body, recotizacion)) {
+        console.warn(
+          `[API Pedido] Recotización requerida desde IP ${ip}: Cliente envió $${totalCliente}, Backend calculó $${totalCalculado}`
+        )
+        return NextResponse.json(
+          {
+            ok: false,
+            motivo: 'recotizacion',
+            requiereConfirmacion: true,
+            error: recotizacion.mensaje,
+            totalCalculado,
+            recotizacion,
+          },
+          { status: 409 }
+        )
+      }
+    }
+
     // Solo club_pedido_carta puede descontar puntos al adjuntar un extra.
     const totalPuntosAGastar = 0
-
-    // ── 9. Comparación Final y Detección de Discrepancias ────────────────────
-    const totalCalculado = subtotalCalculado + costoEnvioCalculado
-    const totalCliente = Number(body.total) || 0
-
-    // Tolerancia máxima de $10 por posibles diferencias mínimas de redondeo.
-    // Si una Burger Cheese a precio promo se reconvirtió a regular (promo no
-    // disponible), el total del servidor manda y no se rechaza por diferencia.
-    if (!promoConvertidaARegular && Math.abs(totalCalculado - totalCliente) > 10) {
-      console.warn(
-        `[API Pedido Security Alert] Discrepancia de total detectada desde IP ${ip}: Cliente envió $${totalCliente}, Backend calculó $${totalCalculado} (Subtotal: $${subtotalCalculado}, Envío: $${costoEnvioCalculado})`
-      )
-      return NextResponse.json(
-        {
-          error: 'Hubo una diferencia en los precios o costo de envío del pedido. Por favor recargá la página para confirmar el total actualizado.',
-          totalCalculado,
-        },
-        { status: 400 }
-      )
-    }
 
     // Un pedido de PRUEBA no acredita puntos reales: el turno de prueba está
     // para probar el sistema, no para regalar Chefsitos. El turno se lee de
@@ -532,6 +493,7 @@ export async function POST(request: Request) {
       direccion: direccionAuditada,
       total: totalCalculado, // Total verificado por el servidor
       costoEnvio: costoEnvioCalculado, // Costo de envío verificado
+      productos: cotizacion.productos,
       puntos_gastados: totalPuntosAGastar,
       estado: 'nuevo',
       puntos_ganados: 0, // La base acredita al entregar, nunca al enviar el carrito.
@@ -539,6 +501,7 @@ export async function POST(request: Request) {
     }
     delete payload.envioManual
     delete payload.access_token
+    delete payload.aceptacionPrecio
     // `turno_tipo` es columna real de `pedidos`. Antes se borraba del body y
     // el pedido quedaba siempre como 'noche', aunque fuera un turno de
     // prueba: la auditoría no tenía forma de saber que ese pedido no era
@@ -596,6 +559,9 @@ export async function POST(request: Request) {
       ok: true,
       id: pedidoId,
       total: totalCalculado,
+      subtotal: subtotalCalculado,
+      costoEnvio: costoEnvioCalculado,
+      productos: cotizacion.comprobanteProductos,
       puntosGanados: 0,
       referencia, recompensa,
     })
