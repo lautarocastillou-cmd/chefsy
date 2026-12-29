@@ -1,6 +1,6 @@
 # Bloque 12 · Pedidos y ventas
 
-**29/12/2026 · 12.1 en main con ef7d2ee y a03bd07.** 12.2 en main con b4b0ad8. 12.3 en main con 810ba3e. 12.4 en main con a0fd97b. 12.5 revisado localmente. Pendientes verificación final de Muse y prueba en dispositivo. [Metodología y próximos bloques](../hoja-de-ruta-refuerzo.md).
+**29/12/2026 · 12.1 en main con ef7d2ee y a03bd07.** 12.2 en main con b4b0ad8. 12.3 en main con 810ba3e. 12.4 en main con a0fd97b. 12.5 en main con 350c5be. 12.6 revisado localmente. Pendientes verificación final de Muse y prueba en dispositivo. [Metodología y próximos bloques](../hoja-de-ruta-refuerzo.md).
 
 La revisión sigue el código de Carta, Tienda, alta del pedido, recepción por el personal y cambio de pago. Los hallazgos describen ramas del código. Falta reproducirlos en integración y conciliar el cierre. Tampoco se comprobó la configuración de disparadores de la base desplegada.
 
@@ -75,7 +75,7 @@ Cada aviso público usa dos temas en una llamada HTTP. El contador de operacione
 - Conciliación de la prueba con $14.000 en efectivo, $6.000 en transferencia y $1.500 de envío. El neto de $26.500 incluye un canje de $8.000 que suma un pedido y cero cobros. Los $5.000 cancelados se registran aparte. Sigue pendiente definir si el valor de canjes debe figurar en la facturación neta.
 - Consumo sin nuevas rondas de lectura en los caminos de cobro revisados. Las consultas devuelven columnas e IDs adicionales. Egreso sin medir.
 - Verificación local con 27/27 casos de cobros y cierre, 625/625 en la suite, tipos, ESLint sin errores y build. Las carreras y caídas se simularon. Pendiente comprobar el flujo en navegador y PostgreSQL de pruebas con dos operadores, especialmente la recuperación tras un cierre parcial.
-- Límite operativo. Guardar resumen, archivar y desactivar siguen siendo operaciones separadas. Si falla el último paso, pueden existir pedidos archivados con turno abierto. Comprobar resumen, ventas activas y archivadas y turno antes de reintentar. Una venta nueva durante el cierre o ausente del listado puede quedar fuera de los IDs archivados. El cierre vacío usa la ruta de turnos independiente. Una garantía atómica requiere tratar estos casos en base de datos. No se reparan mixtos históricos.
+- Límite operativo. Guardar resumen, archivar y desactivar siguen siendo operaciones separadas. Si falla el último paso, pueden existir pedidos archivados con turno abierto. Comprobar resumen, ventas activas y archivadas y turno antes de reintentar. Una venta nueva durante el cierre o ausente del listado puede quedar fuera de los IDs archivados. El punto 12.6 unificó el cierre vacío y añadió controles de ventas pendientes. Una garantía atómica requiere tratar estos casos en base de datos. No se reparan mixtos históricos.
 - Reversión de código al comportamiento de 810ba3e mediante reversión exclusiva del commit 12.4. Sin migraciones. Los cobros y cierres persistidos requieren conciliación independiente.
 
 ## 12.5 · Catálogo y envío
@@ -91,6 +91,45 @@ Cada aviso público usa dos temas en una llamada HTTP. El contador de operacione
 - **Verificación.** 36/36 específicas y 661/661 en la suite local, tipos y ESLint sin errores, build correcto con 31 tablas y 87 páginas. Pruebas sintéticas sin pedidos reales ni nuevas consultas a producción. Falta el recorrido integrado desde carrito a cierre. Probar en navegador una variante, una zona parcial, una bebida, un extra y un cambio de pin.
 - **Reversión.** Revertir únicamente el futuro commit de 12.5 sobre a0fd97b. No requiere migración. Preservar los pedidos registrados y los cambios separados de OSRM 11C.1.
 
+## 12.6 · Validación integral de compra a cierre
+
+**29/12/2026 · revisión local sobre 350c5be.** Muse integró el banco y Astra amplió los casos de cierre. La primera corrida ampliada falló en 6 de 20 pruebas. Se corrigió el flujo y se añadieron dos controles más.
+
+### Alcance de las garantías
+
+- **Código real ejecutado con datos sintéticos.** El banco arma solicitudes equivalentes al carrito, ejecuta rutas de venta, puntos, administración y cadete sobre estado compartido, verifica el comprobante y genera texto para WhatsApp. Comprueba la lectura del panel por GET, cocina, asignación, entrega, cobro, cancelación y cierre. El turno de cien ventas se carga secuencialmente. El flujo operativo completo se prueba en un caso separado. No se ejecuta la interfaz React ni se envían mensajes.
+- **Fallos simulados.** Reintentos de compra, respuesta perdida, HTML, catálogo y pin modificados, almacenamiento bloqueado, caída del aviso, dos operadores, cancelación y entrega repetida. El cierre interrumpe ante fallos al leer turno, ventas o consumos y al guardar resumen, archivar o desactivar. Las comprobaciones de recarga usan almacenamiento simulado.
+- **Requiere PostgreSQL.** El simulador modela el débito único por ID. No demuestra el comportamiento de la RPC, reintegros, trigger de puntos, aislamiento entre transacciones o stock concurrente. Una transacción debe verificar turno, ventas y cobros, guardar resumen, archivar y cerrar. También hay que coordinar las compras en curso que ya vieron el turno abierto.
+- **Requiere navegador y dispositivos.** Probar evento y recuperación real de Realtime, campana y comanda en dos pestañas, audio, impresión y el circuito visual de compra, cobro y cierre.
+
+### Cierre verificado
+
+El cliente siempre solicita finalizar_turno, incluso si su panel está vacío. El servidor comprueba turno activo, tipo, instante de inicio y fecha comercial antes de escribir. Usa la caja inicial registrada. Un turno vacío sin consumos se desactiva sin resumen nuevo. Con consumos pagados se concilia incluso sin pedidos. Se consulta la ventana comercial de 05:00 a 05:00 de Argentina, con el fin excluido. El turno de prueba sólo archiva pruebas.
+
+Un panel desactualizado recibe 409. El listado habitual muestra los 100 más recientes. Se permiten omisiones por debajo de esa ventana únicamente para pedidos entregados o cancelados, que también se archivan. Si una venta entra entre el resumen y el archivo, la comprobación final de pendientes deja el turno abierto. Refrescar el panel, revisar el resumen parcial y repetir el cierre con los pedidos pendientes. La prueba verifica que la nueva venta quede incluida una sola vez. Ante fallo de desactivación comprobar también el estado del turno y los archivados.
+
+Persiste una ventana entre la última lectura y la desactivación, además de las ediciones de cobro durante el resumen. No hay atomicidad SQL. La consulta de consumos cubre la tabla dedicada, no recupera consumos históricos guardados únicamente en el respaldo de configuración. No se modificó la regla comercial de los canjes completos.
+
+### Conciliación de la corrida
+
+100 pedidos reales simulados más una prueba de POS excluida. 97 válidos, 49 envíos y 48 retiros. Tres cancelaciones por $19.500, incluido uno de los diez mixtos. Los dos pedidos con extras suman $13.500 cobrados por sus medios habituales y gastan 300 puntos en el modelo. Ese importe incluye un envío y no mide el valor de los premios. El canje completo por puntos se trata aparte.
+
+| Concepto | Resultado verificado |
+|---|---:|
+| Efectivo con consumo pagado de $2.000 | $228.500 |
+| Transferencias | $240.000 |
+| Tarjeta | $189.000 |
+| Envíos | $73.500 |
+| Facturación neta | $584.000 |
+| Caja inicial | $10.000 |
+| Efectivo a rendir | $238.500 |
+
+Se contrastan los importes del servidor con valores fijos derivados del guion y con la suma de las filas. Antes del cierre se contaron 519 lecturas lógicas, 112 escrituras, 2 RPC, 114 avisos y 5 recuperaciones. La simulación cuenta las RPC por separado de sus efectos internos. El cierre normal añade una lectura del turno y otra de hasta un ID pendiente frente a 12.4, una vez por cierre. Sin cambios al polling ni medición de egreso real.
+
+Verificación local de Astra el 29/12/2026. Pasaron 22/22 pruebas de integración y 683/683 de la suite completa. TypeScript, ESLint de los archivos tocados y git diff --check sin errores. Build correcto, 31 tablas y 87 páginas.
+
+Reversión mediante el futuro commit exclusivo de 12.6 sobre 350c5be. Sin migraciones. Revisar manualmente los cierres parciales antes de revertir. Mantener fuera los cambios de OSRM 11C.1.
+
 ## Evidencia y cierre
 
 Línea de base local de la revisión inicial, 26 de 26 pruebas aprobadas.
@@ -99,4 +138,4 @@ Línea de base local de la revisión inicial, 26 de 26 pruebas aprobadas.
 node --test tests/confirmacion-compra.test.mjs tests/aviso-pedidos.test.mjs tests/pedidos-reconciliacion.test.mjs tests/borrador-pedido.test.mjs tests/rendimiento-mapas-pedidos.test.mjs
 ```
 
-Estas pruebas cubren componentes del flujo. Queda pendiente la prueba integrada de extremo a extremo. Registrar por punto el caso reproducido, la corrección, la verificación independiente, los efectos en consumo, la reversión y el commit. Cerrar el bloque tras comprobar una compra completa desde el carrito hasta el cierre con fallos simulados.
+Estas pruebas cubren componentes del flujo. La prueba integrada de extremo a extremo quedó en 12.6, sobre base simulada compartida y sin infraestructura real. Registrar por punto el caso reproducido, la corrección, la verificación independiente, los efectos en consumo, la reversión y el commit. Cerrar el bloque tras comprobar una compra completa desde el carrito hasta el cierre con fallos simulados.

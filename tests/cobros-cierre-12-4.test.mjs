@@ -33,7 +33,7 @@ const pagosDesglose = cargar('lib/pagos-desglose.ts', { './auditoria-noche': aud
 function crearDbFake() {
   const estado = {
     pedidos: new Map(),
-    turnos: new Map([[1, { id: 1, activo: true, tipo_turno: 'noche' }]]),
+    turnos: new Map([[1, { id: 1, activo: true, tipo_turno: 'noche', caja_inicial: 1000 }]]),
     consumos: [],
     inserts: [],
     updates: [],
@@ -55,6 +55,8 @@ function crearDbFake() {
   function builder(tabla) {
     const ctx = { tabla, accion: 'select', filtros: [], payload: null, devolverFilas: false, modoSingle: null }
     const coincide = fila => ctx.filtros.every(([op, col, val]) => {
+      if (op === 'gte') return Date.parse(fila[col]) >= Date.parse(val)
+      if (op === 'lt') return Date.parse(fila[col]) < Date.parse(val)
       if (op === 'eq') return fila[col] === val
       if (op === 'neq') return fila[col] !== val
       if (op === 'is') return val === null ? fila[col] == null : fila[col] === val
@@ -110,6 +112,8 @@ function crearDbFake() {
       insert(payload) { ctx.accion = 'insert'; ctx.payload = payload; return api },
       upsert(payload) { ctx.accion = 'upsert'; ctx.payload = payload; return api },
       delete() { ctx.accion = 'delete'; return api },
+      gte(col, val) { ctx.filtros.push(['gte', col, val]); return api },
+      lt(col, val) { ctx.filtros.push(['lt', col, val]); return api },
       eq(col, val) { ctx.filtros.push(['eq', col, val]); return api },
       neq(col, val) { ctx.filtros.push(['neq', col, val]); return api },
       is(col, val) { ctx.filtros.push(['is', col, val]); return api },
@@ -336,7 +340,7 @@ test('12.4: el cierre separa envío, anula canceladas y de prueba, y el canje no
   }))
   const route = cargarRutaAdmin({ db })
   const res = await postAdmin(route, {
-    accion: 'finalizar_turno', ids: ['a', 'b'],
+    accion: 'finalizar_turno', ids: ['a', 'b', 'c', 'e'],
     snapshot: { fecha: '2026-12-28', turno_tipo: 'noche', caja_inicial: 1000 },
   })
   assert.equal(res.status, 200)
@@ -494,7 +498,7 @@ for (const fallo of ['pedidos:select','consumos_personal:select','cierres_diario
 test('12.4: un cierre de prueba no archiva ventas reales ni apaga el turno', async () => {
   const caso = ventaActiva()
   const r = await caso.admin({ accion: 'finalizar_turno', ids: [idVenta], snapshot: { fecha: '2026-12-28', turno_tipo: 'prueba' } })
-  assert.equal(r.status, 503)
+  assert.equal(r.status, 409)
   assert.equal(caso.venta.archivado, false)
   assert.equal(caso.db.estado.turnos.get(1).activo, true)
   assert.equal(caso.db.estado.upserts.length, 0)
@@ -516,6 +520,6 @@ test('12.4: un cierre tardio con inicio conocido no apaga el turno siguiente', a
   const r = await caso.admin({ accion: 'finalizar_turno', ids: [idVenta], snapshot: {
     fecha: '2026-12-28', turno_tipo: 'noche', inicioTurno: '2026-12-28T20:00:00Z',
   } })
-  assert.equal(r.status, 503)
+  assert.equal(r.status, 409)
   assert.equal(caso.db.estado.turnos.get(1).activo, true)
 })

@@ -45,7 +45,6 @@ import {
   reproducirSonidoEntregaExitosa,
 } from './TemaNotificacionContexto'
 import { usarCatalogo, ProveedorCatalogo } from './CatalogoContexto'
-import { desglosarPagoPedido } from '@/lib/pagos-desglose'
 import { detectarAltasPanel, sonarCampanaPedido } from '@/lib/campana-pedidos'
 import configuracionOperativaInicial from '../config/operacion.json'
 import { actualizarConfiguracionLocal } from '../lib/problemas'
@@ -1006,63 +1005,16 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
       const idsDelTurno = pedidosDelTurnoActual.map((p) => p.id)
       const turnoCerrado = { activo: false, cajaInicial: 0, fechaInicio: null, tipoTurno: 'noche' as TipoTurno }
 
-      if (idsDelTurno.length > 0) {
-        const validos = pedidosDelTurnoActual.filter((p) => p.estado !== 'cancelado')
-        const facturacion_neta = validos.reduce((acc, p) => acc + (p.total - (p.costoEnvio || 0)), 0)
-
-        const efectivo_ventas = validos.reduce((acc, p) => acc + desglosarPagoPedido(p).efectivo, 0)
-        const tarjeta_total = validos.reduce((acc, p) => acc + desglosarPagoPedido(p).tarjeta, 0)
-        const transferencia_total = validos.reduce((acc, p) => acc + desglosarPagoPedido(p).transferencia, 0)
-
-        const caja_inicial = estadoTurno?.cajaInicial || 0
-        const efectivo_rendir = caja_inicial + efectivo_ventas
-        const total_pedidos = validos.length
-        const ticket_promedio = total_pedidos > 0 ? facturacion_neta / total_pedidos : 0
-
-        const total_envios_delivery = validos.filter((p) => p.tipoEntrega === 'delivery').length
-        const costo_envios_cadetes = validos
-          .filter((p) => p.tipoEntrega === 'delivery')
-          .reduce((acc, p) => acc + (p.costoEnvio || 0), 0)
-        const total_retiros = validos.filter((p) => p.tipoEntrega === 'retiro').length
-        const total_consumo_local = validos.filter((p) => p.tipoEntrega === 'consumo_local').length
-
-        const cancelados = pedidosDelTurnoActual.filter((p) => p.estado === 'cancelado')
-        const pedidos_cancelados = cancelados.length
-        const monto_cancelados = cancelados.reduce((acc, p) => acc + p.total, 0)
-
-        await enviarAccionPedido({
-          accion: 'finalizar_turno',
-          ids: idsDelTurno,
-          snapshot: {
-            fecha: obtenerFechaNegocio(),
-            inicioTurno: estadoTurno?.fechaInicio,
-            turno_tipo: tipoTurnoActual,
-            facturacion_neta,
-            efectivo_ventas,
-            caja_inicial,
-            efectivo_rendir,
-            tarjeta_total,
-            transferencia_total,
-            total_pedidos,
-            total_envios_delivery,
-            costo_envios_cadetes,
-            total_retiros,
-            total_consumo_local,
-            ticket_promedio,
-            pedidos_cancelados,
-            monto_cancelados,
-          },
-        })
-      } else {
-        const res = await fetch('/api/admin/turno', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(turnoCerrado),
-        })
-        if (!res.ok || (await res.json().catch(() => null))?.ok !== true) {
-          throw new Error('El servidor no confirmó el cierre del turno vacío.')
-        }
-      }
+      // Incluso con panel vacío, el servidor verifica las ventas y el turno vigentes.
+      await enviarAccionPedido({
+        accion: 'finalizar_turno',
+        ids: idsDelTurno,
+        snapshot: {
+          fecha: estadoTurno.fechaInicio ? obtenerFechaNegocio(new Date(estadoTurno.fechaInicio)) : obtenerFechaNegocio(),
+          inicioTurno: estadoTurno.fechaInicio,
+          turno_tipo: tipoTurnoActual,
+        },
+      })
 
       // Solo eliminar del contexto los pedidos del turno que se cerró
       // Los pedidos del otro turno (si los hubiera) permanecen activos
@@ -1079,7 +1031,12 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
       }
     } catch (err) {
       console.error('[Servidor/Supabase] Error al finalizar turno:', err)
-      agregarNotificacion('Error al finalizar el turno en la nube. Intente nuevamente.', 'warning')
+      if ((err as {status?: number})?.status === 409) {
+        void mutateSWR()
+        agregarNotificacion('Cambió el turno o la lista de pedidos. Revisá el panel antes de cerrar.', 'warning')
+      } else {
+        agregarNotificacion('No se confirmó el cierre. Revisá el estado del turno antes de reintentar.', 'warning')
+      }
       throw err
     }
   }

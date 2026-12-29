@@ -867,56 +867,83 @@ async function procesarPOST(request: Request) {
         }
 
         const { ids, snapshot } = body
-        if (!ids || !Array.isArray(ids) || ids.length === 0) {
-          return NextResponse.json({ error: 'IDs de pedidos no provistos o vacíos.' }, { status: 400 })
+        if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string' || !id.trim()) || !snapshot?.fecha) {
+          return NextResponse.json({ error: 'Faltan los datos del cierre.' }, { status: 400 })
         }
-
-        const fechaStr = snapshot?.fecha || obtenerFechaNegocio()
-        const turnoTipo = snapshot?.turno_tipo || 'noche'
-        const caja_inicial = Number(snapshot?.caja_inicial ?? 0)
-        if (!Number.isSafeInteger(caja_inicial) || caja_inicial < 0 || caja_inicial > 10000000) {
-          return NextResponse.json({ error: 'Caja inicial inválida.' }, { status: 400 })
-        }
-
-        // Conservar el panel hasta que el resumen esté guardado. Los pasos
-        // son reintentables por fecha/turno, pero no son una transacción SQL.
-        const completarCierre = async () => {
-          let archivo = supabaseAdmin.from('pedidos')
-            .update({ archivado: true }).in('id', ids).eq('fecha', fechaStr)
-          archivo = turnoTipo === 'prueba' ? archivo.eq('es_prueba', true)
-            : archivo.not('es_prueba', 'is', true).or('turno_tipo.is.null,turno_tipo.neq.prueba')
-          const { data: archivados, error: errorArchivar } = await archivo.select('id')
-          if (errorArchivar || archivados?.length !== new Set(ids).size) {
-            throw errorArchivar || new Error('Archivo incompleto')
-          }
-          let cierre = supabaseAdmin.from('turnos')
-            .update({ activo: false, tipo_turno: 'noche', caja_inicial: 0, fecha_inicio: null })
-            .eq('id', 1)
-          if (snapshot?.inicioTurno) cierre = cierre.eq('fecha_inicio', snapshot.inicioTurno)
-          const { data: turnos, error: errorTurno } = await cierre.select('id')
-          if (errorTurno || !turnos?.length) throw errorTurno || new Error('Turno no encontrado')
-          invalidarCache('turno')
-          invalidarCache('cache_turno_y_config_cadetes')
-        }
+        const conflicto = () => NextResponse.json({
+          error: 'El turno o los pedidos cambiaron. Actualizá el panel y revisá el cierre.',
+        }, { status: 409 })
         try {
-          if (turnoTipo === 'prueba') {
-            await completarCierre()
-            return NextResponse.json({ ok: true, es_prueba: true })
+          // Verificar ANTES del resumen. Un cierre viejo tampoco puede sobrescribir caja.
+          const { data: turno, error: errorLecturaTurno } = await supabaseAdmin.from('turnos')
+            .select('activo,fecha_inicio,tipo_turno,caja_inicial').eq('id', 1).maybeSingle()
+          if (errorLecturaTurno) throw errorLecturaTurno
+          const turnoTipo = turno?.tipo_turno ?? 'noche'
+          if (!turno?.activo || turnoTipo !== snapshot.turno_tipo ||
+              (turno.fecha_inicio ? Date.parse(turno.fecha_inicio) !== Date.parse(snapshot.inicioTurno)
+                : !!snapshot.inicioTurno)) return conflicto()
+          const fechaStr = turno.fecha_inicio ? obtenerFechaNegocio(new Date(turno.fecha_inicio)) : obtenerFechaNegocio()
+          if (snapshot.fecha !== fechaStr) return conflicto()
+          const caja_inicial = Number(turno.caja_inicial ?? 0)
+          if (!Number.isSafeInteger(caja_inicial) || caja_inicial < 0 || caja_inicial > 10000000) {
+            return NextResponse.json({ error: 'Revisá la caja inicial del turno.' }, { status: 409 })
           }
-
-          // Consultar pedidos de hoy en la base de datos para consolidar (excluyendo estrictamente pedidos de prueba)
-          const { data: pedidosDelDia, error: errorPedidos } = await supabaseAdmin
+          const prueba = turnoTipo === 'prueba'
+          const completarCierre = async (aArchivar: string[]) => {
+            if (aArchivar.length) {
+              let archivo = supabaseAdmin.from('pedidos')
+                .update({ archivado: true }).in('id', aArchivar).eq('fecha', fechaStr)
+              archivo = prueba ? archivo.eq('es_prueba', true)
+                : archivo.not('es_prueba', 'is', true).or('turno_tipo.is.null,turno_tipo.neq.prueba')
+              const { data: archivados, error } = await archivo.select('id')
+              if (error || archivados?.length !== aArchivar.length) throw error || new Error('Archivo incompleto')
+            }
+            // Detectar ventas posteriores a la lectura inicial sin volver a descargar la jornada.
+            // Sigue existiendo una ventana hasta el UPDATE, sin transacción SQL.
+            let pendientes = supabaseAdmin.from('pedidos').select('id').eq('fecha', fechaStr).eq('archivado', false)
+            pendientes = prueba ? pendientes.eq('es_prueba', true)
+              : pendientes.not('es_prueba', 'is', true).or('turno_tipo.is.null,turno_tipo.neq.prueba')
+            const { data: restantes, error: errorPendientes } = await pendientes.limit(1)
+            if (errorPendientes) throw errorPendientes
+            if (restantes?.length) return conflicto()
+            let cierre = supabaseAdmin.from('turnos')
+              .update({ activo: false, tipo_turno: 'noche', caja_inicial: 0, fecha_inicio: null })
+              .eq('id', 1).eq('activo', true)
+            cierre = turno.fecha_inicio ? cierre.eq('fecha_inicio', turno.fecha_inicio) : cierre.is('fecha_inicio', null)
+            const { data: turnos, error: errorTurno } = await cierre.select('id')
+            if (errorTurno) throw errorTurno
+            if (!turnos?.length) return conflicto()
+            invalidarCache('turno')
+            invalidarCache('cache_turno_y_config_cadetes')
+            return NextResponse.json({ ok: true, es_prueba: prueba })
+          }
+          if (prueba) {
+            // El panel de ventas reales no lista los pedidos de prueba.
+            const { data, error } = await supabaseAdmin.from('pedidos').select('id')
+              .eq('fecha', fechaStr).eq('es_prueba', true).eq('archivado', false)
+            if (error) throw error
+            const pruebas = (data ?? []).map(p => p.id)
+            if (ids.some(id => !pruebas.includes(id))) return conflicto()
+            return await completarCierre(pruebas)
+          }
+          const { data: pedidosDelDia, error: errorPedidos, count } = await supabaseAdmin
             .from('pedidos')
-            .select('id, estado, total, costoEnvio, metodoPago, montoEfectivo, montoTransferencia, montoTarjeta, tipoEntrega, es_prueba, turno_tipo')
+            .select('id, archivado, estado, total, costoEnvio, metodoPago, montoEfectivo, montoTransferencia, montoTarjeta, tipoEntrega, es_prueba, turno_tipo', { count: 'exact' })
             .eq('fecha', fechaStr)
             .not('es_prueba', 'is', true)
             .or('turno_tipo.is.null,turno_tipo.neq.prueba')
+            .order('created_at', { ascending: false })
 
           if (errorPedidos) throw errorPedidos
-          const idsDisponibles = new Set(pedidosDelDia?.map(p => p.id))
-          if (!pedidosDelDia?.length || ids.some(id => !idsDisponibles.has(id))) {
-            return NextResponse.json({ error: 'Hay pedidos fuera de la fecha o del turno. Revisá el panel antes de cerrar.' }, { status: 409 })
-          }
+          if (!pedidosDelDia || (count != null && count !== pedidosDelDia.length)) return conflicto()
+          const disponibles = new Set(pedidosDelDia.map(p => p.id))
+          const recibidos = new Set(ids)
+          const activos = pedidosDelDia.filter(p => !p.archivado)
+          // El panel sólo trae los 100 más recientes. Únicamente se admiten
+          // omisiones anteriores a esa ventana si ya son ventas terminales.
+          if (ids.some(id => !disponibles.has(id)) || activos.some((p,i) =>
+            !recibidos.has(p.id) && (i < 100 || !['entregado','cancelado'].includes(p.estado)))) return conflicto()
+          if (pedidosDelDia.length && !ids.length && !activos.length) return await completarCierre([])
           {
             // En servicio exclusivamente nocturno, todos los pedidos de la fecha corresponden a este turno
             const pedidosDelTurno = pedidosDelDia
@@ -929,12 +956,16 @@ async function procesarPOST(request: Request) {
 
             // Sumar consumos del personal pagados en el acto
             {
-              const { data: consumosDb, error: errorConsumos } = await supabaseAdmin
+              const desde = new Date(fechaStr + 'T05:00:00-03:00')
+              const hasta = new Date(desde.getTime() + 86400000)
+              const { data: consumosDb, error: errorConsumos, count: cantidadConsumos } = await supabaseAdmin
                 .from('consumos_personal')
-                .select('total, precio, cantidad, tipo_pago, fecha')
+                .select('total, precio, cantidad, tipo_pago, fecha', { count: 'exact' })
                 .eq('tipo_pago', 'pagado')
+                .gte('fecha', desde.toISOString()).lt('fecha', hasta.toISOString())
 
               if (errorConsumos) throw errorConsumos
+              if (cantidadConsumos != null && cantidadConsumos !== consumosDb?.length) return conflicto()
               if (consumosDb && consumosDb.length > 0) {
                 const totalConsumosPagados = consumosDb
                   .filter((c: any) => {
@@ -946,6 +977,7 @@ async function procesarPOST(request: Request) {
                 efectivo_ventas += totalConsumosPagados
               }
             }
+            if (!pedidosDelDia.length && !efectivo_ventas) return await completarCierre([])
             const efectivo_rendir = caja_inicial + efectivo_ventas
             const total_pedidos = validos.length
             const ticket_promedio = total_pedidos > 0 ? facturacion_neta / total_pedidos : 0
@@ -986,14 +1018,13 @@ async function procesarPOST(request: Request) {
               .upsert(snapshotConsolidado, { onConflict: 'fecha,turno_tipo' })
 
             if (errorResumen) throw errorResumen
-            await completarCierre()
+            return await completarCierre(activos.map(p => p.id))
           }
         } catch (errCierre) {
           console.error('[API Cierre Diario] Cierre incompleto:', errCierre)
           return NextResponse.json({ error: 'No se pudo completar el cierre. Revisá el turno antes de reintentar.' }, { status: 503 })
         }
 
-        return NextResponse.json({ ok: true })
       }
 
       case 'actualizar_gps': {
