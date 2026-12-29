@@ -1,6 +1,6 @@
 # Chefsy · Refuerzo del sistema
 
-Inicio el 26/12/2026 sobre `main@6788b9f`. **En curso, bloque 12.** 12.1 ya está en main (`ef7d2ee`, `a03bd07`). 12.2 quedó en main (b4b0ad8). 12.3 quedó en main (810ba3e). 12.4 quedó en main (a0fd97b). 12.5 quedó en main (350c5be). El 29/12 Muse implementó 12.6, la validación integrada de compra a cierre, en el working tree sin commit. Astra auditó 12.6 y corrigió el cierre. Pendiente verificación final de Muse y prueba de campo. Después sigue el bloque 13, empezando por medir consumo sin modificar frecuencias.
+Inicio el 26/12/2026 sobre `main@6788b9f`. **En curso, bloque 13.** 12.1 ya está en main (`ef7d2ee`, `a03bd07`). 12.2 quedó en main (b4b0ad8). 12.3 quedó en main (810ba3e). 12.4 quedó en main (a0fd97b). 12.5 quedó en main (350c5be). 12.6 quedó en main (cf258c9). 13A auditado por Muse y Astra el 29/12. Ver [diagnóstico y escenarios](operaciones/auditoria-13-consumo.md). Sigue 13B con medición de GPS sin cambios de cadencia.
 
 El respaldo OSRM propio (11C.1) sigue en pausa por decisión del propietario. Conservar sus cambios locales separados hasta que pida retomarlo. Ver [estado de OSRM](../infra/osrm/README.md). Mantener también apagados ETA experimental, perfil 0.80 y entrega automática.
 
@@ -26,4 +26,4 @@ Antes de cada tanda revisar rama, HEAD y cambios locales. Evitar tráfico produc
 | 17 · WhatsApp | Seguir avisos, bot apagado, recuperación, reenvío y deduplicación | Reproducir caída y vuelta con transporte simulado, distinguir enviado, pendiente y fallido. |
 | 18 · Operación sin conexión | Revisar cola, persistencia local y conciliación de cambios simultáneos | Cortar red, recargar y volver con dos terminales. Verificar integridad y conflictos visibles. |
 
-Los bloques 13 a 18 quedan pendientes. Actualizar esta página al cambiar de bloque y mantener el detalle en la auditoría correspondiente.
+Quedan pendientes 13B–13E y los bloques 14 a 18. Actualizar esta página al cambiar de bloque y mantener el detalle en la auditoría correspondiente.
