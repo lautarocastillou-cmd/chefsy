@@ -325,7 +325,7 @@ function esLineaExtra(item: any): boolean {
   ))
 }
 
-function productosEstables(productos: unknown): Array<{ id: string; nombre: string; cantidad: number }> | null {
+export function productosEstablesPedido(productos: unknown): Array<{ id: string; nombre: string; cantidad: number }> | null {
   if (!Array.isArray(productos)) return null
   return productos
     .filter((item: any) => item && typeof item === 'object' && !esLineaExtra(item))
@@ -387,8 +387,8 @@ export function validarRepeticionPedido(
   if (String(persistido.metodoPago || '').toLowerCase() !== String(solicitud.metodoPago || '').toLowerCase()) return null
   if (normalizarTextoPedido(persistido.observaciones) !== normalizarTextoPedido(solicitud.observaciones)) return null
 
-  const establesPersistidos = productosEstables(persistido.productos)
-  const establesSolicitud = productosEstables(solicitud.productos)
+  const establesPersistidos = productosEstablesPedido(persistido.productos)
+  const establesSolicitud = productosEstablesPedido(solicitud.productos)
   if (!establesPersistidos || !establesSolicitud) return null
   if (JSON.stringify(establesPersistidos) !== JSON.stringify(establesSolicitud)) return null
 
@@ -442,4 +442,162 @@ export function validarRepeticionPedido(
   }
 
   return { ok: true, total, subtotal, costoEnvio, productos, recompensa }
+}
+
+/**
+ * Equivalencia para el alta administrativa (POS): compara sólo datos
+ * estables del pedido, excluyendo estado y marcas de tiempo, que pueden
+ * avanzar entre el alta y un reintento legítimo.
+ */
+export function repeticionAdminEquivalente(persistido: any, payload: any): boolean {
+  if (!persistido || typeof persistido !== 'object' || !payload || typeof payload !== 'object') return false
+  if (!payload.id || persistido.id !== payload.id) return false
+  if (Boolean(persistido.es_prueba) !== (Boolean(payload.es_prueba) || payload.turno_tipo === 'prueba')) return false
+  if ((persistido.turno_tipo || 'noche') !== (payload.turno_tipo || 'noche')) return false
+  for (const campo of ['observaciones', 'direccion']) {
+    if (normalizarTextoPedido(persistido[campo]) !== normalizarTextoPedido(payload[campo])) return false
+  }
+  for (const campo of ['latitud', 'longitud']) {
+    if (persistido.coordenadas?.[campo] !== payload.coordenadas?.[campo]) return false
+  }
+  for (const campo of ['montoEfectivo', 'montoTransferencia', 'montoTarjeta', 'puntos_gastados']) {
+    if (Number(persistido[campo] ?? 0) !== Number(payload[campo] ?? 0)) return false
+  }
+  if (String(persistido.estado || '').toLowerCase() === 'cancelado') return false
+  if (!Number.isFinite(Number(payload.total)) || redondearPesos(payload.total) !== redondearPesos(persistido.total)) return false
+  const envioPayload = payload.costoEnvio === undefined || payload.costoEnvio === null ? 0 : redondearPesos(payload.costoEnvio)
+  if (envioPayload !== redondearPesos(persistido.costoEnvio ?? 0)) return false
+  if (String(persistido.tipoEntrega || '') !== String(payload.tipoEntrega || '')) return false
+  if (String(persistido.metodoPago || '').toLowerCase() !== String(payload.metodoPago || '').toLowerCase()) return false
+  if (normalizarTextoPedido(persistido.cliente).toLowerCase() !== normalizarTextoPedido(payload.cliente).toLowerCase()) return false
+  // Mostrador guarda literalmente "Sin especificar" cuando falta teléfono.
+  if (normalizarTextoPedido(persistido.telefono) !== normalizarTextoPedido(payload.telefono)) {
+    const telPersistido = normalizarTelefonoPedido(persistido.telefono)
+    const telPayload = normalizarTelefonoPedido(payload.telefono)
+    if (!telPersistido || !telPayload || telPersistido !== telPayload) return false
+  }
+  if (!Array.isArray(payload.productos) || !Array.isArray(persistido.productos) ||
+      persistido.productos.length !== payload.productos.length) return false
+  return payload.productos.every((item: any, indice: number) => {
+    const linea = persistido.productos[indice]
+    return item && linea && claveEstableItem(item) === claveEstableItem(linea) &&
+      normalizarTextoPedido(item.nombre) === normalizarTextoPedido(linea.nombre) &&
+      Number(item.cantidad) === Number(linea.cantidad) && Number(item.precio) === Number(linea.precio) &&
+      esLineaExtra(item) === esLineaExtra(linea)
+  })
+}
+
+// ── Recuperación del intento tras recargar la página (12.2) ─────────────────
+// Sólo se persiste el ID del intento, la huella de su firma y, si el cliente
+// ya aceptó una recotización, el token de esa cotización con sus importes.
+// Nunca PIN, tokens de sesión ni datos personales: la firma viaja hasheada.
+
+export interface AceptacionIntentoPersistida {
+  token: string
+  total: number
+  costoEnvio: number
+}
+
+export interface IntentoPedidoPersistido {
+  id: string
+  huella: string
+  aceptacion?: AceptacionIntentoPersistida
+}
+
+export interface AlmacenamientoIntento {
+  getItem: (clave: string) => string | null
+  setItem: (clave: string, valor: string) => void
+  removeItem: (clave: string) => void
+}
+
+// Resolver antes de escribir. Reabrir y volver a recargar el mismo intento
+// debe conservar tanto el ID como el último importe aceptado.
+export function prepararIntentoCompra(
+  guardado: IntentoPedidoPersistido | null,
+  firma: string,
+  nuevoId: () => string,
+  actual: { id: string; firma: string } | null,
+  aceptacion?: AceptacionIntentoPersistida | null
+): IntentoPedidoPersistido {
+  const huella = huellaIntentoPedido(firma)
+  const previo = guardado?.huella === huella ? guardado : null
+  const id = actual?.firma === firma ? actual.id : previo?.id ?? nuevoId()
+  const precio = aceptacion ?? (previo?.id === id ? previo.aceptacion : undefined)
+  return { id, huella, ...(precio ? { aceptacion: precio } : {}) }
+}
+
+export function huellaIntentoPedido(texto: string): string {
+  return 'h1-' + fnv1a(texto) + '-' + fnv1a(texto + '|intento')
+}
+
+export function almacenamientoSesionSeguro(): AlmacenamientoIntento | null {
+  try {
+    const almacenamiento = (globalThis as { sessionStorage?: unknown }).sessionStorage as AlmacenamientoIntento | undefined
+    return almacenamiento && typeof almacenamiento.getItem === 'function' ? almacenamiento : null
+  } catch {
+    return null
+  }
+}
+
+function aceptacionPersistidaValida(valor: unknown): AceptacionIntentoPersistida | null {
+  if (!valor || typeof valor !== 'object') return null
+  const candidata = valor as Record<string, unknown>
+  if (typeof candidata.token !== 'string' || !candidata.token) return null
+  if (!Number.isSafeInteger(candidata.total) || (candidata.total as number) < 0) return null
+  if (!Number.isSafeInteger(candidata.costoEnvio) || (candidata.costoEnvio as number) < 0) return null
+  return {
+    token: candidata.token,
+    total: candidata.total as number,
+    costoEnvio: candidata.costoEnvio as number,
+  }
+}
+
+export function leerIntentoPersistido(
+  almacenamiento: AlmacenamientoIntento | null,
+  clave: string
+): IntentoPedidoPersistido | null {
+  try {
+    if (!almacenamiento) return null
+    const crudo = almacenamiento.getItem(clave)
+    if (!crudo) return null
+    const parsed = JSON.parse(crudo) as Record<string, unknown>
+    if (!parsed || typeof parsed !== 'object') return null
+    if (typeof parsed.id !== 'string' || !parsed.id || parsed.id.length > 64) return null
+    if (typeof parsed.huella !== 'string' || !parsed.huella) return null
+    const aceptacion = aceptacionPersistidaValida(parsed.aceptacion)
+    return {
+      id: parsed.id,
+      huella: parsed.huella,
+      ...(aceptacion ? { aceptacion } : {}),
+    }
+  } catch {
+    return null
+  }
+}
+
+export function guardarIntentoPersistido(
+  almacenamiento: AlmacenamientoIntento | null,
+  clave: string,
+  intento: IntentoPedidoPersistido
+): void {
+  try {
+    if (!almacenamiento || !intento) return
+    if (typeof intento.id !== 'string' || !intento.id || intento.id.length > 64) return
+    if (typeof intento.huella !== 'string' || !intento.huella) return
+    const aceptacion = aceptacionPersistidaValida(intento.aceptacion)
+    almacenamiento.setItem(clave, JSON.stringify({
+      id: intento.id,
+      huella: intento.huella,
+      ...(aceptacion ? { aceptacion } : {}),
+    }))
+  } catch { /* almacenamiento bloqueado: el intento sigue sólo en memoria */ }
+}
+
+export function limpiarIntentoPersistido(
+  almacenamiento: AlmacenamientoIntento | null,
+  clave: string
+): void {
+  try {
+    almacenamiento?.removeItem(clave)
+  } catch { /* nada que limpiar */ }
 }

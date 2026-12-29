@@ -13,7 +13,18 @@ import { generarId, generarSlug } from '@/lib/utils'
 import { ContextoCatalogo } from '@/contexto/CatalogoContexto'
 import { insertarPedidoLocal } from '@/servicios/supabase/pedidos'
 import { construirPedidoConfirmado, type RecotizacionPrecioCliente } from '@/lib/confirmacion-compra'
-import { redondearPesos, subtotalLineaPedido, totalPedido } from '@/lib/pedido-compra'
+import {
+  almacenamientoSesionSeguro,
+  guardarIntentoPersistido,
+  huellaIntentoPedido,
+  leerIntentoPersistido,
+  prepararIntentoCompra,
+  type AceptacionIntentoPersistida,
+  limpiarIntentoPersistido,
+  redondearPesos,
+  subtotalLineaPedido,
+  totalPedido,
+} from '@/lib/pedido-compra'
 import { obtenerFechaNegocio } from '@/lib/tiempo'
 import { supabase } from '@/lib/supabase'
 import { guardarPedidoActivo } from '@/lib/pedidoActivo'
@@ -107,7 +118,17 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
   const [procesandoCompra, setProcesandoCompra] = useState(false)
   const [recotizacion, setRecotizacion] = useState<RecotizacionPrecioCliente | null>(null)
   const intentoCompra = useRef<{firma: string; id: string} | null>(null)
-  const aceptacionPendiente = useRef<{firma: string; aceptacion: RecotizacionPrecioCliente} | null>(null)
+  const aceptacionPendiente = useRef<{firma: string; aceptacion: AceptacionIntentoPersistida} | null>(null)
+  const compraEnCurso = useRef(false)
+  const CLAVE_INTENTO_TIENDA = 'chefsy-intento-tienda'
+  const persistirIntentoSinAceptacion = () => {
+    const actual = intentoCompra.current
+    if (!actual) return
+    guardarIntentoPersistido(almacenamientoSesionSeguro(), CLAVE_INTENTO_TIENDA, {
+      id: actual.id,
+      huella: huellaIntentoPedido(actual.firma),
+    })
+  }
 
   useEffect(() => {
     let consultando = false
@@ -453,15 +474,21 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
   useEffect(() => {
     setRecotizacion(null)
     aceptacionPendiente.current = null
+    if (carrito.length === 0 && intentoCompra.current && !compraEnCurso.current) {
+      intentoCompra.current = null
+      limpiarIntentoPersistido(almacenamientoSesionSeguro(), CLAVE_INTENTO_TIENDA)
+    }
   }, [carrito, tipoEntrega, nombreCliente, telefonoCliente, direccionCliente, metodoPago, observaciones, costoEnvio])
 
   const cancelarRecotizacion = useCallback(() => {
     setRecotizacion(null)
     aceptacionPendiente.current = null
+    persistirIntentoSinAceptacion()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const procesarCompra = useCallback(async (onError?: (msg: string) => void, aceptacionSolicitada?: RecotizacionPrecioCliente) => {
-    if (procesandoCompra) return
+    if (procesandoCompra || compraEnCurso.current) return
     if (carrito.length === 0) {
       if (onError) onError('Tu carrito está vacío.')
       else notificarAviso('Tu carrito está vacío.')
@@ -488,6 +515,7 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
       return
     }
 
+    compraEnCurso.current = true
     setProcesandoCompra(true)
     try {
       let coordsFinal = coordenadasCliente
@@ -561,10 +589,16 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
       else notificarAviso(aviso)
       return
     }
-    if (intentoCompra.current?.firma !== firma) intentoCompra.current = { firma, id: generarId() }
-    const aceptacion = aceptacionSolicitada ??
-      (aceptacionPendiente.current?.firma === firma ? aceptacionPendiente.current.aceptacion : null)
-    if (aceptacionSolicitada) aceptacionPendiente.current = { firma, aceptacion: aceptacionSolicitada }
+    const almacenamientoIntento = almacenamientoSesionSeguro()
+    const intentoPersistido = leerIntentoPersistido(almacenamientoIntento, CLAVE_INTENTO_TIENDA)
+    const pendiente = prepararIntentoCompra(
+      intentoPersistido, firma, generarId, intentoCompra.current,
+      aceptacionSolicitada ?? (aceptacionPendiente.current?.firma === firma ? aceptacionPendiente.current.aceptacion : null)
+    )
+    intentoCompra.current = { firma, id: pendiente.id }
+    guardarIntentoPersistido(almacenamientoIntento, CLAVE_INTENTO_TIENDA, pendiente)
+    const aceptacion = pendiente.aceptacion
+    aceptacionPendiente.current = aceptacion ? { firma, aceptacion } : null
     // La geocodificación puede haber cambiado el envío después del clic.
     // Comparar la tarifa del servidor con lo que mostraba el botón al confirmar.
     const envioEnviado = aceptacion?.costoEnvio ?? (tipoEntrega === 'delivery' ? redondearPesos(costoEnvio) : 0)
@@ -642,6 +676,7 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
       })
       intentoCompra.current = null
       aceptacionPendiente.current = null
+      limpiarIntentoPersistido(almacenamientoSesionSeguro(), CLAVE_INTENTO_TIENDA)
       setRecotizacion(null)
       const pedidoFinal = construirPedidoConfirmado(nuevoPedido, comprobante)
       if (!socio) {
@@ -672,6 +707,10 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
     } catch (err: any) {
       if (err?.codigo === 'RECOTIZACION' && err.recotizacion) {
         aceptacionPendiente.current = null
+        guardarIntentoPersistido(almacenamientoSesionSeguro(), CLAVE_INTENTO_TIENDA, {
+          id: intentoCompra.current?.id ?? '',
+          huella: pendiente.huella,
+        })
         setRecotizacion(err.recotizacion as RecotizacionPrecioCliente)
         return
       }
@@ -690,6 +729,7 @@ function ProveedorCarritoInterno({ children }: { children: ReactNode }) {
       return
     }
     } finally {
+      compraEnCurso.current = false
       setProcesandoCompra(false)
     }
   }, [cancelarRecotizacion, socio, procesandoCompra, nombreCliente, telefonoCliente, tipoEntrega, direccionCliente, carrito, subtotalCarrito, totalCarrito, costoEnvio, metodoPago, observaciones, distanciaClienteKm, coordenadasCliente])

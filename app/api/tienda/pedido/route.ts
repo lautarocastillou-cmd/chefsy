@@ -90,6 +90,28 @@ async function prepararAlta(id: string, tel: string) {
   return null
 }
 
+const COLUMNAS_COMPROBANTE_PEDIDO =
+  'id,total,costoEnvio,productos,cliente,telefono,tipoEntrega,coordenadas,direccion,metodoPago,observaciones,puntos_gastados,estado'
+
+async function leerPedidoPorId(db: any, id: string) {
+  return db.from('pedidos').select(COLUMNAS_COMPROBANTE_PEDIDO).eq('id', id).maybeSingle()
+}
+
+function solicitudRepeticionDesde(body: any, extra: any) {
+  return {
+    total: body.total,
+    coordenadas: body.coordenadas,
+    direccion: body.direccion,
+    cliente: String(body.cliente),
+    telefono: String(body.telefono),
+    tipoEntrega: body.tipoEntrega,
+    metodoPago: body.metodoPago,
+    observaciones: body.observaciones ?? '',
+    productos: body.productos,
+    extra: extra ? { id: extra.id, indice: extra.indice, puntos: extra.puntos } : null,
+  }
+}
+
 export async function POST(request: Request) {
   try {
     const ip = obtenerIpCliente(request)
@@ -114,12 +136,14 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Formato de pedido inválido.' }, { status:415 })
     }
     const body = await request.json()
+    const soloRecuperar = body?.soloRecuperar === true
     const extra = body?.extraClub
     const alta = body?.altaClub === true
     // Ningún dato del canje, en particular el PIN, forma parte de pedidos.
     if (body && typeof body === 'object') {
       delete body.extraClub
       delete body.altaClub
+      delete body.soloRecuperar
     }
 
     // ── 2. Validar estructura del payload ─────────────────────────────────────
@@ -151,33 +175,12 @@ export async function POST(request: Request) {
     }
     const supabaseAdmin = obtenerSupabaseAdmin()
 
-    // ── 2B. CANDADO DE EMERGENCIA DE /carta: si el admin lo cerró, no entra
-    // ningún pedido desde la carta aunque el turno esté abierto. La tienda y
-    // el POS/mostrador siguen funcionando normalmente.
-    const vieneDeCarta =
-      body.origen === 'carta' ||
-      String(body.id || '').startsWith('carta-') ||
-      String(body.observaciones || '').includes('[carta]')
-    if (vieneDeCarta && !(await obtenerCartaPedidosHabilitados())) {
-      console.warn('[API Pedido] Intento desde /carta con pedidos bloqueados desde IP:', ip)
-      return NextResponse.json(
-        {
-          error: 'Los pedidos desde la carta están pausados en este momento. Pedilos por WhatsApp o en el local.',
-          motivo: 'carta_bloqueada',
-        },
-        { status: 403 }
-      )
-    }
-
     // ── 3. IDEMPOTENCIA: Evitar duplicados por doble-clic o reintento de red ──
     // La misma consulta existente trae los importes persistidos para devolver un
     // comprobante verificable, sin revelar datos a quien sólo conoce el ID.
     const pedidoId = String(body.id).trim()
-    const { data: pedidoExistente, error: errorPedidoExistente } = await supabaseAdmin
-      .from('pedidos')
-      .select('id,total,costoEnvio,productos,cliente,telefono,tipoEntrega,coordenadas,direccion,metodoPago,observaciones,puntos_gastados,estado')
-      .eq('id', pedidoId)
-      .maybeSingle()
+    const { data: pedidoExistente, error: errorPedidoExistente } =
+      await leerPedidoPorId(supabaseAdmin, pedidoId)
 
     if (errorPedidoExistente) {
       console.error('[API Pedido] Error al verificar pedido existente:', errorPedidoExistente.message)
@@ -188,18 +191,7 @@ export async function POST(request: Request) {
     }
 
     if (pedidoExistente) {
-      const repeticion = validarRepeticionPedido(pedidoExistente, {
-        total: body.total,
-        coordenadas: body.coordenadas,
-        direccion: body.direccion,
-        cliente: String(body.cliente),
-        telefono: String(body.telefono),
-        tipoEntrega: body.tipoEntrega,
-        metodoPago: body.metodoPago,
-        observaciones: body.observaciones ?? '',
-        productos: body.productos,
-        extra: extra ? { id: extra.id, indice: extra.indice, puntos: extra.puntos } : null,
-      })
+      const repeticion = validarRepeticionPedido(pedidoExistente, solicitudRepeticionDesde(body, extra))
       if (!repeticion) {
         return NextResponse.json(
           {
@@ -223,6 +215,29 @@ export async function POST(request: Request) {
         recompensa: repeticion.recompensa,
         referencia,
       })
+    }
+
+    // ── 3B. CANDADO DE EMERGENCIA DE /carta: si el admin lo cerró, no entra
+    // ningún pedido NUEVO desde la carta aunque el turno esté abierto. La
+    // tienda y el POS/mostrador siguen funcionando. Una repetición ya
+    // registrada arriba sí devuelve su comprobante: deshabilitar la carta
+    // después del alta no debe dejar al cliente sin poder recuperarlo.
+    if (soloRecuperar) {
+      return NextResponse.json({ error: 'No encontramos ese pedido registrado. Consultá al local antes de volver a pedir.' }, { status: 404 })
+    }
+    const vieneDeCarta =
+      body.origen === 'carta' ||
+      String(body.id || '').startsWith('carta-') ||
+      String(body.observaciones || '').includes('[carta]')
+    if (vieneDeCarta && !(await obtenerCartaPedidosHabilitados())) {
+      console.warn('[API Pedido] Intento desde /carta con pedidos bloqueados desde IP:', ip)
+      return NextResponse.json(
+        {
+          error: 'Los pedidos desde la carta están pausados en este momento. Pedilos por WhatsApp o en el local.',
+          motivo: 'carta_bloqueada',
+        },
+        { status: 403 }
+      )
     }
 
     // ── 4. BLINDAJE DE TURNOS: Verificar en tiempo real que el local esté ABIERTO
@@ -467,6 +482,45 @@ export async function POST(request: Request) {
     // Solo club_pedido_carta puede descontar puntos al adjuntar un extra.
     const totalPuntosAGastar = 0
 
+    // Carrera entre envíos concurrentes: si el INSERT (o la RPC de canje)
+    // choca contra la PK, otra solicitud ya registró este mismo intento.
+    // Se relee la fila ganadora y, sólo si el contenido coincide, se
+    // devuelve el mismo comprobante sin insertar ni canjear de nuevo. Si
+    // no hay fila, el 23505 era de otra restricción y no cuenta como éxito.
+    const recuperarComprobanteTrasChoque = async (): Promise<NextResponse | null> => {
+      const { data: ganador, error: errorLectura } = await leerPedidoPorId(supabaseAdmin, pedidoId)
+      if (errorLectura) {
+        console.error('[API Pedido] Error al releer tras conflicto de unicidad:', errorLectura.message)
+        return NextResponse.json(
+          { error: 'No pudimos verificar si el pedido ya fue registrado. Reintentá sin cambiar el pedido.' },
+          { status: 503 }
+        )
+      }
+      if (!ganador) return null
+      const repeticion = validarRepeticionPedido(ganador, solicitudRepeticionDesde(body, extra))
+      if (!repeticion) {
+        return NextResponse.json(
+          {
+            error: 'No pudimos verificar el registro. Revisá los datos del pedido e intentá de nuevo.',
+            motivo: 'conflicto_pedido',
+          },
+          { status: 409 }
+        )
+      }
+      const referencia = alta && telClub ? await prepararAlta(pedidoId, telClub) : null
+      return NextResponse.json({
+        ok: true,
+        id: pedidoId,
+        yaProcesado: true,
+        total: repeticion.total,
+        subtotal: repeticion.subtotal,
+        costoEnvio: repeticion.costoEnvio,
+        productos: repeticion.productos,
+        recompensa: repeticion.recompensa,
+        referencia,
+      })
+    }
+
     // Un pedido de PRUEBA no acredita puntos reales: el turno de prueba está
     // para probar el sistema, no para regalar Chefsitos. El turno se lee de
     // la tabla turnos (el mismo dato que usa el POS) y el body puede marcar
@@ -527,6 +581,10 @@ export async function POST(request: Request) {
         premio: extra.id, precio_pts: extra.puntos, indice: extra.indice,
       })
       if (error || !data) {
+        if (error?.code === '23505') {
+          const recuperado = await recuperarComprobanteTrasChoque()
+          if (recuperado) return recuperado
+        }
         const mensaje = error?.message === 'EXTRA_INCOMPATIBLE' ? 'Este extra no está disponible para ese plato.'
           : error?.message === 'SESION' ? 'Volvé a iniciar sesión para canjear.'
           : error?.message === 'PEDIDO_INVALIDO' ? 'Este pedido no admite el extra. Revisá el carrito.'
@@ -534,13 +592,28 @@ export async function POST(request: Request) {
           : error ? traducirErrorPuntos(error).mensaje : 'No pudimos confirmar el canje.'
         return NextResponse.json({ error: mensaje }, { status: error?.code==='P0001' ? 409 : 503 })
       }
+      // La RPC 037 serializa por ticket. Una carrera puede resolverse con
+      // éxito y repetido=true sin pasar por el manejo de errores 23505.
+      if (data.repetido === true) {
+        return await recuperarComprobanteTrasChoque() ?? NextResponse.json(
+          { error: 'No pudimos verificar el canje. Reintentá sin cambiar el pedido.' },
+          { status: 503 }
+        )
+      }
       recompensa = data
     } else {
       const { error: insertError } = await supabaseAdmin.from('pedidos').insert(payload)
 
       if (insertError) {
+        if (insertError.code === '23505') {
+          const recuperado = await recuperarComprobanteTrasChoque()
+          if (recuperado) return recuperado
+        }
         console.error('[API Pedido] Error al insertar:', insertError.message)
-        return NextResponse.json({ error: insertError.message }, { status: 500 })
+        return NextResponse.json(
+          { error: 'No pudimos registrar el pedido. Reintentá sin cambiar el pedido.' },
+          { status: 500 }
+        )
       }
     }
     const referencia = alta && telClub && !esPedidoPrueba ? await prepararAlta(pedidoId, telClub) : null

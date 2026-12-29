@@ -533,7 +533,7 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
 
   // ── Función auxiliar: enviar acciones al servidor (con reintento automático) ─────
 
-  const enviarAccionPedido = async (payload: any): Promise<{ offline: boolean }> => {
+  const enviarAccionPedido = async (payload: any): Promise<{ offline: boolean; idempotente?: boolean }> => {
     const MAX_INTENTOS = 2
     const TIMEOUT_MS = 12_000
     let ultimoError: any = null
@@ -551,6 +551,11 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
         window.clearTimeout(timer)
 
         if (respuesta.ok) {
+          if (payload.accion === 'crear') {
+            const alta = await respuesta.json().catch(() => null)
+            if (alta?.ok !== true) throw new Error('No pudimos verificar el alta. Reintentá sin cambiar el pedido.')
+            return { offline: false, idempotente: alta.idempotente === true }
+          }
           return { offline: false }
         }
 
@@ -624,6 +629,12 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
 
     try {
       const resultadoEnvio = await enviarAccionPedido({ accion: 'crear', pedido: pedidoConTurno })
+      if (resultadoEnvio.idempotente) {
+        // La comanda ya pudo avanzar. No reponer el estado inicial ni sonar otra vez.
+        delete cambiosLocalesRef.current[pedidoConTurno.id]
+        void mutateSWR().catch(() => { /* el respaldo de SWR vuelve a sincronizar */ })
+        return { ok: true, offline: false }
+      }
 
       // Confirmado en servidor o resguardado en la cola offline: recién ahora
       // lo publicamos en el estado local para no mostrar ni imprimir comandas fantasma.

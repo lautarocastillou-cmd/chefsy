@@ -91,6 +91,7 @@ export function useFormularioPedido({ pedidoInicial, onClose }: PropsUseFormular
   const [error, setRawError] = useState('')
   const [enviando, setEnviando] = useState(false)
   const enviandoRef = useRef(false)
+  const altaPendiente = useRef<{ firma: string; id: string } | null>(null)
   const errorTimeoutRef = React.useRef<NodeJS.Timeout | null>(null)
   useEffect(() => () => {
     if (errorTimeoutRef.current) clearTimeout(errorTimeoutRef.current)
@@ -610,6 +611,7 @@ export function useFormularioPedido({ pedidoInicial, onClose }: PropsUseFormular
   }
 
   const cancelar = () => {
+    altaPendiente.current = null
     if (onClose) {
       onClose()
     } else {
@@ -679,7 +681,7 @@ export function useFormularioPedido({ pedidoInicial, onClose }: PropsUseFormular
 
       const nuevoPedido: Pedido = {
         ...(pedidoInicial || {}),
-        id: pedidoInicial?.id || generarId(),
+        id: pedidoInicial?.id || '',
         cliente: cliente.trim(),
         telefono: telefono.trim() || 'Sin especificar',
         tipoEntrega,
@@ -713,6 +715,16 @@ export function useFormularioPedido({ pedidoInicial, onClose }: PropsUseFormular
           return
         }
       } else {
+        // Los IDs de línea y los relojes se regeneran al pulsar Guardar.
+        // Conservar el ID del alta si el operador reintenta tras un corte.
+        const firma = JSON.stringify([
+          nuevoPedido.cliente, nuevoPedido.telefono, tipoEntrega, nuevoPedido.direccion,
+          nuevoPedido.coordenadas, nuevoPedido.observaciones, metodoPago, totalCalculado,
+          nuevoPedido.costoEnvio, nuevoPedido.montoEfectivo, nuevoPedido.montoTransferencia,
+          nuevoPedido.montoTarjeta, productosParseados.map(p => [p.idCatalogo, p.nombre, p.cantidad, p.precio]),
+        ])
+        if (altaPendiente.current?.firma !== firma) altaPendiente.current = { firma, id: generarId() }
+        nuevoPedido.id = altaPendiente.current.id
         const resultado = await agregarPedido(nuevoPedido)
         if (!resultado.ok) {
           setError(

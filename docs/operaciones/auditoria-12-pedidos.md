@@ -1,6 +1,6 @@
 # Bloque 12 · Pedidos y ventas
 
-**28/12/2026 · 12.1 implementado y auditado localmente sobre 6788b9f.** Pendientes revisión final, commit, despliegue y prueba en dispositivo. [Metodología y próximos bloques](../hoja-de-ruta-refuerzo.md).
+**28/12/2026 · 12.1 en main con ef7d2ee y a03bd07.** 12.2 auditado localmente sobre a03bd07. Pendientes verificación final de DeepSeek, publicación de 12.2 y prueba en dispositivo. [Metodología y próximos bloques](../hoja-de-ruta-refuerzo.md).
 
 La revisión sigue el código de Carta, Tienda, alta del pedido, recepción por el personal y cambio de pago. Los hallazgos describen ramas del código. Falta reproducirlos en integración y conciliar el cierre. Tampoco se comprobó la configuración de disparadores de la base desplegada.
 
@@ -41,6 +41,19 @@ Antes de cerrar, probar el diálogo en Carta y Tienda desde teléfono, incluyend
 **Riesgo alto.** En el alta pública sin extra, dos lecturas previas pueden encontrar el ID libre. Si una inserción gana, la otra puede devolver 500 por unicidad (route de tienda, 189–200 y 576–580). La lectura previa ignora su error y sólo compara ID. El alta administrativa (route de admin/pedidos, 389–395 y 428–434) trata cualquier 23505 como éxito. El canje usa la RPC separada `club_pedido_carta`.
 
 Probar en paralelo el mismo intento, el mismo ID con contenido distinto, un conflicto de otra restricción y una lectura fallida. Comparar datos estables, excluyendo hora, token e IDs efímeros de renglones. Verificar que sólo la repetición equivalente reciba el mismo comprobante. Comprobar recarga tras corte porque las claves de intento de Carta y Tienda viven en referencias de React. Verificar el caso de carta deshabilitada entre alta y reintento. Exigir una venta, un débito como máximo y una sola comanda.
+
+### Resultado de la revisión 12.2 del 28/12
+
+DeepSeek incorporó relectura tras 23505, comparación del pedido, bloqueo inmediato de doble clic y conservación del intento por pestaña. Astra añadió siete pruebas. En la primera ronda tres casos fallaron antes de corregirlos. Dos POST concurrentes de caja seguidos de una repetición generaban tres avisos. El POS admitía datos distintos bajo el mismo ID. La RPC de extras podía marcar una repetición como exitosa sin verificar el detalle de la fila ganadora.
+
+- Las pruebas lanzan dos POST con una barrera que asegura ambas lecturas antes del primer insert. La base y los débitos son simulados. Se verifican una alta efectiva, un débito por canje y un aviso de caja. La migración 037 permite devolver `repetido: true` sin error SQL. En ese caso también se recupera y contrasta el comprobante guardado.
+- POS compara notas, destino, desglose de pago, tipo de turno y precios por renglón. Admite el teléfono predeterminado «Sin especificar». Reutiliza el ID al reintentar el mismo formulario abierto. Si ya se registró, sincroniza el listado sin volver a despachar el alta ni tocar la campana.
+- Tienda y Carta conservan la aceptación tras varias recargas con la misma firma. El intento se guarda en sessionStorage sin PIN ni datos personales en claro. La huella sirve para identificar un intento, nunca para autenticar. Carta ofrece recuperar un intento con el local cerrado. Si el local reabre durante esa solicitud, el modo de sólo recuperación sigue sin insertar.
+- Una compra normal conserva las cinco lecturas y una escritura del caso simulado. Caja solicita más columnas en la consulta previa. Una colisión o una RPC repetida requieren relectura y el POS revalida su listado tras recuperar un alta. No se añadió polling ni SQL.
+
+Verificación local de 17/17 pruebas en 12.2, 19/19 en 12.1 y 586/586 en el árbol compartido. Tipos, ESLint sin errores y build correctos. El CI incluye la nueva suite.
+
+**Pendiente en campo.** Cortar la conexión tras guardar, reintentar dos veces con la misma compra y verificar pantalla, panel, saldo y una única impresión física. Probar Carta cerrada y cambio de turno. La recuperación depende de conservar la misma firma, pestaña y almacenamiento. POS conserva el ID mientras sigue abierto el formulario. Un canje requiere sesión vigente. No se probaron PostgreSQL real, navegador ni impresora. Para revertir, desplegar juntos cliente y API del cierre 12.1. Mantener separado el trabajo de OSRM.
 
 ## 12.3 · Recepción en el local
 

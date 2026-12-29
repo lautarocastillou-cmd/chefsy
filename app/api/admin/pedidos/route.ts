@@ -19,9 +19,14 @@ import { verificarYAutoDesactivarPromoFlashServidor } from '@/lib/promo-flash-se
 import { desglosarPagoPedido } from '@/lib/pagos-desglose'
 import { coincideIfNoneMatch, crearEtag } from '@/lib/http-etag'
 import { marcarItemsSinChefsitos } from '@/lib/puntos-combos-servidor'
+import { repeticionAdminEquivalente } from '@/lib/pedido-compra'
 
 const TIPOS_ENTREGA_VALIDOS = ['delivery', 'retiro', 'mostrador', 'consumo_local']
 const METODOS_PAGO_VALIDOS = ['efectivo', 'tarjeta', 'transferencia', 'mixto', 'sin_especificar', 'puntos']
+
+// Columnas estables para comparar un reintento de alta con la fila ya guardada.
+const COLUMNAS_COMPARACION_ADMIN =
+  'id,total,costoEnvio,cliente,telefono,tipoEntrega,metodoPago,observaciones,productos,estado,puntos_gastados,direccion,coordenadas,montoEfectivo,montoTransferencia,montoTarjeta,es_prueba,turno_tipo'
 
 function validarPedidoParaCrear(pedido: any): string | null {
   if (!pedido || typeof pedido !== 'object') return 'El pedido es requerido y debe ser un objeto.'
@@ -302,7 +307,9 @@ export async function POST(request: Request) {
 
   // Solo se avisa si la operación salió bien. Un 4xx/5xx no cambió nada
   // y avisar haría refetchear al panel para nada.
-  if (respuesta.ok && idPedido) {    await notificarCambioPedido(idPedido, tipo)
+  if (respuesta.ok && idPedido) {
+    if (tipo === 'insert' && (await respuesta.clone().json()).idempotente === true) return respuesta
+    await notificarCambioPedido(idPedido, tipo)
   }
 
   return respuesta
@@ -384,13 +391,30 @@ async function procesarPOST(request: Request) {
 
         // Idempotencia previa: si el cliente reintentó tras un corte de red cuando el
         // insert anterior ya había impactado, devolvemos ok sin duplicar puntos ni fallar.
-        const { data: pedidoExistente } = await supabaseAdmin
+        const { data: pedidoExistente, error: errorLecturaPrevia } = await supabaseAdmin
           .from('pedidos')
-          .select('id')
+          .select(COLUMNAS_COMPARACION_ADMIN)
           .eq('id', payload.id)
           .maybeSingle()
 
+        if (errorLecturaPrevia) {
+          console.error('[API Pedidos] Error al verificar pedido existente:', errorLecturaPrevia.message)
+          return NextResponse.json(
+            { error: 'No pudimos verificar si el pedido ya fue registrado. Reintentá sin cambiar el pedido.' },
+            { status: 503 }
+          )
+        }
+
         if (pedidoExistente) {
+          if (!repeticionAdminEquivalente(pedidoExistente, payload)) {
+            return NextResponse.json(
+              {
+                error: 'Ya existe un pedido con ese ID y datos diferentes. Revisá el pedido antes de continuar.',
+                motivo: 'conflicto_pedido',
+              },
+              { status: 409 }
+            )
+          }
           console.info(`[API Pedidos] Creación idempotente: el pedido ${payload.id} ya existía en BD.`)
           return NextResponse.json({ ok: true, idempotente: true })
         }
@@ -428,10 +452,39 @@ async function procesarPOST(request: Request) {
           .insert(payload)
 
         if (error) {
-          // Carrera de doble envío / reintento concurrente sobre la misma PK
+          // Carrera de doble envío: otra solicitud pudo registrar el mismo
+          // ID primero. Sólo es idempotente si la fila ganadora coincide en
+          // los datos estables; un 23505 de otra restricción no es éxito.
           if ((error as any)?.code === '23505') {
-            console.info(`[API Pedidos] Creación idempotente tras conflicto 23505 para pedido ${payload.id}.`)
-            return NextResponse.json({ ok: true, idempotente: true })
+            const { data: ganador, error: errorLectura } = await supabaseAdmin
+              .from('pedidos')
+              .select(COLUMNAS_COMPARACION_ADMIN)
+              .eq('id', payload.id)
+              .maybeSingle()
+            if (errorLectura) {
+              console.error('[API Pedidos] Error al releer tras conflicto 23505:', errorLectura.message)
+              return NextResponse.json(
+                { error: 'No pudimos verificar si el pedido ya fue registrado. Reintentá sin cambiar el pedido.' },
+                { status: 503 }
+              )
+            }
+            if (ganador && repeticionAdminEquivalente(ganador, payload)) {
+              console.info(`[API Pedidos] Creación idempotente tras conflicto 23505 para pedido ${payload.id}.`)
+              return NextResponse.json({ ok: true, idempotente: true })
+            }
+            if (ganador) {
+              return NextResponse.json(
+                {
+                  error: 'Ya existe un pedido con ese ID y datos diferentes. Revisá el pedido antes de continuar.',
+                  motivo: 'conflicto_pedido',
+                },
+                { status: 409 }
+              )
+            }
+            return NextResponse.json(
+              { error: 'No se pudo registrar el pedido por un conflicto de datos. Revisá el pedido e intentá de nuevo.' },
+              { status: 500 }
+            )
           }
           console.error('[API Pedidos] Error al insertar pedido:', error)
           throw error

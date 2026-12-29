@@ -2,7 +2,18 @@
 
 import RespaldoWhatsApp from '@/components/tienda/RespaldoWhatsApp'
 import { esRespuestaRecotizacion, idPedidoCarta, validarComprobantePedido, type RecotizacionPrecioCliente } from '@/lib/confirmacion-compra'
-import { redondearPesos, subtotalLineaPedido, totalPedido } from '@/lib/pedido-compra'
+import {
+  almacenamientoSesionSeguro,
+  guardarIntentoPersistido,
+  huellaIntentoPedido,
+  leerIntentoPersistido,
+  prepararIntentoCompra,
+  type AceptacionIntentoPersistida,
+  limpiarIntentoPersistido,
+  redondearPesos,
+  subtotalLineaPedido,
+  totalPedido,
+} from '@/lib/pedido-compra'
 
 import React, { useEffect, useMemo, useState } from 'react'
 import {
@@ -146,8 +157,22 @@ export default function ModalPedidoCarta({
   const [seleccion, elegir] = useState<SeleccionExtra | null>(null)
   const [sugerido, sugerir] = useState('')
   const [editoNombre, editarNombre] = useState(false)
+  const CLAVE_INTENTO_CARTA = 'chefsy-intento-carta'
   const intento = React.useRef<{id:string; firma:string} | null>(null)
-  const aceptacionPendiente = React.useRef<{firma:string; aceptacion:RecotizacionPrecioCliente} | null>(null)
+  const aceptacionPendiente = React.useRef<{firma:string; aceptacion: AceptacionIntentoPersistida} | null>(null)
+  const [hayIntento, setHayIntento] = useState(false)
+  useEffect(() => {
+    if (abierto) setHayIntento(Boolean(intento.current || leerIntentoPersistido(almacenamientoSesionSeguro(), CLAVE_INTENTO_CARTA)))
+  }, [abierto])
+  const envioEnCurso = React.useRef(false)
+  const persistirIntentoCartaSinAceptacion = () => {
+    const actual = intento.current
+    if (!actual) return
+    guardarIntentoPersistido(almacenamientoSesionSeguro(), CLAVE_INTENTO_CARTA, {
+      id: actual.id,
+      huella: huellaIntentoPedido(actual.firma),
+    })
+  }
   const { resumen:club, error:errorClub, recargar } = useClubCompra(abierto && paso!=='listo',true)
   const socio = club?.cuenta ?? null
   const registro = alta && !socio
@@ -248,6 +273,8 @@ export default function ModalPedidoCarta({
   const quitar = () => {
     elegir(null); sugerir(''); cambiarAlta(false); intento.current=null
     setRecotizacion(null); setPinClub(''); aceptacionPendiente.current=null
+    setHayIntento(false)
+    limpiarIntentoPersistido(almacenamientoSesionSeguro(), CLAVE_INTENTO_CARTA)
     try { sessionStorage.removeItem(elegirEnCarta); sessionStorage.removeItem(borradorCarta) } catch { /* sin almacenamiento */ }
     onVaciar()
   }
@@ -287,7 +314,7 @@ export default function ModalPedidoCarta({
   }
 
   const construirYEnviar = async (aceptacionSolicitada: RecotizacionPrecioCliente | null) => {
-    if (enviando || bandeja.length === 0 || (!club && !errorClub)) return
+    if (enviando || envioEnCurso.current || bandeja.length === 0 || (!club && !errorClub)) return
 
     const nombreLimpio = nombreVisible.trim()
     const telefonoLimpio = telefonoVisible.trim()
@@ -309,7 +336,7 @@ export default function ModalPedidoCarta({
       setErrorEnvio('Ingresá tu PIN de 4 dígitos para confirmar el extra.')
       return
     }
-    if (!turnoAbiertoVivo) {
+    if (!turnoAbiertoVivo && !hayIntento) {
       setErrorEnvio(
         !cartaHabilitadaViva
           ? 'Los pedidos desde la carta están pausados en este momento. Pedilos por WhatsApp o en el local.'
@@ -359,24 +386,30 @@ export default function ModalPedidoCarta({
     const envioSnapshot = costoEnvio
 
     const firma = JSON.stringify([itemsSnapshot,nombreLimpio,telefonoLimpio,tipoEntrega,direccionCompleta,coordenadas,metodoPago,notaPedido,envioSnapshot,seleccion,registro])
-    try {
-      if (aceptacionSolicitada && intento.current?.firma !== firma) {
-        setRecotizacion(null)
-        aceptacionPendiente.current = null
-        setErrorEnvio('Cambió el pedido. Revisá el resumen y volvé a confirmar.')
-        return
-      }
-      if (intento.current?.firma!==firma) {
-        intento.current = {id:idPedidoCarta(),firma}
-        if (aceptacionPendiente.current?.firma !== firma) aceptacionPendiente.current = null
-      }
-    } catch {
-      setErrorEnvio('Este navegador no permite preparar el pedido. Abrí la carta en Safari o Chrome.')
+    const almacenamientoIntento = almacenamientoSesionSeguro()
+    const intentoPersistido = leerIntentoPersistido(almacenamientoIntento, CLAVE_INTENTO_CARTA)
+    const mismoIntento = intento.current?.firma === firma || intentoPersistido?.huella === huellaIntentoPedido(firma)
+    if ((aceptacionSolicitada || !turnoAbiertoVivo) && !mismoIntento) {
+      setRecotizacion(null)
+      aceptacionPendiente.current = null
+      setErrorEnvio(turnoAbiertoVivo ? "Cambió el pedido. Revisá el resumen y volvé a confirmar." : "Para recuperar el pedido usá los mismos datos del envío anterior.")
       return
     }
-    const aceptacion = aceptacionSolicitada ??
-      (aceptacionPendiente.current?.firma === firma ? aceptacionPendiente.current.aceptacion : null)
-    if (aceptacionSolicitada) aceptacionPendiente.current = { firma, aceptacion: aceptacionSolicitada }
+    const generarIdCarta = () => {
+      try { return idPedidoCarta() } catch { return "" }
+    }
+    const pendiente = prepararIntentoCompra(
+      intentoPersistido, firma, generarIdCarta, intento.current,
+      aceptacionSolicitada ?? (aceptacionPendiente.current?.firma === firma ? aceptacionPendiente.current.aceptacion : null)
+    )
+    if (!pendiente.id) {
+      setErrorEnvio("Este navegador no permite preparar el pedido. Abrí la carta en Safari o Chrome.")
+      return
+    }
+    intento.current = { firma, id: pendiente.id }
+    guardarIntentoPersistido(almacenamientoIntento, CLAVE_INTENTO_CARTA, pendiente)
+    const aceptacion = pendiente.aceptacion
+    aceptacionPendiente.current = aceptacion ? { firma, aceptacion } : null
     const envioEnviado = aceptacion ? aceptacion.costoEnvio : envioSnapshot
     const totalEnviado = aceptacion ? aceptacion.total : totalPedido(subtotalSnapshot, envioEnviado)
     const nuevoId = intento.current.id
@@ -402,6 +435,7 @@ export default function ModalPedidoCarta({
       total: totalEnviado,
       ...(aceptacion ? { aceptacionPrecio: { token: aceptacion.token, total: aceptacion.total } } : {}),
       origen: 'carta',
+      ...(!turnoAbiertoVivo ? { soloRecuperar: true } : {}),
       altaClub: registro,
       extraClub: extra && seleccion ? {id:extra.id,puntos:extra.precioPuntos,pin,
         indice:itemsSnapshot.findIndex(item=>item.clave===seleccion.clave)} : undefined,
@@ -414,6 +448,8 @@ export default function ModalPedidoCarta({
       archivado: false,
     }
 
+    setHayIntento(true)
+    envioEnCurso.current = true
     setEnviando(true)
     try {
       const res = await fetch(extra ? '/api/puntos/pedido' : '/api/tienda/pedido', {
@@ -429,7 +465,9 @@ export default function ModalPedidoCarta({
         if (res.status === 409 && esRespuestaRecotizacion(data)) {
           setRecotizacion(data.recotizacion)
           setErrorEnvio(null)
-          if (aceptacionSolicitada) aceptacionPendiente.current = null
+          aceptacionPendiente.current = null
+          persistirIntentoCartaSinAceptacion()
+          envioEnCurso.current = false
           setEnviando(false)
           return
         }
@@ -443,6 +481,7 @@ export default function ModalPedidoCarta({
         }
         setErrorEnvio(msg)
         if (extra && (res.status===409 || res.status===403)) recargar()
+        envioEnCurso.current = false
         setEnviando(false)
         return
       }
@@ -454,6 +493,7 @@ export default function ModalPedidoCarta({
         productos: payloadPedido.productos,
       })) {
         setErrorEnvio('No pudimos verificar el registro. Revisá tu conexión y reintentá sin cambiar el pedido.')
+        envioEnCurso.current = false
         setEnviando(false)
         return
       }
@@ -484,6 +524,7 @@ export default function ModalPedidoCarta({
         })
       )
 
+      envioEnCurso.current = false
       setEnviando(false)
       setRecotizacion(null)
       aceptacionPendiente.current = null
@@ -503,6 +544,7 @@ export default function ModalPedidoCarta({
         } catch { /* La compra ya está registrada aunque el navegador bloquee el canal. */ }
       }
     } catch {
+      envioEnCurso.current = false
       setEnviando(false)
       setErrorEnvio('No pudimos verificar el registro. Revisá tu conexión y reintentá sin cambiar el pedido.')
     }
@@ -672,11 +714,11 @@ export default function ModalPedidoCarta({
                   </button>
                   <button
                     type="button"
-                    disabled={!turnoAbiertoVivo || (!club && !errorClub) || (!!seleccion && !extra)}
+                    disabled={(!turnoAbiertoVivo && !hayIntento) || (!club && !errorClub) || (!!seleccion && !extra)}
                     onClick={() => setPaso('datos')}
                     className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-[#2A6348] px-4 py-3 text-sm font-bold text-white hover:bg-[#22503a] shadow-sm cursor-pointer disabled:bg-stone-300 disabled:text-stone-500 disabled:cursor-not-allowed"
                   >
-                    <span>{turnoAbiertoVivo ? 'Continuar' : 'Local cerrado'}</span>
+                    <span>{turnoAbiertoVivo ? 'Continuar' : hayIntento ? 'Revisar intento anterior' : 'Local cerrado'}</span>
                   </button>
                 </div>
               </>
@@ -1010,6 +1052,7 @@ export default function ModalPedidoCarta({
                     setRecotizacion(null)
                     setErrorEnvio(null)
                     aceptacionPendiente.current = null
+                    persistirIntentoCartaSinAceptacion()
                   }}
                   className="w-full rounded-xl border border-amber-300 bg-white px-3.5 py-2 text-xs font-bold text-amber-950 disabled:opacity-50 cursor-pointer"
                 >
@@ -1033,7 +1076,7 @@ export default function ModalPedidoCarta({
 
             <button
               type="submit"
-              disabled={enviando || !!recotizacion || !turnoAbiertoVivo || (!club && !errorClub) || (!!seleccion && !extra)}
+              disabled={enviando || !!recotizacion || (!turnoAbiertoVivo && !hayIntento) || (!club && !errorClub) || (!!seleccion && !extra)}
               className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-[#2A6348] hover:bg-[#22503a] px-4 py-3.5 text-sm font-extrabold text-white shadow-sm transition-colors cursor-pointer disabled:bg-stone-300 disabled:text-stone-500 disabled:cursor-not-allowed"
             >
               {enviando ? (
@@ -1043,7 +1086,7 @@ export default function ModalPedidoCarta({
               )}
               <span>
                 {!turnoAbiertoVivo
-                  ? 'Local cerrado'
+                  ? (hayIntento ? 'Recuperar comprobante' : 'Local cerrado')
                   : recotizacion
                     ? 'Confirmá el total actualizado'
                     : enviando

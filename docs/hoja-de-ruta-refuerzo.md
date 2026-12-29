@@ -1,6 +1,6 @@
 # Chefsy · Refuerzo del sistema
 
-Inicio el 26/12/2026 sobre `main@6788b9f`. **En curso, bloque 12.** El 28/12 se completó la auditoría local de 12.1. Pendiente verificación final de DeepSeek antes del commit. Sigue 12.2.
+Inicio el 26/12/2026 sobre `main@6788b9f`. **En curso, bloque 12.** 12.1 ya está en main (`ef7d2ee`, `a03bd07`). El 28/12 Astra auditó y corrigió 12.2. Pendiente verificación final de DeepSeek y commit. Sigue 12.3, recepción en el local.
 
 El respaldo OSRM propio (11C.1) sigue en pausa por decisión del propietario. Conservar sus cambios locales separados hasta que pida retomarlo. Ver [estado de OSRM](../infra/osrm/README.md). Mantener también apagados ETA experimental, perfil 0.80 y entrega automática.
 
