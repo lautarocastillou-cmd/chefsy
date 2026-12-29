@@ -553,6 +553,9 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
         window.clearTimeout(timer)
 
         if (respuesta.ok) {
+          if (payload.accion === 'finalizar_turno' && (await respuesta.json().catch(() => null))?.ok !== true) {
+            throw new Error('El servidor no confirmó el cierre. Revisá el turno.')
+          }
           if (payload.accion === 'crear') {
             const alta = await respuesta.json().catch(() => null)
             if (alta?.ok !== true) throw new Error('No pudimos verificar el alta. Reintentá sin cambiar el pedido.')
@@ -570,7 +573,7 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
         // Reintentar solo fallos transitorios del servidor/edge (5xx, 408, 429)
         const esTransitorio =
           respuesta.status >= 500 || respuesta.status === 408 || respuesta.status === 429
-        if (esTransitorio && intento + 1 < MAX_INTENTOS) {
+        if (payload.accion !== 'finalizar_turno' && esTransitorio && intento + 1 < MAX_INTENTOS) {
           await new Promise((resolve) => setTimeout(resolve, 500 * (intento + 1)))
           continue
         }
@@ -579,6 +582,8 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
       } catch (e: any) {
         window.clearTimeout(timer)
         ultimoError = e
+        // Un cierre diferido podría desactivar el turno siguiente.
+        if (payload.accion === 'finalizar_turno') throw e
 
         const esErrorDeRed =
           !navigator.onLine ||
@@ -882,9 +887,9 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
   ) => {
     const cambiosPago: Partial<Pedido> = {
       metodoPago: metodoPago as any,
-      ...(montos?.montoEfectivo !== undefined ? { montoEfectivo: montos.montoEfectivo } : {}),
-      ...(montos?.montoTransferencia !== undefined ? { montoTransferencia: montos.montoTransferencia } : {}),
-      ...(montos?.montoTarjeta !== undefined ? { montoTarjeta: montos.montoTarjeta } : {}),
+      montoEfectivo: metodoPago === 'mixto' ? montos?.montoEfectivo ?? 0 : undefined,
+      montoTransferencia: metodoPago === 'mixto' ? montos?.montoTransferencia ?? 0 : undefined,
+      montoTarjeta: metodoPago === 'mixto' ? montos?.montoTarjeta ?? 0 : undefined,
     }
     cambiosLocalesRef.current[id] = {
       timestamp: Date.now(),
@@ -999,6 +1004,7 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
       // Al cerrar turno, todos los pedidos activos del panel corresponden al turno actual
       const pedidosDelTurnoActual = todosPedidosActivos
       const idsDelTurno = pedidosDelTurnoActual.map((p) => p.id)
+      const turnoCerrado = { activo: false, cajaInicial: 0, fechaInicio: null, tipoTurno: 'noche' as TipoTurno }
 
       if (idsDelTurno.length > 0) {
         const validos = pedidosDelTurnoActual.filter((p) => p.estado !== 'cancelado')
@@ -1028,6 +1034,8 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
           accion: 'finalizar_turno',
           ids: idsDelTurno,
           snapshot: {
+            fecha: obtenerFechaNegocio(),
+            inicioTurno: estadoTurno?.fechaInicio,
             turno_tipo: tipoTurnoActual,
             facturacion_neta,
             efectivo_ventas,
@@ -1045,6 +1053,15 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
             monto_cancelados,
           },
         })
+      } else {
+        const res = await fetch('/api/admin/turno', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(turnoCerrado),
+        })
+        if (!res.ok || (await res.json().catch(() => null))?.ok !== true) {
+          throw new Error('El servidor no confirmó el cierre del turno vacío.')
+        }
       }
 
       // Solo eliminar del contexto los pedidos del turno que se cerró
@@ -1052,14 +1069,7 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
       const pedidosRestantes = todosPedidosActivos.filter((p) => !idsDelTurno.includes(p.id))
       despachar({ tipo: 'CARGAR_PEDIDOS', pedidos: pedidosRestantes })
       prevPedidosRef.current = pedidosRestantes
-      import('swr').then((mod) => mod.mutate('pedidosActivos', pedidosRestantes, false))
-
-      const turnoCerrado = { activo: false, cajaInicial: 0, fechaInicio: null, tipoTurno: 'noche' as TipoTurno }
-      await fetch('/api/admin/turno', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(turnoCerrado),
-      })
+      void mutateSWR(pedidosRestantes, false)
       setEstadoTurno(turnoCerrado)
 
       if (tipoTurnoActual === 'prueba') {
@@ -1070,6 +1080,7 @@ function ProveedorPedidosInterno({ children }: { children: ReactNode }) {
     } catch (err) {
       console.error('[Servidor/Supabase] Error al finalizar turno:', err)
       agregarNotificacion('Error al finalizar el turno en la nube. Intente nuevamente.', 'warning')
+      throw err
     }
   }
 

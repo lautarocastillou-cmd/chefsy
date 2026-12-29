@@ -6,6 +6,13 @@ import { obtenerFechaNegocio } from '@/lib/tiempo'
 import { registrarVentaKardex } from '@/lib/stock-motor'
 import { createHash } from 'node:crypto'
 import { verificarTokenFlutter } from '@/lib/auth-flutter'
+import { resolverMontosPago, filtrarPorPagoPrevio } from '@/lib/pagos-desglose'
+
+function convertirPagoConfirmado(valor: unknown): boolean | null {
+  if (typeof valor === 'boolean') return valor
+  if (valor === 0 || valor === 1) return Boolean(valor)
+  return null
+}
 
 // Columnas esenciales para el portal de cadete (excluye ruta_historial para ahorrar 90% de egress)
 const COLUMNAS_PEDIDOS_CADETE = 'id, cliente, direccion, telefono, total, costoEnvio, distanciaKm, metodoPago, pago_confirmado, estado, hora, fecha, productos, observaciones, coordenadas, orden_entrega, en_camino_at, entregado_at, cadete_id, cadete_nombre, tipoEntrega'
@@ -106,7 +113,7 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json()
-    const { accion, id, estado, metodo_pago, metodoPago, pago_confirmado } = body
+    const { accion, id, estado, metodo_pago, metodoPago, pago_confirmado, montoEfectivo, montoTransferencia, montoTarjeta, monto_efectivo, monto_transferencia, monto_tarjeta } = body
 
     if (!id || typeof id !== 'string' || !/^[a-zA-Z0-9_\-]+$/.test(id.trim())) {
       return NextResponse.json({ error: 'ID de pedido inválido o con formato incorrecto' }, { status: 400 })
@@ -118,34 +125,67 @@ export async function POST(request: Request) {
     // 1. Caso: Cambio directo de método de pago o confirmación desde la puerta
     if (accion === 'cambiar_metodo_pago') {
       const metodoFinal = metodo_pago || metodoPago
-      if (metodoFinal && !METODOS_VALIDOS.includes(metodoFinal)) {
+      if (metodoFinal != null && !METODOS_VALIDOS.includes(metodoFinal)) {
         return NextResponse.json({ error: 'Método de pago no reconocido' }, { status: 400 })
+      }
+      let pagoBool: boolean | null = null
+      if (pago_confirmado !== undefined) {
+        pagoBool = convertirPagoConfirmado(pago_confirmado)
+        if (pagoBool === null) {
+          return NextResponse.json({ error: 'pago_confirmado inválido' }, { status: 400 })
+        }
+      }
+      if (!metodoFinal && pagoBool === null) {
+        return NextResponse.json({ error: 'Sin cambios de pago.' }, { status: 400 })
       }
       // El método de pago de un canje de Chefsitos está atado al débito de
       // puntos: si la app lo cambia, al cancelar ya no se devolverían.
-      const { data: pedidoMetodo } = await supabase
+      const { data: pedidoPrevioPago, error: errorLecturaPago } = await supabase
         .from('pedidos')
-        .select('metodoPago')
+        .select('estado,archivado,metodoPago,total,pago_confirmado,montoEfectivo,montoTransferencia,montoTarjeta')
         .eq('id', id)
         .maybeSingle()
-      if (pedidoMetodo?.metodoPago === 'puntos' && metodoFinal) {
+      if (errorLecturaPago) return NextResponse.json({ error: 'No se pudo verificar el pago.' }, { status: 503 })
+      if (pedidoPrevioPago?.archivado || pedidoPrevioPago?.estado === 'cancelado') {
+        return NextResponse.json({ error: 'El pedido está cancelado o archivado.' }, { status: 409 })
+      }
+      if (!pedidoPrevioPago) {
+        return NextResponse.json({ error: 'Pedido no encontrado.' }, { status: 404 })
+      }
+      if (pedidoPrevioPago?.metodoPago === 'puntos' && metodoFinal) {
         return NextResponse.json(
           { error: 'El método de pago de un canje de Chefsitos no se puede cambiar.' },
           { status: 409 }
         )
       }
 
-      const updatePayload: any = {}
-      if (metodoFinal) updatePayload.metodoPago = metodoFinal
-      if (pago_confirmado !== undefined) updatePayload.pago_confirmado = Boolean(pago_confirmado)
+      const metodoEfectivo = metodoFinal ?? pedidoPrevioPago.metodoPago
+      const montosResueltos = resolverMontosPago(metodoEfectivo, pedidoPrevioPago.total, {
+        montoEfectivo: montoEfectivo ?? monto_efectivo ?? pedidoPrevioPago.montoEfectivo,
+        montoTransferencia: montoTransferencia ?? monto_transferencia ?? pedidoPrevioPago.montoTransferencia,
+        montoTarjeta: montoTarjeta ?? monto_tarjeta ?? pedidoPrevioPago.montoTarjeta,
+      })
+      if (!montosResueltos.ok) {
+        return NextResponse.json({ error: montosResueltos.error }, { status: 400 })
+      }
 
-      const { error } = await supabase
-        .from('pedidos')
-        .update(updatePayload)
-        .eq('id', id)
+      const updatePayload: any = { metodoPago: metodoEfectivo, ...montosResueltos.montos }
+      if (pagoBool !== null) updatePayload.pago_confirmado = pagoBool
+
+      const { data: filasPago, error } = await filtrarPorPagoPrevio(
+        supabase.from('pedidos').update(updatePayload).eq('id', id),
+        pedidoPrevioPago
+      ).select('id')
 
       if (error) throw error
-      await notificarCambioPedido(id,'update')
+      if (!filasPago?.length) {
+        return NextResponse.json({ error: 'El método de pago cambió en otra pantalla.' }, { status: 409 })
+      }
+      try {
+        await notificarCambioPedido(id,'update')
+      } catch {
+        // El cambio ya quedó guardado; el panel lo levanta por su respaldo.
+      }
       return NextResponse.json({ ok: true })
     }
 
@@ -161,11 +201,18 @@ export async function POST(request: Request) {
 
     const updatePayload: any = { estado }
     const metodoFinal = metodo_pago || metodoPago
-    if (metodoFinal && METODOS_VALIDOS.includes(metodoFinal)) {
+    if (metodoFinal && !METODOS_VALIDOS.includes(metodoFinal)) {
+      return NextResponse.json({ error: 'Método de pago no reconocido' }, { status: 400 })
+    }
+    if (metodoFinal) {
       updatePayload.metodoPago = metodoFinal
     }
     if (pago_confirmado !== undefined) {
-      updatePayload.pago_confirmado = Boolean(pago_confirmado)
+      const pagoBoolEstado = convertirPagoConfirmado(pago_confirmado)
+      if (pagoBoolEstado === null) {
+        return NextResponse.json({ error: 'pago_confirmado inválido' }, { status: 400 })
+      }
+      updatePayload.pago_confirmado = pagoBoolEstado
     } else if (estado === 'entregado') {
       // Si se marca como entregado y no se especificó lo contrario, se asume cobrado
       updatePayload.pago_confirmado = true
@@ -180,15 +227,30 @@ export async function POST(request: Request) {
       updatePayload.en_camino_at = new Date().toISOString()
     }
 
-    const { data: pedidoPrevio } = await supabase
+    const { data: pedidoPrevio, error: errorLecturaEstado } = await supabase
       .from('pedidos')
-      .select('estado, cadete_id, created_at, cocina_at, listo_at, en_camino_at, entregado_at, metodoPago')
+      .select('estado, archivado, pago_confirmado, cadete_id, created_at, cocina_at, listo_at, en_camino_at, entregado_at, metodoPago, total, montoEfectivo, montoTransferencia, montoTarjeta')
       .eq('id', id)
-      .single()
+      .maybeSingle()
+    if (errorLecturaEstado) return NextResponse.json({ error: 'No se pudo verificar el pedido.' }, { status: 503 })
+    if (!pedidoPrevio) return NextResponse.json({ error: 'Pedido no encontrado.' }, { status: 404 })
+    if (pedidoPrevio.archivado || pedidoPrevio.estado === 'cancelado') return NextResponse.json({ error: 'Pedido fuera de reparto.' }, { status: 409 })
 
     // Un canje conserva «puntos» pase lo que pase: es lo que permite
     // devolver los Chefsitos si el pedido se cancela después.
     if (pedidoPrevio?.metodoPago === 'puntos') delete updatePayload.metodoPago
+
+    if (updatePayload.metodoPago) {
+      const montosEstado = resolverMontosPago(updatePayload.metodoPago, pedidoPrevio?.total, {
+        montoEfectivo: montoEfectivo ?? monto_efectivo ?? pedidoPrevio?.montoEfectivo,
+        montoTransferencia: montoTransferencia ?? monto_transferencia ?? pedidoPrevio?.montoTransferencia,
+        montoTarjeta: montoTarjeta ?? monto_tarjeta ?? pedidoPrevio?.montoTarjeta,
+      })
+      if (!montosEstado.ok) {
+        return NextResponse.json({ error: montosEstado.error }, { status: 400 })
+      }
+      Object.assign(updatePayload, montosEstado.montos)
+    }
 
     // No pisar marcas de tiempo ya guardadas si la app reenvía el mismo
     // estado (por ejemplo, un reintento de red). Sin esto, el cronómetro
@@ -224,8 +286,10 @@ export async function POST(request: Request) {
 
     if(!pedidoPrevio||pedidoPrevio.estado==='cancelado'||(pedidoPrevio.estado==='entregado'&&estado!=='entregado'))
       return NextResponse.json({error:'Este pedido ya no está en reparto.'},{status:409})
-    let cambio=supabase.from('pedidos').update(updatePayload).eq('id',id)
-      .eq('archivado',false).eq('estado',pedidoPrevio.estado)
+    const base = supabase.from('pedidos').update(updatePayload).eq('id', id)
+    let cambio = updatePayload.metodoPago || updatePayload.pago_confirmado !== undefined
+      ? filtrarPorPagoPrevio(base, pedidoPrevio)
+      : base.eq('archivado', false).eq('estado', pedidoPrevio.estado)
     cambio=pedidoPrevio.cadete_id==null?cambio.is('cadete_id',null):cambio.eq('cadete_id',pedidoPrevio.cadete_id)
     const {data:updateData,error}=await cambio.select(COLUMNAS_PEDIDOS_CADETE)
     if(!error&&!updateData?.length)return NextResponse.json({error:'Pedido actualizado en otra pantalla.'},{status:409})
@@ -248,7 +312,11 @@ export async function POST(request: Request) {
     }
 
     invalidarCache('torre_control')
-    await notificarCambioPedido(id,'update')
+    try {
+      await notificarCambioPedido(id,'update')
+    } catch {
+      // El cambio ya quedó guardado; el panel lo levanta por su respaldo.
+    }
     return NextResponse.json({ ok: true, pedido: pedidoAct })
   } catch (error) {
     console.error('[API Pública Pedidos POST] Error:', error)

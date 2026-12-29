@@ -87,6 +87,7 @@ export default function ModalVerificacionCierre({
   const [guardandoArqueo, setGuardandoArqueo] = useState(false)
   const [finalizando, setFinalizando] = useState(false)
   const [mensajeExito, setMensajeExito] = useState<string | null>(null)
+  const [errorCierre, setErrorCierre] = useState<string | null>(null)
 
   useEffect(() => {
     if (!abierto) return
@@ -295,6 +296,8 @@ export default function ModalVerificacionCierre({
   const guardarArqueoEnServidor = async (mostrarToast = true) => {
     if (!fechaTurno) return
     setGuardandoArqueo(true)
+    setErrorCierre(null)
+    setMensajeExito(null)
     try {
       const res = await fetch('/api/admin/cierres-auditoria', {
         method: 'POST',
@@ -311,29 +314,37 @@ export default function ModalVerificacionCierre({
           notas_cajero: notasCajero,
         }),
       })
-      if (res.ok) {
-        onArqueoGuardado?.()
-        if (mostrarToast) {
-          setMensajeExito('Conteo de caja, destino del efectivo y nota guardados para el resumen de la noche.')
-          setTimeout(() => setMensajeExito(null), 3000)
-        }
+      if (!res.ok || (await res.json().catch(() => null))?.ok !== true) {
+        throw new Error('El servidor no confirmó el arqueo.')
+      }
+      onArqueoGuardado?.()
+      if (mostrarToast) {
+        setMensajeExito('Conteo de caja, destino del efectivo y nota guardados para el resumen de la noche.')
+        setTimeout(() => setMensajeExito(null), 3000)
       }
     } catch (e) {
       console.error('Error guardando arqueo:', e)
+      setErrorCierre('No se pudo guardar el arqueo. Revisá los datos antes de cerrar.')
+      return false
     } finally {
       setGuardandoArqueo(false)
     }
+    return true
   }
 
   // Ejecutar cierre final
   const ejecutarCierreFormal = async () => {
+    if (finalizando || guardandoArqueo) return
+    setErrorCierre(null)
     setFinalizando(true)
     try {
       if (fechaTurno && (tieneInputValido || tieneFondoValido || tieneSobreValido || notasCajero.trim())) {
-        await guardarArqueoEnServidor(false)
+        if (!await guardarArqueoEnServidor(false)) return
       }
       await onFinalizarTurno()
       onCerrar()
+    } catch {
+      setErrorCierre('No se pudo confirmar el cierre. Revisá el estado del turno antes de reintentar.')
     } finally {
       setFinalizando(false)
     }
@@ -382,7 +393,8 @@ export default function ModalVerificacionCierre({
         </div>
 
         {/* Mensaje temporal de éxito */}
-        {mensajeExito && (
+        {errorCierre && <p role="alert" className="px-6 py-3 text-sm font-semibold text-red-700 dark:text-red-300">{errorCierre}</p>}
+        {mensajeExito && !errorCierre && (
           <div className="bg-emerald-50 dark:bg-emerald-950/40 border-b border-emerald-200 dark:border-emerald-800/40 px-6 py-2 text-xs font-bold text-emerald-700 dark:text-emerald-300 flex items-center justify-between animate-in fade-in">
             <span className="flex items-center gap-1.5">
               <CheckCircle2 size={14} /> {mensajeExito}

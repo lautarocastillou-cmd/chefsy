@@ -700,9 +700,10 @@ export function useFormularioPedido({ pedidoInicial, onClose }: PropsUseFormular
         created_at: pedidoInicial?.created_at || ahora.toISOString(),
         cocina_at: pedidoInicial ? pedidoInicial.cocina_at : ahora.toISOString(),
         pago_confirmado: pedidoInicial?.pago_confirmado,
-        montoEfectivo: metodoPago === 'mixto' && Number(montoEfectivo) > 0 ? Math.round(Number(montoEfectivo)) : undefined,
-        montoTransferencia: metodoPago === 'mixto' && Number(montoTransferencia) > 0 ? Math.round(Number(montoTransferencia)) : undefined,
-        montoTarjeta: metodoPago === 'mixto' && Number(montoTarjeta) > 0 ? Math.round(Number(montoTarjeta)) : undefined,
+        // En edición, vaciar un medio debe reemplazar su importe anterior.
+        montoEfectivo: metodoPago === 'mixto' ? Math.round(Number(montoEfectivo)) : undefined,
+        montoTransferencia: metodoPago === 'mixto' ? Math.round(Number(montoTransferencia)) : undefined,
+        montoTarjeta: metodoPago === 'mixto' ? Math.round(Number(montoTarjeta)) : undefined,
       }
 
       if (pedidoInicial) {

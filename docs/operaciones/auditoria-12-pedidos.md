@@ -1,6 +1,6 @@
 # Bloque 12 · Pedidos y ventas
 
-**28/12/2026 · 12.1 en main con ef7d2ee y a03bd07.** 12.2 en main con b4b0ad8. 12.3 revisado localmente. Pendientes verificación final de Muse y prueba en dispositivo. [Metodología y próximos bloques](../hoja-de-ruta-refuerzo.md).
+**29/12/2026 · 12.1 en main con ef7d2ee y a03bd07.** 12.2 en main con b4b0ad8. 12.3 en main con 810ba3e. 12.4 revisado localmente. Pendientes verificación final de Muse y prueba en dispositivo. [Metodología y próximos bloques](../hoja-de-ruta-refuerzo.md).
 
 La revisión sigue el código de Carta, Tienda, alta del pedido, recepción por el personal y cambio de pago. Los hallazgos describen ramas del código. Falta reproducirlos en integración y conciliar el cierre. Tampoco se comprobó la configuración de disparadores de la base desplegada.
 
@@ -67,9 +67,16 @@ Cada aviso público usa dos temas en una llamada HTTP. El contador de operacione
 
 ## 12.4 · Cobros y cierre
 
-**Riesgo alto.** En `app/api/admin/pedidos/route.ts` (967–1006), `cambiar_metodo_pago` consulta sólo el método, acepta cada monto por separado y devuelve éxito sin comprobar filas actualizadas. Falta verificar las reglas de base y el tratamiento posterior en caja.
+**29/12/2026 · revisión local sobre 810ba3e.** Muse reprodujo faltantes y sobrantes en mixtos, confirmaciones inválidas y éxitos sobre pedidos inexistentes. Astra reprodujo carreras con cambios del total y errores de cierre que se informaban como éxito. De 24 pruebas iniciales de la revisión, 14 fallaban antes de corregir.
 
-Probar una venta de $10.000 con $4.000 en efectivo y $5.000 por transferencia. Verificar rechazo del faltante y del excedente, aceptación con $6.000 por transferencia, limpieza de importes al pasar a un único medio y rechazo de ID inexistente. Recorrer también `confirmar_pago`, cancelación, reembolso, prueba, cambio de turno y dos operadores concurrentes. Conciliar por medio de pago con el cierre, separando envío, canje y venta anulada.
+- Al crear, editar o cambiar medios, los mixtos deben sumar exactamente el total en pesos enteros. Para $10.000 se aceptan $4.000 + $6.000. Se rechazan faltantes, excedentes, negativos y fracciones. El POS envía cero al vaciar una parte del mixto. Los medios únicos limpian el desglose.
+- Al editar o cambiar el medio, la escritura verifica la versión leída del estado, total, confirmación, método y desglose. Si otro operador cambió esos datos, refrescar antes de reintentar. La confirmación administrativa directa exige un booleano y una fila activa sin cancelar. Un fallo del aviso posterior no revierte el cobro.
+- El cierre comprueba lecturas y guarda el resumen antes de archivar. Verifica el archivo de los IDs solicitados y la desactivación del turno. Con inicio conocido y pedidos, protege la desactivación contra un turno posterior. Las pruebas se archivan por fecha y marca de prueba sin facturar. Se evita el segundo POST de turno con pedidos y la cola offline del cierre. Ante un error de arqueo o cierre, conservar el formulario y revisar el estado antes de reintentar.
+- Conciliación de la prueba con $14.000 en efectivo, $6.000 en transferencia y $1.500 de envío. El neto de $26.500 incluye un canje de $8.000 que suma un pedido y cero cobros. Los $5.000 cancelados se registran aparte. Sigue pendiente definir si el valor de canjes debe figurar en la facturación neta.
+- Consumo sin nuevas rondas de lectura en los caminos de cobro revisados. Las consultas devuelven columnas e IDs adicionales. Egreso sin medir.
+- Verificación local con 27/27 casos de cobros y cierre, 625/625 en la suite, tipos, ESLint sin errores y build. Las carreras y caídas se simularon. Pendiente comprobar el flujo en navegador y PostgreSQL de pruebas con dos operadores, especialmente la recuperación tras un cierre parcial.
+- Límite operativo. Guardar resumen, archivar y desactivar siguen siendo operaciones separadas. Si falla el último paso, pueden existir pedidos archivados con turno abierto. Comprobar resumen, ventas activas y archivadas y turno antes de reintentar. Una venta nueva durante el cierre o ausente del listado puede quedar fuera de los IDs archivados. El cierre vacío usa la ruta de turnos independiente. Una garantía atómica requiere tratar estos casos en base de datos. No se reparan mixtos históricos.
+- Reversión de código al comportamiento de 810ba3e mediante reversión exclusiva del commit 12.4. Sin migraciones. Los cobros y cierres persistidos requieren conciliación independiente.
 
 ## 12.5 · Catálogo y envío
 
@@ -83,4 +90,4 @@ Línea de base local de la revisión inicial, 26 de 26 pruebas aprobadas.
 node --test tests/confirmacion-compra.test.mjs tests/aviso-pedidos.test.mjs tests/pedidos-reconciliacion.test.mjs tests/borrador-pedido.test.mjs tests/rendimiento-mapas-pedidos.test.mjs
 ```
 
-Estas pruebas cubren componentes del flujo. Quedan pendientes las reproducciones integradas de arriba. Registrar por punto el caso reproducido, la corrección, la verificación independiente, los efectos en consumo, la reversión y el commit. Cerrar el bloque tras comprobar una compra completa desde el carrito hasta el cierre con fallos simulados.
+Estas pruebas cubren componentes del flujo. Quedan pendientes 12.5 y la prueba integrada de extremo a extremo. Registrar por punto el caso reproducido, la corrección, la verificación independiente, los efectos en consumo, la reversión y el commit. Cerrar el bloque tras comprobar una compra completa desde el carrito hasta el cierre con fallos simulados.

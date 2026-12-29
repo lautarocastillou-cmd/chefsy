@@ -75,6 +75,55 @@ export function desglosarPagoPedido(p: {
   }
 }
 
+export interface MontosPagoResueltos {
+  montoEfectivo: number | null
+  montoTransferencia: number | null
+  montoTarjeta: number | null
+}
+
+/**
+ * Regla única de escritura de montos (12.4): un pago combinado debe sumar
+ * exactamente el total; cualquier método único deja los montos en null
+ * para que no resuciten al volver a mixto. La tolerancia ±1 de
+ * desglosarPagoPedido es sólo de lectura para datos legados.
+ */
+export function resolverMontosPago(
+  metodoPago: unknown,
+  total: unknown,
+  montos: { montoEfectivo?: unknown; montoTransferencia?: unknown; montoTarjeta?: unknown }
+): { ok: true; montos: MontosPagoResueltos } | { ok: false; error: string } {
+  const metodo = String(metodoPago ?? 'sin_especificar').trim().toLowerCase()
+  const entero = (valor: unknown) => typeof valor === 'number' ||
+    (typeof valor === 'string' && /^\d+$/.test(valor.trim()))
+  if (!entero(total) || !Number.isSafeInteger(Number(total)) || Number(total) < 0) {
+    return { ok: false, error: 'El total debe ser un importe válido en pesos enteros.' }
+  }
+  if (metodo !== 'mixto') {
+    return { ok: true, montos: { montoEfectivo: null, montoTransferencia: null, montoTarjeta: null } }
+  }
+  const parsear = (valor: unknown): number | null => {
+    if (valor === undefined || valor === null || valor === '') return 0
+    const numero = Number(valor)
+    if (!entero(valor) || !Number.isSafeInteger(numero) || numero < 0) return null
+    return numero
+  }
+  const efectivo = parsear(montos.montoEfectivo)
+  const transferencia = parsear(montos.montoTransferencia)
+  const tarjeta = parsear(montos.montoTarjeta)
+  if (efectivo === null || transferencia === null || tarjeta === null) {
+    return { ok: false, error: 'Los montos del pago combinado son inválidos.' }
+  }
+  const totalRedondeado = Number(total)
+  const suma = efectivo + transferencia + tarjeta
+  if (suma < totalRedondeado) {
+    return { ok: false, error: `Falta $${totalRedondeado - suma} para completar el total del pedido.` }
+  }
+  if (suma > totalRedondeado) {
+    return { ok: false, error: `Los montos superan el total por $${suma - totalRedondeado}.` }
+  }
+  return { ok: true, montos: { montoEfectivo: efectivo, montoTransferencia: transferencia, montoTarjeta: tarjeta } }
+}
+
 export function etiquetaMetodoPago(metodo?: string | null): string {
   const m = (metodo || '').trim().toLowerCase()
   if (m === 'efectivo') return 'Efectivo'

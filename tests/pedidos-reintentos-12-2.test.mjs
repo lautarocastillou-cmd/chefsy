@@ -6,6 +6,7 @@ import ts from 'typescript'
 import * as promoFlash from '../lib/promo-flash.ts'
 import * as puntosPin from '../lib/puntos-pin.ts'
 import * as pedidoCompra from '../lib/pedido-compra.ts'
+import * as auditoriaNoche from '../lib/auditoria-noche.ts'
 
 const requireReal = createRequire(import.meta.url)
 
@@ -460,6 +461,7 @@ function cargarRutaAdmin({ db }) {
       ),
     },
     '@/lib/supabase-admin': { obtenerSupabaseAdmin: () => db.supabase },
+    '@/lib/cache-servidor': { invalidarCache: () => {} },
     '@/lib/auth-server': { obtenerSesion: async () => ({ rol: 'admin', usuario: 'test' }) },
     '@/lib/pedidos-broadcast': { notificarCambioPedido: async () => { db.estado.avisos++ } },
     '@/lib/webpush': { enviarNotificacionCadete: async () => {} },
@@ -467,7 +469,7 @@ function cargarRutaAdmin({ db }) {
     '@/lib/tiempo': { obtenerFechaNegocio: () => '2026-12-28' },
     '@/lib/promo-flash': { contarUnidadesPromoFlashEnItems: () => 0 },
     '@/lib/promo-flash-servidor': { verificarYAutoDesactivarPromoFlashServidor: async () => null },
-    '@/lib/pagos-desglose': { desglosarPagoPedido: () => ({}) },
+    '@/lib/pagos-desglose': { desglosarPagoPedido: () => ({}), resolverMontosPago: auditoriaNoche.resolverMontosPago },
     '@/lib/http-etag': { coincideIfNoneMatch: () => false, crearEtag: () => 'etag-test' },
     '@/lib/puntos-combos-servidor': { marcarItemsSinChefsitos: async items => items },
     '@/lib/motor-clientes': { aplicarCorreccion: p => p, relacionAgenda: () => null },

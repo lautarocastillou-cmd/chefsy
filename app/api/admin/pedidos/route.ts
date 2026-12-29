@@ -1,3 +1,4 @@
+import { invalidarCache } from '@/lib/cache-servidor'
 import type { Pedido } from '@/tipos'
 import { type ConCorreccion, aplicarCorreccion, relacionAgenda } from '@/lib/motor-clientes'
 import { unirConsultas } from '@/lib/consumo'
@@ -16,7 +17,7 @@ import { registrarVentaKardex, restituirVentaKardex } from '@/lib/stock-motor'
 import { obtenerFechaNegocio } from '@/lib/tiempo'
 import { contarUnidadesPromoFlashEnItems } from '@/lib/promo-flash'
 import { verificarYAutoDesactivarPromoFlashServidor } from '@/lib/promo-flash-servidor'
-import { desglosarPagoPedido } from '@/lib/pagos-desglose'
+import { desglosarPagoPedido, resolverMontosPago, filtrarPorPagoPrevio } from '@/lib/pagos-desglose'
 import { coincideIfNoneMatch, crearEtag } from '@/lib/http-etag'
 import { marcarItemsSinChefsitos } from '@/lib/puntos-combos-servidor'
 import { repeticionAdminEquivalente } from '@/lib/pedido-compra'
@@ -49,9 +50,10 @@ function validarPedidoParaCrear(pedido: any): string | null {
   if (pedido.tipoEntrega && !TIPOS_ENTREGA_VALIDOS.includes(pedido.tipoEntrega)) {
     return `Tipo de entrega inválido. Permitidos: ${TIPOS_ENTREGA_VALIDOS.join(', ')}`
   }
-  if (pedido.metodoPago && !METODOS_PAGO_VALIDOS.includes(pedido.metodoPago)) {
+  if (pedido.metodoPago !== undefined && !METODOS_PAGO_VALIDOS.includes(pedido.metodoPago)) {
     return `Método de pago inválido. Permitidos: ${METODOS_PAGO_VALIDOS.join(', ')}`
   }
+  if (pedido.pago_confirmado !== undefined && typeof pedido.pago_confirmado !== 'boolean') return 'Confirmación de pago inválida.'
   const total = Number(pedido.total)
   if (isNaN(total) || !Number.isFinite(total) || total < 0 || total > 10000000) {
     return 'Total inválido (debe ser un número finito entre 0 y 10.000.000).'
@@ -81,13 +83,6 @@ function validarPedidoParaCrear(pedido: any): string | null {
     }
   }
   return null
-}
-
-function sanitizarBigIntOpcional(valor: unknown): number | undefined {
-  if (valor === undefined || valor === null || valor === '') return undefined
-  const num = Number(valor)
-  if (!Number.isFinite(num) || num < 0) return 0
-  return Math.round(num)
 }
 
 function validarCoordenadas(coords: any): boolean {
@@ -309,7 +304,8 @@ export async function POST(request: Request) {
   // y avisar haría refetchear al panel para nada.
   if (respuesta.ok && idPedido) {
     if (tipo === 'insert' && (await respuesta.clone().json()).idempotente === true) return respuesta
-    await notificarCambioPedido(idPedido, tipo)
+    try { await notificarCambioPedido(idPedido, tipo) }
+    catch { console.warn('[Pedidos] Cambio guardado, aviso no disponible.') }
   }
 
   return respuesta
@@ -381,13 +377,18 @@ async function procesarPOST(request: Request) {
           turno_tipo: pedido.turno_tipo || 'noche',
         }
 
-        // Columnas bigint en Postgres: asegurar enteros para evitar error 22P02
-        const ef = sanitizarBigIntOpcional(payload.montoEfectivo)
-        const tr = sanitizarBigIntOpcional(payload.montoTransferencia)
-        const tj = sanitizarBigIntOpcional(payload.montoTarjeta)
-        if (ef !== undefined) payload.montoEfectivo = ef
-        if (tr !== undefined) payload.montoTransferencia = tr
-        if (tj !== undefined) payload.montoTarjeta = tj
+        // Un mixto debe sumar el total; un método único no guarda montos.
+        const montosCrear = resolverMontosPago(payload.metodoPago ?? 'sin_especificar', payload.total, {
+          montoEfectivo: payload.montoEfectivo,
+          montoTransferencia: payload.montoTransferencia,
+          montoTarjeta: payload.montoTarjeta,
+        })
+        if (!montosCrear.ok) {
+          return NextResponse.json({ error: montosCrear.error }, { status: 400 })
+        }
+        payload.montoEfectivo = montosCrear.montos.montoEfectivo
+        payload.montoTransferencia = montosCrear.montos.montoTransferencia
+        payload.montoTarjeta = montosCrear.montos.montoTarjeta
 
         // Idempotencia previa: si el cliente reintentó tras un corte de red cuando el
         // insert anterior ya había impactado, devolvemos ok sin duplicar puntos ni fallar.
@@ -514,11 +515,18 @@ async function procesarPOST(request: Request) {
         // Un canje de Chefsitos no se edita: sus productos, su total y su
         // método de pago están atados al débito de puntos y al stock del
         // premio. Si hay un error, se cancela y el cliente hace otro canje.
-        const { data: pedidoEditar } = await supabaseAdmin
+        const { data: pedidoEditar, error: errorLecturaPago } = await supabaseAdmin
           .from('pedidos')
-          .select('metodoPago')
+          .select('estado,archivado,metodoPago,total,pago_confirmado,montoEfectivo,montoTransferencia,montoTarjeta')
           .eq('id', id)
           .maybeSingle()
+        if (errorLecturaPago) return NextResponse.json({ error: 'No se pudo verificar el pago.' }, { status: 503 })
+        if (pedidoEditar?.archivado || pedidoEditar?.estado === 'cancelado') {
+          return NextResponse.json({ error: 'El pedido está cancelado o archivado.' }, { status: 409 })
+        }
+        if (!pedidoEditar) {
+          return NextResponse.json({ error: 'Pedido no encontrado.' }, { status: 404 })
+        }
         if (pedidoEditar?.metodoPago === 'puntos') {
           return NextResponse.json(
             { error: 'Los pedidos de canje de Chefsitos no se editan. Si hace falta, cancelalo y hacé un canje nuevo.' },
@@ -541,7 +549,7 @@ async function procesarPOST(request: Request) {
         if (pedido.tipoEntrega && !TIPOS_ENTREGA_VALIDOS.includes(pedido.tipoEntrega)) {
           return NextResponse.json({ error: 'Tipo de entrega inválido.' }, { status: 400 })
         }
-        if (pedido.metodoPago && !METODOS_PAGO_VALIDOS.includes(pedido.metodoPago)) {
+        if (pedido.metodoPago !== undefined && !METODOS_PAGO_VALIDOS.includes(pedido.metodoPago)) {
           return NextResponse.json({ error: 'Método de pago inválido.' }, { status: 400 })
         }
         if (pedido.metodoPago === 'puntos') {
@@ -554,15 +562,32 @@ async function procesarPOST(request: Request) {
         // Sanitización estricta por whitelist contra Mass Assignment
         const payload = filtrarCamposPermitidos(pedido)
         delete payload.id
-        const efEd = sanitizarBigIntOpcional(payload.montoEfectivo)
-        const trEd = sanitizarBigIntOpcional(payload.montoTransferencia)
-        const tjEd = sanitizarBigIntOpcional(payload.montoTarjeta)
-        if (efEd !== undefined) payload.montoEfectivo = efEd
-        if (trEd !== undefined) payload.montoTransferencia = trEd
-        if (tjEd !== undefined) payload.montoTarjeta = tjEd
-
+        // El ciclo de vida y el archivado tienen acciones específicas.
+        delete payload.estado
+        delete payload.archivado
+        delete payload.pago_confirmado
         if (Object.keys(payload).length === 0) {
           return NextResponse.json({ error: 'No se enviaron campos válidos para actualizar.' }, { status: 400 })
+        }
+
+        // La edición no puede descuadrar un mixto (totales efectivos) ni
+        // dejar montos viejos al pasar a un único medio.
+        const tocaPago = ['total', 'metodoPago', 'montoEfectivo', 'montoTransferencia', 'montoTarjeta']
+          .some(campo => campo in payload)
+        if (tocaPago) {
+          const metodoFinalEditar = (payload.metodoPago ?? pedidoEditar.metodoPago) as string
+          const totalFinalEditar = payload.total === undefined ? pedidoEditar.total : payload.total
+          const montosEditar = resolverMontosPago(metodoFinalEditar, totalFinalEditar, {
+            montoEfectivo: payload.montoEfectivo === undefined ? pedidoEditar.montoEfectivo : payload.montoEfectivo,
+            montoTransferencia: payload.montoTransferencia === undefined ? pedidoEditar.montoTransferencia : payload.montoTransferencia,
+            montoTarjeta: payload.montoTarjeta === undefined ? pedidoEditar.montoTarjeta : payload.montoTarjeta,
+          })
+          if (!montosEditar.ok) {
+            return NextResponse.json({ error: montosEditar.error }, { status: 400 })
+          }
+          payload.montoEfectivo = montosEditar.montos.montoEfectivo
+          payload.montoTransferencia = montosEditar.montos.montoTransferencia
+          payload.montoTarjeta = montosEditar.montos.montoTarjeta
         }
 
         // Si la edición cambia los productos, se vuelven a marcar los combos.
@@ -570,12 +595,14 @@ async function procesarPOST(request: Request) {
           payload.productos = await marcarItemsSinChefsitos(payload.productos)
         }
 
-        const { error } = await supabaseAdmin
-          .from('pedidos')
-          .update(payload)
-          .eq('id', id)
+        const { data: filasEditadas, error } = await filtrarPorPagoPrevio(
+          supabaseAdmin.from('pedidos').update(payload).eq('id', id), pedidoEditar
+        ).select('id')
 
         if (error) throw error
+        if (!filasEditadas?.length) {
+          return NextResponse.json({ error: 'El pedido cambió en otra pantalla. Revisá los importes.' }, { status: 409 })
+        }
         return NextResponse.json({ ok: true })
       }
 
@@ -757,16 +784,20 @@ async function procesarPOST(request: Request) {
         }
 
         const { id, pago_confirmado } = body
-        if (!id || pago_confirmado === undefined) {
+        if (!id || typeof id !== 'string' || !id.trim() || id.length > 64 || typeof pago_confirmado !== 'boolean') {
           return NextResponse.json({ error: 'Datos incompletos para confirmar_pago.' }, { status: 400 })
         }
 
-        const { error } = await supabaseAdmin
+        const { data: filasPago, error } = await supabaseAdmin
           .from('pedidos')
           .update({ pago_confirmado })
-          .eq('id', id)
+          .eq('id', id).eq('archivado', false).neq('estado', 'cancelado')
+          .select('id')
 
         if (error) throw error
+        if (!filasPago?.length) {
+          return NextResponse.json({ error: 'Pedido no encontrado, cancelado o archivado.' }, { status: 404 })
+        }
         return NextResponse.json({ ok: true })
       }
 
@@ -840,40 +871,53 @@ async function procesarPOST(request: Request) {
           return NextResponse.json({ error: 'IDs de pedidos no provistos o vacíos.' }, { status: 400 })
         }
 
-        // 1. Archivar los pedidos inmediatamente (limpiar panel)
-        const { error: errorArchivar } = await supabaseAdmin
-          .from('pedidos')
-          .update({ archivado: true })
-          .in('id', ids)
+        const fechaStr = snapshot?.fecha || obtenerFechaNegocio()
+        const turnoTipo = snapshot?.turno_tipo || 'noche'
+        const caja_inicial = Number(snapshot?.caja_inicial ?? 0)
+        if (!Number.isSafeInteger(caja_inicial) || caja_inicial < 0 || caja_inicial > 10000000) {
+          return NextResponse.json({ error: 'Caja inicial inválida.' }, { status: 400 })
+        }
 
-        if (errorArchivar) throw errorArchivar
-
-        // 2. FUSIONAR Y CONSOLIDAR EL CIERRE COMPLETO DEL TURNO EN CIERRES_DIARIOS
+        // Conservar el panel hasta que el resumen esté guardado. Los pasos
+        // son reintentables por fecha/turno, pero no son una transacción SQL.
+        const completarCierre = async () => {
+          let archivo = supabaseAdmin.from('pedidos')
+            .update({ archivado: true }).in('id', ids).eq('fecha', fechaStr)
+          archivo = turnoTipo === 'prueba' ? archivo.eq('es_prueba', true)
+            : archivo.not('es_prueba', 'is', true).or('turno_tipo.is.null,turno_tipo.neq.prueba')
+          const { data: archivados, error: errorArchivar } = await archivo.select('id')
+          if (errorArchivar || archivados?.length !== new Set(ids).size) {
+            throw errorArchivar || new Error('Archivo incompleto')
+          }
+          let cierre = supabaseAdmin.from('turnos')
+            .update({ activo: false, tipo_turno: 'noche', caja_inicial: 0, fecha_inicio: null })
+            .eq('id', 1)
+          if (snapshot?.inicioTurno) cierre = cierre.eq('fecha_inicio', snapshot.inicioTurno)
+          const { data: turnos, error: errorTurno } = await cierre.select('id')
+          if (errorTurno || !turnos?.length) throw errorTurno || new Error('Turno no encontrado')
+          invalidarCache('turno')
+          invalidarCache('cache_turno_y_config_cadetes')
+        }
         try {
-          // Obtener fecha de negocio de Argentina (YYYY-MM-DD)
-          const fechaStr = snapshot?.fecha || obtenerFechaNegocio()
-
-          const turnoTipo = snapshot?.turno_tipo || 'noche'
-
-          // Si es un turno de prueba, cerramos el turno inmediatamente sin tocar cierres_diarios
           if (turnoTipo === 'prueba') {
-            await supabaseAdmin
-              .from('turnos')
-              .update({ activo: false, tipo_turno: 'noche' })
-              .eq('id', 1)
-
-            return NextResponse.json({ ok: true, es_prueba: true, mensaje: 'Turno de prueba finalizado sin afectar historial ni métricas.' })
+            await completarCierre()
+            return NextResponse.json({ ok: true, es_prueba: true })
           }
 
           // Consultar pedidos de hoy en la base de datos para consolidar (excluyendo estrictamente pedidos de prueba)
-          const { data: pedidosDelDia } = await supabaseAdmin
+          const { data: pedidosDelDia, error: errorPedidos } = await supabaseAdmin
             .from('pedidos')
             .select('id, estado, total, costoEnvio, metodoPago, montoEfectivo, montoTransferencia, montoTarjeta, tipoEntrega, es_prueba, turno_tipo')
             .eq('fecha', fechaStr)
             .not('es_prueba', 'is', true)
             .or('turno_tipo.is.null,turno_tipo.neq.prueba')
 
-          if (pedidosDelDia && pedidosDelDia.length > 0) {
+          if (errorPedidos) throw errorPedidos
+          const idsDisponibles = new Set(pedidosDelDia?.map(p => p.id))
+          if (!pedidosDelDia?.length || ids.some(id => !idsDisponibles.has(id))) {
+            return NextResponse.json({ error: 'Hay pedidos fuera de la fecha o del turno. Revisá el panel antes de cerrar.' }, { status: 409 })
+          }
+          {
             // En servicio exclusivamente nocturno, todos los pedidos de la fecha corresponden a este turno
             const pedidosDelTurno = pedidosDelDia
 
@@ -884,12 +928,13 @@ async function procesarPOST(request: Request) {
             const transferencia_total = validos.reduce((acc: number, p: any) => acc + desglosarPagoPedido(p).transferencia, 0)
 
             // Sumar consumos del personal pagados en el acto
-            try {
-              const { data: consumosDb } = await supabaseAdmin
+            {
+              const { data: consumosDb, error: errorConsumos } = await supabaseAdmin
                 .from('consumos_personal')
                 .select('total, precio, cantidad, tipo_pago, fecha')
                 .eq('tipo_pago', 'pagado')
 
+              if (errorConsumos) throw errorConsumos
               if (consumosDb && consumosDb.length > 0) {
                 const totalConsumosPagados = consumosDb
                   .filter((c: any) => {
@@ -900,11 +945,7 @@ async function procesarPOST(request: Request) {
                 facturacion_neta += totalConsumosPagados
                 efectivo_ventas += totalConsumosPagados
               }
-            } catch (errConsumos) {
-              console.error('[API Cierre Diario] Error sumando consumos:', errConsumos)
             }
-
-            const caja_inicial = snapshot?.caja_inicial || 0
             const efectivo_rendir = caja_inicial + efectivo_ventas
             const total_pedidos = validos.length
             const ticket_promedio = total_pedidos > 0 ? facturacion_neta / total_pedidos : 0
@@ -940,18 +981,16 @@ async function procesarPOST(request: Request) {
             }
 
             // Guardar o actualizar registro de cierre para esta fecha y turno atómicamente
-            await supabaseAdmin
+            const { error: errorResumen } = await supabaseAdmin
               .from('cierres_diarios')
               .upsert(snapshotConsolidado, { onConflict: 'fecha,turno_tipo' })
 
-            // Desactivar el turno activo para que el próximo turno inicie limpio
-            await supabaseAdmin
-              .from('turnos')
-              .update({ activo: false })
-              .eq('id', 1)
+            if (errorResumen) throw errorResumen
+            await completarCierre()
           }
         } catch (errCierre) {
-          console.error('[API Cierre Diario] Error al consolidar snapshot:', errCierre)
+          console.error('[API Cierre Diario] Cierre incompleto:', errCierre)
+          return NextResponse.json({ error: 'No se pudo completar el cierre. Revisá el turno antes de reintentar.' }, { status: 503 })
         }
 
         return NextResponse.json({ ok: true })
@@ -1032,11 +1071,18 @@ async function procesarPOST(request: Request) {
 
         // «puntos» solo lo asigna el canje al crear el pedido. Cambiarlo
         // rompería la devolución de Chefsitos si el pedido se cancela.
-        const { data: pedidoMetodo } = await supabaseAdmin
+        const { data: pedidoMetodo, error: errorLecturaPago } = await supabaseAdmin
           .from('pedidos')
-          .select('metodoPago')
+          .select('estado,archivado,metodoPago,total,pago_confirmado,montoEfectivo,montoTransferencia,montoTarjeta')
           .eq('id', id)
           .maybeSingle()
+        if (errorLecturaPago) return NextResponse.json({ error: 'No se pudo verificar el pago.' }, { status: 503 })
+        if (pedidoMetodo?.archivado || pedidoMetodo?.estado === 'cancelado') {
+          return NextResponse.json({ error: 'El pedido está cancelado o archivado.' }, { status: 409 })
+        }
+        if (!pedidoMetodo) {
+          return NextResponse.json({ error: 'Pedido no encontrado.' }, { status: 404 })
+        }
         if (pedidoMetodo?.metodoPago === 'puntos' || metodoPago === 'puntos') {
           return NextResponse.json(
             { error: 'El método de pago de un canje de Chefsitos no se puede cambiar.' },
@@ -1044,17 +1090,29 @@ async function procesarPOST(request: Request) {
           )
         }
 
-        const updateData: Record<string, any> = { metodoPago }
-        if (montoEfectivo !== undefined) updateData.montoEfectivo = Math.round(Math.max(0, Number(montoEfectivo) || 0))
-        if (montoTransferencia !== undefined) updateData.montoTransferencia = Math.round(Math.max(0, Number(montoTransferencia) || 0))
-        if (montoTarjeta !== undefined) updateData.montoTarjeta = Math.round(Math.max(0, Number(montoTarjeta) || 0))
+        const montosResueltos = resolverMontosPago(metodoPago, pedidoMetodo.total, {
+          montoEfectivo,
+          montoTransferencia,
+          montoTarjeta,
+        })
+        if (!montosResueltos.ok) {
+          return NextResponse.json({ error: montosResueltos.error }, { status: 400 })
+        }
 
-        const { error } = await supabaseAdmin
-          .from('pedidos')
-          .update(updateData)
-          .eq('id', id)
+        const updateData: Record<string, any> = { metodoPago, ...montosResueltos.montos }
+
+        const { data: filasActualizadas, error } = await filtrarPorPagoPrevio(
+          supabaseAdmin.from('pedidos').update(updateData).eq('id', id),
+          pedidoMetodo
+        ).select('id')
 
         if (error) throw error
+        if (!filasActualizadas?.length) {
+          return NextResponse.json(
+            { error: 'El método de pago cambió en otra pantalla. Revisá el pedido.' },
+            { status: 409 }
+          )
+        }
         return NextResponse.json({ ok: true })
       }
 

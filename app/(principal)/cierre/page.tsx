@@ -704,7 +704,7 @@ _Generado automáticamente desde Chefsy_`.trim()
         'Los pedidos no se borrarán de la base de datos; podrás consultarlos en cualquier momento seleccionando esta fecha en esta misma pantalla.'
       )
       if (confirmacion) {
-        await finalizarTurno()
+        await finalizarTurno().catch(() => { /* El contexto muestra el aviso de cierre fallido. */ })
       }
       return
     }

@@ -1,6 +1,6 @@
 # Chefsy · Refuerzo del sistema
 
-Inicio el 26/12/2026 sobre `main@6788b9f`. **En curso, bloque 12.** 12.1 ya está en main (`ef7d2ee`, `a03bd07`). 12.2 quedó en main (b4b0ad8). El 28/12 Astra revisó 12.3. Pendiente verificación final de Muse. Sigue 12.4, cobros y cierre.
+Inicio el 26/12/2026 sobre `main@6788b9f`. **En curso, bloque 12.** 12.1 ya está en main (`ef7d2ee`, `a03bd07`). 12.2 quedó en main (b4b0ad8). 12.3 quedó en main (810ba3e). El 29/12 Astra revisó 12.4, cobros y cierre. Pendiente verificación final de Muse. Sigue 12.5, catálogo y envío.
 
 El respaldo OSRM propio (11C.1) sigue en pausa por decisión del propietario. Conservar sus cambios locales separados hasta que pida retomarlo. Ver [estado de OSRM](../infra/osrm/README.md). Mantener también apagados ETA experimental, perfil 0.80 y entrega automática.
 
