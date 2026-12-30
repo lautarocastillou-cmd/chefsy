@@ -150,7 +150,7 @@ export default function PantallaCuentaChefsitos({
         <p className="cf-display cf-saldo" style={{ fontSize: Math.min(17, 117 / formatearChefsitos(cuenta.saldo).length) + 'cqi' }} key={cuenta.saldo}>
           {formatearChefsitos(cuenta.saldo)}
         </p>
-        <Image src="/burger-loca.webp" alt="" width={200} height={200} loading="eager" />
+        <Image unoptimized src="/burger-loca.webp" alt="" width={200} height={200} loading="eager" />
         <div className="cf-pie">
           <span className="truncate">{cuenta.nombre || 'Chefsy Club'}</span>
           <span className="shrink-0">{listos ? (listos === 1 ? '1 premio listo' : listos + ' premios listos') : 'Tarjeta de socio'}</span>

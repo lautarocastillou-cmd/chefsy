@@ -33,7 +33,7 @@ export function TarjetaClub({perfil,nombre,saldo}:{perfil:Datos;nombre:string;sa
       <div className={css.fila}>
         <b>Chefsy Club</b><span>{perfil.opciones.niveles ? metales[nivel] : 'Socio'}</span>
       </div>
-      <Image src="/burger-loca.webp" className={css.sello} width={220} height={220} alt="" />
+      <Image unoptimized src="/burger-loca.webp" className={css.sello} width={220} height={220} alt="" />
       <div className={css.cuerpo}>
         <span>Tus Chefsitos</span>
         <strong key={saldo} style={{fontSize:Math.min(18,106/saldo.toLocaleString('es-AR').length)+'cqi'}}>{saldo.toLocaleString('es-AR')}</strong>

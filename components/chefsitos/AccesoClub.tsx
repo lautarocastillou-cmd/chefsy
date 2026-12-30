@@ -81,7 +81,7 @@ export default function AccesoClub({ ultimoTelefono, regla, solicitud, enviar, o
       <section data-pase-club className="cf-pase cf-portada">
         <p className="cf-kicker">Club de beneficios</p>
         <h1 className="cf-display">Mis<br/>Chefsitos</h1>
-        <Image src="/burger-loca.webp" alt="" width={320} height={320} priority/>
+        <Image unoptimized src="/burger-loca.webp" alt="" width={320} height={320} priority/>
         <p className="cf-bajada">{regla.activo ? <>Sumá 1 Chefsito por cada <b>${regla.cadaPesos.toLocaleString('es-AR')}</b> en pedidos entregados.</> : 'Los canjes están en pausa. Tu saldo sigue guardado.'}</p>
       </section>
       <div className="cf-guia">
