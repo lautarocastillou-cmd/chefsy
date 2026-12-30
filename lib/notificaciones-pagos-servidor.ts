@@ -210,7 +210,7 @@ export async function registrarNotificacionPagoServidor(
   await guardarColaCompleta([nueva, ...existentes])
 
   try {
-    await notificarCambioPedido(cadeteIdFinal, 'update')
+    await notificarCambioPedido(cadeteIdFinal, 'update', { gpsIrrelevante: true })
   } catch {
     // Broadcast opcional
   }

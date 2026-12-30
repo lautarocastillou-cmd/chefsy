@@ -97,7 +97,11 @@ export async function POST(req:Request){
     if(ids.length){
       invalidarCache('torre_control')
       invalidarCache('pedidos:')
-      await Promise.allSettled(ids.map(id=>notificarCambioPedido(id,'update')))
+      // Al deshacer, el destino original está en el evento persistido, no en el body.
+      const pedidos = datos.pedidos as { anterior?: string | null }[]
+      const cadetesGps = typeof datos.cadete === 'string' && pedidos.length === ids.length
+        ? [datos.cadete, ...pedidos.map(p => p.anterior)] : undefined
+      await Promise.allSettled(ids.map(id=>notificarCambioPedido(id,'update',{ cadetesGps })))
       if(accion!=='deshacer')await enviarNotificacionCadete(cadete,'Despacho actualizado',ids.length+' pedido(s) en tu recorrido.').catch(()=>{})
     }
     return Response.json({ok:true,operacion})

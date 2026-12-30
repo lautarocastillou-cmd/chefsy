@@ -48,10 +48,11 @@ function crearBanco({ instancia = null, estadoCompartido = null } = {}) {
   const canalesVivo = cargar('lib/canales-vivo.ts')
   const reservar = async (categoria, unidades) => {
     estado.conteos.reservas++
+    await estado.duranteReserva?.()
     return unidades
   }
   const senalMock = {
-    emitirSenal: async (canal, evento, payload, adicional, categoria) => {
+    emitirSenal: async (canal, evento, payload, adicional, categoria, vigente) => {
       const temas = [canal, ...(Array.isArray(adicional) ? adicional : adicional ? [adicional] : [])]
       return monitor.emitirContado(async () => {
         if (evento === 'posicion') {
@@ -59,7 +60,7 @@ function crearBanco({ instancia = null, estadoCompartido = null } = {}) {
         } else {
           estado.conteos.broadcastsCadete++
         }
-      }, temas.length, categoria, reservar)
+      }, temas.length, categoria, reservar, vigente)
     },
     emitirSenales: async () => ({ descontado: true, publicado: true }),
     crearClienteEscucha: () => null,
@@ -408,6 +409,86 @@ test('13B banco: dos instancias comparten la DB pero no la cache de viajes', asy
   await postPosicion(banco2, { cadeteId: 'cadete-1', lat: -28.48, lng: -65.77, batteryLevel: 80 })
   assert.ok(banco1.estado.conteos.lecturasViajes > trasUna, 'la segunda instancia vuelve a leer viajes (cache por instancia)')
 })
+
+// ── 13B.2: invalidación selectiva de viajes ────────────────────────────────
+test('13B.2: un cambio de pago ajeno no invalida los viajes del cadete en movimiento', async () => {
+  const banco = crearBanco()
+  sembrarCadete(banco, { updated_at: iso(60000) })
+  sembrarPedido(banco)
+  await postPosicion(banco, { cadeteId: 'cadete-1', lat: -28.47, lng: -65.77, batteryLevel: 80 })
+  const viajesTrasPrimero = banco.estado.conteos.lecturasViajes
+  for (let i = 0; i < 5; i++) {
+    await banco.pedidosBroadcast.notificarCambioPedido('pedido-1', 'update', { gpsIrrelevante: true })
+    avanzar(4000)
+    banco.estado.cadetes.get('cadete-1').updated_at = iso(9000)
+    const res = await postPosicion(banco, { cadeteId: 'cadete-1', lat: -28.48 - i * 0.001, lng: -65.77, batteryLevel: 80 })
+    assert.equal(res.status, 200)
+  }
+  const nuevas = banco.estado.conteos.lecturasViajes - viajesTrasPrimero
+  console.log('13B.2 lecturas de viajes tras 5 pagos ajenos:', nuevas)
+  assert.ok(nuevas === 1, 'sin invalidación global, la caché de 15 s sigue sirviendo: ' + nuevas)
+})
+
+test('13B.2: la entrega de otro cadete no invalida los viajes de este', async () => {
+  const banco = crearBanco()
+  sembrarCadete(banco, { updated_at: iso(60000) })
+  sembrarCadete(banco, { id: 'cadete-2', updated_at: iso(60000) })
+  sembrarPedido(banco)
+  sembrarPedido(banco, { id: 'pedido-2', cadete_id: 'cadete-2' })
+  await postPosicion(banco, { cadeteId: 'cadete-1', lat: -28.47, lng: -65.77, batteryLevel: 80 })
+  const viajesAntes = banco.estado.conteos.lecturasViajes
+  await banco.pedidosBroadcast.notificarCambioPedido('pedido-2', 'update', { cadetesGps: ['cadete-2'] })
+  avanzar(4000)
+  banco.estado.cadetes.get('cadete-1').updated_at = iso(9000)
+  await postPosicion(banco, { cadeteId: 'cadete-1', lat: -28.475, lng: -65.77, batteryLevel: 80 })
+  assert.equal(banco.estado.conteos.lecturasViajes, viajesAntes, 'cadete-1 conserva su caché')
+  // cadete-2 sí debe releer en su próxima muestra.
+  const res2 = await postPosicion(banco, { cadeteId: 'cadete-2', lat: -28.47, lng: -65.77, batteryLevel: 80 })
+  assert.equal(res2.status, 200)
+  assert.ok(banco.estado.conteos.lecturasViajes > viajesAntes)
+})
+
+test('13B.2: invalidar cadete-1 no borra la caché de cadete-10 (sin colisión de prefijo)', async () => {
+  const banco = crearBanco()
+  sembrarCadete(banco, { id: 'cadete-1', updated_at: iso(60000) })
+  sembrarCadete(banco, { id: 'cadete-10', updated_at: iso(60000) })
+  sembrarPedido(banco, { id: 'pedido-a', cadete_id: 'cadete-1' })
+  sembrarPedido(banco, { id: 'pedido-b', cadete_id: 'cadete-10' })
+  await postPosicion(banco, { cadeteId: 'cadete-10', lat: -28.47, lng: -65.77, batteryLevel: 80 })
+  const viajesTras10 = banco.estado.conteos.lecturasViajes
+  await banco.pedidosBroadcast.notificarCambioPedido('pedido-a', 'update', { cadetesGps: ['cadete-1'] })
+  avanzar(4000)
+  banco.estado.cadetes.get('cadete-10').updated_at = iso(9000)
+  await postPosicion(banco, { cadeteId: 'cadete-10', lat: -28.475, lng: -65.77, batteryLevel: 80 })
+  assert.equal(banco.estado.conteos.lecturasViajes, viajesTras10, 'cadete-10 conserva su caché')
+})
+
+test('13B.2: reasignación selectiva invalida a ambos cadetes y no publica al anterior', async () => {
+  const banco = crearBanco()
+  sembrarCadete(banco, { updated_at: iso(60000) })
+  sembrarCadete(banco, { id: 'cadete-2', updated_at: iso(60000) })
+  const pedido = sembrarPedido(banco)
+  await postPosicion(banco, { cadeteId: 'cadete-1', lat: -28.47, lng: -65.77, batteryLevel: 80 })
+  assert.ok(banco.estado.conteos.broadcastsGps.length >= 1)
+  pedido.cadete_id = 'cadete-2'
+  await banco.pedidosBroadcast.notificarCambioPedido(pedido.id, 'update', { cadetesGps: ['cadete-1', 'cadete-2'] })
+  banco.estado.conteos.broadcastsGps.length = 0
+  banco.estado.cadetes.get('cadete-1').updated_at = iso(60000)
+  avanzar(9000)
+  await postPosicion(banco, { cadeteId: 'cadete-1', lat: -28.48, lng: -65.77, batteryLevel: 80 })
+  assert.equal(banco.estado.conteos.broadcastsGps.length, 0)
+})
+
+test('13B.2: una lectura de viajes en vuelo invalidada no repuebla la caché', async () => {
+  const banco = crearBanco()
+  let resolverCarga
+  const carga = new Promise(resolve => { resolverCarga = resolve })
+  const enVuelo = banco.cacheServidor.leerConCache('gps:viajes:cadete-1', 15, () => carga)
+  banco.cacheServidor.invalidarCacheExacta('gps:viajes:cadete-1')
+  resolverCarga([{ id: 'pedido-viejo' }])
+  await enVuelo
+  assert.equal(banco.cacheServidor.obtenerDeCache('gps:viajes:cadete-1'), null)
+})
 const quieto = { cadeteId: 'cadete-1', lat: -28.46, lng: -65.77, batteryLevel: 80 }
 
 for (const remota of [false,true]) {
@@ -499,4 +580,79 @@ test('13B: el respaldo no anexa la ubicación del cadete anterior tras una reasi
   await postPosicion(b,{...quieto,lat:-28.47})
   assert.equal(p.cadete_id,'cadete-2')
   assert.deepEqual(p.ruta_historial,[])
+})
+
+test('13B.2: invalidación incompleta vuelve a global',async()=>{
+  const b=crearBanco()
+  for(const cadetesGps of [[],['cadete-1',undefined],[' ']]){
+    b.cacheServidor.guardarEnCache('gps:viajes:otro',[],15)
+    await b.pedidosBroadcast.notificarCambioPedido('p','update',{cadetesGps})
+    assert.equal(b.cacheServidor.obtenerDeCache('gps:viajes:otro'),null)
+  }
+})
+
+test('13B.2: un plan invalidado antes o durante la reserva ya no emite',async()=>{
+  for(const durante of [false,true]){
+    const b=crearBanco()
+    const p=sembrarPedido(b)
+    const plan=await b.gpsViaje.prepararGps(b.db,'cadete-1',0,0)
+    const reasignar=async()=>{
+      p.cadete_id='cadete-2'
+      await b.pedidosBroadcast.notificarCambioPedido(p.id,'update',{cadetesGps:['cadete-1','cadete-2']})
+    }
+    if(durante) b.estado.duranteReserva=reasignar
+    else await reasignar()
+    assert.equal(await b.gpsViaje.avisarGps('cadete-1',0,0,plan),false)
+    assert.equal(resumen(b).reservas,Number(durante))
+    assert.equal(resumen(b).broadcastsGps,0)
+    assert.equal(resumen(b).lecturasViajes,1)
+  }
+})
+
+test('13B.2: deshacer despacho invalida destino del evento y cadete restituido',async()=>{
+  const b=crearBanco()
+  const detalle={cadete:'nuevo',pedidos:[{id:'p',anterior:'anterior'}]}
+  const consulta={select:()=>consulta,eq:()=>consulta,maybeSingle:async()=>({data:{detalle}})}
+  const ruta=cargar('app/api/admin/despacho/route.ts',{
+    '@/lib/auth-server':{obtenerSesion:async()=>({rol:'admin',usuario:'test'})},
+    '@/lib/supabase-admin':{obtenerSupabaseAdmin:()=>({from:()=>consulta,rpc:async()=>({error:null})})},
+    '@/lib/despacho':{},'@/lib/webpush':{},
+    '@/lib/pedidos-broadcast':b.pedidosBroadcast,'@/lib/cache-servidor':b.cacheServidor,
+  })
+  for(const id of ['anterior','nuevo','otro']) b.cacheServidor.guardarEnCache('gps:viajes:'+id,[],15)
+  const r=await ruta.POST({json:async()=>({accion:'deshacer',operacion:'op'})})
+  assert.equal(r.status,200)
+  for(const id of ['anterior','nuevo']) assert.equal(b.cacheServidor.obtenerDeCache('gps:viajes:'+id),null)
+  assert.deepEqual(b.cacheServidor.obtenerDeCache('gps:viajes:otro'),[])
+})
+
+test('13B.2: comparación pareada por volumen de pagos y flota sin cambiar las posiciones',async()=>{
+  async function medir(n,viajes,pagos,selectiva){
+    const b=crearBanco()
+    for(let c=0;c<n;c++) for(let j=0;j<viajes;j++){
+      sembrarPedido(b,{id:c+'-'+j,cadete_id:'c'+c})
+    }
+    // Una hora de actividad continua, un aviso de pago por pedido ajeno.
+    for(let i=0;i<720;i++){
+      avanzar(5000)
+      if(Math.floor((i+1)*pagos/720)!==Math.floor(i*pagos/720)){
+        await b.pedidosBroadcast.notificarCambioPedido('ajeno-'+i,'update',selectiva?{gpsIrrelevante:true}:undefined)
+      }
+      for(let c=0;c<n;c++){
+        const id='c'+c
+        const plan=await b.gpsViaje.prepararGps(b.db,id,-28.46,-65.77)
+        assert.equal(plan.viajes.length,viajes)
+        await b.gpsViaje.avisarGps(id,-28.46,-65.77,plan)
+      }
+    }
+    return resumen(b)
+  }
+  for(const [n,viajes,pagos] of [[1,1,30],[3,2,100],[5,3,200],[10,2,400]]){
+    const base=await medir(n,viajes,pagos,false)
+    const nuevo=await medir(n,viajes,pagos,true)
+    assert.equal(nuevo.broadcastsGps,720*n)
+    assert.equal(nuevo.broadcastsGps,base.broadcastsGps)
+    assert.ok(nuevo.lecturasViajes<=base.lecturasViajes)
+    console.log('13B.2 A/B',n,viajes,pagos,base.lecturasViajes,nuevo.lecturasViajes)
+  }
 })

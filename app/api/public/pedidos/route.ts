@@ -182,7 +182,7 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: 'El método de pago cambió en otra pantalla.' }, { status: 409 })
       }
       try {
-        await notificarCambioPedido(id,'update')
+        await notificarCambioPedido(id,'update',{ gpsIrrelevante: true })
       } catch {
         // El cambio ya quedó guardado; el panel lo levanta por su respaldo.
       }
@@ -313,7 +313,7 @@ export async function POST(request: Request) {
 
     invalidarCache('torre_control')
     try {
-      await notificarCambioPedido(id,'update')
+      await notificarCambioPedido(id,'update',{ cadetesGps: [pedidoPrevio.cadete_id] })
     } catch {
       // El cambio ya quedó guardado; el panel lo levanta por su respaldo.
     }

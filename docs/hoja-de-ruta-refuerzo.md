@@ -1,6 +1,6 @@
 # Chefsy · Refuerzo del sistema
 
-Inicio el 26/12/2026 sobre `main@6788b9f`. **En curso, bloque 13.** 12.1 ya está en main (`ef7d2ee`, `a03bd07`). 12.2 quedó en main (b4b0ad8). 12.3 quedó en main (810ba3e). 12.4 quedó en main (a0fd97b). 12.5 quedó en main (350c5be). 12.6 quedó en main (cf258c9). 13A quedó en main (c2f9b32). El 29/12 Muse implementó 13B.1, medición y optimización conservadora de la recepción GPS, en el working tree sin commit. Ver [diagnóstico 13A](operaciones/auditoria-13-consumo.md) y [recepción GPS 13B.1](operaciones/auditoria-13b-gps.md). Astra revisó 13B.1 el 30/12 y retiró la caché de intervalo de 120 s por riesgo de demorar asignaciones. Sigue 13B.2 con medición de invalidaciones de viajes.
+Inicio el 26/12/2026 sobre `main@6788b9f`. **En curso, bloque 13.** 12.1 ya está en main (`ef7d2ee`, `a03bd07`). 12.2 quedó en main (b4b0ad8). 12.3 quedó en main (810ba3e). 12.4 quedó en main (a0fd97b). 12.5 quedó en main (350c5be). 12.6 quedó en main (cf258c9). 13A quedó en main (c2f9b32). 13B.1 quedó en main (e8093e5). El 30/12 Muse y Astra verificaron 13B.2 en el árbol local. Ver [diagnóstico 13A](operaciones/auditoria-13-consumo.md) y [recepción GPS 13B](operaciones/auditoria-13b-gps.md). Sigue 13C con panel, torre y pestañas.
 
 El respaldo OSRM propio (11C.1) sigue en pausa por decisión del propietario. Conservar sus cambios locales separados hasta que pida retomarlo. Ver [estado de OSRM](../infra/osrm/README.md). Mantener también apagados ETA experimental, perfil 0.80 y entrega automática.
 
@@ -26,4 +26,4 @@ Antes de cada tanda revisar rama, HEAD y cambios locales. Evitar tráfico produc
 | 17 · WhatsApp | Seguir avisos, bot apagado, recuperación, reenvío y deduplicación | Reproducir caída y vuelta con transporte simulado, distinguir enviado, pendiente y fallido. |
 | 18 · Operación sin conexión | Revisar cola, persistencia local y conciliación de cambios simultáneos | Cortar red, recargar y volver con dos terminales. Verificar integridad y conflictos visibles. |
 
-Quedan pendientes 13B–13E y los bloques 14 a 18. Actualizar esta página al cambiar de bloque y mantener el detalle en la auditoría correspondiente.
+Quedan pendientes 13C–13E y los bloques 14 a 18. Actualizar esta página al cambiar de bloque y mantener el detalle en la auditoría correspondiente.

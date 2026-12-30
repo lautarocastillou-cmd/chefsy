@@ -169,9 +169,10 @@ function cargarRutaAdmin({ db }) {
       ),
     },
     '@/lib/supabase-admin': { obtenerSupabaseAdmin: () => db.supabase },
-    '@/lib/cache-servidor': { invalidarCache: () => {} },
+    '@/lib/cache-servidor': { invalidarCache: clave => { if (clave === 'gps:viajes:') db.estado.invalidoViajes = true } },
     '@/lib/auth-server': { obtenerSesion: async () => ({ rol: 'admin', usuario: 'test' }) },
-    '@/lib/pedidos-broadcast': { notificarCambioPedido: async (id, tipo) => {
+    '@/lib/pedidos-broadcast': { notificarCambioPedido: async (id, tipo, gps) => {
+      db.estado.gps = gps
       db.estado.avisos.push({ id, tipo })
       if (db.estado.fallarAviso) throw new Error('sin red')
     } },
@@ -355,6 +356,7 @@ test('12.4: el cierre separa envío, anula canceladas y de prueba, y el canje no
   assert.equal(cierre.pedidos_cancelados, 1)
   assert.equal(cierre.monto_cancelados, 5000)
   assert.equal(cierre.efectivo_rendir, 1000 + 14000)
+  assert.equal(db.estado.invalidoViajes,true)
 })
 
 function cargarRutaPublica({ db }) {
@@ -522,4 +524,27 @@ test('12.4: un cierre tardio con inicio conocido no apaga el turno siguiente', a
   } })
   assert.equal(r.status, 409)
   assert.equal(caso.db.estado.turnos.get(1).activo, true)
+})
+
+test('13B.2: POS en camino, asignación con y sin anterior y confirmación de pago', async()=>{
+  const db=crearDbFake()
+  const route=cargarRutaAdmin({db})
+  const pedido=filaPedido({extra:{estado:'en_camino',cadete_id:'uno'}})
+  assert.equal((await postAdmin(route,{accion:'crear',pedido})).status,200)
+  assert.deepEqual(db.estado.gps,{cadetesGps:['uno']})
+  assert.equal((await postAdmin(route,{accion:'asignar_cadete',id:idVenta,anterior:'uno',cadete_id:'dos'})).status,200)
+  assert.deepEqual(db.estado.gps,{cadetesGps:['uno','dos']})
+  assert.equal((await postAdmin(route,{accion:'asignar_cadete',id:idVenta,cadete_id:'tres'})).status,200)
+  assert.deepEqual(db.estado.gps,{})
+  assert.equal((await postAdmin(route,{accion:'confirmar_pago',id:idVenta,pago_confirmado:true})).status,200)
+  assert.deepEqual(db.estado.gps,{gpsIrrelevante:true})
+})
+
+test('13B.2: editar destino durante reasignación no pisa la asignación vigente',async()=>{
+  const caso=ventaActiva({estado:'en_camino',cadete_id:'uno'})
+  caso.db.estado.ganchoAntesDeUpdate=()=>{caso.venta.cadete_id='dos'}
+  const r=await caso.admin({accion:'editar',id:idVenta,pedido:{cadete_id:'tres',coordenadas:{latitud:-28.46,longitud:-65.77}}})
+  assert.equal(r.status,409)
+  assert.equal(caso.venta.cadete_id,'dos')
+  assert.equal(caso.db.estado.avisos.length,0)
 })

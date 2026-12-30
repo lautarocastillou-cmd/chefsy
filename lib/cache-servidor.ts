@@ -69,6 +69,12 @@ export function guardarEnCache<T>(clave: string, data: T, ttlSegundos: number): 
   })
 }
 
+/** Borra una sola clave exacta (sin arrastrar claves con ese prefijo). */
+export function invalidarCacheExacta(clave: string): void {
+  cargas.delete(clave)
+  cacheGlobal.delete(clave)
+}
+
 /**
  * Invalidates a specific key or all keys matching a prefix.
  */

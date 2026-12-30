@@ -51,10 +51,11 @@ export async function emitirSenal(
   evento: string,
   payload: Record<string, unknown>,
   adicional?: string | string[],
-  categoria: CategoriaPresupuesto = 'otros'
+  categoria: CategoriaPresupuesto = 'otros',
+  vigente?: () => boolean,
 ): Promise<{ descontado: boolean; publicado: boolean }> {
   const topics = [canal, ...(Array.isArray(adicional) ? adicional : adicional ? [adicional] : [])]
-  return emitirSenales(topics.map((topic) => ({ topic, event: evento, payload })), categoria)
+  return emitirSenales(topics.map((topic) => ({ topic, event: evento, payload })), categoria, vigente)
 }
 
 /**
@@ -65,7 +66,8 @@ export async function emitirSenal(
  */
 export async function emitirSenales(
   mensajes: { topic: string; event: string; payload: Record<string, unknown> }[],
-  categoria: CategoriaPresupuesto = 'otros'
+  categoria: CategoriaPresupuesto = 'otros',
+  vigente?: () => boolean,
 ): Promise<{ descontado: boolean; publicado: boolean }> {
   if (!mensajes.length) return { descontado: false, publicado: false }
   const config = obtenerUrlYClave()
@@ -114,7 +116,7 @@ export async function emitirSenales(
       clearTimeout(timer)
     }
   }
-  return emitirContado(enviar, mensajes.length, categoria, reservarGlobal)
+  return emitirContado(enviar, mensajes.length, categoria, reservarGlobal, vigente)
 }
 
 /**

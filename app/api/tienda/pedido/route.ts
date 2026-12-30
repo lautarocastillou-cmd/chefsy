@@ -739,7 +739,7 @@ export async function POST(request: Request) {
     // quedó registrada y el panel la levanta por su respaldo de SWR.
     // Iniciar ahora y mantener viva la tarea después de responder, sin
     // trasladar los tiempos de reserva y broadcast a la compra.
-    const aviso = Promise.resolve().then(() => notificarCambioPedido(pedidoId, 'insert'))
+    const aviso = Promise.resolve().then(() => notificarCambioPedido(pedidoId, 'insert', { gpsIrrelevante: true }))
       .catch(() => console.warn('[API Pedido] No se pudo avisar el alta al panel.'))
     try {
       after(() => aviso)

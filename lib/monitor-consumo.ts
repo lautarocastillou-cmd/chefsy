@@ -280,6 +280,7 @@ export function crearContadorRealtime(
       canales = 1,
       categoria: CategoriaPresupuesto = 'otros',
       reservarGlobal?: ReservadorGlobal,
+      vigente?: () => boolean,
     ): Promise<ResultadoEmision> {
       sincronizarPeriodo()
       const unidades = Math.max(1, canales) * MENSAJES_POR_TEMA
@@ -295,7 +296,7 @@ export function crearContadorRealtime(
           await reservarBloque(categoria, unidades, reservarGlobal)
         })
       }
-      if (estado.saldo < unidades) {
+      if (estado.saldo < unidades || (vigente && !vigente())) {
         evitadas++
         return { descontado: false, publicado: false }
       }
@@ -360,7 +361,8 @@ export const emitirContado = (
   canales = 1,
   categoria: CategoriaPresupuesto = 'otros',
   reservarGlobal?: ReservadorGlobal,
-): Promise<ResultadoEmision> => realtime.emitir(enviar, canales, categoria, reservarGlobal)
+  vigente?: () => boolean,
+): Promise<ResultadoEmision> => realtime.emitir(enviar, canales, categoria, reservarGlobal, vigente)
 
 export const fetchMedido: typeof fetch = async (input, init) => {
   let res: Response | undefined

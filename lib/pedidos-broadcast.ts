@@ -1,4 +1,4 @@
-import { invalidarCache } from './cache-servidor'
+import { invalidarCache, invalidarCacheExacta } from './cache-servidor'
 // ─────────────────────────────────────────────────────────────────────────────
 // lib/pedidos-broadcast.ts
 // Señal de "cambió algo en pedidos" para el panel en vivo.
@@ -15,12 +15,27 @@ export const canalRastreo = (id:string) => 'chefsy-rastreo-'+id
 
 export type TipoCambioPedido = 'insert' | 'update' | 'delete' | 'archive'
 
+export interface OpcionesAvisoPedido {
+  /** El cambio no toca estado, cadete, coordenadas ni tipo de entrega: la caché de viajes queda válida. */
+  gpsIrrelevante?: boolean
+  /** null indica que se verificó la ausencia de asignación. undefined implica dato faltante. */
+  cadetesGps?: (string | null | undefined)[]
+}
+
 /** Emite una señal de cambio de un pedido. */
 export async function notificarCambioPedido(
   id: string,
-  tipo: TipoCambioPedido
+  tipo: TipoCambioPedido,
+  opciones?: OpcionesAvisoPedido
 ): Promise<void> {
-  invalidarCache('gps:viajes:')
+  const afectados = opciones?.cadetesGps
+  if (afectados?.length && afectados.every(id => id === null || (typeof id === 'string' && id.trim()))) {
+    for (const cadete of new Set(afectados)) {
+      if (cadete) invalidarCacheExacta('gps:viajes:' + cadete.trim().toLowerCase())
+    }
+  } else if (afectados !== undefined || !opciones?.gpsIrrelevante) {
+    invalidarCache('gps:viajes:')
+  }
   invalidarCache('reparto:pedidos:')
   invalidarCache('rastreo:'+id+':')
   // Una sola solicitud HTTP con los dos mensajes: el general sin

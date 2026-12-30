@@ -11,7 +11,7 @@ import { unirConsultas } from '@/lib/consumo'
 import { NextResponse } from 'next/server'
 import { obtenerSesion } from '@/lib/auth-server'
 import { obtenerSupabaseAdmin } from '@/lib/supabase-admin'
-import { notificarCambioPedido, type TipoCambioPedido } from '@/lib/pedidos-broadcast'
+import { notificarCambioPedido, type OpcionesAvisoPedido, type TipoCambioPedido } from '@/lib/pedidos-broadcast'
 import { enviarNotificacionCadete } from '@/lib/webpush'
 import { registrarVentaKardex, restituirVentaKardex } from '@/lib/stock-motor'
 import { obtenerFechaNegocio } from '@/lib/tiempo'
@@ -298,20 +298,22 @@ export async function POST(request: Request) {
     // Body ilegible: lo va a rechazar el manejador interno con un 400 claro.
   }
 
-  const respuesta = await procesarPOST(request)
+  // Metadatos privados de esta solicitud. Sin evidencia se invalida toda la flota.
+  const opcionesGps: OpcionesAvisoPedido = {}
+  const respuesta = await procesarPOST(request, opcionesGps)
 
   // Solo se avisa si la operación salió bien. Un 4xx/5xx no cambió nada
   // y avisar haría refetchear al panel para nada.
   if (respuesta.ok && idPedido) {
     if (tipo === 'insert' && (await respuesta.clone().json()).idempotente === true) return respuesta
-    try { await notificarCambioPedido(idPedido, tipo) }
+    try { await notificarCambioPedido(idPedido, tipo, opcionesGps) }
     catch { console.warn('[Pedidos] Cambio guardado, aviso no disponible.') }
   }
 
   return respuesta
 }
 
-async function procesarPOST(request: Request) {
+async function procesarPOST(request: Request, opcionesGps: OpcionesAvisoPedido) {
   // 1. Validar sesión en el servidor
   const sesion = await obtenerSesion()
   if (!sesion) {
@@ -499,6 +501,8 @@ async function procesarPOST(request: Request) {
           )
         }
 
+        if (payload.estado === 'en_camino') opcionesGps.cadetesGps = [payload.cadete_id]
+        else opcionesGps.gpsIrrelevante = true
         return NextResponse.json({ ok: true })
       }
 
@@ -517,7 +521,7 @@ async function procesarPOST(request: Request) {
         // premio. Si hay un error, se cancela y el cliente hace otro canje.
         const { data: pedidoEditar, error: errorLecturaPago } = await supabaseAdmin
           .from('pedidos')
-          .select('estado,archivado,metodoPago,total,pago_confirmado,montoEfectivo,montoTransferencia,montoTarjeta')
+          .select('estado,archivado,cadete_id,metodoPago,total,pago_confirmado,montoEfectivo,montoTransferencia,montoTarjeta')
           .eq('id', id)
           .maybeSingle()
         if (errorLecturaPago) return NextResponse.json({ error: 'No se pudo verificar el pago.' }, { status: 503 })
@@ -595,14 +599,23 @@ async function procesarPOST(request: Request) {
           payload.productos = await marcarItemsSinChefsitos(payload.productos)
         }
 
-        const { data: filasEditadas, error } = await filtrarPorPagoPrevio(
-          supabaseAdmin.from('pedidos').update(payload).eq('id', id), pedidoEditar
-        ).select('id')
+        const tocaViaje = ['cadete_id', 'coordenadas', 'tipoEntrega'].some(campo => campo in payload)
+        let edicion = supabaseAdmin.from('pedidos').update(payload).eq('id', id)
+        if (tocaViaje) {
+          edicion = pedidoEditar.cadete_id == null
+            ? edicion.is('cadete_id', null)
+            : edicion.eq('cadete_id', pedidoEditar.cadete_id)
+        }
+        const { data: filasEditadas, error } = await filtrarPorPagoPrevio(edicion, pedidoEditar).select('id')
 
         if (error) throw error
         if (!filasEditadas?.length) {
-          return NextResponse.json({ error: 'El pedido cambió en otra pantalla. Revisá los importes.' }, { status: 409 })
+          return NextResponse.json({ error: 'El pedido cambió en otra pantalla. Revisá los importes y la asignación.' }, { status: 409 })
         }
+        if (tocaViaje) {
+          opcionesGps.cadetesGps = [pedidoEditar.cadete_id]
+          if ('cadete_id' in payload) opcionesGps.cadetesGps.push(payload.cadete_id)
+        } else opcionesGps.gpsIrrelevante = true
         return NextResponse.json({ ok: true })
       }
 
@@ -775,6 +788,7 @@ async function procesarPOST(request: Request) {
           )
         }
 
+        opcionesGps.cadetesGps = [pedidoPrevio.cadete_id]
         return NextResponse.json({ ok: true })
       }
 
@@ -798,6 +812,7 @@ async function procesarPOST(request: Request) {
         if (!filasPago?.length) {
           return NextResponse.json({ error: 'Pedido no encontrado, cancelado o archivado.' }, { status: 404 })
         }
+        opcionesGps.gpsIrrelevante = true
         return NextResponse.json({ ok: true })
       }
 
@@ -896,6 +911,8 @@ async function procesarPOST(request: Request) {
               archivo = prueba ? archivo.eq('es_prueba', true)
                 : archivo.not('es_prueba', 'is', true).or('turno_tipo.is.null,turno_tipo.neq.prueba')
               const { data: archivados, error } = await archivo.select('id')
+              // El cierre masivo no pasa por el aviso individual y puede quedar parcial.
+              invalidarCache('gps:viajes:')
               if (error || archivados?.length !== aArchivar.length) throw error || new Error('Archivo incompleto')
             }
             // Detectar ventas posteriores a la lectura inicial sin volver a descargar la jornada.
@@ -1047,6 +1064,7 @@ async function procesarPOST(request: Request) {
         const { error } = await query
 
         if (error) throw error
+        opcionesGps.gpsIrrelevante = true
         return NextResponse.json({ ok: true })
       }
 
@@ -1084,6 +1102,7 @@ async function procesarPOST(request: Request) {
           ).catch((err) => console.error('[Push Cadete] Error enviando notificación:', err))
         }
 
+        if ('anterior' in body) opcionesGps.cadetesGps = [body.anterior, cadete_id || null]
         return NextResponse.json({ ok: true })
       }
 
@@ -1144,6 +1163,7 @@ async function procesarPOST(request: Request) {
             { status: 409 }
           )
         }
+        opcionesGps.gpsIrrelevante = true
         return NextResponse.json({ ok: true })
       }
 
@@ -1167,6 +1187,7 @@ async function procesarPOST(request: Request) {
 
         const { error } = await query
         if (error) throw error
+        opcionesGps.gpsIrrelevante = true
         return NextResponse.json({ ok: true })
       }
 
@@ -1192,6 +1213,7 @@ async function procesarPOST(request: Request) {
               return query
             })
         )
+        opcionesGps.gpsIrrelevante = true
         return NextResponse.json({ ok: true })
       }
 

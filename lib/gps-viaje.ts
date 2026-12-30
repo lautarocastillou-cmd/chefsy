@@ -134,7 +134,10 @@ export async function avisarGps(
   id:string, lat:number, lng:number, plan:Awaited<ReturnType<typeof prepararGps>>,
   extra:{rumbo?:number|null; velocidad?:number|null; precision?:number|null} = {},
 ) {
-  if(!plan.viajes.length) return false
+  // Una invalidación puede ocurrir mientras se lee el plan, se guarda el
+  // cadete o se espera presupuesto. Comparar la referencia no consulta la DB.
+  const vigente = () => obtenerDeCache<Viaje[]>('gps:viajes:'+id) === plan.viajes
+  if(!plan.viajes.length || !vigente()) return false
   const t=Date.now()
   const anterior=recienteGps(id)
   if(anterior && t-anterior.t<plan.intervaloMs-150) return false
@@ -156,7 +159,7 @@ export async function avisarGps(
     canalActualFlota(SECRETO, t),
   ].filter((n): n is string => n !== null)
   if (!canales.length) return false
-  const resultado = await emitirSenal(canales[0], 'posicion', { ...punto }, canales.slice(1), 'gps')
+  const resultado = await emitirSenal(canales[0], 'posicion', { ...punto }, canales.slice(1), 'gps', vigente)
   return resultado.publicado
 }
 
