@@ -1,0 +1,44 @@
+# Bloque 13B.1 · Recepción GPS
+
+Auditoría del 30/12/2026 sobre `c2f9b32`. Muse preparó el banco y Astra verificó la propuesta. No se consultó producción. El banco ejecuta la ruta real de ubicación pública, la caché, cálculo de viajes, tramo, avisos de cadetes y contador de presupuesto. Simula reloj, autenticación, consultas, reserva remota, RPC de tramo y transporte de Broadcast. Cada instancia tiene su propio contador. Las filas leídas son copias para evitar cambios retroactivos en la simulación.
+
+## Decisión sobre la caché de intervalo
+
+Se retiró la propuesta de conservar `gps:intervalo:<id>` por 120 s. Reducía de 13 a 5 las consultas de viajes en 13 presencias sin pedidos. El ahorro era de ocho consultas de viajes, equivalentes al 31 % de las 26 lecturas totales de ese caso. No se incorpora ese ahorro a la proyección de 13A.
+
+| Secuencia con cadete quieto | Intervalo propuesto | Intervalo verificado tras corregir |
+|---|---:|---:|
+| Recibe pedido con destino lejano y aviso local | 45 s | 5 s |
+| Lo asigna otra instancia | 45 s | 5 s |
+| Viaje activo y presupuesto pasa a límite | 5 s | 15 s |
+| Falla la lectura de viajes y se recupera sin pedidos | 5 s | 45 s |
+
+Cada prueba avanza 45 s entre presencias. La invalidación local de viajes no alcanza a otra instancia. También se comprobó el retorno a 45 s tras entregar. Se conserva la consulta de cadete por posición para detectar apagados y la caché de viajes de 15 s. El regreso al movimiento sigue dependiendo de cuándo el teléfono envíe la siguiente posición.
+
+## Resultados reproducibles
+
+```sh
+node --test tests/recepcion-gps-13b.test.mjs
+```
+
+| Escenario | Lecturas de cadete | Lecturas de viajes | Actualizaciones | RPC de tramo | Emisiones de posición |
+|---|---:|---:|---:|---:|---:|
+| Sin viaje, 13 presencias cada 45 s | 13 | 13 | 13 | 0 | 0 |
+| En reposo junto al destino, 20 muestras cada 2 s tras guardar | 20 | 0 | 0 | 0 | 0 |
+| En movimiento, 120 muestras en 10 minutos | 120 | 30 | 60 | 59 | 119 |
+
+En el último caso se verifican además 30 avisos generales y una reserva simulada. Una emisión de posición puede tener varios temas. A 2,5/3/4/5/8/15 s por POST, durante 120 s resultan 12/14/15/12/15/8 actualizaciones respectivamente. La cadencia del cliente no determina por sí sola la de publicación. El banco incluye 1, 3, 5 y 10 cadetes, 1–3 pedidos por cadete, apagado, reanudación, dos instancias, reasignación, señal de escucha vencida y recuperación. Sin saldo GPS se verifican cero emisiones de posición y de movimiento, conservando la actualización y el tramo.
+
+## Cambios de producción
+
+- En `app/api/public/ubicacion/route.ts` se analiza el movimiento del lote en una pasada que termina al detectar dos puntos válidos suficientemente alejados. Se mantienen los umbrales y el armado del tramo. Los registros inválidos ya no cuentan como distancia infinita ni fuerzan una escritura. Se evita crear arreglos intermedios para calcular el máximo y contar puntos. No se atribuye una reducción de CPU sin medir tiempos.
+- En `lib/tramo-cadete.ts` el respaldo comprueba el identificador del cadete al leer y al actualizar. El banco reprodujo la escritura de una posición del cadete anterior cuando se reasignaba el pedido entre ambas operaciones. El filtro adicional evita esa escritura. Solo el respaldo trae una columna adicional, sin rondas nuevas.
+- La migración `021_consumo_rutas.sql` ya define `agregar_tramo_cadete` con retorno entero, bloqueo de filas y tope de 500 puntos. No se necesita una segunda RPC para evitar devolver el historial. Ante PGRST202 o 42883 se usa el respaldo durante 10 minutos. Un fallo ambiguo no reintenta el tramo. La posición puede guardarse correctamente aunque se pierda el tramo.
+
+## Límites y siguiente paso
+
+No se midieron bytes de Supabase, tiempos físicos, triggers ni el despliegue de 021. Las reservas simuladas por instancia no reproducen el arbitraje global de PostgreSQL. El respaldo sigue siendo lectura-modificación-escritura y no protege contra dos escrituras de historial simultáneas del mismo cadete. La invalidación de viajes es local. Un aviso en otra instancia no invalida inmediatamente un viaje almacenado en caché.
+
+13B.2 debe medir las invalidaciones generadas por cambios ajenos y comparar una versión selectiva en banco antes de tocar producción. Mantener invalidación completa si se desconoce el cadete previo o el nuevo, comprobar viajes simultáneos y respuestas en vuelo. No cambiar cadencia, permisos, presupuesto ni el apagado por administración. Verificar la existencia de 021 por separado cuando haya acceso autorizado, sin enviar puntos de prueba a producción.
+
+Para revertir los cambios productivos retirar únicamente el análisis de lote y la protección de asignación de este bloque. No hay migración ni cambios persistentes de configuración.

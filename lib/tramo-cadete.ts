@@ -11,10 +11,12 @@ export async function registrarTramo(db:SupabaseClient,cadete:string,puntos:Punt
     if(!['PGRST202','42883'].includes(error.code)) throw error
     reintentarDesde=Date.now()+600_000
   }
-  const {data,error}=await db.from('pedidos').select('id,ruta_historial')
+  const {data,error}=await db.from('pedidos').select('id,cadete_id,ruta_historial')
     .ilike('cadete_id',cadete).eq('estado','en_camino').eq('archivado',false)
   if(error) throw error
   for(const pedido of data??[]){
+    // Igualdad exacta tras ilike y misma asignación al escribir el respaldo.
+    if (pedido.cadete_id?.toLowerCase() !== cadete.toLowerCase()) continue
     const ruta:Punto[]=Array.isArray(pedido.ruta_historial)?[...pedido.ruta_historial]:[]
     const previo=ruta.length
     for(const punto of puntos){
@@ -23,7 +25,7 @@ export async function registrarTramo(db:SupabaseClient,cadete:string,puntos:Punt
     }
     if(ruta.length!==previo){
       const cambio=await db.from('pedidos').update({ruta_historial:ruta.slice(-500)})
-        .eq('id',pedido.id).eq('estado','en_camino').eq('archivado',false)
+        .eq('id',pedido.id).eq('cadete_id',pedido.cadete_id).eq('estado','en_camino').eq('archivado',false)
       if(cambio.error) throw cambio.error
     }
   }

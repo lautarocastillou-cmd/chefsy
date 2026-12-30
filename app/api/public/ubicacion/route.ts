@@ -132,29 +132,22 @@ export async function POST(request: Request) {
     const distanciaDesdeUltimoPunto = coordenadaAnteriorValida
       ? distanciaMetros(Number((cadeteExistente as any).lat), Number((cadeteExistente as any).lng), numLat, numLng)
       : Number.POSITIVE_INFINITY
-    // Si está en marcha el umbral baja a 3,5 m para registrar giros y frenadas
-    // suaves; quieto se queda en 8 m para filtrar el drift del GPS. La marcha se
-    // deduce de la distancia recorrida y no de la velocidad que informe el
-    // teléfono: un GPS que no la reporta (o que la manda en 0) hacía que un
-    // cadete en movimiento se tratara como quieto y perdiera puntos.
-    const distanciaMaxima = Math.max(distanciaDesdeUltimoPunto, ...(Array.isArray(bufferPuntos) ? bufferPuntos : [])
-      .map((p: any) => distanciaAlGuardado(p, cadeteExistente)))
+    // Un punto inválido del lote no aporta movimiento ni fuerza un guardado.
+    // Basta con detectar dos puntos separados del guardado para recuperar el lote.
+    let distanciaMaxima = distanciaDesdeUltimoPunto
+    let puntosNuevos = 0
+    if (Array.isArray(bufferPuntos)) {
+      for (const punto of bufferPuntos) {
+        if (!esCoordenadaValida(punto?.lat, punto?.lng)) continue
+        const distancia = distanciaAlGuardado(punto, cadeteExistente)
+        distanciaMaxima = Math.max(distanciaMaxima, distancia)
+        if (distancia >= DISTANCIA_MINIMA_MOVIMIENTO_METROS) puntosNuevos++
+        if (puntosNuevos === 2) break
+      }
+    }
     const enMovimiento = distanciaMaxima > DISTANCIA_MINIMA_MOVIMIENTO_METROS
     const umbralDistancia = enMovimiento ? 3.5 : DISTANCIA_MINIMA_MOVIMIENTO_METROS
-
-    const bufferTieneMovimiento = Array.isArray(bufferPuntos) && bufferPuntos.some((p: any) => {
-      if (!esCoordenadaValida(p?.lat, p?.lng)) return false
-      if (!coordenadaAnteriorValida) return true
-      return distanciaMetros(
-        Number((cadeteExistente as any).lat),
-        Number((cadeteExistente as any).lng),
-        Number(p.lat),
-        Number(p.lng)
-      ) >= umbralDistancia
-    })
-    const hayMovimientoSignificativo = !cadeteExistente ||
-      distanciaDesdeUltimoPunto >= umbralDistancia ||
-      bufferTieneMovimiento
+    const hayMovimientoSignificativo = !cadeteExistente || distanciaMaxima >= umbralDistancia
     const cambioEstadoGps = cadeteExistente?.gps_activo !== estadoGpsFinal
 
     // Un heartbeat quieto solo conserva presencia, GPS y batería. La posición
@@ -165,14 +158,14 @@ export async function POST(request: Request) {
     if (!iniciar_gps_manual && !hayMovimientoSignificativo && !cambioEstadoGps && !cambioBateria && edad>=0 && edad<45_000) {
       return NextResponse.json({success:true,gps_activo:estadoGpsFinal,comando:'continuar'})
     }
+    // También quieto puede recibir un viaje o cambiar de modo entre dos latidos.
     const plan=await prepararGps(adminClient,idNormalizado,numLat,numLng)
     // La app arma un lote con cada punto que queda a más de 3 m del anterior y lo
     // manda con la muestra siguiente: en marcha, casi siempre trae uno. Antes
     // cualquier lote forzaba la escritura en la base, así que esta separación
     // nunca se cumplía y se escribía cada 2,5 s. Un lote sólo es una recuperación
     // si junta más de un punto que la base no tiene (se cortó la señal).
-    const loteConPuntosNuevos = Array.isArray(bufferPuntos) && bufferPuntos.filter((p: any) =>
-      distanciaAlGuardado(p, cadeteExistente) >= DISTANCIA_MINIMA_MOVIMIENTO_METROS).length > 1
+    const loteConPuntosNuevos = puntosNuevos > 1
     const rumbo = heading !== undefined && heading !== null && Number.isFinite(Number(heading)) ? Number(heading) : null
     const velocidad = speed !== undefined && speed !== null && Number.isFinite(Number(speed)) ? Number(speed) : null
     const precision = accuracy !== undefined && accuracy !== null && Number.isFinite(Number(accuracy)) ? Number(accuracy) : null
